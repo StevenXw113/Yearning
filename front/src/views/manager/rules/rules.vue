@@ -40,6 +40,18 @@
     size="small"
   >
     <template #bodyCell="{ column, record }">
+      <template v-if="column.dataIndex === 'name'">
+        <div>{{ record.name }}</div>
+        <a-space v-if="record.ids || record.settingKey" wrap size="small">
+          <a-tag v-for="id in record.ids || []" :key="id" color="blue">
+            {{ id }}
+          </a-tag>
+          <a-tag v-if="record.settingKey" :key="record.settingKey" color="cyan">
+            {{ record.settingKey }}
+          </a-tag>
+          <a-tag v-if="record.dbaApproval" :key="'dba'" color="red">DBA</a-tag>
+        </a-space>
+      </template>
       <template v-if="column.dataIndex === 'level'">
         <a-select
           size="small"
@@ -54,7 +66,13 @@
       <template v-if="column.dataIndex === 'action'">
         <a-switch
           v-if="record.tp === 0"
-          v-model:checked="ruleConfig(engine, record.name)[record.name]"
+          :checked="
+            isDBAApprovalRule(record)
+              ? true
+              : Boolean(ruleConfig(engine, record.name)[record.name])
+          "
+          :disabled="isDBAApprovalRule(record)"
+          @update:checked="(v: boolean) => setEngineValue(record, v)"
         ></a-switch>
         <a-input-number
           v-if="record.tp === 1"
@@ -143,6 +161,9 @@
     checkUpstreamRules,
     getRuleHistory,
     rollbackRule,
+    buildMongoRuleSetDefinition,
+    updateMongoRuleSetDefinition,
+    type RuleSetDefinition,
   } from '@/apis/rules';
   import { App } from 'ant-design-vue';
   const { message, modal } = App.useApp();
@@ -216,7 +237,18 @@
     { value: 'observe', label: t('ruleLevelObserve') },
   ];
 
+  // 规则开关仍按引擎命名空间存放（MongoDB/Redis 的新架构），DBA 硬底线只在 UI 上锁死。
   const engine = ref<Rules>(withRuleVersions());
+  const currentDefinition = ref<RuleSetDefinition | null>(null);
+
+  const isMongoRuleSet = computed(() => props.engine === 'mongo');
+
+  const isDBAApprovalRule = (r: Rule) => Boolean(r.dbaApproval);
+
+  const setEngineValue = (r: Rule, v: boolean) => {
+    if (isDBAApprovalRule(r)) return;
+    ruleConfig(engine.value, r.name)[r.name] = v;
+  };
 
   // 列表 = 分类页签 × 搜索关键字 的交集;rule 是静态名单,过滤全部走计算属性
   const activeCat = ref<RuleCategory | 'all'>('all');
@@ -248,6 +280,15 @@
 
   const applyRules = (r: Rules) => {
     engine.value = r;
+    if (isMongoRuleSet.value) {
+      // DBA 硬底线规则在 UI 与 v2 Definition 中都不可关闭。
+      for (const name of [
+        'MongoForbidDropCollection',
+        'MongoForbidAdminCommand',
+      ]) {
+        ruleConfig(engine.value, name)[name] = true;
+      }
+    }
   };
 
   // 全局规则自己拉数据（类型页签切换会重建组件，父级注入会丢）；规则集仍由父级 onRules 注入
@@ -269,23 +310,63 @@
     levels[name] = v;
   };
 
-  const onRules = (r: Rules, ids: number) => {
+  const onRules = (
+    r: Rules,
+    ids: number,
+    definition?: RuleSetDefinition | null,
+  ) => {
     applyRules(r);
     id.value = ids;
+    // v2 Definition 是引擎事实来源；编辑时带着它保存，避免丢掉 UI 未映射的规则。
+    currentDefinition.value = definition ?? null;
+  };
+
+  // Definition 生成器按旧的扁平 Mongo* 字段读取；audit_role 仍保留命名空间结构。
+  const mongoDefinitionAudit = (audit: Rules): Rules => {
+    const nested = (audit.mongodb ?? {}) as Record<string, unknown>;
+    const flat = { ...audit, ...nested } as Rules;
+    flat.RuleLevel = {
+      ...(audit.RuleLevel ?? {}),
+      ...((nested.RuleLevel as Record<string, string> | undefined) ?? {}),
+    };
+    return flat;
   };
 
   const onSave = async () => {
     const audit = withRuleVersions(engine.value);
+    const definitionAudit = mongoDefinitionAudit(audit);
     if (props.isAdd) {
-      await addRules({ desc: props.desc, audit_role: audit });
+      await addRules({
+        desc: props.desc,
+        audit_role: audit,
+        ...(isMongoRuleSet.value
+          ? {
+              definition: buildMongoRuleSetDefinition(definitionAudit),
+              dialect: 'mongodb',
+              scope: 'data_source',
+            }
+          : {}),
+      });
+    } else if (props.global) {
+      await updateGlobalRules(audit);
+    } else if (isMongoRuleSet.value) {
+      await updateRules({
+        desc: props.desc,
+        audit_role: audit,
+        definition: updateMongoRuleSetDefinition(
+          currentDefinition.value,
+          definitionAudit,
+        ),
+        dialect: 'mongodb',
+        scope: 'data_source',
+        id: id.value,
+      });
     } else {
-      props.global
-        ? await updateGlobalRules(audit)
-        : await updateRules({
-            desc: props.desc,
-            audit_role: audit,
-            id: id.value,
-          });
+      await updateRules({
+        desc: props.desc,
+        audit_role: audit,
+        id: id.value,
+      });
     }
     emit('ok');
   };
@@ -335,7 +416,8 @@
   const onRollback = async (hid: number) => {
     const { data } = await rollbackRule(hid);
     if (data.code !== 1200) return;
-    applyRules(data.payload);
+    currentDefinition.value = data.payload.definition || null;
+    applyRules(data.payload.audit_role);
     message.success(t('ruleRollbackDone'));
     historyOpen.value = false;
   };

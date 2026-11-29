@@ -1,5 +1,12 @@
 export default {
   'db.port': '端口',
+  'db.is.production': '生产数据源',
+  'db.allow.diag': '允许诊断命令',
+  'db.allow.diag.tips':
+    'Redis 专用：允许查询页执行 SLOWLOG / LATENCY / DUMP / COMMAND / INFO 全量。这些命令能看到实例配置或其它业务的执行信息，默认关闭',
+  'db.redis.mode': '部署形态',
+  'db.redis.mode.tips':
+    '自动探测依赖 CLUSTER INFO，云厂商代理可能被误判成单机；判不准时手动指定（cluster / proxy）',
   'db.kind': '连接模式',
   'db.addr': '地址',
   'db.principal': '负责人',
@@ -29,4 +36,7 @@ export default {
   'db.excluded.field': '脱敏字段',
   'db.edit.title': '数据源信息',
   'db.global': '默认审核规则',
+  'db.environment.tag': '环境标签',
+  'db.environment.tag.tips':
+    '如 production / pre-production；命中生产审核标签时查询需人工审核',
 };

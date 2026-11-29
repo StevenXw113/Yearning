@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"engine/api"
-	"engine/internal/mongocheck"
+	mongoe "engine/mongo"
 	"engine/mongoconn"
 	"engine/mongodb"
+	"engine/ruleset"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -25,27 +27,47 @@ func connectMongo(ctx context.Context, ds *api.DataSource) (*mongo.Client, error
 	return mongoconn.Open(ctx, mongoconn.Config{Address: c.Address, Port: c.Port, Username: ds.Username, Password: ds.Password, AuthDB: c.AuthDB, CA: ds.Ca, Cert: ds.Cert, Key: ds.Key})
 }
 
+// mongoExecDefinition resolves the effective v2 rule set. RuleSet wins; Rules is
+// converted through the compatibility layer for old callers. DBA approval rules
+// are always enforced, independent of what the submitted definition contains.
+func mongoExecDefinition(req *api.ExecRequest) (ruleset.Definition, error) {
+	if req == nil || req.Order == nil {
+		return ruleset.Definition{}, fmt.Errorf("MongoDB 工单为空")
+	}
+	var def ruleset.Definition
+	if len(req.RuleSet) > 0 {
+		decoded, err := ruleset.Decode(req.RuleSet)
+		if err != nil {
+			return decoded, err
+		}
+		def = decoded
+	} else {
+		def = ruleset.MongoDefinitionFromAPI(req.Rules)
+	}
+	ruleset.EnforceMongoDBAApprovalRules(&def)
+	return def, ruleset.ValidateMongoDefinition(def)
+}
+
 // execMongo validates current policy and maps confirmed or uncertain execution outcomes.
-// Snapshot compensation is returned only as a candidate requiring independent review.
+// DBA approval, rule-set validation and the pre-execution recheck all happen before
+// connectMongo; snapshot compensation is a candidate requiring independent review.
 func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
+	def, err := mongoExecDefinition(req)
+	if err != nil {
+		return &api.ExecReply{Ok: false, Error: err.Error()}, nil
+	}
+	// 审批到执行之间规则集可能收紧：用当前规则集再审一次，error 级中止、
+	// warn 级随执行明细留痕；特批只豁免 DBA 硬底线，不豁免普通 error 级规则。
+	warns, recheckErr := recheckMongoRules(req, def)
+	if recheckErr != nil {
+		return &api.ExecReply{Ok: false, Error: recheckErr.Error()}, nil
+	}
 	cmd, err := mongodb.ParseCommand(req.Order.Sql)
 	if err != nil {
 		return &api.ExecReply{Ok: false, Error: "工单内容不是合法的 MongoDB 命令 JSON：" + err.Error()}, nil
 	}
-	// 执行前再过一遍硬保底（与提交时同一套）：提交到审批之间工单内容可能被改过
 	if _, err := mongodb.Validate(cmd); err != nil {
 		return &api.ExecReply{Ok: false, Error: err.Error()}, nil
-	}
-	_, findings, checkErr := mongocheck.Check(req.Order.Sql, mongocheck.ConfigFromAPI(req.Rules, mongocheck.ModeWrite))
-	if checkErr != nil {
-		return &api.ExecReply{Ok: false, Error: checkErr.Error()}, nil
-	}
-	if hit := mongocheck.Blocked(findings); hit != nil {
-		return &api.ExecReply{Ok: false, Error: mongocheck.Messages(findings)}, nil
-	}
-	maxAffectRows := 0
-	if req.Rules != nil {
-		maxAffectRows = int(req.Rules.MongoMaxAffectRows)
 	}
 
 	client, err := connectMongo(ctx, req.Source)
@@ -54,11 +76,20 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	}
 	defer func() { _ = mongoconn.Close(context.Background(), client) }()
 
+	maxAffectRows := def.Settings.MaxAffectRows
+	if maxAffectRows == 0 && req.Rules != nil {
+		maxAffectRows = int(req.Rules.MongoMaxAffectRows)
+	}
 	// 注意（回归点）：createIndexes 的实时构建进度此前由主程序写 osc_info，
 	// 引擎没有主程序的元数据库，这里不再挂 WatchIndexBuild 进度回传；
 	// 索引构建完成与否仍由执行结果体现。见 design.md 语义核对第 4 条。
 	out, err := mongodb.Execute(ctx, client, req.Order.DataBase, cmd, maxAffectRows)
-	return mongoExecutionReply(req.Order.Sql, req.Order.DataBase, out, err), nil
+	rep := mongoExecutionReply(req.Order.Sql, req.Order.DataBase, out, err)
+	if len(rep.Records) > 0 {
+		notes := append(append([]string(nil), warns...), rep.Records[0].Error)
+		rep.Records[0].Error = strings.Join(nonEmpty(notes), "；")
+	}
+	return rep, nil
 }
 
 // mongoExecutionReply retains outcome even when a write returns an error.
@@ -105,4 +136,46 @@ func mongoExecutionReply(command, database string, out mongodb.Outcome, err erro
 	}
 	rep.Records = []*api.Record{rec}
 	return rep
+}
+
+// recheckMongoRules 执行前按当前规则集复检。有效 DBA 特批只放行硬底线，
+// 不豁免普通 error 级规则；warning 级说明随执行明细返回。
+func recheckMongoRules(req *api.ExecRequest, def ruleset.Definition) ([]string, error) {
+	ruleset.EnforceMongoDBAApprovalRules(&def)
+	engine := mongoe.New(nil)
+	decision, err := engine.AuditDefinitionWithApproval(nil, mongoe.Input{
+		Command:  req.Order.Sql,
+		Database: req.Order.DataBase,
+		Mode:     mongoe.ModeWrite,
+	}, def, req.DBAApproval)
+	if err != nil {
+		return nil, fmt.Errorf("执行前复核失败: %w", err)
+	}
+	if decision.Error != nil {
+		return nil, fmt.Errorf("执行前复核失败: %w", decision.Error)
+	}
+	blocked := mongoe.Blocked(decision.Findings)
+	if blocked != nil {
+		if blocked.RequiresDBAApproval {
+			return nil, fmt.Errorf("执行前复核发现 DBA 特批未完成: %s", decision.DBAApprovalMessage)
+		}
+		return nil, fmt.Errorf("执行前复核发现阻断级问题: %s", mongoe.Messages(decision.Findings))
+	}
+	var warns []string
+	for _, finding := range decision.Findings {
+		if finding.Message != "" {
+			warns = append(warns, finding.Message)
+		}
+	}
+	return warns, nil
+}
+
+func nonEmpty(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

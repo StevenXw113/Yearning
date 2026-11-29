@@ -31,15 +31,26 @@
         >
       </a-select>
     </a-form-item>
+    <a-form-item :label="$t('db.environment.tag')">
+      <a-auto-complete
+        v-model:value="dbForm.environment_tag"
+        style="width: 100%"
+        :options="productionTagOptions"
+        :placeholder="$t('db.environment.tag.tips')"
+      />
+    </a-form-item>
     <a-form-item :label="$t('common.rules')">
       <!-- 新建时即可指定规则集,与编辑弹窗对齐;0 = 全局规则 -->
       <a-select v-model:value="dbForm.rule_id" style="width: 100%">
         <a-select-option :key="-1" :value="0">{{
           $t('db.global')
         }}</a-select-option>
-        <a-select-option v-for="i in ruleSets" :key="i.id" :value="i.id">{{
-          i.desc
-        }}</a-select-option>
+        <a-select-option
+          v-for="i in compatibleRuleSets"
+          :key="i.id"
+          :value="i.id"
+          >{{ i.desc }}
+        </a-select-option>
       </a-select>
     </a-form-item>
     <a-form-item :label="$t('common.table.name')" name="source">
@@ -204,7 +215,12 @@
     type SourceForm,
     useEngineCatalog,
   } from './connection';
-  import { getCustomRulesList, type CustomRule } from '@/apis/rules';
+  import {
+    getCustomRulesList,
+    isRuleSetCompatibleWithDBType,
+    type CustomRule,
+  } from '@/apis/rules';
+  import { getSettingInfo } from '@/apis/setting';
   import { useCommonStore } from '@/store';
   import { RuleObject } from 'ant-design-vue/es/form';
   import { useI18n } from 'vue-i18n';
@@ -223,9 +239,29 @@
 
   // 规则集选项(与编辑弹窗同源 getCustomRulesList);0 = 全局规则
   const ruleSets = ref([] as CustomRule[]);
+  const productionTags = ref<string[]>([]);
+
+  const productionTagOptions = computed(() =>
+    productionTags.value.map((tag) => ({ value: tag })),
+  );
+
+  const compatibleRuleSets = computed(() =>
+    ruleSets.value.filter((item) =>
+      isRuleSetCompatibleWithDBType(item, dbForm.value.db_type),
+    ),
+  );
+
   onMounted(async () => {
-    const { data } = await getCustomRulesList();
-    ruleSets.value = data.payload;
+    const [rulesRes, settingRes] = await Promise.all([
+      getCustomRulesList(),
+      getSettingInfo(),
+    ]);
+    ruleSets.value = rulesRes.data.payload;
+    productionTags.value = Array.isArray(
+      settingRes.data.payload.other?.production_audit_tags,
+    )
+      ? settingRes.data.payload.other.production_audit_tags
+      : ['production', 'pre-production'];
   });
 
   const open = reactive({
@@ -330,6 +366,7 @@
     redisMode: 'standalone',
     auth_database: '',
     rule_id: 0,
+    environment_tag: '',
   } as SourceForm);
 
   const connection = computed(() =>
@@ -346,6 +383,19 @@
     dbForm.value.redisMode = 'standalone';
     dbForm.value.connection = undefined;
     connectionError.value = '';
+    // 类型切换后旧规则集可能不再兼容，先回到全局规则，避免提交后才被后端拒绝。
+    if (
+      dbForm.value.rule_id !== 0 &&
+      !isRuleSetCompatibleWithDBType(
+        ruleSets.value.find((item) => item.id === dbForm.value.rule_id) || {
+          dialect: '',
+          audit_role: {},
+        },
+        v,
+      )
+    ) {
+      dbForm.value.rule_id = 0;
+    }
   };
 
   const formRef = ref();

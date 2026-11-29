@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"engine/mongodb"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -13,6 +14,16 @@ const (
 	KindDDL   = mongodb.KindDDL
 	KindDML   = mongodb.KindDML
 )
+
+// adminCommands 账号与权限管理命令（小写），DBA 审批硬底线用。
+// 与公开 engine/mongodb 的管理命令表保持一致；审核层以小写名字匹配。
+var adminCommands = map[string]struct{}{
+	"createuser": {}, "updateuser": {}, "dropuser": {}, "dropallusersfromdatabase": {},
+	"createrole": {}, "updaterole": {}, "droprole": {}, "dropallrolesfromdatabase": {},
+	"grantrolestouser": {}, "revokerolesfromuser": {},
+	"grantprivilegestorole": {}, "revokeprivilegesfromrole": {},
+	"invalidateusercache": {},
+}
 
 // Command 一条解析后的 MongoDB 命令
 type Command struct {
@@ -33,10 +44,15 @@ func Parse(cmdJSON string) (*Command, error) {
 	if err != nil {
 		return nil, err
 	}
+	return FromDocument(ordered), nil
+}
+
+// FromDocument 从已解析的 BSON 构造审核命令（查询模式下 explain 会审核其内嵌命令）。
+func FromDocument(ordered bson.D) *Command {
 	return &Command{
 		Name: mongodb.CommandName(ordered), Doc: reviewValue(ordered).(map[string]interface{}),
 		Coll: mongodb.CommandCollection(ordered), Kind: mongodb.Classify(ordered), bson: ordered,
-	}, nil
+	}
 }
 
 func reviewValue(value interface{}) interface{} {
@@ -58,7 +74,7 @@ func reviewValue(value interface{}) interface{} {
 	}
 }
 
-// Lookup 与服务器一样按准确的字段名读取。
+// Lookup 与服务器一样按准确的字段名读取；只有命令名由 Yearning 归一化。
 func Lookup(doc map[string]interface{}, key string) (interface{}, bool) {
 	value, ok := doc[key]
 	return value, ok
@@ -112,35 +128,32 @@ func (c *Command) EmptyFilter() bool {
 	return mongodb.EmptyFilter(c.bson)
 }
 
-// IsEmptyDoc 判断条件是否为「空」：{} / nil / 空文档
+// IsEmptyDoc reports whether a filter lacks a nonempty BSON document.
 func IsEmptyDoc(v interface{}) bool {
-	switch m := v.(type) {
-	case nil:
-		return true
-	case map[string]interface{}:
-		return len(m) == 0
-	}
-	return false
+	doc, _ := v.(map[string]interface{})
+	return len(doc) == 0
 }
 
-// AsInt 把解析出来的 JSON 数字转成 int（UseNumber 解出的是 json.Number）
-func AsInt(v interface{}) (int, bool) {
+// AsInt accepts BSON numbers and extended-JSON numbers with an exact integer value.
+func AsInt(v interface{}) (int64, bool) {
 	switch n := v.(type) {
 	case json.Number:
 		if i, err := n.Int64(); err == nil {
-			return int(i), true
+			return i, true
 		}
-		if f, err := n.Float64(); err == nil {
-			return int(f), true
+		if f, err := n.Float64(); err == nil && f >= -1<<63 && f < 1<<63 && float64(int64(f)) == f {
+			return int64(f), true
 		}
-	case float64:
-		return int(n), true
 	case int:
-		return n, true
-	case int64:
-		return int(n), true
+		return int64(n), true
 	case int32:
-		return int(n), true
+		return int64(n), true
+	case int64:
+		return n, true
+	case float64:
+		if n >= -1<<63 && n < 1<<63 && float64(int64(n)) == n {
+			return int64(n), true
+		}
 	}
 	return 0, false
 }

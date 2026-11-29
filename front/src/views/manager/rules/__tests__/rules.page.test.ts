@@ -2,14 +2,18 @@ import { describe, it, expect, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { addRules, updateRules, updateGlobalRules } from '@/apis/rules';
 
-vi.mock('@/apis/rules', () => ({
-  getRulesList: vi.fn().mockResolvedValue({
-    data: { payload: { DMLWhere: true, RuleLevel: { DMLWhere: 'warn' } } },
-  }),
-  updateRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
-  addRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
-  updateGlobalRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
-}));
+vi.mock(import('@/apis/rules'), async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/apis/rules')>();
+  return {
+    ...actual,
+    getRulesList: vi.fn().mockResolvedValue({
+      data: { payload: { DMLWhere: true, RuleLevel: { DMLWhere: 'warn' } } },
+    }),
+    updateRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
+    addRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
+    updateGlobalRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
+  };
+});
 import { flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
 import i18n from '@/lang';

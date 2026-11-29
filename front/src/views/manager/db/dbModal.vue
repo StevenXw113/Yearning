@@ -40,6 +40,14 @@
           <a-form-item :label="$t('common.table.db_type')">
             {{ dbTypeLabel(dbForm.db_type) }}
           </a-form-item>
+          <a-form-item :label="$t('db.environment.tag')">
+            <a-auto-complete
+              v-model:value="dbForm.environment_tag"
+              style="width: 100%"
+              :options="productionTagOptions"
+              :placeholder="$t('db.environment.tag.tips')"
+            />
+          </a-form-item>
           <a-form-item
             v-if="connection.isRedis"
             :label="connection.modeLabel"
@@ -49,6 +57,9 @@
               v-model:value="dbForm.redisMode"
               :options="connection.modes"
             />
+            <div style="color: #8c8c8c; font-size: 12px; margin-top: 4px">
+              {{ $t('db.redis.mode.tips') }}
+            </div>
           </a-form-item>
           <a-form-item
             :label="$t('db.addr')"
@@ -160,10 +171,27 @@
               <a-select-option :key="-1" :value="0">{{
                 $t('db.global')
               }}</a-select-option>
-              <a-select-option v-for="i in rules" :key="i.id" :value="i.id">{{
-                i.desc
-              }}</a-select-option>
+              <a-select-option
+                v-for="i in compatibleRules"
+                :key="i.id"
+                :value="i.id"
+                >{{ i.desc }}
+              </a-select-option>
             </a-select>
+          </a-form-item>
+          <!-- Redis：诊断命令默认不放行，避免查询页读到实例配置或其它业务执行信息 -->
+          <a-form-item
+            v-if="connection.isRedis"
+            :label="$t('db.allow.diag')"
+          >
+            <a-switch v-model:checked="dbForm.allow_diag_commands" />
+            <div style="color: #8c8c8c; font-size: 12px; margin-top: 4px">
+              {{ $t('db.allow.diag.tips') }}
+            </div>
+          </a-form-item>
+          <!-- 生产标记：审核侧对生产写入给出「补影响面/回滚」提示 -->
+          <a-form-item :label="$t('db.is.production')">
+            <a-switch v-model:checked="dbForm.is_production" />
           </a-form-item>
           <a-form-item :label="$t('common.action')">
             <a-button
@@ -195,7 +223,7 @@
 <script lang="ts" setup>
   import { getFlowProfile, Steps } from '@/apis/flow';
   import CommonMixins from '@/mixins/common';
-  import { ref, computed } from 'vue';
+  import { ref, computed, onMounted } from 'vue';
   import { useI18n } from 'vue-i18n';
   import {
     connectionFields,
@@ -208,9 +236,10 @@
   import { useCommonStore } from '@/store';
   import { createSource, dbTypeKind, dbTypeLabel, Source } from '@/apis/db';
   import { querySchemaList } from '@/apis/source';
-  import { CustomRule } from '@/apis/rules';
+  import { CustomRule, isRuleSetCompatibleWithDBType } from '@/apis/rules';
+  import { getSettingInfo } from '@/apis/setting';
 
-  defineProps<{
+  const props = defineProps<{
     rules: CustomRule[];
   }>();
 
@@ -243,6 +272,27 @@
 
   const principalList = computed(() => commonStore.principal);
 
+  const productionTags = ref<string[]>([]);
+
+  const productionTagOptions = computed(() =>
+    productionTags.value.map((tag) => ({ value: tag })),
+  );
+
+  const compatibleRules = computed(() =>
+    (props.rules || []).filter((item) =>
+      isRuleSetCompatibleWithDBType(item, dbForm.value.db_type),
+    ),
+  );
+
+  onMounted(async () => {
+    const { data } = await getSettingInfo();
+    productionTags.value = Array.isArray(
+      data.payload.other?.production_audit_tags,
+    )
+      ? data.payload.other.production_audit_tags
+      : ['production', 'pre-production'];
+  });
+
   let dbForm = ref({
     idc: '',
     source: '',
@@ -257,6 +307,9 @@
     insulate_word_list: '',
     rule_id: 0,
     redisMode: 'standalone',
+    environment_tag: '',
+    allow_diag_commands: false,
+    is_production: false,
   } as SourceForm);
 
   const connection = computed(() =>

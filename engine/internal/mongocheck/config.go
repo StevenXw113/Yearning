@@ -25,6 +25,8 @@ type Config struct {
 	ForbidSystemCollection bool
 	ForbidAdminCommand     bool
 	ForbidImmutableID      bool
+	ForbidUpsert           bool
+	ForbidMultiWrite       bool
 
 	// ---- 结构类（批次 4）：命名规范与结构类默认只提示，convertToCapped 除外 ----
 	ForbidCappedConvert  bool
@@ -62,7 +64,15 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 		return cfg
 	}
 	cfg.Version = r.MongoRules.Version
-	cfg.Levels = r.MongoRules.RuleLevels
+	// 旧线调用方把级别放在顶层 RuleLevels，v2 规则集回转换到 mongodb.RuleLevels；
+	// 两者合并，Mongo 命名空间优先，避免把 warn/observe 误判为默认 error。
+	cfg.Levels = make(map[string]string, len(r.RuleLevels)+len(r.MongoRules.RuleLevels))
+	for name, level := range r.RuleLevels {
+		cfg.Levels[name] = level
+	}
+	for name, level := range r.MongoRules.RuleLevels {
+		cfg.Levels[name] = level
+	}
 
 	src := reflect.ValueOf(r.MongoRules)
 	dst := reflect.ValueOf(&cfg).Elem()

@@ -121,6 +121,8 @@ type MongoRules struct {
 	MongoForbidAdminCommand     bool  `json:"mongo_forbid_admin_command"`
 	// MongoForbidImmutableId 禁止修改 _id(不可变字段:$set/$unset/$rename/替换文档)。
 	MongoForbidImmutableId bool `json:"mongo_forbid_immutable_id"`
+	MongoForbidUpsert      bool `json:"mongo_forbid_upsert"`
+	MongoForbidMultiWrite  bool `json:"mongo_forbid_multi_write"`
 
 	// ------- MongoDB 结构类规则(默认 warn,避免误报影响提交)-------
 	// MongoForbidCappedConvert:convertToCapped 会重建集合(不可逆),默认拦截。
@@ -260,6 +262,18 @@ type Record struct {
 	InsulateWordList []string `json:"insulate_word_list"`
 	// Rollback 该语句的回滚语句(执行前抓取前镜像生成,可能为空)。
 	Rollback string `json:"rollback"`
+	// RuleID / RuleIDs 稳定规则 ID(v2)。RuleID 为单命中主 ID，RuleIDs 汇总全部命中。
+	RuleID              string   `json:"rule_id,omitempty"`
+	RuleIDs             []string `json:"rule_ids,omitempty"`
+	RequiresDBAApproval bool     `json:"requires_dba_approval,omitempty"`
+}
+
+// KeyState 键状态快照（Redis）：由调用方探测后传入，引擎不连库。
+// 缺键 = 未探测到，规则按未知处理、不据此拦截。
+type KeyState struct {
+	Type string `json:"type"` // none / string / hash / list / set / zset / stream
+	Size int64  `json:"size"` // 字节数（MEMORY USAGE），取不到为 0
+	Len  int64  `json:"len"`  // 元素数（HLEN/LLEN/SCARD/ZCARD/XLEN），取不到为 0
 }
 
 type CheckRequest struct {
@@ -268,11 +282,26 @@ type CheckRequest struct {
 	Source *DataSource `json:"source"`
 	Lang   string      `json:"lang"`
 	Rule   *AuditRole  `json:"rule"`
+	// RuleSet v2 规则集定义。非空时优先生效，Rule 仅作为旧调用方兼容字段。
+	RuleSet []byte `json:"rule_set,omitempty"`
+	// KeySnapshot 由调用方探测后传入的键状态；缺键 = 未探测，规则不得判「不存在」。
+	// 当前 Redis 引擎在连接前自行完成元数据探测，字段仅保留旧调用方兼容性。
+	KeySnapshot map[string]KeyState `json:"key_snapshot,omitempty"`
+	// CommandCount 本次提交包含的命令数（单命令入口为 1），供事务上限规则判定。
+	CommandCount int `json:"command_count,omitempty"`
 	// Mode 审核模式:空 / "write" = 变更命令审核(申请页检测、工单执行前复检),
 	// "query" = 只读命令审核(查询页)。
 	// 空值按 write 处理,保证旧调用方行为不变;不靠命令名自动推断模式——
 	// 申请页里填 find 必须报「不是变更命令」,而不是悄悄按查询规则放行。
 	Mode string `json:"mode"`
+}
+
+// DBAApproval MongoDB 高危命令特批凭据。Approved、Approver、Reason 缺一不可；
+// 引擎在连接 MongoDB 前校验，失败即阻断。
+type DBAApproval struct {
+	Approved bool   `json:"approved"`
+	Approver string `json:"approver"`
+	Reason   string `json:"reason"`
 }
 
 type CheckReply struct {
@@ -292,10 +321,14 @@ type MergeAlterTablesReply struct {
 }
 
 type ExecRequest struct {
-	Order         *Order      `json:"order"`
-	Rules         *AuditRole  `json:"rules"`
+	Order *Order     `json:"order"`
+	Rules *AuditRole `json:"rules"`
+	// RuleSet v2 规则集定义。非空时优先生效，Rules 仅作为旧调用方兼容字段。
+	RuleSet       []byte      `json:"rule_set,omitempty"`
 	Source        *DataSource `json:"source"`
 	MaxAffectRows uint32      `json:"max_affect_rows"`
+	// DBAApproval MongoDB 高危命令特批。缺失或不完整时在连接前阻断。
+	DBAApproval *DBAApproval `json:"dba_approval,omitempty"`
 }
 
 type ExecReply struct {

@@ -41,6 +41,14 @@ export interface Source {
   id?: number;
   // 历史 SQL 字段；MongoDB 使用 connection.mongodb.auth_db。
   auth_database?: string;
+  // Redis：查询页是否允许诊断命令（SLOWLOG/LATENCY/DUMP/COMMAND/INFO 全量），默认 false
+  allow_diag_commands?: boolean;
+  // Redis 部署形态（旧字段）：新配置统一写入 connection.redis.mode
+  redis_mode?: string;
+  // 是否生产数据源：审核侧对生产写入给出「补影响面/回滚」提示
+  is_production?: boolean;
+  // 环境标签：production / pre-production 等命中全局生产审核标签后强制审核
+  environment_tag?: string;
 }
 
 // 引擎 ID、名称和能力由公共目录提供；端口只是表单的连接默认值。
@@ -76,8 +84,34 @@ export const dbConnectionVersion = (value: number) =>
   engines.value.find((engine) => engine.db_type === Number(value))
     ?.connection_version;
 
+// 数据源类型取值（与后端 db_type 对齐）：模板与规则集映射里不要再写魔法数。
+// 展示名称仍来自动态目录，未列出的类型不能靠这里的常量伪造。
+export const DBType = {
+  MySQL: 0,
+  PostgreSQL: 1,
+  MongoDB: 2,
+  Redis: 3,
+  Doris: 4,
+} as const;
+
 export const dbTypePort = (value: number, fallback: number) =>
   defaultPorts[dbTypeKind(value) ?? ''] ?? fallback;
+
+// 规则集 dialect 与数据源类型的稳定映射，用于绑定前预过滤。
+export const dbTypeDialect = (value: number): string => {
+  switch (Number(value)) {
+    case DBType.PostgreSQL:
+      return 'postgres';
+    case DBType.MongoDB:
+      return 'mongodb';
+    case DBType.Redis:
+      return 'redis';
+    case DBType.Doris:
+      return 'doris';
+    default:
+      return 'mysql';
+  }
+};
 
 export interface DBParams {
   page: number;

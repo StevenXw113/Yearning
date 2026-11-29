@@ -278,7 +278,8 @@ func mapToDoc(m map[string]interface{}) bson.D {
 	return d
 }
 
-// isEmptyDoc 判断条件是否为「空」：{} / nil / 空文档
+// isEmptyDoc reports whether the filter lacks a nonempty document.
+// 未知形态按空处理，保持 fail-closed 语义。
 func isEmptyDoc(v interface{}) bool {
 	switch x := v.(type) {
 	case nil:

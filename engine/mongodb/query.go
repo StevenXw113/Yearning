@@ -2,6 +2,7 @@ package mongodb
 
 import (
 	"errors"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -44,6 +45,22 @@ func ValidateQuery(cmd bson.D) error {
 		return ValidateQuery(inner)
 	}
 	return nil
+}
+
+// QueryDocument 先做只读底线校验，再返回真正要审核的命令文档。
+// explain 包着一条只读命令时，规则必须审那条内嵌命令，否则查询侧规则会被绕过。
+func QueryDocument(cmd bson.D) (bson.D, error) {
+	if err := ValidateQuery(cmd); err != nil {
+		return nil, err
+	}
+	if len(cmd) > 0 && strings.EqualFold(cmd[0].Key, "explain") {
+		inner, ok := toDoc(cmd[0].Value)
+		if !ok {
+			return nil, errors.New("explain 必须包含只读命令文档")
+		}
+		return inner, nil
+	}
+	return cmd, nil
 }
 
 // writeStage 递归检查，覆盖 $lookup / $facet / $unionWith 内的 pipeline。

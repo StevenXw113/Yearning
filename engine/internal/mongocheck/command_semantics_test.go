@@ -78,14 +78,26 @@ func TestWriteReviewKeepsConfigurableRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.rule+tc.text, func(t *testing.T) {
-			if kind, findings, err := Check(tc.text, Config{Version: RulesVersion}); err != nil || len(findings) != 0 || kind != tc.kind {
+			// DBA 硬底线不可关闭，和这里验证的可配置开关分开统计。
+			if kind, findings, err := Check(tc.text, Config{Version: RulesVersion}); err != nil || len(nonDBAFindings(findings)) != 0 || kind != tc.kind {
 				t.Fatalf("disabled rule: kind=%d, findings=%+v, error=%v", kind, findings, err)
 			}
 			for _, level := range []Level{LevelError, LevelWarn, LevelObserve} {
 				cfg := tc.cfg
 				cfg.Levels = map[string]string{tc.rule: string(level)}
-				kind, findings, err := Check(tc.text, cfg)
-				if err != nil || kind != tc.kind || len(findings) != 1 || findings[0].Rule != tc.rule || findings[0].Level != level {
+				kind, all, err := Check(tc.text, cfg)
+				if err != nil || kind != tc.kind {
+					t.Fatalf("level=%s: kind=%d, findings=%+v, error=%v", level, kind, all, err)
+				}
+				// DBA 硬底线替代普通规则开关：始终 error 级、不可降级。
+				if tc.rule == RuleAdminCommand || tc.rule == RuleDropCollection {
+					if len(all) != 1 || !all[0].RequiresDBAApproval || all[0].Level != LevelError {
+						t.Fatalf("level=%s: DBA baseline missing: %+v", level, all)
+					}
+					continue
+				}
+				findings := nonDBAFindings(all)
+				if len(findings) != 1 || findings[0].Rule != tc.rule || findings[0].Level != level {
 					t.Fatalf("level=%s: kind=%d, findings=%+v, error=%v", level, kind, findings, err)
 				}
 				if (Blocked(findings) != nil) != (level == LevelError) {
@@ -134,4 +146,14 @@ func TestSharedReadOnlyAllowlist(t *testing.T) {
 			}
 		})
 	}
+}
+
+func nonDBAFindings(in []Finding) []Finding {
+	out := make([]Finding, 0, len(in))
+	for _, finding := range in {
+		if !finding.RequiresDBAApproval {
+			out = append(out, finding)
+		}
+	}
+	return out
 }

@@ -12,6 +12,7 @@
 // 一条规则一个文件、在 init() 里注册。新增规则见 README。
 //
 // 分类、解析与查询安全底线复用公开 engine/mongodb；写审核保留规则开关。
+// DBA 审批是不可被规则开关关闭的硬底线，审核与执行共用同一套判定。
 package mongocheck
 
 import (
@@ -19,6 +20,8 @@ import (
 	"fmt"
 
 	"engine/mongodb"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // Check 审核一条 MongoDB 命令（extended JSON 文本）。
@@ -40,7 +43,12 @@ func Check(cmdJSON string, cfg Config) (int, []Finding, error) {
 	}
 
 	if cfg.queryMode() {
-		err = mongodb.ValidateQuery(cmd.bson)
+		// explain 包着一条只读命令时，规则必须审内嵌命令，否则查询规则可被绕过。
+		var query bson.D
+		query, err = mongodb.QueryDocument(cmd.bson)
+		if err == nil {
+			cmd = FromDocument(query)
+		}
 	} else if cmd.Kind == KindQuery {
 		err = errors.New("不是变更命令（insert / update / delete / createIndexes 等），无需提交工单")
 	}
@@ -50,11 +58,37 @@ func Check(cmdJSON string, cfg Config) (int, []Finding, error) {
 
 	// 写审核保留规则开关与级别；提交/执行仍必须经过 mongodb.Validate。
 	var out []Finding
+	dbaRuleID, dbaMessage, dbaRequired := DBAApprovalRequirement(cmd)
 	for _, r := range All() {
 		if !applies(r, cfg.mode()) {
 			continue
 		}
+		if dbaRequired && dbaBaselineRuleSuppressed(cmd, r.Name()) {
+			continue
+		}
 		out = append(out, r.Check(cfg, cmd)...)
 	}
+	if dbaRequired {
+		out = append(out, Finding{
+			Rule:                dbaLegacyRule(cmd.Name),
+			RuleID:              dbaRuleID,
+			Level:               LevelError,
+			Message:             dbaMessage,
+			RequiresDBAApproval: true,
+		})
+	}
+	for i := range out {
+		if out[i].RuleID == "" {
+			out[i].RuleID = RuleID(out[i].Rule)
+		}
+	}
 	return cmd.Kind, out, nil
+}
+
+// dbaLegacyRule 返回硬底线对应的旧规则名，便于存量前端按 Rule 字段分组展示。
+func dbaLegacyRule(command string) string {
+	if _, ok := adminCommands[command]; ok {
+		return RuleAdminCommand
+	}
+	return RuleDropCollection
 }

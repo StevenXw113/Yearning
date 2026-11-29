@@ -288,12 +288,19 @@ func FetchSQLTest(c yee.Context) (err error) {
 	if err := model.DB().Where("source_id =?", u.SourceId).First(&s).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("无法读取数据源")))
 	}
-	rule, err := factory.CheckDataSourceRule(s.RuleId)
+	ruleSet, rule, err := factory.CheckDataSourceRuleSet(&s)
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	if rule == nil {
+	if ruleSet == nil && rule == nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("数据源规则不存在")))
+	}
+	var ruleSetJSON []byte
+	if ruleSet != nil {
+		ruleSetJSON, err = json.Marshal(ruleSet)
+		if err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
 	}
 	// Decrypt 无错误信号:空密文(数据源未设口令)解密出的空串是合法明文,
 	// 只有「存储了密文却解不出」才算秘钥失败。
@@ -326,8 +333,9 @@ func FetchSQLTest(c yee.Context) (err error) {
 			Kind:       calls.DataSourceKind(s.DBType),
 			AuthDb:     s.AuthDatabase,
 		},
-		Lang: model.C.General.Lang,
-		Rule: engine.AuditRoleToAPI(rule),
+		Lang:    model.C.General.Lang,
+		Rule:    engine.AuditRoleToAPI(rule),
+		RuleSet: ruleSetJSON,
 		// 申请页检测：显式声明按变更命令审核，Mongo 数据源填 find 会报「不是变更命令」
 		Mode: engine.CheckModeWrite,
 	})

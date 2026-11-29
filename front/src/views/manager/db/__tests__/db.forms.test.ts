@@ -51,6 +51,9 @@ const catalog = [
   affect_unit: 'row',
 }));
 
+// 目录请求与其它设置请求分开控制，避免表单额外的 getSettingInfo 影响一次性 mock。
+let catalogResponse: () => Promise<unknown>;
+
 function field(wrapper: VueWrapper, name: string) {
   return wrapper
     .findAllComponents({ name: 'AFormItem' })
@@ -74,8 +77,10 @@ async function mountForm() {
 enableAutoUnmount(afterEach);
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(request.get).mockResolvedValue({
-    data: { code: 1200, payload: catalog },
+  catalogResponse = async () => ({ data: { code: 1200, payload: catalog } });
+  vi.mocked(request.get).mockImplementation(async (url: unknown) => {
+    if (String(url).includes('/fetch/engines')) return catalogResponse();
+    return { data: { code: 1200, payload: { other: {} } } };
   });
   submitted.length = 0;
   vi.mocked(request.post).mockImplementation(async (url, body) => {
@@ -266,7 +271,7 @@ describe('source engine forms', () => {
   );
 
   it('blocks an unsupported catalog connection version', async () => {
-    vi.mocked(request.get).mockResolvedValueOnce({
+    catalogResponse = async () => ({
       data: { code: 1200, payload: [{ ...catalog[3], connection_version: 2 }] },
     });
     const wrapper = await mountForm();
@@ -589,9 +594,12 @@ describe('source engine forms', () => {
   });
 
   it('allows retry after catalog failure and blocks submitting unknown engine types', async () => {
-    vi.mocked(request.get).mockRejectedValueOnce(
-      new Error('catalog unavailable'),
-    );
+    let attempts = 0;
+    catalogResponse = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('catalog unavailable');
+      return { data: { code: 1200, payload: catalog } };
+    };
     const wrapper = await mountForm();
     const error = wrapper.findComponent({ name: 'AAlert' });
     expect(error.exists()).toBe(true);
@@ -605,13 +613,17 @@ describe('source engine forms', () => {
     expect(create.props('disabled')).toBe(true);
     await error.findComponent({ name: 'AButton' }).trigger('click');
     await flushPromises();
-    expect(request.get).toHaveBeenCalledTimes(2);
+    expect(
+      vi
+        .mocked(request.get)
+        .mock.calls.filter((args) => String(args[0]).includes('/fetch/engines')),
+    ).toHaveLength(2);
     expect(wrapper.findComponent({ name: 'AAlert' }).exists()).toBe(false);
     expect(create.props('disabled')).toBe(false);
   });
 
   it('uses catalog kinds instead of fixed numbers for connection fields', async () => {
-    vi.mocked(request.get).mockResolvedValueOnce({
+    catalogResponse = async () => ({
       data: {
         code: 1200,
         payload: [{ ...catalog[3], db_type: 33, name: 'Service Redis' }],
@@ -662,11 +674,14 @@ describe('source engine forms', () => {
   });
 
   it('restores connection fields after retrying an initially unavailable catalog', async () => {
-    vi.mocked(request.get)
-      .mockRejectedValueOnce(new Error('catalog unavailable'))
-      .mockResolvedValueOnce({
+    let attempts = 0;
+    catalogResponse = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('catalog unavailable');
+      return {
         data: { code: 1200, payload: [{ ...catalog[3], db_type: 33 }] },
-      });
+      };
+    };
     const wrapper = mount(DBModal, {
       props: { rules: [] },
       global: { plugins: [createPinia(), Antd, i18n] },
