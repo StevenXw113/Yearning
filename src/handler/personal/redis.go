@@ -6,15 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
-	"Yearning-go/src/lib/rediscmd"
 	"Yearning-go/src/model"
+	"engine/rediscommand"
 
 	"github.com/cookieY/yee"
 	"github.com/redis/go-redis/v9"
@@ -30,11 +33,11 @@ const redisCommandTimeout = 30 * time.Second
 // FetchRedisDatabaseInfo 列出 Redis 的逻辑库（db0..dbN，树的第一层）。
 // 契约与 MySQL / Mongo 版一致：带上 db_type，前端据此决定右键生成什么语句。
 func FetchRedisDatabaseInfo(u *model.CoreDataSource) ([]map[string]interface{}, error) {
-	names, err := u.RedisDatabases()
+	result, err := u.RedisDatabasesResult(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	return treeNodes(names, "Schema", false, model.DBTypeRedis), nil
+	return redisMetadataTree(result, "Schema", false), nil
 }
 
 // FetchRedisKeyInfo 列出某个逻辑库里的键（树的第二层）。
@@ -43,11 +46,26 @@ func FetchRedisDatabaseInfo(u *model.CoreDataSource) ([]map[string]interface{}, 
 // 键空间可能上百万，SCAN 全量遍历既慢也没意义。前端把它当「表名」用
 // （选中后生成 GET / TYPE / TTL 这类命令，工单的 table 字段存的也是键名）。
 func FetchRedisKeyInfo(u *model.CoreDataSource, schema string) ([]map[string]interface{}, error) {
-	keys, err := u.RedisScanKeys(model.RedisParseDB(schema), "", model.RedisScanLimit)
+	db, err := rediscommand.ParseDB(schema)
 	if err != nil {
 		return nil, err
 	}
-	return treeNodes(keys, "Table", true, model.DBTypeRedis), nil
+	result, err := u.RedisScanKeysResult(context.Background(), db, "", model.RedisScanLimit)
+	if err != nil {
+		return nil, err
+	}
+	return redisMetadataTree(result, "Table", true), nil
+}
+
+func redisMetadataTree(result model.RedisMetadataResult, meta string, leaf bool) []map[string]interface{} {
+	nodes := treeNodes(result.Names, meta, leaf, model.DBTypeRedis)
+	for _, node := range nodes {
+		node["metadata_source"] = result.Source
+		node["truncated"] = result.Truncated
+		node["nodes_total"] = result.NodesTotal
+		node["nodes_scanned"] = result.NodesScanned
+	}
+	return nodes
 }
 
 // RedisKeyDetail 查询页「查看数据」的前置：键类型、TTL、大小与应执行的那条只读命令。
@@ -95,11 +113,12 @@ func RedisKeyDetail(u *model.CoreDataSource, db int, key string) (map[string]int
 // redisPreviewSQL 按值类型选一条只读命令；none（键不存在）不生成命令。
 // 集合类都带上限：查询页是同步等结果的，全量读取会拖垮连接，翻页交给用户自己写。
 func redisPreviewSQL(typ, key string) string {
+	key = rediscommand.Quote(key)
 	switch strings.ToLower(typ) {
 	case "string":
 		return "GET " + key
 	case "hash":
-		return "HGETALL " + key
+		return "HSCAN " + key + " 0 COUNT 100"
 	case "list":
 		return fmt.Sprintf("LRANGE %s 0 99", key)
 	case "set":
@@ -125,11 +144,11 @@ func socketRedisResults(c yee.Context, ws *websocket.Conn, u model.CoreDataSourc
 			_ = cl.Close()
 		}
 	}()
-	getClient := func(db int) (model.RedisConn, error) {
+	getClient := func(ctx context.Context, db int) (model.RedisConn, error) {
 		if cl, ok := clients[db]; ok {
 			return cl, nil
 		}
-		cl, err := u.ConnectRedisDB(db)
+		cl, err := u.ConnectRedisContext(ctx, db)
 		if err != nil {
 			return nil, err
 		}
@@ -167,57 +186,429 @@ func socketRedisResults(c yee.Context, ws *websocket.Conn, u model.CoreDataSourc
 			continue
 		}
 		clock := time.Now()
-		result, err := runRedisCommand(getClient, msg.Ref.Schema, msg.Ref.Sql, u.InsulateWordList)
+		budget, err := loadRedisQueryBudget()
+		if err != nil {
+			_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
+			continue
+		}
+		result, err := runRedisCommandWithContextBudget(getClient, msg.Ref.Schema, msg.Ref.Sql, u.InsulateWordList, budget)
 		if err != nil {
 			_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
 			continue
 		}
 		cost := int(time.Since(clock).Seconds() * 1000)
 		saveQueryRecord(d, msg.Ref.Sql, u.Source, msg.Ref.Schema, cost, audit)
-		if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{
-			Export: d.Export == 1, Results: []*Query{result}, QueryTime: cost, Audit: audit,
-		})); err != nil {
+		if err := websocket.Message.Send(ws, factory.ToMsg(redisQueryResponse(result, msg.Ref.Sql, d.Export == 1, cost, audit))); err != nil {
 			c.Logger().Error(err)
 			return
 		}
 	}
 }
 
-// runRedisCommand 执行一条只读命令并转成前端表格契约。
-//
-// 命令是**一行文本**（`GET user:1`、`SCAN 0 MATCH user:* COUNT 100`），
-// 与 Mongo 的 JSON 命令不同，所以先用 rediscmd 切词再交给驱动。
-func runRedisCommand(getClient func(int) (model.RedisConn, error), schema, command, insulateWordList string) (*Query, error) {
-	// 查询页硬保底：只读命令白名单。不走规则集——能在这里执行写命令，
-	// 等于绕过整个工单审批链路。
-	kind, args, err := rediscmd.Validate(command)
-	if err != nil {
-		return nil, err
-	}
-	if kind != rediscmd.KindQuery {
-		return nil, errors.New("查询页只能执行只读命令（GET / SCAN / HGETALL / LRANGE 等），变更请到工单申请页提交")
-	}
-	client, err := getClient(model.RedisParseDB(schema))
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), redisCommandTimeout)
-	defer cancel()
+// SCAN replies expose continuation separately from truncation: successful query
+// replies are never trimmed; exceeding a budget returns an error instead.
+type redisQueryResults struct {
+	queryResults `msgpack:",inline"`
+	ScanPage     bool   `msgpack:"scan_page"`
+	Cursor       string `msgpack:"cursor"`
+	HasMore      bool   `msgpack:"has_more"`
+	Truncated    bool   `msgpack:"truncated"`
+}
 
-	iface := make([]interface{}, 0, len(args))
+func redisQueryResponse(q *Query, line string, export bool, cost int, audit string) redisQueryResults {
+	response := redisQueryResults{queryResults: queryResults{Export: export, Results: []*Query{q}, QueryTime: cost, Audit: audit}}
+	c, err := rediscommand.Parse(line)
+	if err == nil && isScanCommand(c.Name) {
+		response.ScanPage = true
+		if len(q.Data) > 0 {
+			response.Cursor, _ = q.Data[0]["cursor"].(string)
+		}
+		response.HasMore = response.Cursor != "0" && response.Cursor != ""
+	}
+	return response
+}
+
+// redisQueryBudget bounds admitted requests and displayed results. MaxBytes is
+// checked on the received reply, not inside the driver's network decoder.
+type redisQueryBudget struct {
+	MaxRows  uint64
+	MaxBytes int64
+	Timeout  time.Duration
+}
+
+// Deployment limits are independent of the user's frontend row preference.
+// Invalid configuration fails closed instead of silently disabling a limit.
+func loadRedisQueryBudget() (redisQueryBudget, error) {
+	b := redisQueryBudget{MaxRows: 1000, MaxBytes: 4 << 20, Timeout: redisCommandTimeout}
+	if v, ok := os.LookupEnv("YEARNING_REDIS_QUERY_MAX_ROWS"); ok {
+		n, err := strconv.ParseUint(v, 10, 31)
+		if err != nil || n == 0 {
+			return b, errors.New("invalid YEARNING_REDIS_QUERY_MAX_ROWS")
+		}
+		b.MaxRows = n
+	}
+	if v, ok := os.LookupEnv("YEARNING_REDIS_QUERY_MAX_BYTES"); ok {
+		n, err := strconv.ParseInt(v, 10, 63)
+		if err != nil || n <= 0 {
+			return b, errors.New("invalid YEARNING_REDIS_QUERY_MAX_BYTES")
+		}
+		b.MaxBytes = n
+	}
+	if v, ok := os.LookupEnv("YEARNING_REDIS_QUERY_TIMEOUT_MS"); ok {
+		n, err := strconv.ParseInt(v, 10, 32)
+		if err != nil || n <= 0 || n > 30000 {
+			return b, errors.New("YEARNING_REDIS_QUERY_TIMEOUT_MS must be 1..30000")
+		}
+		b.Timeout = time.Duration(n) * time.Millisecond
+	}
+	if preferred := model.GloOther.Load().Limit; preferred > 0 && preferred < b.MaxRows {
+		b.MaxRows = preferred
+	}
+	return b, nil
+}
+
+// runRedisCommand validates and budgets a single read before acquiring a client.
+func runRedisCommand(getClient func(int) (model.RedisConn, error), schema, command, insulateWordList string) (*Query, error) {
+	b, err := loadRedisQueryBudget()
+	if err != nil {
+		return nil, err
+	}
+	return runRedisCommandWithBudget(getClient, schema, command, insulateWordList, b)
+}
+
+func runRedisCommandWithBudget(getClient func(int) (model.RedisConn, error), schema, command, insulateWordList string, b redisQueryBudget) (*Query, error) {
+	return runRedisCommandWithContextBudget(func(_ context.Context, db int) (model.RedisConn, error) { return getClient(db) }, schema, command, insulateWordList, b)
+}
+
+func runRedisCommandWithContextBudget(getClient func(context.Context, int) (model.RedisConn, error), schema, command, insulateWordList string, b redisQueryBudget) (*Query, error) {
+	if b.MaxRows == 0 || b.MaxRows > 1<<31-1 || b.MaxBytes <= 0 || b.Timeout <= 0 || b.Timeout > redisCommandTimeout {
+		return nil, errors.New("invalid Redis query budget")
+	}
+	if int64(len(command)) > b.MaxBytes {
+		return nil, errors.New("Redis query request exceeds byte budget")
+	}
+	c, err := rediscommand.Parse(command)
+	if err != nil {
+		return nil, err
+	}
+	if c.Kind != rediscommand.KindQuery {
+		return nil, errors.New("查询页只能执行只读命令，变更请到工单申请页提交")
+	}
+	db, err := rediscommand.ParseDB(schema)
+	if err != nil {
+		return nil, err
+	}
+	args, err := budgetRedisRead(c, b)
+	if err != nil {
+		return nil, err
+	}
+	// Include RESP argument framing in the request-byte admission check.
+	bytes := int64(32)
 	for _, a := range args {
-		iface = append(iface, a)
+		if int64(len(a))+32 > b.MaxBytes-bytes {
+			return nil, errors.New("Redis query request exceeds byte budget")
+		}
+		bytes += int64(len(a)) + 32
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), b.Timeout)
+	defer cancel()
+	client, err := getClient(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.Name == "SCAN" && model.IsRedisCluster(client) {
+		return nil, errors.New("Cluster SCAN requires per-master cursors; use the bounded metadata key tree")
+	}
+	iface := make([]interface{}, len(args))
+	for i, a := range args {
+		iface[i] = a
 	}
 	res, err := client.Do(ctx, iface...).Result()
-	// 键不存在不是错误：GET/TTL 之类的空结果是常态，按 (nil) 展示即可，
-	// 弹一条红色 "redis: nil" 反而像是命令执行失败
 	if errors.Is(err, redis.Nil) {
 		res, err = nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return redisQuery(rediscmd.CommandName(args), args, res, insulateWordList), nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	remaining := b.MaxBytes
+	if !redisReplyFits(reflect.ValueOf(res), &remaining, 0) {
+		return nil, errors.New("Redis query reply exceeds byte/depth budget")
+	}
+	res, err = redisDeduplicateScan(c, res)
+	if err != nil {
+		return nil, err
+	}
+	q := redisQueryWithLimit(c.Name, args, res, insulateWordList, b.MaxRows+1)
+	if uint64(len(q.Data)) > b.MaxRows {
+		return nil, errors.New("Redis query reply exceeds row budget")
+	}
+	encoded, err := json.Marshal(q)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(encoded)) > b.MaxBytes {
+		return nil, errors.New("Redis query display exceeds byte budget")
+	}
+	return q, nil
+}
+
+// Deduplication is limited to one reply; cursors do not provide a snapshot.
+func redisDeduplicateScan(c *rediscommand.Command, reply interface{}) (interface{}, error) {
+	if !isScanCommand(c.Name) {
+		return reply, nil
+	}
+	page, ok := reply.([]interface{})
+	if !ok || len(page) != 2 {
+		return nil, errors.New("invalid Redis SCAN reply")
+	}
+	items, ok := page[1].([]interface{})
+	if !ok {
+		return nil, errors.New("invalid Redis SCAN items")
+	}
+	width := 1
+	if c.Name == "ZSCAN" || (c.Name == "HSCAN" && !c.HasOption("NOVALUES")) {
+		width = 2
+	}
+	if len(items)%width != 0 {
+		return nil, errors.New("invalid Redis SCAN pairs")
+	}
+	seen := make(map[string]bool)
+	unique := make([]interface{}, 0, len(items))
+	for i := 0; i < len(items); i += width {
+		key, ok := items[i].(string)
+		if !ok {
+			return nil, errors.New("invalid Redis SCAN identity")
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		unique = append(unique, items[i:i+width]...)
+	}
+	return []interface{}{page[0], unique}, nil
+}
+
+// Reads with unknown cardinality require a bounded alternative. SCAN COUNT is
+// only a hint; replies exceeding the budget are rejected without losing cursor
+// elements through silent truncation. A single value can still be large on wire.
+func budgetRedisRead(c *rediscommand.Command, b redisQueryBudget) ([]string, error) {
+	a := append([]string(nil), c.Args...)
+	rows := uint64(1)
+	refuse := func() ([]string, error) {
+		return nil, errors.New("Redis query requires an explicit bounded read within row budget")
+	}
+	count := func(v string) (uint64, bool) { n, e := strconv.ParseUint(v, 10, 63); return n, e == nil && n > 0 }
+	rankRange := func(start, end string) (uint64, bool) {
+		lo, e1 := strconv.ParseInt(start, 10, 64)
+		hi, e2 := strconv.ParseInt(end, 10, 64)
+		if e1 != nil || e2 != nil || (lo < 0) != (hi < 0) {
+			return 0, false
+		}
+		if hi < lo {
+			return 0, true
+		}
+		// Same-sign endpoints make subtraction safe; +1 is performed unsigned.
+		return uint64(hi-lo) + 1, true
+	}
+	switch c.Name {
+	case "HGETALL", "HKEYS", "HVALS", "SMEMBERS", "SDIFF", "SINTER", "SUNION", "XINFO", "LATENCY":
+		return refuse()
+	case "MGET":
+		rows = uint64(len(a) - 1)
+	case "HMGET", "SMISMEMBER", "ZMSCORE":
+		rows = uint64(len(a) - 2)
+	case "TIME":
+		rows = 2
+	case "MEMORY":
+		if !strings.EqualFold(a[1], "USAGE") {
+			return refuse()
+		}
+	case "SLOWLOG":
+		if strings.EqualFold(a[1], "GET") {
+			if len(a) != 3 {
+				return refuse()
+			}
+			var ok bool
+			rows, ok = count(a[2])
+			if !ok {
+				return refuse()
+			}
+		}
+	case "LRANGE":
+		var ok bool
+		rows, ok = rankRange(a[2], a[3])
+		if !ok {
+			return refuse()
+		}
+	case "ZRANGE", "ZREVRANGE", "ZRANGEBYSCORE", "ZREVRANGEBYSCORE", "ZRANGEBYLEX", "ZREVRANGEBYLEX":
+		if c.HasOption("BYSCORE") || c.HasOption("BYLEX") || strings.Contains(c.Name, "BY") {
+			if !c.HasOption("LIMIT") {
+				return refuse()
+			}
+			for i := 4; i < len(a); i++ {
+				if strings.EqualFold(a[i], "LIMIT") {
+					var ok bool
+					rows, ok = count(a[i+2])
+					if !ok {
+						return refuse()
+					}
+					break
+				}
+			}
+		} else {
+			var ok bool
+			rows, ok = rankRange(a[2], a[3])
+			if !ok {
+				return refuse()
+			}
+		}
+		if c.HasOption("WITHSCORES") {
+			if rows > b.MaxRows/2 {
+				return refuse()
+			}
+			rows *= 2
+		}
+	case "SRANDMEMBER", "HRANDFIELD", "ZRANDMEMBER":
+		if len(a) > 2 {
+			n, e := strconv.ParseInt(a[2], 10, 64)
+			if e != nil || n == -1<<63 {
+				return refuse()
+			}
+			if n < 0 {
+				n = -n
+			}
+			rows = uint64(n)
+		}
+		if c.HasOption("WITHSCORES") || c.HasOption("WITHVALUES") {
+			if rows > b.MaxRows/2 {
+				return refuse()
+			}
+			rows *= 2
+		}
+	case "ZRANK", "ZREVRANK":
+		if c.HasOption("WITHSCORE") {
+			rows = 2
+		}
+	case "XRANGE", "XREVRANGE":
+		if len(a) != 6 {
+			return refuse()
+		}
+		var ok bool
+		rows, ok = count(a[5])
+		if !ok {
+			return refuse()
+		}
+	case "XREAD":
+		if len(a) < 3 || !strings.EqualFold(a[1], "COUNT") {
+			return refuse()
+		}
+		n, ok := count(a[2])
+		streams := uint64((len(a) - 4) / 2) // Preserve duplicate stream inputs for the budget.
+		if !ok || streams == 0 || n > b.MaxRows/streams {
+			return refuse()
+		}
+		rows = n * streams
+	case "SCAN", "HSCAN", "SSCAN", "ZSCAN":
+		start := 2
+		if c.Name != "SCAN" {
+			start = 3
+		}
+		found := false
+		for i := start; i < len(a); i++ {
+			opt := strings.ToUpper(a[i])
+			if opt == "COUNT" {
+				found = true
+				var ok bool
+				rows, ok = count(a[i+1])
+				if !ok {
+					return refuse()
+				}
+			}
+			if opt != "NOVALUES" {
+				i++
+			}
+		}
+		width := uint64(1)
+		if c.Name == "ZSCAN" || c.Name == "HSCAN" && !c.HasOption("NOVALUES") {
+			width = 2
+		}
+		if !found {
+			rows = b.MaxRows / width
+			if rows == 0 {
+				return refuse()
+			}
+			a = append(a, "COUNT", strconv.FormatUint(rows, 10))
+		}
+		if rows > b.MaxRows/width {
+			return refuse()
+		}
+		rows *= width
+	}
+	if rows > b.MaxRows {
+		return refuse()
+	}
+	return a, nil
+}
+
+// Traverse without marshaling another complete copy of a potentially huge reply.
+func redisReplyFits(v reflect.Value, left *int64, depth int) bool {
+	if depth > 64 || *left < 8 {
+		return false
+	}
+	*left -= 8
+	if !v.IsValid() {
+		return true
+	}
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			return true
+		}
+		return redisReplyFits(v.Elem(), left, depth+1)
+	case reflect.String:
+		n := int64(v.Len())
+		if n > *left {
+			return false
+		}
+		*left -= n
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			n := int64(v.Len())
+			if n > *left {
+				return false
+			}
+			*left -= n
+			return true
+		}
+		if int64(v.Len()) > *left/8 {
+			return false
+		}
+		for i := 0; i < v.Len(); i++ {
+			if !redisReplyFits(v.Index(i), left, depth+1) {
+				return false
+			}
+		}
+	case reflect.Map:
+		if int64(v.Len()) > *left/16 {
+			return false
+		}
+		iter := v.MapRange()
+		for iter.Next() {
+			if !redisReplyFits(iter.Key(), left, depth+1) || !redisReplyFits(iter.Value(), left, depth+1) {
+				return false
+			}
+		}
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
+	default:
+		return false
+	}
+	return true
 }
 
 // redisQuery 把 Redis 的返回值转成前端表格契约。
@@ -234,11 +625,15 @@ func runRedisCommand(getClient func(int) (model.RedisConn, error), schema, comma
 // 脱敏按**键名**判定（与 SQL / Mongo 按字段名的口径一致）：Redis 的值是
 // 任意字节串或结构化数据，没有"字段名"可用，只能以键为粒度。
 func redisQuery(name string, args []string, res interface{}, insulateWordList string) *Query {
-	spec := MultiSQLRunner{InsulateWordList: factory.MapOn(lowerList(strings.Split(insulateWordList, ",")))}
 	limit := model.GloOther.Load().Limit
-	if limit == 0 {
+	if limit == 0 || limit > 1000 {
 		limit = 1000
 	}
+	return redisQueryWithLimit(name, args, res, insulateWordList, limit)
+}
+
+func redisQueryWithLimit(name string, args []string, res interface{}, insulateWordList string, limit uint64) *Query {
+	spec := MultiSQLRunner{InsulateWordList: factory.MapOn(lowerList(strings.Split(insulateWordList, ",")))}
 	// sensitive 判断键名是否命中脱敏词表。
 	//
 	// 与 SQL 侧的差别在命名习惯：SQL 按字段名精确匹配（excludeFieldContext），
@@ -366,11 +761,20 @@ func redisQuery(name string, args []string, res interface{}, insulateWordList st
 				query.Data = []map[string]interface{}{{"cursor": cursor, title: "(nil)"}}
 				return query
 			}
-			for _, item := range items {
+			hashValues := false
+			if strings.EqualFold(name, "HSCAN") {
+				parsed, err := rediscommand.ParseArgs(args)
+				hashValues = err == nil && !parsed.HasOption("NOVALUES")
+			}
+			for i, item := range items {
 				if uint64(len(query.Data)) >= limit {
 					break
 				}
-				query.Data = append(query.Data, map[string]interface{}{"cursor": cursor, title: redisDisplay(item)})
+				val := redisDisplay(item)
+				if hashValues && i%2 == 1 && (sensitive(key) || sensitive(redisDisplayRaw(items[i-1]))) {
+					val = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
+				}
+				query.Data = append(query.Data, map[string]interface{}{"cursor": cursor, title: val})
 			}
 			return query
 		}

@@ -33,34 +33,32 @@ func goAutoTask(order *model.CoreSqlOrder, length int) {
 }
 
 func autoTask(order *model.CoreSqlOrder, length int) {
-	// todo 以下代码为autoTask代码
 	var autoTask model.CoreAutoTask
 	var source model.CoreDataSource
 	if err := model.DB().Model(model.CoreAutoTask{}).
 		Where("source_id = ? and data_base =? and `table` =?", order.SourceId, order.DataBase, order.Table).
-		First(&autoTask).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		First(&autoTask).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.DefaultLogger.Error(err)
+		}
 		return
 	}
-	model.DB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source)
+	if err := model.DB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
+		logger.DefaultLogger.Error(err)
+		return
+	}
 
-	// MongoDB 不走引擎 Exec（引擎只处理 SQL 语义），复用工单执行链路：
-	// 硬保底、执行前规则复检、前镜像、执行明细与回滚语句都在 audit.ExecuteWorkOrder 里，
-	// 与「审批后执行」完全同构，避免在自动任务里再维护一份执行逻辑。
-	// 行数上限取规则集的 MongoMaxAffectRows（自动任务自己的 Affectrow 只对 SQL 生效）。
-	if source.DBType == model.DBTypeMongoDB {
-		// Mongo 工单不走 OSC，忽略 oscAsync 返回值
-		if _, err := audit.ExecuteWorkOrder(order, autoTaskActor); err != nil {
+	// 非 MySQL 必须复用统一执行链路，先持久化 guard，再执行并保存 outcome。
+	if source.DBType != 0 {
+		if _, err := audit.ExecuteWorkOrderWithLimit(order, autoTaskActor, uint32(autoTask.Affectrow)); err != nil {
 			logger.DefaultLogger.Error(err)
 			return
 		}
-		// ExecuteWorkOrder 已经写过流程明细，这里只把工单推进到执行完成，不再重复写。
-		// 必须连同 status 一起置为完成：留 2（审核中）的话，该工单之后仍会被
-		// 末级审批「同意」再次执行，同一批 SQL 落库两遍。
+		// 流程明细已由 ExecuteWorkOrder 写入；成功后关闭审批入口，避免再次执行。
 		model.DB().Model(model.CoreSqlOrder{}).Where("work_id =?", order.WorkId).
 			Updates(&model.CoreSqlOrder{CurrentStep: length, Status: 1, ExecuteTime: time.Now().Format("2006-01-02 15:04")})
 		return
 	}
-
 	rule, err := factory.CheckDataSourceRule(source.RuleId)
 	if err != nil || rule == nil {
 		logger.DefaultLogger.Error(err)
@@ -83,15 +81,17 @@ func autoTask(order *model.CoreSqlOrder, length int) {
 		Order: calls.OrderToAPI(order),
 		Rules: engine.AuditRoleToAPI(rule),
 		Source: &api.DataSource{
-			Ip:       source.IP,
-			Port:     int32(source.Port),
-			Username: source.Username,
-			Password: p,
-			Ca:       source.CAFile,
-			Cert:     source.Cert,
-			Key:      source.KeyFile,
-			Kind:     calls.DataSourceKind(source.DBType),
-			AuthDb:   source.AuthDatabase,
+			SourceID:   source.SourceId,
+			Connection: source.Connection,
+			Ip:         source.IP,
+			Port:       int32(source.Port),
+			Username:   source.Username,
+			Password:   p,
+			Ca:         source.CAFile,
+			Cert:       source.Cert,
+			Key:        source.KeyFile,
+			Kind:       calls.DataSourceKind(source.DBType),
+			AuthDb:     source.AuthDatabase,
 		},
 		MaxAffectRows: uint32(autoTask.Affectrow),
 	})

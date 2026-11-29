@@ -7,7 +7,7 @@ import (
 
 // allOn 打开全部开关，用于验证规则本身；默认级别按 error
 func allOn() Config {
-	return Config{
+	return Config{Version: RulesVersion,
 		ForbidEmptyFilter:    true,
 		ForbidDangerous:      true,
 		ForbidWhere:          true,
@@ -83,11 +83,11 @@ func TestCheckRespectsSwitches(t *testing.T) {
 	emptyFilter := `{"update":"users","updates":[{"q":{},"u":{"$set":{"a":1}}}]}`
 
 	// 开关全关：什么都不拦（规则集没配就是关，与 SQL 规则一致）
-	if _, findings, err := Check(emptyFilter, Config{}); err != nil || len(findings) != 0 {
+	if _, findings, err := Check(emptyFilter, Config{Version: RulesVersion}); err != nil || len(findings) != 0 {
 		t.Errorf("开关全关时不应命中, got %+v, %v", findings, err)
 	}
 	// 只开空 filter 检查
-	cfg := Config{ForbidEmptyFilter: true}
+	cfg := Config{Version: RulesVersion, ForbidEmptyFilter: true}
 	_, findings, _ := Check(emptyFilter, cfg)
 	if len(findings) != 1 || findings[0].Rule != RuleEmptyFilter {
 		t.Errorf("应只命中空 filter, got %+v", findings)
@@ -96,7 +96,7 @@ func TestCheckRespectsSwitches(t *testing.T) {
 
 func TestCheckRespectsLevels(t *testing.T) {
 	emptyFilter := `{"update":"users","updates":[{"q":{},"u":{"$set":{"a":1}}}]}`
-	cfg := Config{
+	cfg := Config{Version: RulesVersion,
 		ForbidEmptyFilter: true,
 		Levels:            map[string]string{RuleEmptyFilter: "warn"},
 	}
@@ -127,7 +127,7 @@ func TestCheckQueryMode(t *testing.T) {
 		`{"distinct":"users","key":"a"}`,
 	}
 	for _, q := range allow {
-		_, findings, err := Check(q, Config{Mode: ModeQuery})
+		_, findings, err := Check(q, Config{Version: RulesVersion, Mode: ModeQuery})
 		if err != nil {
 			t.Errorf("Check(%s) 在查询模式下应通过, got %v", q, err)
 			continue
@@ -147,30 +147,33 @@ func TestCheckQueryMode(t *testing.T) {
 		`{"mapReduce":"users","out":"r"}`,
 	}
 	for _, q := range deny {
-		_, _, err := Check(q, Config{Mode: ModeQuery})
+		_, _, err := Check(q, Config{Version: RulesVersion, Mode: ModeQuery})
 		if err == nil || !strings.Contains(err.Error(), "只读") {
 			t.Errorf("Check(%s) 在查询模式下应被拒绝, got %v", q, err)
 		}
 	}
 
 	// 变更模式（默认）下只读命令仍报用法错误：申请页里填 find 的老行为不能变
-	if _, _, err := Check(`{"find":"users"}`, Config{}); err == nil {
+	if _, _, err := Check(`{"find":"users"}`, Config{Version: RulesVersion}); err == nil {
 		t.Error("变更模式下 find 仍应报用法错误")
 	}
 	// mode 大小写与空白不敏感
-	if _, _, err := Check(`{"find":"users"}`, Config{Mode: " QUERY "}); err != nil {
+	if _, _, err := Check(`{"find":"users"}`, Config{Version: RulesVersion, Mode: " QUERY "}); err != nil {
 		t.Errorf("mode 应大小写/空白不敏感, got %v", err)
 	}
 }
 
 func TestCommandNameIsFirstKey(t *testing.T) {
-	// 命令名取 JSON 的首个键，且大小写不敏感
-	_, findings, err := Check(`{"Drop":"users"}`, allOn())
+	// 命令名取 JSON 的首个键，服务器按准确拼写识别
+	_, findings, err := Check(`{"drop":"users"}`, allOn())
 	if err != nil {
 		t.Fatalf("应识别 drop 命令: %v", err)
 	}
 	if Blocked(findings) == nil {
 		t.Error("drop 集合在开关打开时应被拦截")
+	}
+	if _, _, err := Check(`{"Drop":"users"}`, allOn()); err == nil {
+		t.Error("错误大小写不能识别成 drop 命令")
 	}
 	// 只读命令（首键为 find）应被判为查询
 	if _, _, err := Check(`{"find":"users"}`, allOn()); err == nil {

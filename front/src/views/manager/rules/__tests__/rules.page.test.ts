@@ -1,5 +1,16 @@
-import { describe, it, expect } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, vi } from 'vitest';
+import { nextTick } from 'vue';
+import { addRules, updateRules, updateGlobalRules } from '@/apis/rules';
+
+vi.mock('@/apis/rules', () => ({
+  getRulesList: vi.fn().mockResolvedValue({
+    data: { payload: { DMLWhere: true, RuleLevel: { DMLWhere: 'warn' } } },
+  }),
+  updateRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
+  addRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
+  updateGlobalRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
+}));
+import { flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
 import i18n from '@/lang';
 import rules from '../rules.vue';
@@ -50,4 +61,165 @@ describe('rules.vue 分类页签', () => {
     expect(text).toContain('DDLCheckTableComment');
     expect(text).not.toContain('DDLEnableForeignKey');
   });
+});
+
+describe('rules.vue engine namespaces', () => {
+  it('creates rules with version 1 MongoDB and Redis defaults even on the MySQL tab', async () => {
+    const wrapper = mount(rules, {
+      props: { desc: 'new rules', isAdd: true, engine: 'mysql' },
+      global: { plugins: [Antd, i18n] },
+    });
+    await wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (button) =>
+          button.text().replace(/\s/g, '') ===
+          i18n.global.t('common.save').replace(/\s/g, ''),
+      )!
+      .trigger('click');
+    expect(vi.mocked(addRules).mock.lastCall?.[0]).toMatchObject({
+      desc: 'new rules',
+      audit_role: { mongodb: { version: 1 }, redis: { version: 1 } },
+    });
+    wrapper.unmount();
+  });
+
+  it('saves global SQL rules with both engine namespace versions', async () => {
+    const wrapper = mount(rules, {
+      props: { desc: '', global: true, engine: 'mysql' },
+      global: { plugins: [Antd, i18n] },
+    });
+    await flushPromises();
+    await wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (button) =>
+          button.text().replace(/\s/g, '') ===
+          i18n.global.t('common.save').replace(/\s/g, ''),
+      )!
+      .trigger('click');
+    expect(vi.mocked(updateGlobalRules).mock.lastCall?.[0]).toEqual({
+      DMLWhere: true,
+      RuleLevel: { DMLWhere: 'warn' },
+      mongodb: { version: 1 },
+      redis: { version: 1 },
+    });
+    wrapper.unmount();
+  });
+
+  it('preserves unknown namespace versions for server rejection', async () => {
+    const wrapper = mount(rules, {
+      props: { desc: 'unsupported', engine: 'mysql' },
+      global: { plugins: [Antd, i18n] },
+    });
+    const audit = {
+      mongodb: { version: 2, MongoForbidEmptyFilter: true },
+      redis: { version: 3, RedisCommandSyntax: true },
+    };
+    (
+      wrapper.vm as unknown as {
+        onRules: (r: typeof audit, id: number) => void;
+      }
+    ).onRules(audit, 8);
+    await wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (button) =>
+          button.text().replace(/\s/g, '') ===
+          i18n.global.t('common.save').replace(/\s/g, ''),
+      )!
+      .trigger('click');
+    expect(vi.mocked(updateRules).mock.lastCall?.[0].audit_role).toEqual(audit);
+    wrapper.unmount();
+  });
+
+  it.each([
+    {
+      engine: 'mongo' as const,
+      namespace: 'mongodb',
+      name: 'MongoForbidEmptyFilter',
+      other: 'redis',
+    },
+    {
+      engine: 'redis' as const,
+      namespace: 'redis',
+      name: 'RedisCommandSyntax',
+      other: 'mongodb',
+    },
+  ])(
+    'reads and saves $namespace switches and levels without flattening',
+    async ({ engine, namespace, name, other }) => {
+      const wrapper = mount(rules, {
+        props: { desc: 'namespaced', engine },
+        global: { plugins: [Antd, i18n] },
+      });
+      const audit = {
+        DMLWhere: true,
+        RuleLevel: { DMLWhere: 'warn' },
+        [namespace]: {
+          version: 1,
+          [name]: true,
+          RuleLevel: { [name]: 'observe' },
+        },
+        [other]: { version: 0 },
+      };
+      (
+        wrapper.vm as unknown as {
+          onRules: (r: typeof audit, id: number) => void;
+        }
+      ).onRules(audit, 7);
+      await nextTick();
+      const row = wrapper
+        .findAll('tbody tr')
+        .find((row) => row.text().includes(name));
+      expect(row, name).toBeTruthy();
+      expect(row!.findComponent({ name: 'ASwitch' }).props('checked')).toBe(
+        true,
+      );
+      expect(row!.findComponent({ name: 'ASelect' }).props('value')).toBe(
+        'observe',
+      );
+      await row!
+        .findComponent({ name: 'ASwitch' })
+        .vm.$emit('update:checked', false);
+      await row!.findComponent({ name: 'ASelect' }).vm.$emit('change', 'warn');
+      await wrapper
+        .findAllComponents({ name: 'AButton' })
+        .find(
+          (button) =>
+            button.text().replace(/\s/g, '') ===
+            i18n.global.t('common.save').replace(/\s/g, ''),
+        )!
+        .trigger('click');
+      const calls = vi.mocked(updateRules).mock.calls;
+      const payload = calls[calls.length - 1][0].audit_role;
+      expect(payload).toMatchObject({
+        DMLWhere: true,
+        RuleLevel: { DMLWhere: 'warn' },
+        [namespace]: {
+          version: 1,
+          [name]: false,
+          RuleLevel: { [name]: 'warn' },
+        },
+        [other]: { version: 1 },
+      });
+      expect(payload).not.toHaveProperty(name);
+      expect(payload.RuleLevel).not.toHaveProperty(name);
+      await row!.findComponent({ name: 'ASelect' }).vm.$emit('change', '');
+      await wrapper
+        .findAllComponents({ name: 'AButton' })
+        .find(
+          (button) =>
+            button.text().replace(/\s/g, '') ===
+            i18n.global.t('common.save').replace(/\s/g, ''),
+        )!
+        .trigger('click');
+      const afterDefault = calls[calls.length - 1][0].audit_role;
+      expect(
+        (afterDefault[namespace] as { RuleLevel: Record<string, string> })
+          .RuleLevel,
+      ).not.toHaveProperty(name);
+      wrapper.unmount();
+    },
+  );
 });

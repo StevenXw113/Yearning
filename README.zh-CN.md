@@ -19,13 +19,15 @@
 
 [英文](README.md) | 简体中文 | [日本語](README.ja-JP.md)
 
+非 MySQL 旧开发数据源必须重新配置。MongoDB / Redis 连接以版本 1 的 `connection` JSON 持久化，`kind` 与对应的 `mongodb` / `redis` 连接对象必须匹配，不回退读取旧 `ip` / `port` / `redis_mode` 字段。认证和 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，连接 URI 不允许内嵌凭据。MongoDB / Redis 规则也需重新配置，历史配置格式不提供兼容读取。Redis 必须在 `connection.redis.mode` 显式选择 `standalone`、`proxy` 或 `cluster`。`proxy` 当前仅保留连接测试、元数据和只读查询，引擎服务拒绝代理写入；写入仅支持原生 standalone，以及命令涉及的全部键位于同一槽的原生 cluster。未知执行结果后禁止自动重试写入。连接、规则、执行结果和恢复限制见[本地用户指南](docs/USER_GUIDE.md)。
+
 ## ✨ 功能
 
-- **多数据源支持**：MySQL、PostgreSQL、MongoDB、Redis、Doris 五类数据源的审计与执行——DDL/DML/查询工单、回滚语句生成、查询审计逐引擎覆盖。
+- **多数据源支持**：支持 MySQL、PostgreSQL、MongoDB、Redis、Doris 的审计与执行，具体变更与查询能力按引擎区分。MySQL 可生成回滚 SQL；MongoDB / Redis 恢复计划仅是人工核对候选，不保证事务性或并发安全恢复。
 
 - **AI 助手**：我们的AI助手提供实时SQL优化建议，提升SQL性能。同时支持文本到SQL的转换，允许用户输入自然语言并接收优化后的SQL语句。
   
-- **SQL 审计**：创建具有审批工作流和自动语法检查的SQL审计工单。验证SQL语句的正确性、安全性和合规性。为DDL/DML操作自动生成回滚语句，并提供全面的历史记录以便追溯。
+- **SQL 审计**：创建具有审批工作流和自动语法检查的SQL审计工单。验证SQL语句的正确性、安全性和合规性。历史记录保留执行结果与影响数量；恢复能力取决于引擎和操作，生成计划不代表数据已经还原。
 
 - **查询审计**：审计用户查询，限制数据源和数据库，并匿名化敏感字段。查询记录被保存以供将来参考。
 

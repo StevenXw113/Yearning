@@ -16,7 +16,10 @@ import (
 //
 // 多参数规则统一压在一个字段里（例如 DbScope 写成 "0-15"），
 // 因为 AuditRole 的 Redis* 开关与规则必须一一对应，一条规则只给一个开关。
+const RulesVersion = api.RulesVersion
+
 type Config struct {
+	Version int
 	// ---- 基础校验与权限 ----
 	// CommandSyntax 校验命令、子命令、参数数量与选项组合
 	CommandSyntax bool
@@ -120,7 +123,7 @@ type Config struct {
 
 // ConfigFromAPI 从规则集构造 Config。
 //
-// 按名字对应关系反射填充：AuditRole 里 redis_* 的字段会自动填进 Config 的同名字段
+// 按名字对应关系反射填充：RedisRules 里 redis_* 的字段会自动填进 Config 的同名字段
 // （忽略大小写与下划线）。因此新增一条规则只需在 Config 里加字段 + 写规则文件，
 // 不必再在 server 侧补映射；「AuditRole 有而 Config 没有」由 archguard 的
 // TestRedisConfigCoversAllSwitches 挡下。
@@ -129,9 +132,10 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 	if r == nil {
 		return cfg
 	}
-	cfg.Levels = r.RuleLevels
+	cfg.Version = r.RedisRules.Version
+	cfg.Levels = r.RedisRules.RuleLevels
 
-	src := reflect.ValueOf(r).Elem()
+	src := reflect.ValueOf(r.RedisRules)
 	dst := reflect.ValueOf(&cfg).Elem()
 	st := src.Type()
 	for i := 0; i < st.NumField(); i++ {

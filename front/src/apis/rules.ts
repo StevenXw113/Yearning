@@ -1,8 +1,20 @@
 import { COMMON_URI, Res, request } from '@/config/request';
 import { AxiosPromise } from 'axios';
 
+export type RuleValue = string | number | boolean;
+
+export interface EngineRuleConfig {
+  version?: number;
+  [key: string]: RuleValue | Record<string, string> | undefined;
+  RuleLevel?: Record<string, string>;
+}
+
 export interface Rules {
-  [key: string]: string | number | boolean;
+  [key: string]:
+    RuleValue | Record<string, string> | EngineRuleConfig | undefined;
+  RuleLevel?: Record<string, string>;
+  mongodb?: EngineRuleConfig;
+  redis?: EngineRuleConfig;
 }
 
 export interface CustomRule {

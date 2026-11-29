@@ -1,4 +1,5 @@
 import i18n from '@/lang';
+import type { EngineRuleConfig, Rules } from '@/apis/rules';
 
 export type RuleCategory =
   'statement' | 'table' | 'column' | 'index' | 'naming' | 'system' | 'engine';
@@ -770,4 +771,19 @@ export function categoryCounts(
   for (const c of RULE_CATEGORIES) out[c.key] = 0;
   for (const r of list) out[r.category] += 1;
   return out;
+}
+
+// Only MongoDB and Redis have dedicated persisted namespaces; SQL fields stay flat.
+export function ruleConfig(config: Rules, name: string): EngineRuleConfig {
+  if (name.startsWith('Mongo')) return (config.mongodb ??= { version: 1 });
+  if (name.startsWith('Redis')) return (config.redis ??= { version: 1 });
+  return config as EngineRuleConfig;
+}
+
+export function withRuleVersions(config: Rules = {}): Rules {
+  return {
+    ...config,
+    mongodb: { ...config.mongodb, version: config.mongodb?.version || 1 },
+    redis: { ...config.redis, version: config.redis?.version || 1 },
+  };
 }

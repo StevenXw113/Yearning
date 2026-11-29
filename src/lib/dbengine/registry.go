@@ -1,6 +1,9 @@
 package dbengine
 
-import "fmt"
+import (
+	"engine/api"
+	"fmt"
+)
 
 // registry 按 db_type 注册引擎。init 里注册，key 与 model.DBType* 常量一致。
 var registry = map[int]Engine{}
@@ -10,6 +13,10 @@ var registry = map[int]Engine{}
 func register(dbType int, e Engine) {
 	if e == nil {
 		panic("dbengine: register 的引擎为 nil")
+	}
+	d, ok := api.EngineByDBType(dbType)
+	if !ok || d.Kind != e.Kind() {
+		panic(fmt.Sprintf("dbengine: db_type %d 与 kind %q 的能力描述不一致", dbType, e.Kind()))
 	}
 	if _, dup := registry[dbType]; dup {
 		panic(fmt.Sprintf("dbengine: db_type %d 重复注册", dbType))

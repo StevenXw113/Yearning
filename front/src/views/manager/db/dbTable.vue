@@ -23,6 +23,9 @@
             </a-popconfirm>
           </a-space>
         </template>
+        <template v-if="column.dataIndex === 'ip'">
+          <span>{{ sourceAddress(record) || '—' }}</span>
+        </template>
         <template v-if="column.dataIndex === 'db_type'">
           <span>{{ dbTypeLabel(text) }}</span>
         </template>
@@ -48,6 +51,7 @@
     dbTypeLabel,
   } from '@/apis/db';
   import DBModal from './dbModal.vue';
+  import { sourceAddress } from './connection';
   import DBTableSearch from './dbTableSearch.vue';
   import { ref, reactive, onMounted } from 'vue';
   import { tableRef } from '@/components/table';

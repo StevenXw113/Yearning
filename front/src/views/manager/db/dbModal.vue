@@ -4,8 +4,26 @@
     :title="$t('db.edit.title')"
     width="1000px"
     :ok-text="$t('common.save')"
+    :ok-button-props="{ disabled: catalogLoading || catalogFailed }"
     @ok="editDB"
   >
+    <a-alert
+      v-if="catalogFailed"
+      type="error"
+      :message="connection.catalogError"
+    >
+      <template #action
+        ><a-button size="small" @click="retryCatalog">{{
+          connection.retry
+        }}</a-button></template
+      >
+    </a-alert>
+    <a-alert
+      v-if="needsConfiguration"
+      type="warning"
+      :message="connection.reconfigure"
+    />
+    <a-alert v-if="connectionError" type="error" :message="connectionError" />
     <a-row>
       <a-col :span="15">
         <a-form :model="dbForm" v-bind="layout">
@@ -22,11 +40,31 @@
           <a-form-item :label="$t('common.table.db_type')">
             {{ dbTypeLabel(dbForm.db_type) }}
           </a-form-item>
-          <a-form-item :label="$t('db.addr')" name="ip">
-            <a-input v-model:value="dbForm.ip"></a-input>
+          <a-form-item
+            v-if="connection.isRedis"
+            :label="connection.modeLabel"
+            name="redisMode"
+          >
+            <a-select
+              v-model:value="dbForm.redisMode"
+              :options="connection.modes"
+            />
+          </a-form-item>
+          <a-form-item
+            :label="$t('db.addr')"
+            name="ip"
+            :extra="connection.hint"
+          >
+            <a-input
+              v-model:value="dbForm.ip"
+              :placeholder="connection.placeholder"
+            ></a-input>
           </a-form-item>
           <a-form-item :label="$t('db.port')" name="port">
-            <a-input-number v-model:value="dbForm.port"></a-input-number>
+            <a-input-number
+              v-model:value="dbForm.port"
+              :disabled="connection.usesURI"
+            ></a-input-number>
           </a-form-item>
           <a-form-item :label="$t('user.username')" name="username">
             <a-input v-model:value="dbForm.username"></a-input>
@@ -35,6 +73,16 @@
             <a-input-password
               v-model:value="dbForm.password"
             ></a-input-password>
+          </a-form-item>
+          <a-form-item
+            v-if="connection.isMongo"
+            :label="$t('db.authDatabase')"
+            name="auth_database"
+          >
+            <a-input
+              v-model:value="dbForm.auth_database"
+              :placeholder="$t('db.authDatabaseTips')"
+            />
           </a-form-item>
           <a-form-item :label="$t('db.kind')">
             <a-switch
@@ -118,7 +166,12 @@
             </a-select>
           </a-form-item>
           <a-form-item :label="$t('common.action')">
-            <a-button type="primary" ghost :loading="loading" @click="checkConn"
+            <a-button
+              type="primary"
+              ghost
+              :loading="loading"
+              :disabled="catalogLoading || catalogFailed"
+              @click="checkConn"
               >{{ $t('db.test') }}
             </a-button>
           </a-form-item>
@@ -143,8 +196,17 @@
   import { getFlowProfile, Steps } from '@/apis/flow';
   import CommonMixins from '@/mixins/common';
   import { ref, computed } from 'vue';
+  import { useI18n } from 'vue-i18n';
+  import {
+    connectionFields,
+    sourceForm,
+    sourcePayload,
+    connectionProblem,
+    type SourceForm,
+    useEngineCatalog,
+  } from './connection';
   import { useCommonStore } from '@/store';
-  import { createSource, dbTypeLabel, Source } from '@/apis/db';
+  import { createSource, dbTypeKind, dbTypeLabel, Source } from '@/apis/db';
   import { querySchemaList } from '@/apis/source';
   import { CustomRule } from '@/apis/rules';
 
@@ -156,6 +218,12 @@
   const emit = defineEmits<{ edited: [] }>();
 
   const { is_open, turnState, layout } = CommonMixins();
+
+  const { locale } = useI18n();
+  const { catalogLoading, catalogFailed, reloadCatalog, waitForCatalog } =
+    useEngineCatalog();
+  const needsConfiguration = ref(false);
+  const connectionError = ref('');
 
   const checked = ref(false);
 
@@ -188,7 +256,16 @@
     exclude_db_list: '',
     insulate_word_list: '',
     rule_id: 0,
-  } as Source);
+    redisMode: 'standalone',
+  } as SourceForm);
+
+  const connection = computed(() =>
+    connectionFields(
+      dbTypeKind(dbForm.value.db_type),
+      locale.value,
+      dbForm.value.ip,
+    ),
+  );
 
   const schemaList = ref<string[]>([]);
 
@@ -202,9 +279,19 @@
   };
 
   const editDB = async () => {
+    if (catalogLoading.value || catalogFailed.value) return;
+    connectionError.value = connectionProblem(
+      dbForm.value,
+      dbTypeKind(dbForm.value.db_type),
+      locale.value,
+    );
+    if (connectionError.value) return;
     dbForm.value.exclude_db_list = excludeDB.value.join(',');
     dbForm.value.insulate_word_list = insulateWord.value.join(',');
-    await createSource({ db: dbForm.value, tp: 'edit' });
+    await createSource({
+      db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
+      tp: 'edit',
+    });
     turnState();
     emit('edited');
   };
@@ -214,23 +301,59 @@
     schemaList.value = data.payload;
   };
 
-  const fillInfo = async (vl: any) => {
-    dbForm.value = Object.assign({}, vl);
+  let pendingSource: Source | undefined;
+  const retryCatalog = async () => {
+    await reloadCatalog();
+    if (!catalogFailed.value && pendingSource) {
+      const kind = dbTypeKind(pendingSource.db_type);
+      dbForm.value = sourceForm(pendingSource, kind);
+      needsConfiguration.value =
+        (kind === 'mongodb' || kind === 'redis') &&
+        (!pendingSource.connection ||
+          pendingSource.connection.version !== 1 ||
+          pendingSource.connection.kind !== kind);
+    }
+  };
+
+  const fillInfo = async (vl: Source) => {
+    pendingSource = vl;
+    await waitForCatalog();
+    const kind = dbTypeKind(vl.db_type);
+    dbForm.value = sourceForm(vl, kind);
+    needsConfiguration.value =
+      (kind === 'mongodb' || kind === 'redis') &&
+      (!vl.connection ||
+        vl.connection.version !== 1 ||
+        vl.connection.kind !== kind);
+    connectionError.value = '';
     turnState();
-    excludeDB.value = dbForm.value.exclude_db_list.split(',');
-    insulateWord.value = dbForm.value.insulate_word_list
+    excludeDB.value = (dbForm.value.exclude_db_list ?? '').split(',');
+    insulateWord.value = (dbForm.value.insulate_word_list ?? '')
       .split(',')
       .map((i: string) => i.trim())
       .filter(Boolean);
-    fetchSchema();
+    if (!needsConfiguration.value && !catalogFailed.value) fetchSchema();
     const { data } = await getFlowProfile(dbForm.value.flow_id);
     steps.value = data.payload.steps;
   };
 
   const checkConn = async () => {
-    loading.value = !loading.value;
-    await createSource({ db: dbForm.value, tp: 'test' });
-    loading.value = !loading.value;
+    if (catalogLoading.value || catalogFailed.value) return;
+    connectionError.value = connectionProblem(
+      dbForm.value,
+      dbTypeKind(dbForm.value.db_type),
+      locale.value,
+    );
+    if (connectionError.value) return;
+    loading.value = true;
+    try {
+      await createSource({
+        db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
+        tp: 'test',
+      });
+    } finally {
+      loading.value = false;
+    }
   };
 
   defineExpose({

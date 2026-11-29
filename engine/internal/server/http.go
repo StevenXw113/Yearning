@@ -31,6 +31,7 @@ func NewHandler(eng *Engine, token string) http.Handler {
 	mux.HandleFunc("POST /v1/merge-alter-tables", timed("MergeAlterTables", h.mergeAlterTables))
 	mux.HandleFunc("POST /v1/exec", timed("Exec", h.exec))
 	mux.HandleFunc("POST /v1/query", timed("Query", h.query))
+	mux.HandleFunc("GET /v1/engines", func(w http.ResponseWriter, r *http.Request) { reply(w, api.Engines(), nil) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))

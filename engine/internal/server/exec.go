@@ -3,19 +3,13 @@ package server
 import (
 	"context"
 	"strings"
+	"time"
 
 	"engine/api"
 	"engine/internal/server/emetrics"
 )
 
-// Exec 按数据源方言分派执行。五个引擎各自独立实现、互不混用：
-//   - mongodb  → execMongo（exec_mongo.go，主程序驱动 + 前镜像回滚）
-//   - redis    → execRedis（exec_redis.go）
-//   - postgres → execPostgreSQL（exec_pg.go，pgx + 连接参数 search_path，无 binlog 回滚）
-//   - doris    → execDoris（exec_doris.go，mysql 协议直连，无事务无回滚）
-//   - mysql / 空 kind → execSQL（exec_mysql.go；不填 kind 的历史调用方按 MySQL）
-//
-// 其余未知 kind 显式拒绝（fail-closed）：宁可报错也不能落到错误方言上执行。
+// Exec validates the envelope and dispatches to the registered engine.
 func (e *Engine) Exec(ctx context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
 	if req == nil || req.Order == nil {
 		return &api.ExecReply{Ok: false, Error: "工单为空"}, nil
@@ -24,30 +18,53 @@ func (e *Engine) Exec(ctx context.Context, req *api.ExecRequest) (*api.ExecReply
 		return &api.ExecReply{Ok: false, Error: "工单 SQL 为空"}, nil
 	}
 
-	switch k := strings.ToLower(strings.TrimSpace(req.Source.GetKind())); k {
-	case "", "mysql":
-		emetrics.ActiveExecs.Add(1)
-		defer emetrics.ActiveExecs.Add(-1)
-		return e.execSQL(ctx, req)
-	case "mongodb":
-		emetrics.ActiveExecs.Add(1)
-		defer emetrics.ActiveExecs.Add(-1)
-		return e.execMongo(ctx, req)
-	case "redis":
-		emetrics.ActiveExecs.Add(1)
-		defer emetrics.ActiveExecs.Add(-1)
-		return e.execRedis(ctx, req)
-	case "postgres":
-		emetrics.ActiveExecs.Add(1)
-		defer emetrics.ActiveExecs.Add(-1)
-		return e.execPostgreSQL(ctx, req)
-	case "doris":
-		emetrics.ActiveExecs.Add(1)
-		defer emetrics.ActiveExecs.Add(-1)
-		return e.execDoris(ctx, req)
-	default:
-		return &api.ExecReply{Ok: false, Error: "引擎暂不支持该数据源类型: " + k + "，请升级引擎或检查数据源配置"}, nil
+	h, err := e.handler(req.Source.GetKind())
+	if err != nil {
+		return &api.ExecReply{Ok: false, Error: err.Error()}, nil
 	}
+	emetrics.ActiveExecs.Add(1)
+	defer emetrics.ActiveExecs.Add(-1)
+	var rep *api.ExecReply
+	if ruleErr := api.ValidateRules(h.kind, req.Rules); ruleErr != nil {
+		rep = &api.ExecReply{Error: ruleErr.Error()}
+	} else {
+		rep, err = h.exec(e, ctx, req)
+	}
+	if rep != nil && (h.kind == "mongodb" || h.kind == "redis") && rep.ExecutionState == "" {
+		rep.ExecutionState = "not_started"
+		rep.AffectedKnown = true
+		descriptor, _ := api.EngineByKind(h.kind)
+		rep.AffectUnit = descriptor.AffectUnit
+		rep.Records = []*api.Record{{Sql: req.Order.Sql, Status: "执行失败", Error: rep.Error, Level: 1, ExecutionState: rep.ExecutionState, AffectedKnown: true, AffectUnit: rep.AffectUnit}}
+	}
+	if rep != nil && rep.ExecutionState == "" {
+		descriptor, ok := api.EngineByKind(h.kind)
+		if ok && descriptor.Language == "sql" && h.kind != "mysql" {
+			rep.ExecutionState = "unknown"
+			rep.AffectUnit = descriptor.AffectUnit
+			if rep.Ok && err == nil {
+				rep.ExecutionState = "succeeded"
+				rep.AffectedKnown = true
+			}
+			for _, record := range rep.Records {
+				if record == nil {
+					continue
+				}
+				record.ExecutionState = "unknown"
+				record.AffectUnit = descriptor.AffectUnit
+				if rep.Ok && err == nil {
+					record.ExecutionState = "succeeded"
+					record.Affected = uint64(record.AffectRows)
+					record.AffectedKnown = true
+					rep.Affected += record.Affected
+				}
+			}
+		}
+	}
+	if h.kind == "mongodb" || h.kind == "redis" {
+		bindRecoveryPlan(req, rep, h.kind, time.Now())
+	}
+	return rep, err
 }
 
 // orderType 工单类型 → dml/ddl。SQL 引擎（MySQL / PostgreSQL）判断是否包事务时用。

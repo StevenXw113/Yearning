@@ -1,5 +1,5 @@
 import { reactive, UnwrapRef } from 'vue';
-import { OrderItem } from '@/types';
+import type { OrderItem, SQLTesting } from '@/types';
 import i18n from '@/lang';
 // @ts-ignore
 const { t } = i18n.global;
@@ -28,7 +28,12 @@ export default function () {
     {
       title: t('common.table.max'),
       dataIndex: 'affect_rows',
-      width: 120,
+      width: 180,
+      customRender: ({ record }: { record: SQLTesting }) => {
+        if (record.affect_unit !== 'key') return record.affect_rows;
+        if (record.affected === undefined) return '未知';
+        return `${record.affected_known === true ? '' : '预计影响 '}${record.affected} 个键`;
+      },
     },
   ];
 

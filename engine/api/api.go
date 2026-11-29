@@ -3,27 +3,29 @@
 // 历史说明:契约此前以 proto3 定义、经 gRPC 传输;现已改为 HTTP+JSON 传输,
 // 本包即契约的唯一权威定义(手写 struct,字段名与原 proto 完全一致)。
 // 两条铁律:
-//  1. 字段只增不改不删(JSON 缺省零值,旧客户端向后兼容);
+//  1. MySQL 规则与请求/响应字段保持兼容；MongoDB / Redis 规则采用各自命名空间;
 //  2. 两端必须同仓库同版本发布(跨版本协议不兼容,与 gRPC 时代语义一致)。
 package api
 
 // DataSource 数据源连接信息。密码仅用于建立到目标库的连接,绝不落日志。
 type DataSource struct {
-	Ip       string `json:"ip"`
-	Port     int32  `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Ca       string `json:"ca"`
-	Cert     string `json:"cert"`
-	Key      string `json:"key"`
-	Kind     string `json:"kind"` // "mysql" / "mongodb" / "redis" / "postgres" / "doris"
+	SourceID   string            `json:"source_id,omitempty"`
+	Connection *ConnectionConfig `json:"connection,omitempty"`
+	Ip         string            `json:"ip"`
+	Port       int32             `json:"port"`
+	Username   string            `json:"username"`
+	Password   string            `json:"password"`
+	Ca         string            `json:"ca"`
+	Cert       string            `json:"cert"`
+	Key        string            `json:"key"`
+	Kind       string            `json:"kind"` // "mysql" / "mongodb" / "redis" / "postgres" / "doris"
 	// AuthDb MongoDB 认证库(连接串 authSource)。空 = 默认 admin;
 	// 账号建在业务库上的部署(authSource=业务库名)必须显式指定,否则连不上。
 	AuthDb string `json:"auth_db"`
 }
 
 // AuditRole 审核规则,与 Yearning engine.AuditRole 对齐。
-// 字段按方言分段增长(MySQL 上游 bytebase 规则 + Mongo/Redis/Doris 自研规则);
+// MySQL 字段保持顶层；MongoDB / Redis 配置分别存入 mongodb / redis 命名空间。
 // rule_levels 为每条规则的级别覆盖(key=字段名,value=error/warn/observe,缺省 error)。
 type AuditRole struct {
 	DmlTransaction                 bool   `json:"dml_transaction"`
@@ -85,6 +87,26 @@ type AuditRole struct {
 	// DdlForbidTruncate 自研规则开关(internal/customrules):true = 禁止 TRUNCATE。
 	DdlForbidTruncate bool `json:"ddl_forbid_truncate"`
 
+	MongoRules `json:"mongodb"`
+
+	RedisRules `json:"redis"`
+
+	// ------- Doris 建表审核规则(internal/dorischeck,自研)-------
+	// Doris 兼容 MySQL 协议与查询/DML 语法,但建表 DDL 是自有语法
+	// (DISTRIBUTED BY / PROPERTIES / KEY 模型),MySQL 解析器解析不了。
+	// DorisRequireDistribution 建表必须有 DISTRIBUTED BY(否则默认随机分桶,不可控),默认拦截。
+	DorisRequireDistribution bool `json:"doris_require_distribution"`
+	// DorisBucketLimit BUCKETS 数量上限,0 = 不限制。
+	DorisBucketLimit int32 `json:"doris_bucket_limit"`
+	// DorisReplicationNum 期望副本数,0 = 不校验。
+	DorisReplicationNum int32 `json:"doris_replication_num"`
+	// DorisKeyModel 是否提示 KEY 数据模型(聚合模型写入有约束)。
+	DorisKeyModel bool `json:"doris_key_model"`
+}
+
+// MongoRules contains MongoDB switches, execution limits and level overrides.
+type MongoRules struct {
+	Version int `json:"version"`
 	// ------- MongoDB 审核规则(internal/mongocheck,自研;上游 bytebase 无此方言)-------
 	// 语义与 SQL 侧一致:开关可关,级别走 RuleLevels(key=字段名)。
 	MongoForbidEmptyFilter    bool `json:"mongo_forbid_empty_filter"`
@@ -124,6 +146,12 @@ type AuditRole struct {
 	MongoQueryForbidLookup   bool `json:"mongo_query_forbid_lookup"`
 	MongoQueryForbidNoLimit  bool `json:"mongo_query_forbid_no_limit"`
 
+	RuleLevels map[string]string `json:"rule_levels"`
+}
+
+// RedisRules contains Redis switches, limits and level overrides.
+type RedisRules struct {
+	Version int `json:"version"`
 	// ------- Redis 审核规则(internal/redischeck,自研;上游 bytebase 无此方言)-------
 	// 每个开关与一条规则一一对应(名称一致),由 archguard 核对。
 	// --- 基础校验与权限 ---
@@ -187,17 +215,7 @@ type AuditRole struct {
 	RedisForbidSubscription     bool `json:"redis_forbid_subscription"`
 	RedisStreamStateChange      bool `json:"redis_stream_state_change"`
 
-	// ------- Doris 建表审核规则(internal/dorischeck,自研)-------
-	// Doris 兼容 MySQL 协议与查询/DML 语法,但建表 DDL 是自有语法
-	// (DISTRIBUTED BY / PROPERTIES / KEY 模型),MySQL 解析器解析不了。
-	// DorisRequireDistribution 建表必须有 DISTRIBUTED BY(否则默认随机分桶,不可控),默认拦截。
-	DorisRequireDistribution bool `json:"doris_require_distribution"`
-	// DorisBucketLimit BUCKETS 数量上限,0 = 不限制。
-	DorisBucketLimit int32 `json:"doris_bucket_limit"`
-	// DorisReplicationNum 期望副本数,0 = 不校验。
-	DorisReplicationNum int32 `json:"doris_replication_num"`
-	// DorisKeyModel 是否提示 KEY 数据模型(聚合模型写入有约束)。
-	DorisKeyModel bool `json:"doris_key_model"`
+	RuleLevels map[string]string `json:"rule_levels"`
 }
 
 // Order 工单(用于 Exec),字段与 Yearning CoreSqlOrder 对齐。
@@ -226,6 +244,10 @@ type Order struct {
 
 // Record 单条语句审核/执行记录,与 Yearning engine.Record 对齐。
 type Record struct {
+	ExecutionState   string   `json:"execution_state,omitempty"`
+	Affected         uint64   `json:"affected"`
+	AffectedKnown    bool     `json:"affected_known"`
+	AffectUnit       string   `json:"affect_unit,omitempty"`
 	Sql              string   `json:"sql"`
 	AffectRows       uint32   `json:"affect_rows"`
 	Status           string   `json:"status"`
@@ -277,9 +299,14 @@ type ExecRequest struct {
 }
 
 type ExecReply struct {
-	Ok      bool      `json:"ok"`
-	Error   string    `json:"error"`
-	Records []*Record `json:"records"` // 逐条执行明细(影响行/错误/回滚)。
+	RecoveryPlan   string    `json:"recovery_plan,omitempty"`
+	ExecutionState string    `json:"execution_state,omitempty"`
+	Affected       uint64    `json:"affected"`
+	AffectedKnown  bool      `json:"affected_known"`
+	AffectUnit     string    `json:"affect_unit,omitempty"`
+	Ok             bool      `json:"ok"`
+	Error          string    `json:"error"`
+	Records        []*Record `json:"records"` // 逐条执行明细(影响行/错误/回滚)。
 	// Rollback 整单回滚语句(binlog 抓取,按事件逆序,每条语句一个元素)。
 	Rollback []string `json:"rollback"`
 }

@@ -1,5 +1,13 @@
 <template>
   <!-- 标签与输入框同排（antd 默认横向布局）；不给标签设固定宽度，长标签自动撑开，不会被输入框截断 -->
+  <a-alert v-if="catalogFailed" type="error" :message="connection.catalogError">
+    <template #action
+      ><a-button size="small" @click="reloadCatalog">{{
+        connection.retry
+      }}</a-button></template
+    >
+  </a-alert>
+  <a-alert v-if="connectionError" type="error" :message="connectionError" />
   <a-form ref="formRef" :model="dbForm" :rules="rules">
     <a-form-item :label="$t('common.table.env')" name="idc">
       <a-select v-model:value="dbForm.idc">
@@ -8,11 +16,19 @@
         }}</a-select-option>
       </a-select>
     </a-form-item>
-    <a-form-item :label="$t('common.table.db_type')">
-      <a-select v-model:value="dbForm.db_type" @change="onTypeChange">
-        <a-select-option v-for="i in DB_TYPES" :key="i.value" :value="i.value">{{
-          i.label
-        }}</a-select-option>
+    <a-form-item :label="$t('common.table.db_type')" name="db_type">
+      <a-select
+        v-model:value="dbForm.db_type"
+        :loading="catalogLoading"
+        :disabled="catalogLoading || catalogFailed"
+        @change="onTypeChange"
+      >
+        <a-select-option
+          v-for="i in DB_TYPES"
+          :key="i.value"
+          :value="i.value"
+          >{{ i.label }}</a-select-option
+        >
       </a-select>
     </a-form-item>
     <a-form-item :label="$t('common.rules')">
@@ -29,11 +45,24 @@
     <a-form-item :label="$t('common.table.name')" name="source">
       <a-input v-model:value="dbForm.source"></a-input>
     </a-form-item>
-    <a-form-item :label="$t('db.addr')" name="ip">
-      <a-input v-model:value="dbForm.ip"></a-input>
+    <a-form-item
+      v-if="connection.isRedis"
+      :label="connection.modeLabel"
+      name="redisMode"
+    >
+      <a-select v-model:value="dbForm.redisMode" :options="connection.modes" />
+    </a-form-item>
+    <a-form-item :label="$t('db.addr')" name="ip" :extra="connection.hint">
+      <a-input
+        v-model:value="dbForm.ip"
+        :placeholder="connection.placeholder"
+      ></a-input>
     </a-form-item>
     <a-form-item :label="$t('db.port')" name="port">
-      <a-input-number v-model:value="dbForm.port"></a-input-number>
+      <a-input-number
+        v-model:value="dbForm.port"
+        :disabled="connection.usesURI"
+      ></a-input-number>
     </a-form-item>
     <a-form-item :label="$t('db.kind')">
       <a-switch
@@ -66,7 +95,7 @@
       <a-input-password v-model:value="dbForm.password"></a-input-password>
     </a-form-item>
     <a-form-item
-      v-if="dbForm.db_type === 2"
+      v-if="connection.isMongo"
       :label="$t('db.authDatabase')"
       name="auth_database"
     >
@@ -109,12 +138,17 @@
           type="dashed"
           :loading="loading"
           size="small"
+          :disabled="catalogLoading || catalogFailed"
           @click="checkConn"
           >{{ $t('db.test') }}
         </a-button>
-        <a-button type="primary" size="small" @click="createSource">{{
-          $t('common.create')
-        }}</a-button>
+        <a-button
+          type="primary"
+          size="small"
+          :disabled="catalogLoading || catalogFailed"
+          @click="createSource"
+          >{{ $t('common.create') }}</a-button
+        >
         <a-button type="primary" danger size="small" @click="resetFields"
           >{{ $t('common.cancel') }}
         </a-button>
@@ -155,14 +189,32 @@
 
 <script lang="ts" setup>
   import { ref, computed, reactive, onMounted } from 'vue';
-  import { DB_TYPES, dbTypePort, Source, createSource as cs } from '@/apis/db';
+  import {
+    DB_TYPES,
+    dbTypeKind,
+    dbTypePort,
+    Source,
+    createSource as cs,
+  } from '@/apis/db';
+  import {
+    connectionFields,
+    sourceForm,
+    sourcePayload,
+    connectionProblem,
+    type SourceForm,
+    useEngineCatalog,
+  } from './connection';
   import { getCustomRulesList, type CustomRule } from '@/apis/rules';
   import { useCommonStore } from '@/store';
   import { RuleObject } from 'ant-design-vue/es/form';
   import { useI18n } from 'vue-i18n';
   import ssl_model from './sslModal.vue';
 
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+
+  const { catalogLoading, catalogFailed, reloadCatalog, waitForCatalog } =
+    useEngineCatalog();
+  const connectionError = ref('');
 
   // 新建数据源成功后通知父组件(由其刷新列表),替代原全局 EventBus('postOk')
   const emit = defineEmits<{ created: [] }>();
@@ -204,19 +256,26 @@
     }
   };
 
-  const rules = {
+  const rules = computed(() => ({
     idc: [{ required: true, message: t('db.check.env'), trigger: 'change' }],
     source: [
       { required: true, message: t('db.check.name'), trigger: 'blur' },
       { validator: regExp_Name, trigger: 'blur' },
     ],
     ip: [{ required: true, message: t('db.check.addr'), trigger: 'blur' }],
-    username: [
-      { required: true, message: t('db.check.username'), trigger: 'blur' },
-    ],
+    username:
+      connection.value.isRedis || connection.value.isMongo
+        ? []
+        : [
+            {
+              required: true,
+              message: t('db.check.username'),
+              trigger: 'blur',
+            },
+          ],
     port: [
       {
-        required: true,
+        required: !connection.value.usesURI,
         message: t('db.check.port'),
         trigger: 'blur',
         type: 'number',
@@ -228,11 +287,19 @@
     principal: [
       { required: true, message: t('db.check.principal'), trigger: 'change' },
     ],
-    password: [
-      { required: true, message: t('db.check.password'), trigger: 'blur' },
-      { validator: regExp_password, trigger: 'blur' },
-    ],
-  };
+    redisMode: [{ required: connection.value.isRedis, trigger: 'change' }],
+    password:
+      connection.value.isRedis || connection.value.isMongo
+        ? []
+        : [
+            {
+              required: true,
+              message: t('db.check.password'),
+              trigger: 'blur',
+            },
+            { validator: regExp_password, trigger: 'blur' },
+          ],
+  }));
 
   const loading = ref(false);
 
@@ -260,13 +327,25 @@
     cert: '',
     key_file: '',
     db_type: 0,
+    redisMode: 'standalone',
     auth_database: '',
     rule_id: 0,
-  } as Source);
+  } as SourceForm);
+
+  const connection = computed(() =>
+    connectionFields(
+      dbTypeKind(dbForm.value.db_type),
+      locale.value,
+      dbForm.value.ip,
+    ),
+  );
 
   // 切换类型时带出该类型的默认端口（MySQL 3306 / PG 5432 / Mongo 27017 / Redis 6379 / Doris 9030）
   const onTypeChange = (v: number) => {
     dbForm.value.port = dbTypePort(v, dbForm.value.port);
+    dbForm.value.redisMode = 'standalone';
+    dbForm.value.connection = undefined;
+    connectionError.value = '';
   };
 
   const formRef = ref();
@@ -275,22 +354,47 @@
     formRef.value.resetFields();
   };
 
-  const fill = (vl: Source) => {
-    dbForm.value = vl;
+  const fill = async (vl: Source) => {
+    await waitForCatalog();
+    dbForm.value = sourceForm(vl, dbTypeKind(vl.db_type));
+    connectionError.value = '';
   };
 
   const createSource = () => {
+    if (catalogLoading.value || catalogFailed.value) return;
+    connectionError.value = connectionProblem(
+      dbForm.value,
+      dbTypeKind(dbForm.value.db_type),
+      locale.value,
+    );
+    if (connectionError.value) return;
     formRef.value.validate().then(async () => {
-      await cs({ db: dbForm.value, tp: 'create' });
+      await cs({
+        db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
+        tp: 'create',
+      });
       emit('created');
       resetFields();
     });
   };
 
   const checkConn = async () => {
-    loading.value = !loading.value;
-    await cs({ db: dbForm.value, tp: 'test' });
-    loading.value = !loading.value;
+    if (catalogLoading.value || catalogFailed.value) return;
+    connectionError.value = connectionProblem(
+      dbForm.value,
+      dbTypeKind(dbForm.value.db_type),
+      locale.value,
+    );
+    if (connectionError.value) return;
+    loading.value = true;
+    try {
+      await cs({
+        db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
+        tp: 'test',
+      });
+    } finally {
+      loading.value = false;
+    }
   };
 
   defineExpose({

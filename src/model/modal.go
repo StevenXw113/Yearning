@@ -3,6 +3,7 @@ package model
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"engine/api"
 	"errors"
 )
 
@@ -76,13 +77,21 @@ type CoreGlobalConfiguration struct {
 }
 
 type CoreSqlRecord struct {
-	ID        uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	WorkId    string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
-	SQL       string `gorm:"type:longtext;not null" json:"sql"`
-	State     string `gorm:"type:varchar(50);not null;" json:"state"`
-	Affectrow uint   `gorm:"type:int(50);not null;" json:"affect_row"`
-	Time      string `gorm:"type:varchar(50);not null;" json:"time"`
-	Error     string `gorm:"type:longtext" json:"error"`
+	RuleVersion   int  `gorm:"not null;default 0" json:"rule_version"`
+	RulesSnapshot JSON `gorm:"type:json" json:"rules_snapshot,omitempty"`
+	// AttemptState keeps aggregate retry evidence on the first detail, without a display row.
+	AttemptState   string `gorm:"type:varchar(20);not null;default ''" json:"-"`
+	ExecutionState string `gorm:"type:varchar(20);not null;default ''" json:"execution_state"`
+	Affected       uint64 `gorm:"type:bigint unsigned;not null;default 0" json:"affected"`
+	AffectedKnown  bool   `gorm:"not null;default false" json:"affected_known"`
+	AffectUnit     string `gorm:"type:varchar(32);not null;default ''" json:"affect_unit"`
+	ID             uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	WorkId         string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
+	SQL            string `gorm:"type:longtext;not null" json:"sql"`
+	State          string `gorm:"type:varchar(50);not null;" json:"state"`
+	Affectrow      uint   `gorm:"type:int(50);not null;" json:"affect_row"`
+	Time           string `gorm:"type:varchar(50);not null;" json:"time"`
+	Error          string `gorm:"type:longtext" json:"error"`
 }
 
 // CoreOrderRelevant 工单相关人关联表:core_sql_orders.relevant JSON 列的
@@ -138,29 +147,31 @@ type CoreSqlOrder struct {
 }
 
 type CoreRollback struct {
-	ID     uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	WorkId string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
-	SQL    string `gorm:"type:longtext;not null" json:"sql"`
+	RecoveryPlan string `gorm:"type:longtext" json:"recovery_plan"`
+	ID           uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	WorkId       string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
+	SQL          string `gorm:"type:longtext;not null" json:"sql"`
 }
 
 type CoreDataSource struct {
-	ID               uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	IDC              string `gorm:"type:varchar(50);not null" json:"idc"`
-	Source           string `gorm:"type:varchar(50);not null" json:"source"`
-	IP               string `gorm:"type:varchar(200);not null" json:"ip"`
-	Port             int    `gorm:"type:int(10);not null" json:"port"`
-	Username         string `gorm:"type:varchar(50);not null" json:"username"`
-	Password         string `gorm:"type:varchar(150);not null" json:"password"`
-	IsQuery          int    `gorm:"type:tinyint(2);not null" json:"is_query"` // 0写 1读 2读写
-	FlowID           int    `gorm:"type:int(100);not null" json:"flow_id"`
-	SourceId         string `gorm:"type:varchar(200);not null;index:source_idx"  json:"source_id"`
-	ExcludeDbList    string `gorm:"type:varchar(200);not null" json:"exclude_db_list"`
-	InsulateWordList string `gorm:"type:varchar(200);not null" json:"insulate_word_list"`
-	Principal        string `gorm:"type:varchar(150);not null" json:"principal"`
-	CAFile           string `gorm:"type:longtext;default ''" json:"ca_file"`
-	Cert             string `gorm:"type:longtext;default ''" json:"cert"`
-	KeyFile          string `gorm:"type:longtext;default ''" json:"key_file"`
-	DBType           int    `gorm:"type:int(5);not null;default 0" json:"db_type"` // 0 mysql 1 PostgreSQL 2 mongodb 3 redis
+	Connection       *api.ConnectionConfig `gorm:"serializer:json;type:longtext" json:"connection,omitempty"`
+	ID               uint                  `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	IDC              string                `gorm:"type:varchar(50);not null" json:"idc"`
+	Source           string                `gorm:"type:varchar(50);not null" json:"source"`
+	IP               string                `gorm:"type:varchar(200);not null" json:"ip"`
+	Port             int                   `gorm:"type:int(10);not null" json:"port"`
+	Username         string                `gorm:"type:varchar(50);not null" json:"username"`
+	Password         string                `gorm:"type:varchar(150);not null" json:"password"`
+	IsQuery          int                   `gorm:"type:tinyint(2);not null" json:"is_query"` // 0写 1读 2读写
+	FlowID           int                   `gorm:"type:int(100);not null" json:"flow_id"`
+	SourceId         string                `gorm:"type:varchar(200);not null;index:source_idx"  json:"source_id"`
+	ExcludeDbList    string                `gorm:"type:varchar(200);not null" json:"exclude_db_list"`
+	InsulateWordList string                `gorm:"type:varchar(200);not null" json:"insulate_word_list"`
+	Principal        string                `gorm:"type:varchar(150);not null" json:"principal"`
+	CAFile           string                `gorm:"type:longtext;default ''" json:"ca_file"`
+	Cert             string                `gorm:"type:longtext;default ''" json:"cert"`
+	KeyFile          string                `gorm:"type:longtext;default ''" json:"key_file"`
+	DBType           int                   `gorm:"type:int(5);not null;default 0" json:"db_type"` // 0 mysql 1 PostgreSQL 2 mongodb 3 redis
 	// AuthDatabase 认证库：MongoDB 的 authSource（空 = 默认 admin）。
 	// 账号建在业务库上的部署必须显式配置，否则认证失败。列由 AutoMigrate 自动添加。
 	AuthDatabase string `gorm:"type:varchar(64);not null;default ''" json:"auth_database"`

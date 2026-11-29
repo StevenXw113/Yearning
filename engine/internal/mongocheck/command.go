@@ -2,58 +2,21 @@ package mongocheck
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
-	"strings"
+
+	"engine/mongodb"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// 变更类型，取值与工单 Type 对齐（主程序侧 vars.DDL=0 / vars.DML=1）
+// 变更类型与公开命令语义保持一致。
 const (
-	KindQuery = -1 // 只读命令，不走工单
-	KindDDL   = 0  // 改集合/索引结构
-	KindDML   = 1  // 改数据
+	KindQuery = mongodb.KindQuery
+	KindDDL   = mongodb.KindDDL
+	KindDML   = mongodb.KindDML
 )
-
-// dmlCommands 改数据的命令
-//
-// 不含 bulkWrite：那是驱动层方法，不是服务端命令，runCommand 发不出去——
-// 留在表里只会让这类工单「能过审但执行不了」。
-var dmlCommands = map[string]struct{}{
-	"insert": {}, "update": {}, "delete": {}, "findandmodify": {},
-}
-
-// ddlCommands 改集合/索引结构的命令
-var ddlCommands = map[string]struct{}{
-	"create": {}, "drop": {}, "createindexes": {}, "dropindexes": {},
-	"collmod": {}, "renamecollection": {}, "converttocapped": {},
-}
-
-// adminCommands 账号与权限管理命令。
-//
-// 归到结构变更而不是查询：它们不是只读命令，落进「不是变更命令」那条分支
-// 既拦不住（查询页/申请页的判定依据都是分类）也说不清理由。
-// 是否允许执行由 MongoForbidAdminCommand 决定（规则集里没配就不拦，与其他规则一致）。
-var adminCommands = map[string]struct{}{
-	"createuser": {}, "updateuser": {}, "dropuser": {}, "dropallusersfromdatabase": {},
-	"createrole": {}, "updaterole": {}, "droprole": {}, "dropallrolesfromdatabase": {},
-	"grantrolestouser": {}, "revokerolesfromuser": {},
-	"grantprivilegestorole": {}, "revokeprivilegesfromrole": {},
-	"invalidateusercache": {},
-}
-
-// dangerousCommands 危险命令：命令名 → 拦截说明（由 MongoForbidDangerous 规则使用）。
-//
-// 放在这里而不是规则文件里，是因为分类也要用它：这些命令名不在 dml/ddl 表里，
-// 若不特殊处理会被当成「只读命令」，于是申请页会回一句「不是变更命令」——
-// 既拦不住也说不清理由。Kind 由分类表决定，与「该规则是否开启」无关。
-var dangerousCommands = map[string]string{
-	"dropdatabase": "禁止 dropDatabase（删除整个数据库）",
-	"eval":         "禁止 eval（服务端执行脚本）",
-	"mapreduce":    "禁止 mapReduce（可在服务端执行脚本）",
-}
 
 // Command 一条解析后的 MongoDB 命令
 type Command struct {
+	bson bson.D
 	// Name 命令名：JSON 里的第一个键（Mongo 按第一个字段识别命令），已转小写
 	Name string
 	// Doc 整个命令文档
@@ -64,73 +27,41 @@ type Command struct {
 	Kind int
 }
 
-// Parse 解析一条命令。命令名是 JSON 里的第一个键——map 遍历无序，
-// 所以单独用 token 流再读一次。
+// Parse 从公开解析器取得有序 BSON，规则文档由同一份 BSON 转换，避免审核和执行分歧。
 func Parse(cmdJSON string) (*Command, error) {
-	body := strings.TrimSpace(cmdJSON)
-	if body == "" {
-		return nil, errors.New("MongoDB 命令不能为空")
+	ordered, err := mongodb.ParseCommand(cmdJSON)
+	if err != nil {
+		return nil, err
 	}
-	dec := json.NewDecoder(strings.NewReader(body))
-	dec.UseNumber()
-	var doc map[string]interface{}
-	if err := dec.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("命令不是合法的 JSON：%v", err)
-	}
-
-	name := ""
-	toks := json.NewDecoder(strings.NewReader(body))
-	if t, err := toks.Token(); err == nil {
-		if d, ok := t.(json.Delim); ok && d == '{' {
-			if k, err := toks.Token(); err == nil {
-				if s, ok := k.(string); ok {
-					name = strings.ToLower(s)
-				}
-			}
-		}
-	}
-	if name == "" {
-		return nil, errors.New(`无法识别命令名，示例：{"update":"users","updates":[...]}`)
-	}
-
-	cmd := &Command{Name: name, Doc: doc, Kind: classify(name)}
-	if coll, ok := Lookup(doc, name); ok {
-		if s, ok := coll.(string); ok {
-			cmd.Coll = s
-		}
-	}
-	return cmd, nil
+	return &Command{
+		Name: mongodb.CommandName(ordered), Doc: reviewValue(ordered).(map[string]interface{}),
+		Coll: mongodb.CommandCollection(ordered), Kind: mongodb.Classify(ordered), bson: ordered,
+	}, nil
 }
 
-// classify 按命令名分类：先看 dml/ddl 表，管理命令与危险命令都按结构变更处理
-// （见 adminCommands / dangerousCommands 的注释）
-func classify(name string) int {
-	if _, ok := dmlCommands[name]; ok {
-		return KindDML
+func reviewValue(value interface{}) interface{} {
+	switch v := value.(type) {
+	case bson.D:
+		doc := make(map[string]interface{}, len(v))
+		for _, e := range v {
+			doc[e.Key] = reviewValue(e.Value)
+		}
+		return doc
+	case bson.A:
+		array := make([]interface{}, len(v))
+		for i, item := range v {
+			array[i] = reviewValue(item)
+		}
+		return array
+	default:
+		return value
 	}
-	if _, ok := ddlCommands[name]; ok {
-		return KindDDL
-	}
-	if _, ok := adminCommands[name]; ok {
-		return KindDDL
-	}
-	if _, ok := dangerousCommands[name]; ok {
-		return KindDDL
-	}
-	return KindQuery
 }
 
-// Lookup 从文档里取值，键名大小写不敏感（Mongo 命令名与字段名都不区分大小写）
+// Lookup 与服务器一样按准确的字段名读取。
 func Lookup(doc map[string]interface{}, key string) (interface{}, bool) {
-	if v, ok := doc[key]; ok {
-		return v, true
-	}
-	for k, v := range doc {
-		if strings.EqualFold(k, key) {
-			return v, true
-		}
-	}
-	return nil, false
+	value, ok := doc[key]
+	return value, ok
 }
 
 // Lookup 成员方法版本，等价于 Lookup(cmd.Doc, key)
@@ -178,37 +109,7 @@ func (c *Command) ClauseDocs(field string) ([]map[string]interface{}, bool) {
 // 这是 Mongo 最容易造成事故的一类操作（不带条件就等于作用于整个集合），
 // 空 filter 规则、硬保底校验、抓前镜像三处都需要同一套语义，所以放在解析层。
 func (c *Command) EmptyFilter() bool {
-	field := ""
-	switch c.Name {
-	case "update":
-		field = "updates"
-	case "delete":
-		field = "deletes"
-	}
-	if field != "" {
-		if clauses, ok := c.ClauseDocs(field); ok {
-			if len(clauses) == 0 {
-				return true
-			}
-			for _, clause := range clauses {
-				if clause == nil {
-					return true
-				}
-				q, ok := Lookup(clause, "q")
-				if !ok || IsEmptyDoc(q) {
-					return true // 任一子句条件为空即算空
-				}
-			}
-			return false
-		}
-	}
-	// 旧式写法：条件在顶层 q；findAndModify 用 query
-	key := "q"
-	if c.Name == "findandmodify" {
-		key = "query"
-	}
-	q, ok := c.Lookup(key)
-	return !ok || IsEmptyDoc(q)
+	return mongodb.EmptyFilter(c.bson)
 }
 
 // IsEmptyDoc 判断条件是否为「空」：{} / nil / 空文档
@@ -237,6 +138,8 @@ func AsInt(v interface{}) (int, bool) {
 	case int:
 		return n, true
 	case int64:
+		return int(n), true
+	case int32:
 		return int(n), true
 	}
 	return 0, false
@@ -298,7 +201,7 @@ func hasKey(v interface{}, key string) bool {
 	switch t := v.(type) {
 	case map[string]interface{}:
 		for k, val := range t {
-			if strings.EqualFold(k, key) || hasKey(val, key) {
+			if k == key || hasKey(val, key) {
 				return true
 			}
 		}

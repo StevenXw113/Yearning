@@ -285,10 +285,15 @@ func FetchSQLTest(c yee.Context) (err error) {
 			fmt.Sprintf(i18n.DefaultLang.Load(i18n.ER_USER_NO_PERMISSION), user, u.SourceId)))
 	}
 	var s model.CoreDataSource
-	model.DB().Where("source_id =?", u.SourceId).First(&s)
+	if err := model.DB().Where("source_id =?", u.SourceId).First(&s).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("无法读取数据源")))
+	}
 	rule, err := factory.CheckDataSourceRule(s.RuleId)
-	if err != nil || rule == nil {
+	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
+	if rule == nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("数据源规则不存在")))
 	}
 	// Decrypt 无错误信号:空密文(数据源未设口令)解密出的空串是合法明文,
 	// 只有「存储了密文却解不出」才算秘钥失败。
@@ -309,15 +314,17 @@ func FetchSQLTest(c yee.Context) (err error) {
 		Sql:    u.SQL,
 		Schema: u.Database,
 		Source: &api.DataSource{
-			Ip:       s.IP,
-			Port:     int32(s.Port),
-			Username: s.Username,
-			Password: p,
-			Ca:       s.CAFile,
-			Cert:     s.Cert,
-			Key:      s.KeyFile,
-			Kind:     calls.DataSourceKind(s.DBType),
-			AuthDb:   s.AuthDatabase,
+			SourceID:   s.SourceId,
+			Connection: s.Connection,
+			Ip:         s.IP,
+			Port:       int32(s.Port),
+			Username:   s.Username,
+			Password:   p,
+			Ca:         s.CAFile,
+			Cert:       s.Cert,
+			Key:        s.KeyFile,
+			Kind:       calls.DataSourceKind(s.DBType),
+			AuthDb:     s.AuthDatabase,
 		},
 		Lang: model.C.General.Lang,
 		Rule: engine.AuditRoleToAPI(rule),
@@ -372,7 +379,7 @@ func FetchOrderDetailRollSQL(c yee.Context) (err error) {
 	var roll []model.CoreRollback
 	var count int64
 	// 回滚语句有先后依赖（binlog 方案按事件逆序生成），必须按生成顺序返回与执行
-	model.DB().Select("`sql`").Model(model.CoreRollback{}).Where("work_id =?", workId).Count(&count).Order("id asc").Find(&roll)
+	model.DB().Select("`sql`, `recovery_plan`").Model(model.CoreRollback{}).Where("work_id =?", workId).Count(&count).Order("id asc").Find(&roll)
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"sql": roll, "count": count}))
 }
 

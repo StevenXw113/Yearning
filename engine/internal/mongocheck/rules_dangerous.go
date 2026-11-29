@@ -1,5 +1,7 @@
 package mongocheck
 
+import "engine/mongodb"
+
 // RuleDangerous 禁止 dropDatabase / eval / mapReduce 等危险命令
 const RuleDangerous = "MongoForbidDangerous"
 
@@ -15,13 +17,12 @@ func (forbidDangerous) Category() Category  { return CategorySecurity }
 func (forbidDangerous) Modes() []Mode       { return []Mode{ModeWrite} }
 func (forbidDangerous) DefaultLevel() Level { return LevelError }
 
-// 命令清单见 command.go 的 dangerousCommands：分类也要用它，
-// 否则这些命令会被当成只读命令
+// 命令目录与硬保底共用公开 mongodb 的语义。
 func (r forbidDangerous) Check(cfg Config, cmd *Command) []Finding {
 	if !cfg.ForbidDangerous {
 		return nil
 	}
-	msg, bad := dangerousCommands[cmd.Name]
+	msg, bad := mongodb.DangerousReason(cmd.bson)
 	if !bad {
 		return nil
 	}

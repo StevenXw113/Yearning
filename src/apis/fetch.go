@@ -9,6 +9,8 @@ import (
 func FetchResourceForGet(y yee.Context) (err error) {
 	tp := y.Params("tp")
 	switch tp {
+	case "engines":
+		return fetch.FetchEngines(y)
 	case "userinfo":
 		return fetch.FetchUserInfo(y)
 	case "order_state":

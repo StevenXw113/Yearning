@@ -191,12 +191,6 @@ func Migrate() {
 			}
 		}
 		autoMigrate(coreModels...)
-		// 归档表（与原表同构，见 model/archive.go）：随主表一并创建，
-		// 未开启归档时只是空表，无成本
-		autoMigrate(
-			&model.CoreSqlOrderArchive{}, &model.CoreSqlRecordArchive{}, &model.CoreRollbackArchive{},
-			&model.CoreOrderCommentArchive{}, &model.CoreWorkflowDetailArchive{}, &model.CoreQueryRecordArchive{},
-		)
 		// 其余字段零值即默认关闭,只写非零项
 		o := engine.AuditRole{
 			DMLMaxInsertRows: 10,
@@ -341,6 +335,9 @@ var coreModels = []any{
 	&model.CoreWorkflowDetail{}, &model.CoreOrderComment{}, &model.CoreRules{},
 	&model.CoreTotalTickets{}, &model.CoreRuleSetHistory{},
 	&model.CoreOrderRelevant{},
+	// Archive tables must gain the same columns on install and startup upgrades.
+	&model.CoreSqlOrderArchive{}, &model.CoreSqlRecordArchive{}, &model.CoreRollbackArchive{},
+	&model.CoreOrderCommentArchive{}, &model.CoreWorkflowDetailArchive{}, &model.CoreQueryRecordArchive{},
 }
 
 func autoMigrate(models ...any) {

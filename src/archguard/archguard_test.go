@@ -4,6 +4,7 @@ package archguard
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,14 +32,7 @@ func frontendRoot(t *testing.T) string {
 	}
 }
 
-func parentDir(p string) string {
-	for i := len(p) - 1; i >= 0; i-- {
-		if p[i] == '/' {
-			return p[:i]
-		}
-	}
-	return p
-}
+func parentDir(p string) string { return filepath.Dir(p) }
 
 // readOrderStateEnum 解析前端 OrderState 枚举：成员名 → 值（支持显式赋值与自增）。
 func readOrderStateEnum(t *testing.T) map[string]int {

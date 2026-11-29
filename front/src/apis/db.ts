@@ -1,10 +1,28 @@
 import { request, COMMON_URI, Res } from '@/config/request';
+import { computed, ref } from 'vue';
+import { getEngines, type EngineDescriptor } from './engines';
+
+export type RedisMode = 'standalone' | 'cluster' | 'proxy';
+
+export type ConnectionConfig =
+  | {
+      version: 1;
+      kind: 'mongodb';
+      mongodb: { address: string; port: number; auth_db: string };
+      redis?: never;
+    }
+  | {
+      version: 1;
+      kind: 'redis';
+      redis: { address: string; port: number; mode: RedisMode };
+      mongodb?: never;
+    };
 
 export interface Source {
   idc: string;
   source: string;
-  ip: string;
-  port: number;
+  ip?: string;
+  port?: number;
   username: string;
   password: string;
   is_query: number;
@@ -18,26 +36,48 @@ export interface Source {
   key_file: string;
   rule_id: number;
   db_type: number;
+  connection?: ConnectionConfig | null;
   // 列表接口返回的自增主键（新增/编辑请求不带）
   id?: number;
-  // MongoDB 认证库（authSource），空 = 默认 admin；账号建在业务库上时必填
-  auth_database: string;
+  // 历史 SQL 字段；MongoDB 使用 connection.mongodb.auth_db。
+  auth_database?: string;
 }
 
-// 数据源类型：value 对应后端 db_type，port 为该类型的默认端口
-export const DB_TYPES = [
-  { value: 0, label: 'MySQL', port: 3306 },
-  { value: 1, label: 'PostgreSQL', port: 5432 },
-  { value: 2, label: 'MongoDB', port: 27017 },
-  { value: 3, label: 'Redis', port: 6379 },
-  { value: 4, label: 'Doris', port: 9030 },
-] as const;
+// 引擎 ID、名称和能力由公共目录提供；端口只是表单的连接默认值。
+const engines = ref<EngineDescriptor[]>([]);
+const defaultPorts: Record<string, number> = {
+  mysql: 3306,
+  postgres: 5432,
+  mongodb: 27017,
+  redis: 6379,
+  doris: 9030,
+};
+
+export const DB_TYPES = computed(() =>
+  engines.value.map((engine) => ({
+    value: engine.db_type,
+    label: engine.name,
+  })),
+);
+
+export async function loadDBTypes() {
+  const { data } = await getEngines();
+  engines.value = data.payload;
+}
 
 export const dbTypeLabel = (value: number) =>
-  DB_TYPES.find((i) => i.value === Number(value))?.label ?? String(value);
+  engines.value.find((engine) => engine.db_type === Number(value))?.name ??
+  String(value);
+
+export const dbTypeKind = (value: number) =>
+  engines.value.find((engine) => engine.db_type === Number(value))?.kind;
+
+export const dbConnectionVersion = (value: number) =>
+  engines.value.find((engine) => engine.db_type === Number(value))
+    ?.connection_version;
 
 export const dbTypePort = (value: number, fallback: number) =>
-  DB_TYPES.find((i) => i.value === Number(value))?.port ?? fallback;
+  defaultPorts[dbTypeKind(value) ?? ''] ?? fallback;
 
 export interface DBParams {
   page: number;

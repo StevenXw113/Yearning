@@ -16,7 +16,6 @@ package db
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
@@ -31,9 +30,9 @@ func SuperFetchSource(c yee.Context) (err error) {
 		return
 	}
 	// 显式限定返回字段：不得把数据源口令与 TLS 私钥下发到前端
-	req.Paging().Select("id,id_c,ip,port,username,source,is_query,flow_id,source_id,exclude_db_list,insulate_word_list,principal,db_type,rule_id").Query(
+	req.Paging().Select("id,id_c,ip,port,username,source,is_query,flow_id,source_id,exclude_db_list,insulate_word_list,principal,db_type,rule_id,connection,auth_database").Query(
 		common.AccordingToOrderIDC(req.Expr.IDC),
-		common.AccordingToOrderIP(req.Expr.IP),
+		accordingToSourceAddress(req.Expr.IP),
 		common.AccordingToOrderType(req.Expr.IsQuery),
 		common.AccordingToOrderSource(req.Expr.Source))
 	return c.JSON(http.StatusOK, req.ToMessage())
@@ -72,15 +71,22 @@ func SuperDeleteSource(c yee.Context) (err error) {
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_DATA_IS_DELETE)))
 }
 
-func ManageDBCreateOrEdit(c yee.Context) (err error) {
-	u := new(CommonDBPost)
+func ManageDBCreateOrEdit(c yee.Context) error {
+	return manageDBCreateOrEdit(c, ConnTest)
+}
+
+func manageDBCreateOrEdit(c yee.Context, connect func(*model.CoreDataSource) error) (err error) {
+	u := new(sourceMutation)
 	if err = c.Bind(u); err != nil {
 		c.Logger().Error(err.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
+	if err := validateConnection(&u.DB); err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(err.Error()))
+	}
 	switch u.Tp {
 	case "edit":
-		resp := SuperEditSource(&u.DB)
+		resp := SuperEditSource(&u.DB, u.tls)
 		permission.InvalidateAll() // 数据源增删影响超管的全量权限列表（缓存）
 		return c.JSON(http.StatusOK, resp)
 	case "create":
@@ -88,10 +94,13 @@ func ManageDBCreateOrEdit(c yee.Context) (err error) {
 		permission.InvalidateAll()
 		return c.JSON(http.StatusOK, resp)
 	case "test":
-		if u.DB.Password != "" && enc.Decrypt(model.C.General.SecretKey, u.DB.Password) != "" {
-			u.DB.Password = enc.Decrypt(model.C.General.SecretKey, u.DB.Password)
+		if err := prepareConnectionTest(u); err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(err.Error()))
 		}
-		return c.JSON(http.StatusOK, SuperTestDBConnect(&u.DB))
+		if err := connect(&u.DB); err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(connectionTestError(err, &u.DB)))
+		}
+		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.CONN_TEST_SUCCESS)))
 	}
 	return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 }

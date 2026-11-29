@@ -11,21 +11,13 @@ import (
 // PostgreSQL 与 mysql 同是 SQL 方言、同走 Bytebase 上游规则；MongoDB 与 Redis 在引擎里
 // 走本仓库自研的规则（上游 bytebase 不提供这两种 advisor）；Doris 是 MySQL 协议兼容
 // 但建表 DDL 自有语法，走「MySQL 解析器 + 自研 dorischeck」的混合审核。
-// 其余类型返回空串由引擎拒绝。
+// 其余类型返回 unknown，由引擎拒绝。
 func DataSourceKind(dbType int) string {
-	switch dbType {
-	case 0:
-		return "mysql"
-	case model.DBTypePostgreSQL:
-		return "postgres"
-	case model.DBTypeMongoDB:
-		return "mongodb"
-	case model.DBTypeRedis:
-		return "redis"
-	case model.DBTypeDoris:
-		return "doris"
+	descriptor, ok := api.EngineByDBType(dbType)
+	if !ok {
+		return "unknown"
 	}
-	return ""
+	return descriptor.Kind
 }
 
 // OrderToAPI 将本地工单转为引擎 proto 工单。

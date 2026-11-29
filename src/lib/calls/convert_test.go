@@ -18,7 +18,7 @@ func TestDataSourceKind(t *testing.T) {
 		2: "mongodb",
 		3: "redis",
 		4: "doris",
-		9: "", // 未知类型由引擎拒绝
+		9: "unknown", // 未知类型由引擎拒绝
 	}
 	for in, want := range cases {
 		if got := DataSourceKind(in); got != want {

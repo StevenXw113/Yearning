@@ -2,233 +2,389 @@ package rediscmd
 
 import (
 	"context"
-	"os"
+	"encoding/json"
+	"errors"
+	"io"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-func TestAffectedKeys(t *testing.T) {
-	cases := []struct {
-		line string
-		want []string
-	}{
-		{"SET k v", []string{"k"}},
-		{"SET k v EX 60", []string{"k"}},
-		{"DEL a b c", []string{"a", "b", "c"}},
-		{"UNLINK a b", []string{"a", "b"}},
-		{"MSET k1 v1 k2 v2", []string{"k1", "k2"}},
-		{"RENAME src dst", []string{"src", "dst"}},
-		{"COPY src dst", []string{"src", "dst"}},
-		{"LMOVE a b LEFT RIGHT", []string{"a", "b"}},
-		{"BITOP AND dest s1 s2", []string{"dest", "s1", "s2"}},
-		{"PFMERGE dst s1 s2", []string{"dst", "s1", "s2"}},
-		{"EXPIRE k 60", []string{"k"}},
-		{"PERSIST k", []string{"k"}},
-		{"HSET h f v", []string{"h"}},
-		{"LPUSH l a", []string{"l"}},
-		{"ZADD z 1 m", []string{"z"}},
-		{"SADD s m", []string{"s"}},
-		{"GETDEL k", []string{"k"}},
-		{"DEL a a b", []string{"a", "b"}}, // 去重
-		{"GET k", nil},                    // 纯读不抓
-		{"SCAN 0", nil},                   // 纯读不抓
-		{"HGETALL h", nil},                // 纯读不抓
-	}
-	for _, c := range cases {
-		args, err := Split(c.line)
-		if err != nil {
-			t.Fatalf("Split(%q): %v", c.line, err)
-		}
-		if got := AffectedKeys(args); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("AffectedKeys(%q) = %q, want %q", c.line, got, c.want)
-		}
+func TestCaptureRejectsUnsupportedType(t *testing.T) {
+	c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error { return snapshotReply(cmd, "stream", "data") }})
+	if _, err := Capture(context.Background(), c, []string{"s"}); err == nil {
+		t.Fatal("unsupported snapshot type accepted")
 	}
 }
 
-// Quote 与 Split 必须互逆：否则键名里有空格/引号时回滚会打偏
-func TestQuoteSplitRoundTrip(t *testing.T) {
-	keys := []string{
-		"plain", "with space", `with"quote`, "with'quote", `with\backslash`,
-		"tab\there", "new\nline", "", "中文键",
-	}
-	for _, k := range keys {
-		q := Quote(k)
-		args, err := Split("GET " + q)
-		if err != nil {
-			t.Errorf("Split(Quote(%q)) 报错: %v", k, err)
-			continue
-		}
-		if len(args) != 2 || args[1] != k {
-			t.Errorf("往返失败: %q → %q → %q", k, q, args)
-		}
-	}
-}
-
-func TestRollbackText(t *testing.T) {
-	snaps := []Snapshot{
-		{Key: "gone", Type: "none"}, // 原本不存在
-		{Key: "s", Type: "string", Exists: true, TTLms: 3600000, Value: []string{"alice"}},
-		{Key: "l", Type: "list", Exists: true, Value: []string{"a", "b"}},
-		{Key: "h", Type: "hash", Exists: true, Value: []string{"name", "alice"}},
-		{Key: "z", Type: "zset", Exists: true, Value: []string{"alice", "100"}},
-		{Key: "st", Type: "set", Exists: true, Value: []string{"x", "y"}},
-	}
-	got := Rollback(snaps)
-	want := []string{
-		"DEL gone",
-		"DEL s", "SET s alice", "PEXPIRE s 3600000",
-		"DEL l", "RPUSH l a b",
-		"DEL h", "HSET h name alice",
-		"DEL z", "ZADD z 100 alice",
-		"DEL st", "SADD st x y",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Rollback =\n%q\nwant\n%q", got, want)
-	}
-	// 生成的回滚命令必须自己也能通过校验（保证「重新提交即可回滚」）
-	for _, line := range got {
-		if _, _, err := Validate(line); err != nil {
-			t.Errorf("回滚命令 %q 未通过校验: %v", line, err)
-		}
-	}
-}
-
-func TestBlockedOnUnsupportedType(t *testing.T) {
-	// Unsupported 由 Capture 按类型填写，这里是手工构造快照
-	if err := Blocked([]Snapshot{{Key: "s", Type: "stream", Exists: true, Unsupported: true}}); err == nil {
-		t.Error("不支持的类型应被拦下（无法保证回滚）")
-	}
-	if err := Blocked([]Snapshot{{Key: "s", Type: "string", Exists: true}}); err != nil {
-		t.Errorf("支持的类型不该被拦: %v", err)
-	}
-}
-
-// ---------- 集成测试：需要真实实例 ----------
-
-func testClient(t *testing.T) (*redis.Client, context.Context) {
-	t.Helper()
-	addr := os.Getenv("REDIS_TEST_ADDR")
-	if addr == "" {
-		t.Skip("未设置 REDIS_TEST_ADDR，跳过集成测试")
-	}
-	client := redis.NewClient(&redis.Options{
-		Addr:     addr,
-		Password: os.Getenv("REDIS_TEST_PASS"),
-		DB:       0,
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	t.Cleanup(func() {
-		cancel()
-		_ = client.Close()
-	})
-	if err := client.Ping(ctx).Err(); err != nil {
-		t.Fatalf("连接 %s 失败: %v", addr, err)
-	}
-	return client, ctx
-}
-
-func do(t *testing.T, ctx context.Context, client *redis.Client, line string) {
-	t.Helper()
-	args, err := Split(line)
-	if err != nil {
-		t.Fatalf("Split(%q): %v", line, err)
-	}
-	iface := make([]interface{}, 0, len(args))
-	for _, a := range args {
-		iface = append(iface, a)
-	}
-	if err := client.Do(ctx, iface...).Err(); err != nil {
-		t.Fatalf("执行 %q 失败: %v", line, err)
-	}
-}
-
-// TestSnapshotRestoreIntegration 走真实实例验证核心承诺：
-// 抓快照 → 改数据 → 用 Rollback 生成的回滚命令恢复 → 快照应与最初完全一致。
-func TestSnapshotRestoreIntegration(t *testing.T) {
-	client, ctx := testClient(t)
-	prefix := "yrn:snap:test:"
-	keys := []string{
-		prefix + "str", prefix + "list", prefix + "hash", prefix + "set", prefix + "zset",
-	}
-	cleanup := func() {
-		for _, k := range keys {
-			_ = client.Del(ctx, k).Err()
-		}
-	}
-	cleanup()
-	t.Cleanup(cleanup)
-
-	// 造 5 种类型，string 带 TTL
-	do(t, ctx, client, "SET "+prefix+"str alice")
-	do(t, ctx, client, "PEXPIRE "+prefix+"str 3600000")
-	do(t, ctx, client, "RPUSH "+prefix+"list a b c")
-	do(t, ctx, client, "HSET "+prefix+"hash name alice age 30")
-	do(t, ctx, client, "SADD "+prefix+"set x y z")
-	do(t, ctx, client, "ZADD "+prefix+"zset 100 alice 90 bob")
-
-	before, err := Capture(ctx, client, keys)
-	if err != nil {
-		t.Fatalf("抓快照失败: %v", err)
-	}
-	if err := Blocked(before); err != nil {
-		t.Fatalf("快照被拦: %v", err)
-	}
-
-	// 破坏现场：覆盖、删除、追加
-	do(t, ctx, client, "SET "+prefix+"str changed")
-	do(t, ctx, client, "DEL "+prefix+"list")
-	do(t, ctx, client, "HSET "+prefix+"hash name bob")
-	do(t, ctx, client, "SADD "+prefix+"set extra")
-	do(t, ctx, client, "ZADD "+prefix+"zset 55 carol")
-
-	// 用回滚命令恢复
-	for _, line := range Rollback(before) {
-		do(t, ctx, client, line)
-	}
-
-	after, err := Capture(ctx, client, keys)
-	if err != nil {
-		t.Fatalf("恢复后抓快照失败: %v", err)
-	}
-	// TTL 是相对时间：抓快照 → 破坏 → 回滚本身要花掉几百毫秒到几秒，
-	// 所以只要求「剩余时间不比原来长、且差在容差内」，其余字段必须完全一致。
-	const ttlToleranceMs = 10000
-	if len(before) != len(after) {
-		t.Fatalf("快照数量不一致: before=%d after=%d", len(before), len(after))
-	}
-	for i := range before {
-		b, a := before[i], after[i]
-		bt, at := b.TTLms, a.TTLms
-		b.TTLms, a.TTLms = 0, 0
-		if !reflect.DeepEqual(b, a) {
-			t.Errorf("键 %s 恢复后不一致:\n before=%+v\n after =%+v", before[i].Key, before[i], after[i])
-			continue
-		}
-		switch {
-		case bt <= 0 && at <= 0:
-		case bt > 0 && at > 0 && at <= bt && bt-at < ttlToleranceMs:
-		default:
-			t.Errorf("键 %s 的 TTL 恢复得不对: before=%dms after=%dms", before[i].Key, bt, at)
-		}
-	}
-
-	// 原本不存在的键：快照应记为 Exists=false，回滚后仍不存在
-	absent := []string{prefix + "absent"}
-	snap, err := Capture(ctx, client, absent)
+func TestPlanCommandsPreserveAbsoluteExpiryAndBinary(t *testing.T) {
+	const expiry int64 = 1800000000123
+	s := Snapshot{Key: "k", Type: "string", Exists: true, Dump: []byte{0, 255, 10, 34}, ExpiresAtMS: expiry}
+	s.Fingerprint = fingerprint(true, s.Dump, expiry)
+	plan := RecoveryPlan{Version: 1, Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{"k"}, Pre: []Snapshot{s}, RequiresManualApproval: true}
+	data, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap) != 1 || snap[0].Exists {
-		t.Errorf("不存在的键应记为 Exists=false, got %+v", snap)
+	commands, err := PlanCommands(string(data))
+	want := [][]interface{}{{"RESTORE", "k", expiry, s.Dump, "REPLACE", "ABSTTL"}}
+	if err != nil || !reflect.DeepEqual(commands, want) {
+		t.Fatalf("commands=%#v err=%v", commands, err)
 	}
-	do(t, ctx, client, "SET "+prefix+"absent new")
-	for _, line := range Rollback(snap) {
-		do(t, ctx, client, line)
+}
+
+func TestCaptureSnapshotLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, typ, dump string
+		limits          SnapshotLimits
+		keys            []string
+	}{
+		{name: "keys", typ: "string", dump: "v", keys: []string{"a", "b"}, limits: SnapshotLimits{MaxKeys: 1}},
+		{name: "raw string bytes", typ: "string", dump: "large", keys: []string{"a"}, limits: SnapshotLimits{MaxValueBytes: 2}},
+		{name: "collection item bytes", typ: "list", dump: "large", keys: []string{"a"}, limits: SnapshotLimits{MaxValueBytes: 2}},
+		{name: "aggregate bytes", typ: "string", dump: "data", keys: []string{"a", "b"}, limits: SnapshotLimits{MaxBytes: 12}},
+		{name: "negative limit", typ: "string", dump: "v", keys: []string{"a"}, limits: SnapshotLimits{MaxItems: -1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error { return snapshotReply(cmd, tc.typ, tc.dump) }})
+			if _, err := CaptureWithOptions(context.Background(), c, tc.keys, tc.limits); err == nil {
+				t.Fatal("oversized snapshot accepted")
+			}
+		})
 	}
-	if n, _ := client.Exists(ctx, prefix+"absent").Result(); n != 0 {
-		t.Error("回滚后新建的键应被删除")
+}
+
+func TestCaptureAbsoluteExpiry(t *testing.T) {
+	const expiry int64 = 1800000000123
+	c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+		if err := snapshotReply(cmd, "string", "binary\x00\xff"); err != nil {
+			return err
+		}
+		if cmd.Name() == "eval" {
+			cmd.(*redis.Cmd).Val().([]interface{})[2] = "1800000000123"
+		}
+		if cmd.Name() == "pexpiretime" {
+			setExpiryReply(cmd, expiry)
+		}
+		return nil
+	}})
+	snaps, err := Capture(context.Background(), c, []string{"k", "k"})
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("Capture=%v,%v", snaps, err)
+	}
+	if snaps[0].ExpiresAtMS != expiry || snaps[0].Fingerprint == "" {
+		t.Fatalf("snapshot=%+v", snaps[0])
+	}
+}
+
+func TestValidateRecoveryRequiresMatchingDBAndPostImage(t *testing.T) {
+	f := executionFixture{typ: "string", dump: "old", postDump: "new", postExists: true, result: "OK"}
+	out, err := Execute(context.Background(), f.client(t), "SET k new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan RecoveryPlan
+	if err = json.Unmarshal([]byte(out.RecoveryPlan), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Kind != "redis" || plan.Mode != "manual_review" || plan.DB != 3 || !plan.RequiresManualApproval || len(plan.Post) != 1 {
+		t.Fatalf("plan=%+v", plan)
+	}
+	for _, tc := range []struct {
+		name, current string
+		mutate        func(*RecoveryPlan)
+		wantError     bool
+	}{
+		{name: "matches", current: "new"},
+		{name: "unsupported recovery kind", current: "new", mutate: func(p *RecoveryPlan) { p.Kind = "automatic" }, wantError: true},
+		{name: "missing recovery kind", current: "new", mutate: func(p *RecoveryPlan) { p.Kind = "" }, wantError: true},
+		{name: "concurrent overwrite", current: "someone else", wantError: true},
+		{name: "wrong database", current: "new", mutate: func(p *RecoveryPlan) { p.DB = 4 }, wantError: true},
+		{name: "unknown write", current: "new", mutate: func(p *RecoveryPlan) { p.Post = nil }, wantError: true},
+		{name: "tampered dump", current: "new", mutate: func(p *RecoveryPlan) { p.Pre[0].Dump = []byte("tampered") }, wantError: true},
+		{name: "duplicate key", current: "new", mutate: func(p *RecoveryPlan) {
+			p.Keys = append(p.Keys, p.Keys[0])
+			p.Pre = append(p.Pre, p.Pre[0])
+			p.Post = append(p.Post, p.Post[0])
+		}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var candidate RecoveryPlan
+			if err := json.Unmarshal([]byte(out.RecoveryPlan), &candidate); err != nil {
+				t.Fatal(err)
+			}
+			if tc.mutate != nil {
+				tc.mutate(&candidate)
+			}
+			c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+				if cmd.Name() == "restore" || cmd.Name() == "del" || cmd.Name() == "set" {
+					t.Fatal("validation attempted write")
+				}
+				return snapshotReply(cmd, "string", tc.current)
+			}})
+			err := ValidateRecovery(context.Background(), c, encodePlan(candidate))
+			if (err != nil) != tc.wantError {
+				t.Fatalf("ValidateRecovery=%v", err)
+			}
+		})
+	}
+}
+
+func TestCaptureRejectsItemLimitAndDumpFailure(t *testing.T) {
+	for _, name := range []string{"item limit", "dump limit", "dump failure", "watch conflict"} {
+		t.Run(name, func(t *testing.T) {
+			h := testRedisHook{process: func(cmd redis.Cmder) error {
+				if cmd.Name() == "eval" && name != "watch conflict" {
+					if name == "dump failure" {
+						return io.EOF
+					}
+					return errors.New("Lua snapshot " + name + " exceeded")
+				}
+				return snapshotReply(cmd, "list", "v")
+			}}
+			if name == "watch conflict" {
+				h.pipeline = func([]redis.Cmder) error { return redis.TxFailedErr }
+			}
+			if snaps, err := Capture(context.Background(), hookClient(t, h), []string{"k"}); err == nil || snaps != nil {
+				t.Fatalf("snapshot=%v err=%v", snaps, err)
+			}
+		})
+	}
+}
+
+func TestPlanCommandsPersistentAndAbsent(t *testing.T) {
+	s := Snapshot{Key: "persist", Type: "string", Exists: true, ExpiresAtMS: -1, Dump: []byte("data")}
+	s.Fingerprint = fingerprint(true, s.Dump, -1)
+	absent := Snapshot{Key: "absent", Type: "none", ExpiresAtMS: -2, Fingerprint: fingerprint(false, nil, -2)}
+	plan := RecoveryPlan{Version: 1, Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{s.Key, absent.Key}, Pre: []Snapshot{s, absent}, RequiresManualApproval: true}
+	got, err := PlanCommands(encodePlan(plan))
+	want := [][]interface{}{{"RESTORE", "persist", int64(0), []byte("data"), "REPLACE"}, {"DEL", "absent"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("commands=%#v err=%v", got, err)
+	}
+}
+
+func TestCaptureRejectsLimitsAboveRecoveryCapacity(t *testing.T) {
+	for _, limits := range []SnapshotLimits{{MaxKeys: MaxSnapshotKeys + 1}, {MaxItems: MaxSnapshotItems + 1}, {MaxBytes: MaxSnapshotBytes + 1}, {MaxValueBytes: MaxSnapshotValueBytes + 1}} {
+		c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error { t.Fatalf("unexpected command %s", cmd.Name()); return nil }})
+		if _, err := CaptureWithOptions(context.Background(), c, []string{"k"}, limits); err == nil {
+			t.Fatalf("accepted limits %+v", limits)
+		}
+	}
+}
+
+func TestPlanCommandsRejectsZeroAbsoluteExpiry(t *testing.T) {
+	s := Snapshot{Key: "k", Type: "string", Exists: true, Dump: []byte("old"), ExpiresAtMS: 0}
+	s.Fingerprint = fingerprint(true, s.Dump, 0)
+	plan := RecoveryPlan{Version: 1, Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{"k"}, Pre: []Snapshot{s}, RequiresManualApproval: true}
+	if cmds, err := PlanCommands(encodePlan(plan)); err == nil {
+		t.Fatalf("zero absolute expiry would become persistent: %v", cmds)
+	}
+}
+
+func TestCaptureRejectsInvalidServerBudget(t *testing.T) {
+	c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+		if err := snapshotReply(cmd, "list", "item"); err != nil {
+			return err
+		}
+		if cmd.Name() == "eval" {
+			cmd.(*redis.Cmd).Val().([]interface{})[3] = int64(-1)
+		}
+		return nil
+	}})
+	if snaps, err := Capture(context.Background(), c, []string{"k"}); err == nil || snaps != nil {
+		t.Fatalf("snaps=%v err=%v", snaps, err)
+	}
+}
+
+func TestCapturePreservesLargeAbsoluteExpiry(t *testing.T) {
+	const expiry int64 = 1 << 54
+	c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+		if err := snapshotReply(cmd, "string", "old"); err != nil {
+			return err
+		}
+		if cmd.Name() == "eval" {
+			cmd.(*redis.Cmd).Val().([]interface{})[2] = "18014398509481984"
+		}
+		if cmd.Name() == "pexpiretime" {
+			setExpiryReply(cmd, expiry)
+		}
+		return nil
+	}})
+	snaps, err := Capture(context.Background(), c, []string{"k"})
+	if err != nil || len(snaps) != 1 || snaps[0].ExpiresAtMS != expiry {
+		t.Fatalf("snaps=%v err=%v", snaps, err)
+	}
+}
+
+func TestRecoveryCandidateDiscriminators(t *testing.T) {
+	f := executionFixture{typ: "string", dump: "old", postDump: "new", postExists: true, result: "OK"}
+	out, err := Execute(context.Background(), f.client(t), "SET k new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var encoded map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out.RecoveryPlan), &encoded); err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded["kind"]) != `"redis"` || string(encoded["mode"]) != `"manual_review"` {
+		t.Errorf("recovery discriminators: kind=%s mode=%s", encoded["kind"], encoded["mode"])
+	}
+	for _, tc := range []struct {
+		name, kind, mode string
+		valid            bool
+	}{
+		{name: "redis manual candidate", kind: "redis", mode: "manual_review", valid: true},
+		{name: "legacy overloaded kind", kind: "manual_review", mode: "manual_review"},
+		{name: "other engine", kind: "mongo", mode: "manual_review"},
+		{name: "missing kind", mode: "manual_review"},
+		{name: "missing mode", kind: "redis"},
+		{name: "automatic mode", kind: "redis", mode: "automatic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := make(map[string]json.RawMessage, len(encoded))
+			for key, value := range encoded {
+				candidate[key] = value
+			}
+			delete(candidate, "kind")
+			delete(candidate, "mode")
+			if tc.kind != "" {
+				candidate["kind"], _ = json.Marshal(tc.kind)
+			}
+			if tc.mode != "" {
+				candidate["mode"], _ = json.Marshal(tc.mode)
+			}
+			data, err := json.Marshal(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := PlanCommands(string(data)); (err == nil) != tc.valid {
+				t.Errorf("PlanCommands valid=%t err=%v", tc.valid, err)
+			}
+			c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+				return snapshotReply(cmd, "string", "new")
+			}})
+			if err := ValidateRecovery(context.Background(), c, string(data)); (err == nil) != tc.valid {
+				t.Errorf("ValidateRecovery valid=%t err=%v", tc.valid, err)
+			}
+		})
+	}
+}
+
+func TestCaptureUsesBudgetedServerReply(t *testing.T) {
+	for _, typ := range []string{"string", "list", "set", "hash", "zset", "none"} {
+		t.Run(typ, func(t *testing.T) {
+			c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+				switch cmd.Name() {
+				case "watch", "unwatch", "multi", "exec", "ping", "pexpiretime":
+					return snapshotReply(cmd, typ, "old")
+				case "eval":
+					args := cmd.Args()
+					if len(args) != 8 || args[2] != 1 || args[3] != "k" || args[4] != int64(5) || args[5] != int64(64) || args[6] != int64(128) {
+						t.Fatalf("missing server budgets: %v", args)
+					}
+					dump, expiry, bytes := "old", "-1", int64(7)
+					if typ == "none" {
+						dump, expiry, bytes = "", "-2", 1
+					}
+					cmd.(*redis.Cmd).SetVal([]interface{}{typ, dump, expiry, bytes})
+					return nil
+				default:
+					t.Fatalf("unbounded client read: %s", cmd.Name())
+					return nil
+				}
+			}})
+			snaps, err := CaptureWithOptions(context.Background(), c, []string{"k"}, SnapshotLimits{MaxItems: 5, MaxValueBytes: 64, MaxBytes: 128})
+			if err != nil || len(snaps) != 1 || snaps[0].Type != typ || snaps[0].Exists != (typ != "none") {
+				t.Fatalf("snapshots=%v err=%v", snaps, err)
+			}
+		})
+	}
+}
+
+func TestCaptureSharesTotalBudgetAcrossKeys(t *testing.T) {
+	var budgets []int64
+	c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+		if cmd.Name() == "eval" {
+			budgets = append(budgets, cmd.Args()[6].(int64))
+		}
+		return snapshotReply(cmd, "string", "old")
+	}})
+	snaps, err := CaptureWithOptions(context.Background(), c, []string{"a", "b"}, SnapshotLimits{MaxBytes: 14})
+	if err != nil || len(snaps) != 2 || !reflect.DeepEqual(budgets, []int64{14, 7}) {
+		t.Fatalf("snapshots=%v budgets=%v err=%v", snaps, budgets, err)
+	}
+}
+
+func TestCaptureRejectsMismatchedExactExpiry(t *testing.T) {
+	c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+		if err := snapshotReply(cmd, "string", "old"); err != nil {
+			return err
+		}
+		if cmd.Name() == "eval" {
+			cmd.(*redis.Cmd).Val().([]interface{})[2] = "1800000000123"
+		}
+		return nil
+	}})
+	if snaps, err := Capture(context.Background(), c, []string{"k"}); err == nil || snaps != nil {
+		t.Fatalf("accepted mismatched expiry: %v, %v", snaps, err)
+	}
+}
+
+func TestCaptureRejectsMalformedBoundedReplyBeforeTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply interface{}
+	}{
+		{"not an array", "unexpected"},
+		{"truncated", []interface{}{"string", "old", "-1"}},
+		{"wrong type", []interface{}{int64(1), "old", "-1", int64(7)}},
+		{"non-binary dump field", []interface{}{"string", int64(1), "-1", int64(7)}},
+		{"numeric expiry loses precision", []interface{}{"string", "old", int64(-1), int64(7)}},
+		{"numeric budget required", []interface{}{"string", "old", "-1", "7"}},
+		{"underreported bytes", []interface{}{"string", "old", "-1", int64(3)}},
+		{"reply exceeds total budget", []interface{}{"string", "old", "-1", int64(15)}},
+		{"reply exceeds value budget", []interface{}{"string", "12345", "-1", int64(11)}},
+		{"unknown type", []interface{}{"stream", "old", "-1", int64(7)}},
+		{"empty existing dump", []interface{}{"string", "", "-1", int64(1)}},
+		{"absent with dump", []interface{}{"none", "old", "-1", int64(7)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+				if cmd.Name() == "eval" {
+					cmd.(*redis.Cmd).SetVal(tc.reply)
+					return nil
+				}
+				return snapshotReply(cmd, "string", "old")
+			}, pipeline: func([]redis.Cmder) error {
+				t.Fatal("invalid pre-image must not submit EXEC")
+				return nil
+			}})
+			snaps, err := CaptureWithOptions(context.Background(), c, []string{"k"}, SnapshotLimits{MaxBytes: 14, MaxValueBytes: 4})
+			if err == nil || snaps != nil {
+				t.Fatalf("snapshots=%v err=%v", snaps, err)
+			}
+		})
+	}
+}
+
+func TestCaptureRemainingBudgetIsNotReset(t *testing.T) {
+	var budgets []int64
+	c := hookClient(t, testRedisHook{process: func(cmd redis.Cmder) error {
+		if cmd.Name() == "eval" {
+			budgets = append(budgets, cmd.Args()[6].(int64))
+			if len(budgets) == 2 {
+				return errors.New("ERR user_script: snapshot total byte limit exceeded")
+			}
+		}
+		return snapshotReply(cmd, "string", "old")
+	}, pipeline: func([]redis.Cmder) error {
+		t.Fatal("exhausted total budget must not submit EXEC")
+		return nil
+	}})
+	snaps, err := CaptureWithOptions(context.Background(), c, []string{"a", "b"}, SnapshotLimits{MaxBytes: 13})
+	if err == nil || snaps != nil || !reflect.DeepEqual(budgets, []int64{13, 6}) {
+		t.Fatalf("snapshots=%v budgets=%v err=%v", snaps, budgets, err)
 	}
 }

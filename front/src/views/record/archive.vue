@@ -51,12 +51,11 @@
             <a-empty v-if="!detail?.records.length" />
             <div v-for="(r, i) in detail?.records" :key="i" class="arch-item">
               <div class="arch-meta">
-                <a-tag :color="r.state === '已执行' ? 'green' : 'red'">{{
-                  r.state
+                <a-tag :color="executionStateColor(r)">{{
+                  executionStateText(r)
                 }}</a-tag>
                 <span class="arch-dim"
-                  >{{ r.time }} · {{ $t('record.archive.rows') }}:
-                  {{ r.affect_row }}</span
+                  >{{ r.time }} · 影响数量: {{ affectedText(r) }}</span
                 >
               </div>
               <pre class="arch-sql">{{ r.sql }}</pre>
@@ -65,14 +64,21 @@
           </a-tab-pane>
           <a-tab-pane
             key="rollbacks"
-            :tab="`${$t('record.archive.rollbacks')} (${detail?.rollbacks.length ?? 0})`"
+            :tab="`回滚语句 / 恢复计划 (${detail?.rollbacks.length ?? 0})`"
           >
             <a-empty v-if="!detail?.rollbacks.length" />
-            <pre
-              v-for="(r, i) in detail?.rollbacks"
-              :key="i"
-              class="arch-sql"
-              >{{ r.sql }}</pre>
+            <a-alert
+              v-if="detail?.rollbacks.some((r) => r.recovery_plan)"
+              type="info"
+              show-icon
+              :message="recoveryReviewNotice"
+            />
+            <template v-for="(r, i) in detail?.rollbacks" :key="i">
+              <pre v-if="r.recovery_plan" class="arch-sql">{{
+                r.recovery_plan
+              }}</pre>
+              <pre v-if="r.sql" class="arch-sql">{{ r.sql }}</pre>
+            </template>
           </a-tab-pane>
           <a-tab-pane
             key="details"
@@ -105,6 +111,12 @@
   import { onMounted, reactive, ref } from 'vue';
   import { useI18n } from 'vue-i18n';
   import { OrderState } from '@/types';
+  import {
+    affectedText,
+    executionStateText,
+    executionStateColor,
+    recoveryReviewNotice,
+  } from '@/components/orderProfile/execution';
   import {
     ArchiveDetail,
     ArchiveOrder,

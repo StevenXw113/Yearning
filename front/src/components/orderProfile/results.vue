@@ -1,7 +1,9 @@
 <template>
   <a-form v-if="route.params.tp !== 'record'" layout="inline">
     <a-space>
-      <template v-if="route.params.tp === 'audit' && status === 1">
+      <template
+        v-if="route.params.tp === 'audit' && status === 1 && canSubmitRollback"
+      >
         <a-popconfirm
           :title="$t('order.profile.results.roll.tips')"
           @confirm="submit"
@@ -28,7 +30,18 @@
     <a-collapse-panel key="1" :header="$t('order.profile.results.result')">
       <c-table :tbl-ref="resultTable" size="small"></c-table>
     </a-collapse-panel>
-    <a-collapse-panel key="2" :header="$t('order.profile.results.roll')">
+    <a-collapse-panel key="2" header="回滚语句 / 恢复计划">
+      <a-alert
+        v-if="recoveryPlans.length"
+        type="info"
+        show-icon
+        :message="recoveryReviewNotice"
+      />
+      <pre
+        v-for="(plan, index) in recoveryPlans"
+        :key="index"
+        class="recovery-plan"
+        >{{ plan }}</pre>
       <c-table :tbl-ref="rollTable" is-all size="small"></c-table>
     </a-collapse-panel>
   </a-collapse>
@@ -41,7 +54,7 @@
     userPostOrder,
   } from '@/apis/orderPostApis';
   import { ISource, querySourceList } from '@/apis/source';
-  import { onMounted, reactive, ref } from 'vue';
+  import { computed, onMounted, reactive, ref } from 'vue';
   import { useOrderStore } from '@/store';
   import { useRoute, useRouter } from 'vue-router';
   import { useI18n } from 'vue-i18n';
@@ -49,6 +62,11 @@
   import { App } from 'ant-design-vue';
   const { message } = App.useApp();
   import { OrderItem } from '@/types';
+  import {
+    affectedText,
+    executionStateText,
+    recoveryReviewNotice,
+  } from './execution';
 
   interface page {
     current: number;
@@ -67,7 +85,15 @@
   const activeKey = ref('1');
 
   // 0 mysql / 1 PostgreSQL / 2 mongodb / 3 redis（与后端 model.DBType* 一致）
-  const dbType = ref(0);
+  const dbType = ref<number>();
+  const recoveryPlans = ref<string[]>([]);
+  const canSubmitRollback = computed(
+    () =>
+      dbType.value !== undefined &&
+      dbType.value !== 2 &&
+      dbType.value !== 3 &&
+      recoveryPlans.value.length === 0,
+  );
 
   const resultTable = reactive<tableRef>({
     col: [
@@ -78,10 +104,12 @@
       {
         title: t('common.table.result'),
         dataIndex: 'state',
+        customRender: ({ record }) => executionStateText(record),
       },
       {
-        title: t('common.table.rows'),
-        dataIndex: 'affect_row',
+        title: '影响数量',
+        dataIndex: 'affected',
+        customRender: ({ record }) => affectedText(record, dbType.value),
       },
       {
         title: t('common.table.time'),
@@ -124,12 +152,15 @@
 
   const currentRolling = async (vl: number) => {
     const { data } = await getOrderRollSQLS(props.workId, vl);
-    rollTable.data = data.payload.sql;
-    rollTable.pageCount = data.payload.count;
+    rollTable.data = data.payload.sql.filter((item) => item.sql);
+    rollTable.pageCount = rollTable.data.length;
+    recoveryPlans.value = data.payload.sql.flatMap((item) =>
+      item.recovery_plan ? [item.recovery_plan] : [],
+    );
   };
 
   // 工单表里没有 db_type：按工单类型查一次数据源列表（dml/ddl 都是权限过滤后的），
-  // 供「提交换回滚」决定怎么拼 SQL、「重新提交」决定跳转时带什么类型。
+  // 供 SQL 回滚入口校验引擎类型、「重新提交」决定跳转时带什么类型。
   const loadSourceType = async () => {
     try {
       const order = orderStore.order;
@@ -137,13 +168,14 @@
       const hit = (data.payload as ISource[] | null)?.find(
         (i) => i.source_id === order.source_id,
       );
-      dbType.value = hit?.db_type ?? 0;
+      dbType.value = hit?.db_type;
     } catch {
-      dbType.value = 0; // 取不到就按 SQL 处理（与改动前一致）
+      dbType.value = undefined;
     }
   };
 
   const submit = async () => {
+    if (!canSubmitRollback.value) return;
     const statements = rollTable.data.map((item) => item.sql);
     if (statements.length === 0 || statements.join('') === '') {
       message.warning(t('order.roll.tips'));
@@ -151,16 +183,6 @@
     }
     const wrapper = Object.assign({}, orderStore.order);
     wrapper.delay = 'none';
-    // MongoDB 一张工单只承载一条命令：回滚语句可能有多条（如 createIndexes 每个索引一条），
-    // 逐条提交；用 \n 拼成一条会被提交时的硬保底当成非法 JSON 拒掉。
-    if (dbType.value === 2) {
-      for (const sql of statements) {
-        if (sql === '') continue;
-        await userPostOrder(Object.assign({}, wrapper, { sql }) as OrderItem);
-      }
-      router.go(-1);
-      return;
-    }
     wrapper.sql = statements.join('\n');
     await userPostOrder(wrapper as OrderItem);
     router.go(-1);
@@ -187,4 +209,10 @@
   });
 </script>
 
-<style></style>
+<style scoped>
+  .recovery-plan {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 12px 0;
+  }
+</style>

@@ -2,11 +2,9 @@ package redischeck
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
-	"strings"
 
-	"engine/api"
+	"engine/rediscommand"
 )
 
 // 变更类型，取值与工单 Type 对齐（主程序侧 vars.DDL=0 / vars.DML=1）
@@ -16,30 +14,18 @@ const (
 	KindDML   = 1  // 改数据
 )
 
-// 命令表。
-//
-// engine 是独立 Go module，不能复用主程序 src/lib/rediscmd 里的表，所以维护一份。
-// 两处语义必须一致：主程序那份是**执行底线**（不受配置影响），
-// 这份是**可按规则集开关**的审核，改任何一边都要同步另一边。
+// 命令及选项语义由公开 rediscommand 包统一校验；下表仅用于规则文案。
 var (
-	// 只读命令白名单已收敛到 engine/api（主程序查询页共用一份），见 api.RedisReadCommands。
+	// 基础命令分类与执行校验共用 rediscommand。
 
 	// writeCommands 改数据的命令（分类用；安全校验不依赖它）
-	writeCommands = map[string]struct{}{
-		"SET": {}, "SETEX": {}, "PSETEX": {}, "SETNX": {}, "MSET": {}, "MSETNX": {}, "APPEND": {}, "SETRANGE": {},
-		"INCR": {}, "DECR": {}, "INCRBY": {}, "DECRBY": {}, "INCRBYFLOAT": {}, "GETSET": {}, "GETDEL": {}, "GETEX": {},
-		"DEL": {}, "UNLINK": {}, "EXPIRE": {}, "PEXPIRE": {}, "EXPIREAT": {}, "PEXPIREAT": {}, "PERSIST": {},
-		"RENAME": {}, "RENAMENX": {}, "MOVE": {}, "COPY": {}, "RESTORE": {},
-		"HSET": {}, "HSETNX": {}, "HMSET": {}, "HDEL": {}, "HINCRBY": {}, "HINCRBYFLOAT": {},
-		"LPUSH": {}, "RPUSH": {}, "LPUSHX": {}, "RPUSHX": {}, "LPOP": {}, "RPOP": {}, "LSET": {}, "LINSERT": {},
-		"LREM": {}, "LTRIM": {}, "RPOPLPUSH": {}, "LMOVE": {}, "LMPOP": {},
-		"SADD": {}, "SREM": {}, "SPOP": {}, "SMOVE": {}, "SINTERSTORE": {}, "SUNIONSTORE": {}, "SDIFFSTORE": {},
-		"ZADD": {}, "ZREM": {}, "ZINCRBY": {}, "ZREMRANGEBYRANK": {}, "ZREMRANGEBYSCORE": {}, "ZREMRANGEBYLEX": {},
-		"ZPOPMIN": {}, "ZPOPMAX": {}, "ZMPOP": {}, "ZUNIONSTORE": {}, "ZINTERSTORE": {}, "ZDIFFSTORE": {}, "ZRANGESTORE": {},
-		"SETBIT": {}, "BITOP": {}, "BITFIELD": {}, "PFADD": {}, "PFMERGE": {},
-		"XADD": {}, "XDEL": {}, "XTRIM": {}, "XACK": {}, "XGROUP": {}, "XCLAIM": {}, "XAUTOCLAIM": {}, "XSETID": {},
-		"GEOADD": {}, "GEORADIUS": {}, "GEORADIUSBYMEMBER": {}, "GEOSEARCHSTORE": {},
-	}
+	writeCommands = func() map[string]struct{} {
+		out := map[string]struct{}{}
+		for _, name := range rediscommand.WriteCommandNames() {
+			out[name] = struct{}{}
+		}
+		return out
+	}()
 
 	// dangerousCommands 影响面是整个实例的命令（RedisForbidDangerous）
 	dangerousCommands = map[string]string{
@@ -166,7 +152,7 @@ var managementTables = []map[string]string{
 // knownCommand 命令是否已登记语义（用于 RedisUnknownCommand）。
 // 未登记的命令一律按「语义未知」处理：模块命令（JSON.SET 之类）与厂商扩展都落在这里。
 func knownCommand(name string) bool {
-	if api.RedisIsReadCommand(name) {
+	if rediscommand.KnownCommand(name) {
 		return true
 	}
 	if _, ok := writeCommands[name]; ok {
@@ -196,7 +182,9 @@ type Command struct {
 	// Keys 受影响的键（源键 + 目标键；只读命令同样会填）
 	Keys []string
 	// KeysKnown 键是否被完整识别：false 表示命令未登记语义
-	KeysKnown bool
+	KeysKnown     bool
+	validationErr error
+	shared        *rediscommand.Command
 }
 
 // Parse 解析一行命令
@@ -208,96 +196,22 @@ func Parse(line string) (*Command, error) {
 	if len(args) == 0 {
 		return nil, errors.New("Redis 命令不能为空")
 	}
-	name := strings.ToUpper(args[0])
-	src, dst, known := commandKeys(args)
-	return &Command{
-		Name:      name,
-		Args:      args,
-		Kind:      classify(name),
-		Keys:      allKeys(src, dst),
-		KeysKnown: known,
-	}, nil
+	c := &Command{Name: rediscommand.CommandName(args), Args: args, Kind: classify(rediscommand.CommandName(args))}
+	shared, err := rediscommand.ParseArgs(args)
+	if err != nil {
+		c.validationErr = err
+		return c, nil
+	}
+	c.Kind = shared.Kind
+	c.Args = shared.Args
+	c.Keys = allKeys(shared.SourceKeys, shared.DestinationKeys)
+	c.KeysKnown = true
+	c.shared = shared
+	return c, nil
 }
 
-// Split 按 redis-cli 的参数规则切词：空白分隔，双引号内解析 \n \xHH 等转义，
-// 单引号内只识别 \' 与 \\。与主程序 src/lib/rediscmd.Split 的实现保持一致。
-func Split(line string) ([]string, error) {
-	var (
-		args  []string
-		cur   strings.Builder
-		quote byte
-		has   bool
-	)
-	flush := func() {
-		if has {
-			args = append(args, cur.String())
-			cur.Reset()
-			has = false
-		}
-	}
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case quote == 0 && (c == ' ' || c == '\t' || c == '\r' || c == '\n'):
-			flush()
-		case quote == 0 && (c == '"' || c == '\''):
-			quote = c
-			has = true
-		case quote != 0 && c == quote:
-			quote = 0
-		case quote == '"' && c == '\\' && i+1 < len(line):
-			i++
-			switch line[i] {
-			case 'n':
-				cur.WriteByte('\n')
-			case 'r':
-				cur.WriteByte('\r')
-			case 't':
-				cur.WriteByte('\t')
-			case 'b':
-				cur.WriteByte('\b')
-			case 'a':
-				cur.WriteByte('\a')
-			case 'x':
-				if i+2 < len(line) {
-					var v int
-					if _, err := fmt.Sscanf(line[i+1:i+3], "%02x", &v); err == nil {
-						cur.WriteByte(byte(v))
-						i += 2
-						break
-					}
-				}
-				cur.WriteByte('x')
-			default:
-				cur.WriteByte(line[i])
-			}
-		case quote == '\'' && c == '\\' && i+1 < len(line) && (line[i+1] == '\'' || line[i+1] == '\\'):
-			i++
-			cur.WriteByte(line[i])
-		default:
-			cur.WriteByte(c)
-			has = true
-		}
-	}
-	if quote != 0 {
-		return nil, errors.New("命令里的引号没有闭合")
-	}
-	flush()
-	return args, nil
-}
-
-// classify 分类：危险/管理/脚本/主从/事务等都按结构变更处理，
-// 否则它们会落进「不是变更命令」那条分支——既拦不住也说不清理由。
-func classify(name string) int {
-	if _, ok := writeCommands[name]; ok {
-		return KindDML
-	}
-	if api.RedisIsReadCommand(name) {
-		return KindQuery
-	}
-	// 未知命令按变更处理：宁可走审批，也别把写命令当查询放行
-	return KindDDL
-}
+func Split(line string) ([]string, error) { return rediscommand.Split(line) }
+func classify(name string) int            { return rediscommand.Classify(name) }
 
 // ---------- 规则用的取值helper ----------
 
@@ -336,14 +250,13 @@ func (c *Command) IntArg(i int) (int64, bool) {
 // HasAnyArg 参数里是否出现某个选项（大小写不敏感），
 // 用于判断 SET 是否带了 EX / PX / EXAT / KEEPTTL 这类过期选项。
 func (c *Command) HasAnyArg(names ...string) bool {
-	for _, a := range c.Args {
-		for _, n := range names {
-			if strings.EqualFold(a, n) {
-				return true
-			}
+	if c.shared == nil {
+		return false
+	}
+	for _, n := range names {
+		if c.shared.HasOption(n) {
+			return true
 		}
 	}
 	return false
 }
-
-

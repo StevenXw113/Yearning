@@ -58,6 +58,19 @@ type AuditRole struct {
 	RuleLevel map[string]string `json:"RuleLevel"`
 	// DDLForbidTruncate 为自研规则开关：true 表示禁止 TRUNCATE（默认 false，不生效）。
 	DDLForbidTruncate bool `json:"DDLForbidTruncate"`
+	MongoRules        `json:"mongodb"`
+
+	RedisRules `json:"redis"`
+	// Doris 建表审核规则（自研 dorischeck）：建表必须有分桶、BUCKETS 上限、副本数、KEY 模型
+	DorisRequireDistribution bool `json:"DorisRequireDistribution"`
+	DorisBucketLimit         int  `json:"DorisBucketLimit"`
+	DorisReplicationNum      int  `json:"DorisReplicationNum"`
+	DorisKeyModel            bool `json:"DorisKeyModel"`
+}
+
+// MongoRules is the persisted MongoDB rule configuration.
+type MongoRules struct {
+	Version int `json:"version"`
 	// --- MongoDB 审核规则（自研，实现在 engine/internal/mongocheck）---
 	// 上游 bytebase 没有 Mongo 规则，这几项与 SQL 规则同构：开关 + RuleLevel 级别，
 	// 都存在同一份规则集 JSON 里。true = 启用该限制。
@@ -87,6 +100,12 @@ type AuditRole struct {
 	// 这是执行期限制（静态审核拿不到命中数），由执行器读取。
 	MongoMaxAffectRows int `json:"MongoMaxAffectRows"`
 
+	RuleLevel map[string]string `json:"RuleLevel"`
+}
+
+// RedisRules is the persisted Redis rule configuration.
+type RedisRules struct {
+	Version int `json:"version"`
 	// --- Redis 审核规则（自研，实现在 engine/internal/redischeck）---
 	// 上游 bytebase 同样没有 Redis 规则，这几项与 SQL/Mongo 规则同构：
 	// 开关 + RuleLevel 级别，都存在同一份规则集 JSON 里。
@@ -145,20 +164,20 @@ type AuditRole struct {
 	RedisProtectedKeyDelete string `json:"RedisProtectedKeyDelete"`
 	RedisLargeRangeDelete   bool   `json:"RedisLargeRangeDelete"`
 	// --- 事务、脚本与特殊操作 ---
-	RedisForbidScript           bool `json:"RedisForbidScript"`
-	RedisForbidScriptManagement bool `json:"RedisForbidScriptManagement"`
-	RedisForbidWatch            bool `json:"RedisForbidWatch"`
-	RedisForbidBlockingCommand  bool `json:"RedisForbidBlockingCommand"`
-	RedisForbidSubscription     bool `json:"RedisForbidSubscription"`
-	RedisStreamStateChange      bool `json:"RedisStreamStateChange"`
-	// Doris 建表审核规则（自研 dorischeck）：建表必须有分桶、BUCKETS 上限、副本数、KEY 模型
-	DorisRequireDistribution bool `json:"DorisRequireDistribution"`
-	DorisBucketLimit         int  `json:"DorisBucketLimit"`
-	DorisReplicationNum      int  `json:"DorisReplicationNum"`
-	DorisKeyModel            bool `json:"DorisKeyModel"`
+	RedisForbidScript           bool              `json:"RedisForbidScript"`
+	RedisForbidScriptManagement bool              `json:"RedisForbidScriptManagement"`
+	RedisForbidWatch            bool              `json:"RedisForbidWatch"`
+	RedisForbidBlockingCommand  bool              `json:"RedisForbidBlockingCommand"`
+	RedisForbidSubscription     bool              `json:"RedisForbidSubscription"`
+	RedisStreamStateChange      bool              `json:"RedisStreamStateChange"`
+	RuleLevel                   map[string]string `json:"RuleLevel"`
 }
 
 type Record struct {
+	ExecutionState   string   `json:"execution_state,omitempty"`
+	Affected         uint64   `json:"affected"`
+	AffectedKnown    bool     `json:"affected_known"`
+	AffectUnit       string   `json:"affect_unit,omitempty"`
 	SQL              string   `json:"sql"`
 	AffectRows       uint     `json:"affect_rows"`
 	Status           string   `json:"status"`

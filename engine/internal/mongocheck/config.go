@@ -13,7 +13,10 @@ import (
 // IDE 里也能跳转。需要靠反射消灭的不是这些字段，而是「AuditRole 字段 → Config 字段」
 // 那一层手工映射（mongoRulesFrom 里一行一个）——规则一多必漏，漏了不报错，
 // 只是页面勾了不生效。ConfigFromAPI 用名字对应关系自动填，由 archguard 护栏核对。
+const RulesVersion = api.RulesVersion
+
 type Config struct {
+	Version int
 	// ---- 规则开关与参数：字段名与 AuditRole 的 mongo_* 字段一一对应 ----
 	ForbidEmptyFilter      bool
 	ForbidDangerous        bool
@@ -49,7 +52,7 @@ type Config struct {
 
 // ConfigFromAPI 从规则集构造 Config。
 //
-// 按名字对应关系反射填充：AuditRole 里 mongo_* 的字段，会自动填进 Config 的同名字段
+// 按名字对应关系反射填充：MongoRules 里 mongo_* 的字段，会自动填进 Config 的同名字段
 // （忽略大小写与下划线）。因此新增一条规则只需要在 Config 里加字段 + 写规则文件，
 // 不必再在 server 侧补一行映射；「AuditRole 有而 Config 没有」由
 // archguard 的 TestMongoConfigCoversAllSwitches 挡下。
@@ -58,9 +61,10 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 	if r == nil {
 		return cfg
 	}
-	cfg.Levels = r.RuleLevels
+	cfg.Version = r.MongoRules.Version
+	cfg.Levels = r.MongoRules.RuleLevels
 
-	src := reflect.ValueOf(r).Elem()
+	src := reflect.ValueOf(r.MongoRules)
 	dst := reflect.ValueOf(&cfg).Elem()
 	st := src.Type()
 	for i := 0; i < st.NumField(); i++ {

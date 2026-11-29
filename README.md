@@ -20,11 +20,11 @@ English | [简体中文](README.zh-CN.md) | [日本語](README.ja-JP.md)
 
 ## ✨ Features
 
-- **Multi-Engine Support**: Audit and execute across MySQL, PostgreSQL, MongoDB, Redis and Doris — DDL/DML/query tickets, rollback generation and query auditing for each engine type.
+- **Multi-Engine Support**: Audit and execute across MySQL, PostgreSQL, MongoDB, Redis and Doris, with engine-specific change and query capabilities. MySQL can generate rollback SQL; MongoDB/Redis recovery plans are candidates for manual review and do not guarantee transactional or concurrency-safe restoration.
 
 - **AI Assistant**: Our AI assistant offers real-time SQL optimization suggestions, enhancing SQL performance. It also supports text-to-SQL conversion, allowing users to input natural language and receive optimized SQL statements.
   
-- **SQL Audit**: Create SQL audit tickets with approval workflows and automated syntax checks. Validate SQL statements for correctness, security, and compliance. Rollback statements are automatically generated for DDL/DML operations, with a comprehensive history log for traceability.
+- **SQL Audit**: Create SQL audit tickets with approval workflows and automated syntax checks. Validate SQL statements for correctness, security, and compliance. Execution history records outcomes and affected quantities. Recovery support depends on the engine and operation; a generated plan does not mean data has been restored.
 
 - **Query Audit**: Audit user queries, restrict data sources and databases, and anonymize sensitive fields. Query records are saved for future reference.
 
@@ -35,6 +35,8 @@ English | [简体中文](README.zh-CN.md) | [日本語](README.ja-JP.md)
 - **RBAC (Role-Based Access Control)**: Create and manage roles with specific permissions, restricting access to query work orders, auditing functions, and other sensitive operations based on user roles.
 
 > \[!TIP]
+> For MongoDB/Redis setup, rule reconfiguration, execution states and recovery limitations, read the [local user guide](docs/USER_GUIDE.md). Non-MySQL development data sources created with the old contract must be reconfigured. MongoDB/Redis connections are persisted as version 1 `connection` JSON with a matching `kind` and a `mongodb` or `redis` object; legacy `ip`/`port`/`redis_mode` fields are not used as fallbacks. Authentication and TLS use the common fields; passwords retain encrypted storage and TLS PEM material uses separate fields; connection URIs must not contain credentials. Historical MongoDB/Redis configuration formats are not supported. Redis requires an explicit `connection.redis.mode` of `standalone`, `proxy` or `cluster`. The `proxy` mode currently supports connection tests, metadata and read-only queries; the engine server rejects proxy writes. Writes are supported only for native standalone instances and native clusters when all command keys share one slot. Writes must not be automatically retried after an uncertain outcome.
+>
 > For more detailed information, visit our [Yearning Guide](https://next.yearning.io)
 
 

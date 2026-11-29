@@ -4,6 +4,13 @@
     style="margin-bottom: 8px"
     :placeholder="$t('common.search')"
   />
+  <a-alert
+    v-if="dbType === 3"
+    type="info"
+    show-icon
+    message="Redis 键树是有预算的 SCAN 抽样，可能截断；数据库列表可能由 keyspace 推断，不代表完整快照。"
+    style="margin-bottom: 8px"
+  />
   <a-spin :spinning="spinning">
     <a-tree
       v-model:expandedKey="expandedKeys"

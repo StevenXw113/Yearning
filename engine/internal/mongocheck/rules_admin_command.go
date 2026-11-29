@@ -1,5 +1,7 @@
 package mongocheck
 
+import "engine/mongodb"
+
 // RuleAdminCommand 禁止账号与权限管理命令
 const RuleAdminCommand = "MongoForbidAdminCommand"
 
@@ -17,12 +19,12 @@ func (forbidAdminCommand) Category() Category  { return CategorySecurity }
 func (forbidAdminCommand) Modes() []Mode       { return []Mode{ModeWrite} }
 func (forbidAdminCommand) DefaultLevel() Level { return LevelError }
 
-// 命令清单见 command.go 的 adminCommands：分类也要用它，否则这些命令会被当成只读命令
+// 命令目录与分类共用公开 mongodb 的语义。
 func (r forbidAdminCommand) Check(cfg Config, cmd *Command) []Finding {
 	if !cfg.ForbidAdminCommand {
 		return nil
 	}
-	if _, ok := adminCommands[cmd.Name]; !ok {
+	if !mongodb.IsAdmin(cmd.bson) {
 		return nil
 	}
 	return []Finding{{

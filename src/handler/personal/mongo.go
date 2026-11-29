@@ -13,8 +13,8 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
 	"Yearning-go/src/lib/factory"
-	"Yearning-go/src/lib/mongodb"
 	"Yearning-go/src/model"
+	"engine/mongodb"
 
 	"engine/api"
 
@@ -112,34 +112,38 @@ func socketMongoResults(c yee.Context, ws *websocket.Conn, u model.CoreDataSourc
 // querySideCheckTimeout 查询侧规则审核的超时（与申请页检测一致）
 const querySideCheckTimeout = 30 * time.Second
 
-// checkQuerySide 把只读命令送引擎做查询侧规则审核（mode=query）。
-//
-// 返回要写进查询记录的命中说明，以及拦截级错误（非 nil 时不要执行）。
-//
-// 引擎不可用**不拦查询**：查询是只读的，本地已有只读白名单硬保底
-// （mongodb.ValidateQuery），没必要因为引擎离线把整个查询功能拿掉；
-// 这种情况会在审计记录里写清「未做规则审核」。
+// checkQuerySide 在执行查询前完成规则审核；规则加载和引擎错误均阻断取数。
 func checkQuerySide(source *model.CoreDataSource, schema, command string) (string, error) {
-	rule, rerr := factory.CheckDataSourceRule(source.RuleId)
-	if rerr != nil {
-		return "规则集加载失败，未做查询侧规则审核：" + rerr.Error(), nil
-	}
-	client, err := calls.Client()
-	if err != nil {
-		return "引擎不可用，未做查询侧规则审核：" + err.Error(), nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), querySideCheckTimeout)
 	defer cancel()
-	rep, err := client.Check(ctx, &api.CheckRequest{
-		Sql:    command,
-		Schema: schema,
-		Source: &api.DataSource{Kind: calls.DataSourceKind(source.DBType)},
-		Lang:   model.C.General.Lang,
-		Rule:   engine.AuditRoleToAPI(rule),
-		Mode:   engine.CheckModeQuery,
+	return checkQueryPolicy(ctx, source, schema, command, factory.CheckDataSourceRule,
+		func(ctx context.Context, req *api.CheckRequest) (*api.CheckReply, error) {
+			client, err := calls.Client()
+			if err != nil {
+				return nil, err
+			}
+			return client.Check(ctx, req)
+		})
+}
+
+func checkQueryPolicy(ctx context.Context, source *model.CoreDataSource, schema, command string,
+	load func(int) (*engine.AuditRole, error), check func(context.Context, *api.CheckRequest) (*api.CheckReply, error)) (string, error) {
+	if source == nil {
+		return "", errors.New("数据源为空")
+	}
+	rule, err := load(source.RuleId)
+	if err != nil {
+		return "", fmt.Errorf("查询规则加载失败: %w", err)
+	}
+	if rule == nil {
+		return "", errors.New("查询规则为空")
+	}
+	rep, err := check(ctx, &api.CheckRequest{
+		Sql: command, Schema: schema, Source: &api.DataSource{Kind: calls.DataSourceKind(source.DBType)},
+		Lang: model.C.General.Lang, Rule: engine.AuditRoleToAPI(rule), Mode: engine.CheckModeQuery,
 	})
 	if err != nil {
-		return "引擎不可用，未做查询侧规则审核：" + err.Error(), nil
+		return "", fmt.Errorf("查询规则审核不可用: %w", err)
 	}
 	if rep == nil || !rep.Ok {
 		msg := "查询侧审核不通过"
@@ -167,9 +171,8 @@ func runMongoCommand(client *mongo.Client, schema, command, insulateWordList str
 	if !factory.IsValidIdentifier(schema) {
 		return nil, errors.New(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE))
 	}
-	var cmd bson.D
-	// relaxed 模式：允许直接写普通 JSON 数字，不必包成 {"$numberInt":"20"}
-	if err := bson.UnmarshalExtJSON([]byte(command), false, &cmd); err != nil {
+	cmd, err := mongodb.ParseCommand(command)
+	if err != nil {
 		return nil, errors.New(`请填写 MongoDB 命令的 JSON，例如 {"find":"users","filter":{},"limit":10}：` + err.Error())
 	}
 	// 查询页的硬保底：只读命令白名单（含 aggregate 的 $out / $merge 写库阶段）。
@@ -179,17 +182,26 @@ func runMongoCommand(client *mongo.Client, schema, command, insulateWordList str
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), mongoCommandTimeout)
 	defer cancel()
-	var raw bson.M
-	if err := client.Database(schema).RunCommand(ctx, cmd).Decode(&raw); err != nil {
+	limit := model.GloOther.Load().Limit
+	if limit == 0 || limit > 1000 {
+		limit = 1000
+	}
+	cmd = boundedMongoQuery(cmd, int64(limit))
+	var wire bson.Raw
+	if err := client.Database(schema).RunCommand(ctx, cmd).Decode(&wire); err != nil {
 		return nil, err
+	}
+	var raw bson.M
+	if err := bson.Unmarshal(wire, &raw); err != nil {
+		return nil, err
+	}
+	closeMongoQueryCursor(client, schema, raw)
+	if len(wire) > maxMongoQueryBytes {
+		return nil, errors.New("MongoDB 查询响应超过字节预算")
 	}
 
 	// 脱敏沿用 SQL 版那一套：按字段名比对（大小写不敏感）
 	spec := MultiSQLRunner{InsulateWordList: factory.MapOn(lowerList(strings.Split(insulateWordList, ",")))}
-	limit := model.GloOther.Load().Limit
-	if limit == 0 {
-		limit = 1000
-	}
 
 	query := new(Query)
 	fields := make(map[string]struct{})

@@ -44,7 +44,9 @@
         <a-select
           size="small"
           style="width: 100%"
-          :value="levels[record.name] || ''"
+          :value="
+            ruleConfig(engine, record.name).RuleLevel?.[record.name] || ''
+          "
           :options="levelOptions(record)"
           @change="(v: string) => setLevel(record.name, v)"
         />
@@ -52,20 +54,20 @@
       <template v-if="column.dataIndex === 'action'">
         <a-switch
           v-if="record.tp === 0"
-          v-model:checked="engine[record.name]"
+          v-model:checked="ruleConfig(engine, record.name)[record.name]"
         ></a-switch>
         <a-input-number
           v-if="record.tp === 1"
-          v-model:value="engine[record.name]"
+          v-model:value="ruleConfig(engine, record.name)[record.name]"
         >
         </a-input-number>
         <a-input
           v-if="record.tp === 2"
-          v-model:value="engine[record.name]"
+          v-model:value="ruleConfig(engine, record.name)[record.name]"
         ></a-input>
         <a-textarea
           v-if="record.tp === 3"
-          v-model:value="engine[record.name]"
+          v-model:value="ruleConfig(engine, record.name)[record.name]"
           :rows="6"
         >
         </a-textarea>
@@ -125,6 +127,8 @@
     filterRules,
     filterByEngine,
     categoryCounts,
+    ruleConfig,
+    withRuleVersions,
     type RuleCategory,
     type RuleEngine,
   } from './rules';
@@ -212,10 +216,7 @@
     { value: 'observe', label: t('ruleLevelObserve') },
   ];
 
-  const engine = ref({} as Rules);
-
-  // 规则级别单独存一份（键为规则字段名），保存时合并进 audit_role.RuleLevel。
-  const levels = ref({} as Record<string, string>);
+  const engine = ref<Rules>(withRuleVersions());
 
   // 列表 = 分类页签 × 搜索关键字 的交集;rule 是静态名单,过滤全部走计算属性
   const activeCat = ref<RuleCategory | 'all'>('all');
@@ -224,7 +225,10 @@
   const pool = computed(() => filterByEngine(rule, props.engine));
   const counts = computed(() => categoryCounts(pool.value));
   const catOptions = computed(() => [
-    { label: `${t('ruleCatAll')} (${counts.value.all})`, value: 'all' as const },
+    {
+      label: `${t('ruleCatAll')} (${counts.value.all})`,
+      value: 'all' as const,
+    },
     ...RULE_CATEGORIES.map((c) => ({
       label: `${t(c.i18n)} (${counts.value[c.key]})`,
       value: c.key,
@@ -242,11 +246,8 @@
     keyword.value = vl;
   };
 
-  // 后端把级别放在 audit_role.RuleLevel 里，取回来单独渲染，保存时再合并回去。
   const applyRules = (r: Rules) => {
     engine.value = r;
-    levels.value = ((r as unknown as { RuleLevel?: Record<string, string> })
-      .RuleLevel || {}) as Record<string, string>;
   };
 
   // 全局规则自己拉数据（类型页签切换会重建组件，父级注入会丢）；规则集仍由父级 onRules 注入
@@ -260,11 +261,12 @@
   // （安全类 error、结构与性能类 warn）。这里必须把键删掉而不是写空串，
   // 否则页面会把「没人配过」显示成「配了某个值」。
   const setLevel = (name: string, v: string) => {
+    const levels = (ruleConfig(engine.value, name).RuleLevel ??= {});
     if (v === '') {
-      delete levels.value[name];
+      delete levels[name];
       return;
     }
-    levels.value[name] = v;
+    levels[name] = v;
   };
 
   const onRules = (r: Rules, ids: number) => {
@@ -273,10 +275,7 @@
   };
 
   const onSave = async () => {
-    const audit = {
-      ...engine.value,
-      RuleLevel: levels.value,
-    } as unknown as Rules;
+    const audit = withRuleVersions(engine.value);
     if (props.isAdd) {
       await addRules({ desc: props.desc, audit_role: audit });
     } else {

@@ -1,171 +1,81 @@
-# 统一「数据引擎」抽象 · 设计
+# 主程序数据引擎边界与结果契约
 
-> **方向变更（2026-10-23，覆盖此前「两态通道」与 `CommandExecuter` 的决策）**：
-> 所有数据引擎的执行与查询都进引擎 HTTP 通道；主程序只留元数据 / 补全 / 提交硬保底。
-> 即 `ExecuteWorkOrder` 对所有引擎都走 `client.Exec`，查询 WS 对所有引擎都走 `client.Query`；
-> `dbengine.CommandExecuter` 撤销，`dbengine` 收缩为元数据 / 补全 / 硬保底三类能力。
+本文记录当前接口职责和 MongoDB / Redis 的配置、结果及恢复约束。具体部署与升级操作见 [用户指南](../../../docs/USER_GUIDE.md)。历史迁移批次中的本地执行分支、自动探测和统一回滚保证不再作为现行接口约定。
 
-## 目标与边界
+## 职责与调用路径
 
-现在主程序里按 `db_type` 处处 `switch`（执行、元数据、查询、提交硬保底、补全，
-约 10 个文件）。本设计把它们收敛为一个**主程序侧的适配器接口 + 注册表**，
-keyed by `db_type`。
+`src/lib/dbengine.Engine` 提供 `Kind`、`ListDatabases`、`ListCollections`、`DescribeTable`、`Highlight`、`ValidateChange`。它处理主程序侧元数据、补全和提交硬保底；接口不包含 `Execute`。实现不得导入 handler 包，以免形成循环依赖。
 
-**要统一**：执行 / 回滚、元数据（库·表·字段·索引）、补全、提交硬保底。
+规则审核由引擎 HTTP 通道按 kind 分派。工单执行经主程序调用引擎 Exec，执行状态与恢复信息由上层保存。元数据、提交校验和查询的权限/脱敏/审计仍由对应主程序路径负责，不能从 Exec 的统一调用方式推断其他路径拥有相同职责。
 
-**不统一（刻意保持）**：
-- 规则审核：已经是统一入口（引擎 HTTP `Check` 按 `kind` 分派，`audit_role` 一份配置）。
-- 规则**实现**：bytebase AST（SQL） vs `mongocheck` / `redischeck`（命令解析），永远不同。
-- 执行通道：SQL（mysql/PostgreSQL）走引擎 HTTP `Exec`（binlog/OSC/前镜像），Mongo/Redis 走主程序驱动——接口里 `Execute` 对 SQL 只是"调引擎"，不强扭进同一个 DSN。
+## 规则配置
 
-## 接口
+平台持久化类型为 `src/engine.AuditRole`，内部引擎 API 类型为 `engine/api.AuditRole`。两者都嵌入类型化的 `MongoRules` / `RedisRules`，并通过 `json:"mongodb"` / `json:"redis"` 输出嵌套结构。两个规则命名空间的 `Version` 均使用 JSON 字段 `version`：非空配置必须为 1，未知版本拒绝；空配置可按 0 保存，但不可用于该引擎执行。前端默认对象及保存 payload 为两个命名空间补齐版本 1，未知版本保留供服务端拒绝。
 
-```go
-// src/lib/dbengine/engine.go
-package dbengine
+| 契约 | MySQL / SQL 既有字段 | MongoDB | Redis |
+| --- | --- | --- | --- |
+| 平台规则 JSON | 既有顶层字段及 `RuleLevel` | `mongodb.Mongo…`、`mongodb.RuleLevel` | `redis.Redis…`、`redis.RuleLevel` |
+| 内部引擎规则 JSON | 既有顶层 snake_case 字段及 `rule_levels` | `mongodb.mongo_…`、`mongodb.rule_levels` | `redis.redis_…`、`redis.rule_levels` |
 
-type Field struct{ Name, Type string }
-type Index struct{ Name string; Unique bool }
+使用类型映射转换每个引擎配置，不恢复逐字段扁平兼容映射。MongoDB / Redis 旧配置需重配，不做双格式读取。PostgreSQL 目前复用 SQL 规则，Doris 保持现有字段，不在此扩展独立命名空间。Go 字段访问可使用 promoted member；composite literal 必须显式写 `MongoRules: …` / `RedisRules: …`。
 
-// Outcome 一次执行的汇总：影响行数 + 回滚语句 + 无法自动回滚的说明。
-// SQL 引擎的回滚由引擎 HTTP 返回，命令式引擎由主程序抓前镜像——这里统一成同一形状。
-type Outcome struct {
-	Affected int64
-	Rollback []string
-	Warning  string
-}
+## 连接契约
 
-type Engine interface {
-	Kind() string // mysql / postgres / mongodb / redis
+`api.ConnectionConfig` 是版本化连接契约，`CoreDataSource.Connection` 以 JSON 持久化，对外为 `connection`。当前只接受 `version: 1`；`kind` 必须匹配数据源引擎，并且仅携带对应分支：
 
-	// ---- 元数据 ----
-	ListDatabases(ctx context.Context, src *model.CoreDataSource) ([]string, error)
-	ListCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]string, error)
-	DescribeTable(ctx context.Context, src *model.CoreDataSource, db, table string) ([]Field, error)
-	ListIndexes(ctx context.Context, src *model.CoreDataSource, db, table string) ([]Index, error)
+| kind | 引擎连接字段 |
+| --- | --- |
+| `mongodb` | `mongodb.address`、`mongodb.port`、`mongodb.auth_db` |
+| `redis` | `redis.address`、`redis.port`、`redis.mode` |
 
-	// ---- 补全 ----
-	// 返回给前端 monaco 的建议：vl=插入文本，meta 仅作分组说明（Schema/Table/Fields）。
-	Highlight(src *model.CoreDataSource, isField bool, db string) []map[string]string
+认证与 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，不移入连接 JSON。MongoDB / Redis 不回退读取旧 `IP` / `Port`（JSON 为 `ip` / `port`）、`redis_mode` 或 MongoDB 旧 `auth_database`。缺失连接对象、版本不支持或 kind 不匹配应报配置错误；非 MySQL 旧开发数据源必须重配，不做历史连接格式兼容或自动迁移。
 
-	// ---- 变更 ----
-	// 提交时的硬保底：不读规则集、不依赖引擎在线。SQL 引擎返回 nil（解析由引擎做）。
-	ValidateChange(src *model.CoreDataSource, sql string) error
-	// 执行：含回滚。SQL 走引擎 HTTP（规则复检/影响行上限在引擎内），
-	// Mongo/Redis 走主程序驱动（硬保底 → 前镜像 → 执行）。返回明细与回滚，由上层落库。
-	Execute(ctx context.Context, src *model.CoreDataSource, order *model.CoreSqlOrder, actor string) (*Outcome, error)
+MongoDB 连接由共享 `engine/mongoconn` 配置构造，支持裸地址、seed 列表及 `mongodb://` / `mongodb+srv://` URI。URI 不允许内嵌凭据；用户名/密码使用公共字段，非空 `connection.mongodb.auth_db` 覆盖 URI 的 `authSource`。保留受支持的 URI 连接选项，URI 中不得存放密钥。URI 中的 `retryWrites=true` 不能覆盖系统禁用写重试的设置。
 
-	// ---- 查询（最后迁移，可不强制） ----
-	// Query 执行一条只读命令/语句，返回结果集。脱敏与 limit 仍由上层统一处理。
-	// Query(ctx, src, db, sql) ([]map[string]any, error)  // 见「迁移 checklist」第 4 批
-}
+Redis 连接由共享 `engine/redisconn` 配置构造。`connection.redis.mode` 必填，只接受 `standalone`、`proxy`、`cluster`；不运行 `CLUSTER INFO` 自动选择模式。standalone/proxy 使用一个端点，cluster 支持 seed 列表且仅允许 db0。proxy 当前仅支持连接测试、元数据与只读查询，引擎服务拒绝 proxy 写入；写入只支持原生 standalone 及命令全部键同槽的原生 cluster，不支持跨槽写入。配置必须反映实际连接类型，不能通过将代理标记为 standalone 绕过限制。Redis URI 的认证和数据库信息使用独立配置字段。
 
-// For 按 db_type 取引擎；未注册的类型返回一个「拒绝一切」的占位实现。
-func For(dbType int) Engine
-```
+CA、客户端证书及私钥使用 PEM 内容，证书与私钥必须成对。数据库 TLS 校验证书链与主机名，不支持跳过校验；数据库 TLS 与主程序/引擎 HTTP 链路 TLS 分别配置。MongoDB 写重试和 Redis 命令自动重试/重定向重放均关闭。超时或网络错误可能发生在写入之后，上层也不得自动重放写入。
 
-## 四个实现
+## MongoDB 查询预算边界
 
-| 引擎 | Kind | 关键差异 |
-|---|---|---|
-| `sqlEngine{kind, sysSchemas}` | mysql / doris | `Execute` 调 HTTP `Exec`；元数据共用 `information_schema`（差异仅系统库列表）；`ValidateChange` 恒 nil |
-| `postgresqlEngine` | postgres | 同上，元数据走 `pg_indexes`/`columns` |
-| `mongoEngine` | mongodb | `Execute` = `mongodb.Validate` + `ConnectMongo` + `mongodb.Execute`；`ListCollections`=`MongoCollections`；`DescribeTable`=`MongoCollectionSchema`（字段名）；`ValidateChange`=`mongodb.Validate` |
-| `redisEngine` | redis | 包一层 `rediscmd` + `model/redis.go` 现有函数；回滚能力以 `Warning` 声明（如无前镜像） |
+主程序查询路径通过 `boundedMongoQuery` 约束服务端首批响应：有效行数上限不超过 1000；`find` 使用 `singleBatch=true`，并收紧 `limit` / `batchSize`；`aggregate` 在管道末尾追加 `$limit`，并设置 `cursor.batchSize`。当前仅消费首批，不发起 `getMore`；剩余游标尝试通过 `killCursors` 关闭。首批可能小于行数上限，不承诺返回全部匹配结果。
 
-每个实现文件只薄薄包一层既有函数，不搬业务逻辑——第一步是**消除 switch，不是改写语义**。
+支持的命令通过 `maxTimeMS` 限制为至多 60000 毫秒，并使用 60 秒客户端 context；更小的有效命令限额保留。聚合末尾追加限量不约束前序阶段的扫描量、中间结果或内存消耗。
 
-## 迁移 checklist（分批，每批独立可回退）
+`maxMongoQueryBytes = 16 << 20` 是原始 BSON 响应的接受限制。当前代码先读取响应并解码，再检查字节数；不得将该检查描述为网络读取、驱动缓冲区或解码内存分配的硬上限。拒绝超预算结果不意味着避免了接收与解码时的内存开销。
 
-### 批次 1 · 接口 + 注册表 + 元数据/补全/硬保底 — ✅ 已完成
-- 新建 `src/lib/dbengine/{engine.go, registry.go, sql.go, mongo.go, redis.go, rejected.go, engine_test.go}`。
-- 接口当前含 `Kind / ListDatabases / ListCollections / DescribeTable / Highlight / ValidateChange`
-  （**不含 `Execute` 与 `ListIndexes`**：前者放批次 2，后者随批次 3 的索引迁移一起进）。
-- 实现现状：mongo/redis 的元数据与硬保底已包到既有函数；sql 的元数据用 information_schema / `Pg*` 助手
-  （mysql 的 `ExcludeDbList` 过滤留 TODO 到批次 3）；`sqlEngine.Highlight` 暂返回 nil（批次 2 迁移 `common.Highlight`）。
-- 判据：`go build ./...` ✅；`go test ./src/lib/dbengine/` ✅（`TestFor` / `TestMongoValidateChange` / `TestRedisValidateChange`，离线可跑）。
+## Redis 快照预算边界
 
-### 批次 2 · 命令式引擎的执行 + 补全 — ✅ 已完成
-- **实现偏差**：SQL 执行**没有**搬进 dbengine（它和 `RunOSC`/`oscUpdate`/binlog 纠缠在 audit 里，抽进去成环）。
-  改为新增 `CommandExecuter` 接口（`Engine` + `Execute(src, order, actor) error`），只由 mongo/redis 实现；
-  `ExecuteWorkOrder` 用 `dbengine.For(...).(dbengine.CommandExecuter)` 类型断言分流，SQL 内联路径原地不动。
-- 搬移清单（逐段对照 HEAD 里的旧实现，无遗漏）：
-  - `audit/mongo.go` → `dbengine/mongo.go`：`executeMongoOrder` + `recheckMongoRules` + `recordExec` + `appendOSCInfo`；
-  - `audit/redis.go` → `dbengine/redis.go`：`executeRedisOrder` + `recheckRedisRules`；
-  - 共享辅助收敛到 `dbengine/exec.go`：`recheckChange`（mongo/redis 复检合一，超时参数化）、`recordExec`、
-    `saveRollbacks`、`writeWorkflowDetail`、`appendOSCInfo`（`oscUpdate` 语义已逐字内联）。
-  - 删 `audit/mongo.go`、`audit/redis.go`；`ExecuteWorkOrder` 的两个分支退化成一行类型断言。
-- 补全：`common.Highlight` 退化成 `dbengine.For(...).Highlight(...)`；`common.mongoHighlight` 删除（已并入 `mongoEngine.Highlight`）；
-  mysql 的 information_schema 逻辑搬进 `sqlEngine.Highlight`（含 `ExcludeDbList` 的 NOT IN），PostgreSQL 仍返回空（与迁移前一致）。
-- 判据：`go build ./...` ✅、`go vet` ✅、`go test ./src/...` ✅、引擎 `go test ./...` ✅、`vue-tsc` ✅。
-  实机对拍待本地数据库就绪（本机仅 Redis，MySQL/Mongo 需部署）。
+快照的条目数、单值及总字节数预算用于检查快照内容，不能推导出 Redis 服务端内存、网络读取、客户端分配或执行时间的硬上限。预算检查与恢复候选的完整性、事务性及并发安全是不同问题，不能用前者为后者作保证。
 
-### 批次 3 · 元数据 + 提交硬保底 — ✅ 已完成
-- 提交硬保底：`personal/post.go`、`personal/batch.go` 的 `switch src.DBType` → `dbengine.For(...).ValidateChange(...)`；
-  删除 `checkMongoOrder` / `checkRedisOrder`（逻辑即 `mongoEngine.ValidateChange` / `redisEngine.ValidateChange`）。
-- 元数据：`fetch.go` 的 `FetchBase` / `FetchTable` 里 mongo/redis/PostgreSQL 三个 early-return 分支 → `dbengine.For(...).ListDatabases/ListCollections(...)`。
-- **刻意保留内联**：MySQL 的 `SHOW DATABASES` + `ExcludeDbList(Hide)` / `SHOW TABLES` 语义与 info_schema 不同（权限视图/系统库），
-  硬统一会改行为，故 mysql 路径暂不动；字段/索引（`FetchTableFieldsOrIndexes`）因 `Field/Index` 契约与 `common.FieldInfo/IndexInfo`
-  未对齐、且 `ListIndexes` 还没进接口，也暂不动。
-- 判据：`go build ./...` ✅、`go test ./src/...` ✅、引擎 `go test ./...` ✅。
+## 持久化及前端结果
 
-### 批次 4 · 查询 WS — 暂缓（有意识地留分支）
-- 三个引擎的查询执行早已收敛到同一 `*Query{Field,Data}` 契约（`MultiSQLRunner.Run` / `runMongoCommand` / `runRedisCommand`），
-  但 `Query` 类型与三条 WS 循环（`SocketQueryResults` / `socketMongoResults` / `socketRedisResults`）都写在 `personal` 包里，
-  且与 msgpack、limit、脱敏、查询审计 `saveQueryRecord` 纠缠。
-- 抽成 `Engine.Query` 需要把 `Query` 类型下移 + 重写三处 WS 循环，收益（消除 ~2 处重复）低于回归风险。
-- 结论：本批不做，留作独立任务；接口里也**不加** `Query`（YAGNI，等真要做时再定义）。
-- `src/handler/fetch/{fetch.go,impl.go}` 的 `FetchBase`/`FetchTable`/库表树 → 接口。
-- `src/handler/personal/{post.go,batch.go}` 的 `checkMongoOrder`/`checkRedisOrder` → `ValidateChange`。
-- 判据：四引擎的库/表/字段/索引接口返回一致；Mongo/Redis 提交非法命令仍被拒、SQL 不受影响。
+`core_sql_records` 保留旧 MySQL 字段，并新增以下 JSON / Go 对应关系：
 
-### 批次 4 · 查询 WS（最重，最后）
-- `src/handler/personal/{query.go,mongo.go,redis.go}` 的执行分支 → `Engine.Query`（返回行集），
-  脱敏/limit/audit 仍在上层共用。
-- 判据：四引擎查询页回归；此批若发现 SQL 与命令式的执行/脱敏语义纠缠过深，允许**只抽 Query 签名、留部分分支**并说明原因。
+| JSON 字段 | Go 字段 | 语义 |
+| --- | --- | --- |
+| `execution_state` | `ExecutionState string` | `not_started/succeeded/failed/partial/unknown` |
+| `affected` | `Affected uint64` | 数量；必须结合确定性读取 |
+| `affected_known` | `AffectedKnown bool` | false 表示数量未知，不能将 0 解释为无影响 |
+| `affect_unit` | `AffectUnit string` | `row/document/key` |
 
-## 对拍方案（每一批的行为门禁）
+`partial` 表示已确认部分执行，`unknown` 表示最终结果无法确认。执行成功与数量确定性互相独立。不得仅用错误字符串或旧状态字段把 unknown 改成失败/成功，也不得用未知数量覆盖为已知零值。
 
-1. **单测**：`dbengine` 包对每个引擎的 `ValidateChange` / `Highlight`（用假源或真实函数）加最小用例。
-2. **引擎审核对拍**（升级/重构后）：`tools/checkdiff` 拿「迁移前 build 的引擎」与「迁移后 build 的引擎」对同一批语料（含四引擎工单）diff 输出，差异应为空。
-3. **主程序行为矩阵**：四引擎 × {提交硬保底, 执行, 回滚, 元数据, 补全} 各打一枪，对照迁移前的记录（`core_sql_records`/`core_rollbacks` 落库一致）。
-4. 每批**先跑一遍迁移前的基线**（记录输出），迁移后再跑，diff 为空才算过。
+详情 `/fetch/detail` 直接序列化记录。前端详情和归档共用状态/数量格式化：五种状态有明确中文文案，数量标明行/文档/键，未知数量显示“未知”。缺少新语义的 MySQL 记录继续使用 `state` / `affect_row`；新增列默认空值不应吞掉旧记录数量。MongoDB / Redis 不承诺历史格式兼容。
 
-## 全引擎走统一通道(HTTP) · 迁移计划（2026-10-23 新方向，覆盖上文批次 2/4 与「不做」条目）
+恢复 JSON 使用 `core_rollbacks.recovery_plan`；旧 SQL 使用 `sql`。详情回滚查询必须同时选择这两个字段，归档也应保留该列。读取恢复信息与执行恢复是两个独立操作。
 
-> 上文「批次 2」「批次 4」以及「不做」里的两态通道描述已被新方向取代，仅保留历史记录。
+## 恢复能力与安全边界
 
-**目标形态**：审核 `Check`（已统一）、执行 `Exec`、查询 `Query` 三种 RPC 全部按 `kind` 分派；
-主程序只留元数据 / 补全 / 提交硬保底（`dbengine`），`ExecuteWorkOrder` 与查询 WS 都只剩一条 RPC 调用。
+MongoDB / Redis 的恢复能力语义为 `manual_review`。能力 descriptor 只说明支持类型，不能替代实例权限检查、审批或执行前核对。返回计划只是候选，前端以转义文本只读展示，不创建自动恢复入口。当前没有恢复执行审批 API，不能将 `requires_manual_approval` 字段解释成已经实现的审批能力。
 
-**分阶段**：
+引擎服务统一出口为候选绑定 `source_id`、`source_fingerprint`、`work_id`、`database`、`created_at`、`expires_at` 和 `requires_manual_approval: true`。生成及过期时间采用 UTC，过期时间为生成后 24 小时。缺少有效源 ID 或有效版本化连接配置时不输出候选；源指纹用于人工核对身份与配置，不保证目标数据未发生变化。到期时间仅供人工审核参考，不代表具备服务端恢复执行、审批或过期拦截能力，未过期也不构成安全恢复保证。
 
-1. **引擎引入驱动与执行器**：`engine/go.mod` 加 `mongo-driver` + `go-redis`；
-   把 `src/lib/mongodb`（Execute / 前镜像 / 回滚 / WatchIndexBuild）与 `src/lib/rediscmd`（Execute / ExecuteQuery / 前镜像）搬进
-   `engine/internal/{mongodb,rediscmd}`，连接逻辑（`model.ConnectMongo` / `ConnectRedisDB`）在引擎侧用 `enginev1.DataSource` 重建一份。
-   主程序里的 `Validate` / `ValidateQuery` 留在原处（提交硬保底仍本地）。
-2. **引擎 Exec/Query 命令式实现**：`internal/server/exec.go` / `query.go` 按 `kind` 分派到 mongodb/rediscmd 实现；
-   `Record.rollback` / `ExecReply.rollback` 已有字段承载回滚语句。
-3. **主程序翻面**：`ExecuteWorkOrder` 删 `CommandExecuter` 分支，四引擎统一 `client.Exec`；
-   查询 WS 的 `socketMongoResults` / `socketRedisResults` 收敛到 `client.Query`；删 `dbengine` 里的 `Execute`/`CommandExecuter` 与 `exec.go` 共享辅助。
-4. **语义核对**：引擎离线时命令式执行/查询的 fail-closed（对齐 SQL）；`WatchIndexBuild` 进度回传与 `osc_info` 的跨进程写法；
-   查询侧只读白名单 `ValidateQuery` 移入引擎 Query 路径。
+MongoDB 前镜像与变更之间不具备并发安全恢复保证；有计划不代表使用了事务或能整体回滚。Redis 的 TTL、并发写入和后续业务变化也会影响候选有效性。候选存在不能作为完整、原子、无损恢复的承诺。任何后续恢复应由有权限人员确认现场与审批范围；未知执行结果先核实实际写入，禁止自动重试或自动执行候选。
 
-**关键风险**：引擎依赖变重；`go get` 需网络（本机 Go proxy 此前有超时）；连接/口令语义要逐一核对；
-查询从本地 fail-open 变为引擎 fail-closed。
+## 验证关注点
 
-**状态（2026-10-23，已实施）**：
-
-- 阶段 1 ✅：`engine/internal/{mongodb,rediscmd}` 搬入执行包（含测试）；引擎 `go.mod` 引入 `mongo-driver v1.17.10` + `go-redis v9.22.0`（与主模块同版本）。
-- 阶段 2 ✅：`engine/internal/server/dsconn.go` 从 `enginev1.DataSource` 重建 Mongo/Redis 连接（口令已明文，不再解密）。
-- 阶段 3 ✅：`internal/server/exec_command.go` 实现 `execMongo`/`execRedis`，`Exec` 按 kind 分派；硬保底、前镜像、回滚都在引擎侧，映射回 `ExecReply{Records, Rollback}`。
-- 阶段 4 ✅：`ExecuteWorkOrder` 删 `CommandExecuter` 分支、四引擎统一 `client.Exec`；`dbengine` 收缩为元数据/补全/硬保底；
-  主模块删 `mongodb/{exec,indexprogress}.go`、`rediscmd/{exec,snapshot}.go`（执行已搬走）。
-- **查询侧最终结论**：规则审核本就在引擎（Check mode=query）；白名单硬保底（`ValidateQuery`/`rediscmd.Validate` 的只读判定）**留在本地**——它是 fail-safe，
-  搬进引擎会让「查询页不能写」依赖引擎在线；查询执行与 MySQL 一致留在本地。故查询无需再搬，方案 B 的「预检进引擎」实质已满足。
-
-**两个行为回归（有意，已在代码注释标注）**：
-
-1. Mongo `createIndexes` 的实时构建进度（`WatchIndexBuild` → `osc_info`）：引擎没有主程序元数据库，进度回传被跳过；
-   索引是否构建完成仍由执行结果体现，详情页「在线变更」面板不再实时刷新进度。
-2. 执行前规则复检（`recheckChange`, mode=write）：随 `CommandExecuter` 撤销；SQL 执行本来也不复检，现在 Mongo/Redis 与 SQL 一致。
+- 规则测试应检查嵌套字段、默认值及引擎内级别，MySQL JSON 与 Go 语义保持原样。
+- 连接测试应覆盖 URI 选项、严格 TLS、版本及 kind 校验、拒绝 URI 内嵌凭据、必填 `connection.redis.mode`、db0 限制和禁写重试，并确认不从旧连接字段回退。
+- 结果测试应覆盖五种状态、已知零值、未知数量、文档/键/行单位和旧 MySQL 默认列回退。
+- 恢复展示测试应覆盖只读转义、manual_review 文案及 MongoDB / Redis 无 SQL 回滚提交入口；后端验证候选来源绑定与缺失配置时停止输出，不将人工审核要求误写为已实现的恢复执行审批 API。

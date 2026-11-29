@@ -1,4 +1,5 @@
 import { COMMON_URI, request } from '@/config/request';
+import type { ExecutionRecord, RecoveryRecord } from '@/types/execution';
 
 export function getRecordAxis() {
   return request.get(`${COMMON_URI}/record/axis`);
@@ -29,14 +30,8 @@ export interface ArchiveListResult {
 
 export interface ArchiveDetail {
   order: ArchiveOrder;
-  records: {
-    sql: string;
-    state: string;
-    affect_row: number;
-    time: string;
-    error?: string;
-  }[];
-  rollbacks: { sql: string }[];
+  records: ExecutionRecord[];
+  rollbacks: RecoveryRecord[];
   comments: { username: string; content: string; time: string }[];
   details: { username: string; time: string; action: string }[];
 }

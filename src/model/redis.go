@@ -3,13 +3,14 @@ package model
 import (
 	"context"
 	"fmt"
-	"net"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"Yearning-go/src/lib/enc"
+	"engine/redisconn"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -19,20 +20,6 @@ const DBTypeRedis = 3
 
 // RedisTimeout 建立连接与探活的超时
 const RedisTimeout = 15 * time.Second
-
-// 连接参数取云厂商文档推荐值（腾讯云 Redis 连接示例 / 华为云 DCS 客户端建议）。
-// 不设 MinIdleConns：客户端按会话/工单建、用完即关，预建空闲连接只会堆在服务端。
-// ponytail: 读写 2s 是文档值，大 key 假性超时就把 redisIOTimeout 调大。
-const (
-	redisDialTimeout  = 2 * time.Second
-	redisIOTimeout    = 2 * time.Second
-	redisPoolTimeout  = 3 * time.Second
-	redisPoolSize     = 200
-	redisMaxIdleConns = 200
-	redisMaxRetries   = 3
-	redisMaxRedirects = 3
-	redisConnMaxIdle  = 30 * time.Minute
-)
 
 // RedisDefaultDatabases Redis 默认的逻辑库数量（redis.conf 的 databases，默认 16）
 const RedisDefaultDatabases = 16
@@ -44,238 +31,249 @@ const RedisScanLimit = 200
 // RedisConn 统一单机与集群客户端：*redis.Client、*redis.ClusterClient 都实现该接口
 type RedisConn = redis.UniversalClient
 
-// redisUniversalOptions 单机/代理与集群共用的连接选项：
-// go-redis 的 UniversalOptions 能同时构造 *redis.Client 与 *redis.ClusterClient，
-// 省掉 Options / ClusterOptions 两份逐字段抄写。
-// 口令为空表示实例未开认证——redis 允许无密码，这里不做非空校验（Mongo 不同）；
-// Username 留空即旧版「只有密码」的 ACL 形态。
-func redisUniversalOptions(s *CoreDataSource, password string, db int) *redis.UniversalOptions {
-	return &redis.UniversalOptions{
-		Addrs:           []string{net.JoinHostPort(s.IP, strconv.Itoa(s.Port))},
-		Username:        s.Username,
-		Password:        password,
-		DB:              db,
-		DialTimeout:     redisDialTimeout,
-		ReadTimeout:     redisIOTimeout,
-		WriteTimeout:    redisIOTimeout,
-		PoolTimeout:     redisPoolTimeout,
-		PoolSize:        redisPoolSize,
-		MaxIdleConns:    redisMaxIdleConns,
-		MaxRetries:      redisMaxRetries,
-		ConnMaxIdleTime: redisConnMaxIdle,
-		MaxRedirects:    redisMaxRedirects,
+// IsRedisCluster reports the explicitly configured client topology.
+func IsRedisCluster(c RedisConn) bool { _, ok := c.(*redis.ClusterClient); return ok }
+
+func (s *CoreDataSource) redisConfig(password string, db int) (redisconn.Config, error) {
+	if err := s.Connection.Validate("redis"); err != nil {
+		return redisconn.Config{}, err
 	}
+	c := s.Connection.Redis
+	return redisconn.Config{Address: c.Address, Port: c.Port, Mode: c.Mode, DB: db, Username: s.Username, Password: password, CA: s.CAFile, Cert: s.Cert, Key: s.KeyFile}, nil
 }
 
-// RedisOptions 单机 / 云厂商 Proxy 的客户端选项
-func RedisOptions(s *CoreDataSource, password string) *redis.Options {
-	return redisUniversalOptions(s, password, 0).Simple()
-}
-
-// RedisClusterOptions 集群选项：数据源的 ip:port 只作种子节点，
-// go-redis 会经 CLUSTER SLOTS 自动发现其余节点。
-func RedisClusterOptions(s *CoreDataSource, password string) *redis.ClusterOptions {
-	return redisUniversalOptions(s, password, 0).Cluster()
-}
-
-// RedisClusterEnabled 解析 CLUSTER INFO：集群模式返回 cluster_enabled:1。
-func RedisClusterEnabled(info string) bool {
-	return strings.Contains(info, "cluster_enabled:1")
-}
-
-// IsRedisCluster 判断客户端是否为集群客户端。
-func IsRedisCluster(c RedisConn) bool {
-	_, ok := c.(*redis.ClusterClient)
-	return ok
-}
-
-// ConnectRedis 按数据源配置建立客户端（口令列先解密再建连）。
-// Redis 不经 gorm，调用方负责 Close。
 func (s *CoreDataSource) ConnectRedis() (RedisConn, error) {
-	return s.ConnectRedisWith(enc.Decrypt(C.General.SecretKey, s.Password))
+	return s.ConnectRedisContext(context.Background(), 0)
 }
-
-// ConnectRedisWith 用明文口令建连并 Ping 探活，同时自动识别部署形态：
-//   - 单机 / Proxy 集群（Twemproxy、Codis、云厂商代理）：对客户端就一个普通入口，用 Client；
-//   - Redis Cluster：CLUSTER INFO 返回 cluster_enabled:1，改用 ClusterClient（自带 MOVED/ASK 重定向）。
-//
-// 数据源管理页的「检测」已经把口令解好，这里再解一次会变成空口令——与 ConnectMongoWith 同理。
 func (s *CoreDataSource) ConnectRedisWith(password string) (RedisConn, error) {
-	client := redis.NewClient(RedisOptions(s, password))
-	ctx, cancel := context.WithTimeout(context.Background(), RedisTimeout)
-	defer cancel()
-	// 连接是懒建立的，Ping 一次才能把「地址/口令不对」在入口处暴露出来
-	if err := client.Ping(ctx).Err(); err != nil {
-		_ = client.Close()
-		return nil, err
-	}
-	// 探测是否直连集群：代理模式（腾讯云/华为云 Proxy）同样报 cluster_enabled:1，
-	// 但 CLUSTER SLOTS 给的是内网节点地址，客户端连不上；只有槽位地址与配置地址一致才切集群客户端。
-	if info, err := client.ClusterInfo(ctx).Result(); err == nil && RedisClusterEnabled(info) {
-		slots, serr := client.ClusterSlots(ctx).Result()
-		if serr == nil && slotsMatchHost(slots, s.IP) {
-			_ = client.Close()
-			cluster := redis.NewClusterClient(RedisClusterOptions(s, password))
-			if err := cluster.Ping(ctx).Err(); err != nil {
-				_ = cluster.Close()
-				return nil, err
-			}
-			return cluster, nil
-		}
-	}
-	return client, nil
+	return s.ConnectRedisWithContext(context.Background(), password, 0)
 }
-
-// slotsMatchHost 槽位节点里是否有与 host 同主机的地址（直连返回分片地址，代理返回内网地址）
-func slotsMatchHost(slots []redis.ClusterSlot, host string) bool {
-	for _, s := range slots {
-		for _, n := range s.Nodes {
-			if h, _, err := net.SplitHostPort(n.Addr); err == nil && strings.EqualFold(h, host) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// ConnectRedisDB 建连并选中指定逻辑库（工单/查询页按 dbN 指定目标库时用）。
-// go-redis 是在连接建立时按 Options.DB 发 SELECT 的，所以换库要另建客户端，
-// 不能在一个客户端上手动 SELECT（连接池里各连接的库会不一致）。
-// 集群模式只有 db0，选其它库直接报错。
 func (s *CoreDataSource) ConnectRedisDB(db int) (RedisConn, error) {
-	if db <= 0 {
-		return s.ConnectRedis()
+	return s.ConnectRedisContext(context.Background(), db)
+}
+func (s *CoreDataSource) ConnectRedisContext(ctx context.Context, db int) (RedisConn, error) {
+	password := ""
+	if s.Password != "" {
+		password = enc.Decrypt(C.General.SecretKey, s.Password)
+		if password == "" {
+			return nil, fmt.Errorf("Redis password decryption failed")
+		}
 	}
-	probe, err := s.ConnectRedis()
+	return s.ConnectRedisWithContext(ctx, password, db)
+}
+func (s *CoreDataSource) ConnectRedisWithContext(ctx context.Context, password string, db int) (RedisConn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cfg, err := s.redisConfig(password, db)
 	if err != nil {
 		return nil, err
 	}
-	if IsRedisCluster(probe) {
-		_ = probe.Close()
-		return nil, fmt.Errorf("Redis Cluster 只有 db0，不支持 db%d", db)
-	}
-	_ = probe.Close()
-
-	client := redis.NewClient(redisUniversalOptions(s, enc.Decrypt(C.General.SecretKey, s.Password), db).Simple())
-	ctx, cancel := context.WithTimeout(context.Background(), RedisTimeout)
-	defer cancel()
-	if err := client.Ping(ctx).Err(); err != nil {
-		_ = client.Close()
-		return nil, err
-	}
-	return client, nil
+	return redisconn.Open(ctx, cfg)
 }
 
-// RedisDatabases 返回可选的逻辑库名（db0..dbN），供查询页的树使用。
-// 集群只有 db0；单机/代理以 CONFIG GET databases 为准（实例配了多少就列多少，空库也要能选），
-// 托管 Redis 常禁用 CONFIG，读不到时退回 INFO keyspace / 默认 16 个。
+// RedisMetadataResult describes a bounded, best-effort view, not a snapshot.
+// Truncated is also true for database lists inferred from keyspace or defaults.
+type RedisMetadataResult struct {
+	Names        []string `json:"names"`
+	Source       string   `json:"source"`
+	Truncated    bool     `json:"truncated"`
+	NodesTotal   int      `json:"nodes_total"`
+	NodesScanned int      `json:"nodes_scanned"`
+}
+
+const (
+	redisMetadataMaxBytes = 1 << 20
+	redisMetadataMaxCalls = 100
+)
+
 func (s *CoreDataSource) RedisDatabases() ([]string, error) {
-	client, err := s.ConnectRedis()
+	result, err := s.RedisDatabasesResult(context.Background())
+	return result.Names, err
+}
+
+// RedisDatabasesResult bounds connection and metadata work by the caller's context.
+func (s *CoreDataSource) RedisDatabasesResult(ctx context.Context) (RedisMetadataResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, RedisTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return RedisMetadataResult{}, err
+	}
+	client, err := s.ConnectRedisContext(ctx, 0)
 	if err != nil {
-		return nil, err
+		return RedisMetadataResult{}, err
 	}
 	defer func() { _ = client.Close() }()
-
-	if IsRedisCluster(client) {
-		return []string{"db0"}, nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), RedisTimeout)
-	defer cancel()
-
-	n := RedisDefaultDatabases
-	if m, cerr := client.ConfigGet(ctx, "databases").Result(); cerr == nil {
-		if raw, ok := m["databases"]; ok {
-			if parsed, perr := strconv.Atoi(raw); perr == nil && parsed > 0 {
-				n = parsed
-			}
-		}
-	} else if info, ierr := client.Info(ctx, "keyspace").Result(); ierr == nil {
-		// CONFIG 被禁用时只能看 keyspace：此时列出有键的库，好过给 16 个空库
-		if dbs := keyspaceDatabases(info); len(dbs) > 0 {
-			return dbs, nil
-		}
-	}
-	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		out = append(out, "db"+strconv.Itoa(i))
-	}
-	return out, nil
+	return redisDatabaseMetadata(ctx, client, IsRedisCluster(client))
 }
 
-// keyspaceDatabases 解析 INFO keyspace 里的库名（db0:keys=3,expires=0,avg_ttl=0），按库号排序
+func redisDatabaseMetadata(ctx context.Context, client RedisConn, cluster bool) (RedisMetadataResult, error) {
+	if err := ctx.Err(); err != nil {
+		return RedisMetadataResult{}, err
+	}
+	if cluster {
+		return RedisMetadataResult{Names: []string{"db0"}, Source: "cluster"}, nil
+	}
+	if m, err := client.ConfigGet(ctx, "databases").Result(); err == nil {
+		if n, err := strconv.Atoi(m["databases"]); err == nil && n > 0 && n <= 65536 {
+			names := make([]string, n)
+			for i := range names {
+				names[i] = "db" + strconv.Itoa(i)
+			}
+			return RedisMetadataResult{Names: names, Source: "config"}, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return RedisMetadataResult{}, err
+	}
+	if info, err := client.Info(ctx, "keyspace").Result(); err == nil {
+		return RedisMetadataResult{Names: keyspaceDatabases(info), Source: "info_keyspace", Truncated: true}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return RedisMetadataResult{}, err
+	}
+	names := make([]string, RedisDefaultDatabases)
+	for i := range names {
+		names[i] = "db" + strconv.Itoa(i)
+	}
+	return RedisMetadataResult{Names: names, Source: "assumed_default", Truncated: true}, nil
+}
+
 func keyspaceDatabases(info string) []string {
 	var out []string
+	seen := make(map[string]bool)
 	for _, line := range strings.Split(info, "\n") {
-		line = strings.TrimSpace(line)
-		name, _, ok := strings.Cut(line, ":")
+		name, _, ok := strings.Cut(strings.TrimSpace(line), ":")
 		if !ok || !strings.HasPrefix(name, "db") {
 			continue
 		}
-		if _, err := strconv.Atoi(name[2:]); err != nil {
+		n, err := strconv.Atoi(name[2:])
+		if err != nil || n < 0 || n > 65535 || name != "db"+strconv.Itoa(n) || seen[name] {
 			continue
 		}
+		seen[name] = true
 		out = append(out, name)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, _ := strconv.Atoi(out[i][2:])
-		b, _ := strconv.Atoi(out[j][2:])
-		return a < b
-	})
+	sort.Slice(out, func(i, j int) bool { a, _ := strconv.Atoi(out[i][2:]); b, _ := strconv.Atoi(out[j][2:]); return a < b })
 	return out
 }
 
-// RedisScanKeys 用 SCAN 抽样键名。
-//
-// 刻意不用 KEYS：它会一次性遍历整个键空间并在大实例上阻塞服务端，
-// 这是 Redis 最常见的生产事故来源之一（也是审核规则里要拦的对象）。
 func (s *CoreDataSource) RedisScanKeys(db int, pattern string, limit int) ([]string, error) {
+	result, err := s.RedisScanKeysResult(context.Background(), db, pattern, limit)
+	return result.Names, err
+}
+
+type redisKeyScanner interface {
+	Scan(context.Context, uint64, string, int64) *redis.ScanCmd
+}
+
+// RedisScanKeysResult visits every cluster master. Any master failure fails the
+// entire result. COUNT is a hint; returned keys are independently bounded.
+func (s *CoreDataSource) RedisScanKeysResult(ctx context.Context, db int, pattern string, limit int) (RedisMetadataResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, RedisTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return RedisMetadataResult{}, err
+	}
+	client, err := s.ConnectRedisContext(ctx, db)
+	if err != nil {
+		return RedisMetadataResult{}, err
+	}
+	defer func() { _ = client.Close() }()
+	nodes := []redisKeyScanner{client}
+	source := "scan"
+	if cluster, ok := client.(*redis.ClusterClient); ok {
+		source = "cluster_scan"
+		nodes = nil
+		var mu sync.Mutex
+		err = cluster.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			mu.Lock()
+			nodes = append(nodes, node)
+			mu.Unlock()
+			return nil
+		})
+		if err != nil {
+			return RedisMetadataResult{}, err
+		}
+	}
+	return scanRedisMetadata(ctx, nodes, pattern, limit, source)
+}
+
+func scanRedisMetadata(ctx context.Context, nodes []redisKeyScanner, pattern string, limit int, source string) (RedisMetadataResult, error) {
+	if err := ctx.Err(); err != nil {
+		return RedisMetadataResult{}, err
+	}
+	if len(nodes) == 0 || len(nodes) > redisMetadataMaxCalls {
+		return RedisMetadataResult{}, fmt.Errorf("Redis metadata master count %d exceeds scan coverage budget", len(nodes))
+	}
 	if pattern == "" {
 		pattern = "*"
 	}
 	if limit <= 0 || limit > RedisScanLimit {
 		limit = RedisScanLimit
 	}
-	client, err := s.ConnectRedisDB(db)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = client.Close() }()
-
-	ctx, cancel := context.WithTimeout(context.Background(), RedisTimeout)
-	defer cancel()
-
-	var (
-		cursor uint64
-		keys   []string
-	)
-	for len(keys) < limit {
-		batch, next, serr := client.Scan(ctx, cursor, pattern, int64(limit)).Result()
-		if serr != nil {
-			return nil, serr
+	result := RedisMetadataResult{Source: source, NodesTotal: len(nodes)}
+	seen := make(map[string]bool)
+	cursors := make([]uint64, len(nodes))
+	done := make([]bool, len(nodes))
+	usedBytes, calls := 0, 0
+	budgetFull := false
+	for {
+		pending := false
+		for i, node := range nodes {
+			if done[i] {
+				continue
+			}
+			// First page of every master is mandatory, even once the result is full.
+			if calls >= redisMetadataMaxCalls || (result.NodesScanned == len(nodes) && budgetFull) {
+				result.Truncated = true
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return RedisMetadataResult{}, err
+			}
+			batch, next, err := node.Scan(ctx, cursors[i], pattern, int64(limit)).Result()
+			calls++
+			if err != nil {
+				return RedisMetadataResult{}, fmt.Errorf("Redis metadata master %d: %w", i+1, err)
+			}
+			if err := ctx.Err(); err != nil {
+				return RedisMetadataResult{}, err
+			}
+			if calls <= len(nodes) {
+				result.NodesScanned++
+			}
+			for _, key := range batch {
+				if seen[key] {
+					continue
+				}
+				if len(result.Names) >= limit || len(key)+8 > redisMetadataMaxBytes-usedBytes {
+					result.Truncated = true
+					budgetFull = true
+					continue
+				}
+				seen[key] = true
+				result.Names = append(result.Names, key)
+				usedBytes += len(key) + 8
+			}
+			cursors[i] = next
+			done[i] = next == 0
+			pending = pending || next != 0
+			if len(result.Names) >= limit {
+				budgetFull = true
+			}
 		}
-		keys = append(keys, batch...)
-		cursor = next
-		if cursor == 0 {
+		if !pending {
+			break
+		}
+		if budgetFull || calls >= redisMetadataMaxCalls {
+			result.Truncated = true
 			break
 		}
 	}
-	if len(keys) > limit {
-		keys = keys[:limit]
-	}
-	sort.Strings(keys)
-	return keys, nil
-}
-
-// RedisParseDB 把查询页传来的库名（dbN）解析成库号，非法值返回 0。
-// 库名只作为选择器使用，不参与任何命令拼接。
-func RedisParseDB(name string) int {
-	if len(name) < 3 || name[:2] != "db" {
-		return 0
-	}
-	n, err := strconv.Atoi(name[2:])
-	if err != nil || n < 0 {
-		return 0
-	}
-	return n
+	sort.Strings(result.Names)
+	return result, nil
 }

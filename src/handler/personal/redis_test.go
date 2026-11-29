@@ -2,13 +2,16 @@ package personal
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"Yearning-go/src/model"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vmihailenco/msgpack/v5"
 )
 
 // 结果转换：Redis 的返回值形态比 SQL / Mongo 都杂，逐个形态钉住
@@ -106,7 +109,7 @@ func TestRedisQueryShapes(t *testing.T) {
 func TestRedisPreviewSQL(t *testing.T) {
 	cases := map[string]string{
 		"string": "GET k",
-		"hash":   "HGETALL k",
+		"hash":   "HSCAN k 0 COUNT 100",
 		"list":   "LRANGE k 0 99",
 		"set":    "SSCAN k 0 COUNT 100",
 		"zset":   "ZRANGE k 0 99 WITHSCORES",
@@ -167,13 +170,19 @@ func TestRunRedisCommandRejectsWrites(t *testing.T) {
 	}
 }
 
-func TestRedisParseDBForQuerySchema(t *testing.T) {
-	// 库名从 WS 传来，解析成整数后参与建连（不是拼进命令），
-	// 所以非法值只会落到 db0，不存在注入面
-	cases := map[string]int{"db0": 0, "db15": 15, "db3": 3, "xx": 0, "": 0, "db-1": 0}
-	for in, want := range cases {
-		if got := model.RedisParseDB(in); got != want {
-			t.Errorf("RedisParseDB(%q) = %d, want %d", in, got, want)
+func TestRedisQueryRejectsInvalidSchemaAndSubcommandsBeforeConnecting(t *testing.T) {
+	connected := false
+	getClient := func(int) (model.RedisConn, error) { connected = true; return nil, errors.New("must not connect") }
+	for _, schema := range []string{"", "5", "garbage", "db-1", "db1x"} {
+		connected = false
+		if _, err := runRedisCommand(getClient, schema, "GET k", ""); err == nil || connected {
+			t.Errorf("invalid schema %q reached client: %v", schema, err)
+		}
+	}
+	for _, line := range []string{"MEMORY PURGE", "MEMORY DOCTOR", "SLOWLOG RESET", "LATENCY RESET", "GET k extra", "OBJECT mystery k"} {
+		connected = false
+		if _, err := runRedisCommand(getClient, "db0", line, ""); err == nil || connected {
+			t.Errorf("unsafe command %q reached client", line)
 		}
 	}
 }
@@ -204,5 +213,194 @@ func TestRedisQueryIntegration(t *testing.T) {
 	// 写命令即使能连上也必须被拦
 	if _, err := runRedisCommand(func(int) (model.RedisConn, error) { return client, nil }, "db0", "SET yrn:test:x 1", ""); err == nil {
 		t.Error("写命令应被拒绝")
+	}
+}
+
+// Budget failures must precede even acquiring a client.
+func TestRedisQueryBudgetRejectsBeforeConnecting(t *testing.T) {
+	budget := redisQueryBudget{MaxRows: 3, MaxBytes: 1024, Timeout: time.Second}
+	for _, line := range []string{"MGET a b c d", "LRANGE k 0 -1", "LRANGE k 0 3", "ZRANGE k 0 9223372036854775807 WITHSCORES", "HGETALL k", "SMEMBERS k", "ZRANGE k -2 1", "ZRANGEBYSCORE k -inf +inf", "SCAN 0 COUNT 4", "XREAD STREAMS k 0", "XREAD COUNT 2 STREAMS k k 0 0", "ECHO " + strings.Repeat("x", 1025)} {
+		t.Run(line, func(t *testing.T) {
+			called := false
+			_, err := runRedisCommandWithBudget(func(int) (model.RedisConn, error) { called = true; return nil, errors.New("must not connect") }, "db0", line, "", budget)
+			if err == nil || called {
+				t.Fatalf("budget failed to prevent connection: %v, called=%v", err, called)
+			}
+		})
+	}
+}
+
+type redisBudgetClient struct {
+	model.RedisConn
+	run func(context.Context, ...interface{}) *redis.Cmd
+}
+
+func (c redisBudgetClient) Do(ctx context.Context, args ...interface{}) *redis.Cmd {
+	return c.run(ctx, args...)
+}
+
+func TestRedisQueryBudgetBoundsExecutionAndReply(t *testing.T) {
+	b := redisQueryBudget{MaxRows: 2, MaxBytes: 4096, Timeout: 200 * time.Millisecond}
+	tests := []struct {
+		line    string
+		reply   interface{}
+		wantErr bool
+	}{
+		{"LRANGE k 0 1", []interface{}{"a", "b"}, false},
+		{"GET k", strings.Repeat("x", 4097), true},
+		{"SCAN 0", []interface{}{"9", []interface{}{"a", "b", "c"}}, true},
+		{"GET k", "short", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			called := false
+			client := redisBudgetClient{run: func(ctx context.Context, args ...interface{}) *redis.Cmd {
+				called = true
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > b.Timeout || time.Until(deadline) <= 0 {
+					t.Fatalf("query deadline missing: %v", deadline)
+				}
+				if tt.line == "SCAN 0" && (len(args) != 4 || args[2] != "COUNT" || args[3] != "2") {
+					t.Fatalf("SCAN admission must supply COUNT: %v", args)
+				}
+				return redis.NewCmdResult(tt.reply, nil)
+			}}
+			q, err := runRedisCommandWithBudget(func(int) (model.RedisConn, error) { return client, nil }, "db0", tt.line, "", b)
+			if !called || (err != nil) != tt.wantErr {
+				t.Fatalf("called=%v result=%v error=%v", called, q, err)
+			}
+		})
+	}
+}
+
+func TestRedisQueryBudgetConfiguration(t *testing.T) {
+	t.Setenv("YEARNING_REDIS_QUERY_MAX_ROWS", "2")
+	t.Setenv("YEARNING_REDIS_QUERY_MAX_BYTES", "4096")
+	t.Setenv("YEARNING_REDIS_QUERY_TIMEOUT_MS", "150")
+	called := false
+	_, err := runRedisCommand(func(int) (model.RedisConn, error) { called = true; return nil, errors.New("unexpected") }, "db0", "MGET a b c", "")
+	if err == nil || called {
+		t.Fatalf("configured row ceiling ignored: %v", err)
+	}
+	for _, pair := range [][2]string{{"YEARNING_REDIS_QUERY_MAX_ROWS", "0"}, {"YEARNING_REDIS_QUERY_MAX_BYTES", "-1"}, {"YEARNING_REDIS_QUERY_TIMEOUT_MS", "30001"}} {
+		old := os.Getenv(pair[0])
+		t.Setenv(pair[0], pair[1])
+		if _, err := loadRedisQueryBudget(); err == nil {
+			t.Errorf("invalid config accepted: %v", pair)
+		}
+		t.Setenv(pair[0], old)
+	}
+}
+
+func TestRedisPreviewQuotesAndBoundsKeys(t *testing.T) {
+	if got := redisPreviewSQL("hash", "two keys"); got != `HSCAN "two keys" 0 COUNT 100` {
+		t.Fatalf("unsafe preview: %s", got)
+	}
+}
+
+func TestRedisQueryScanPairBudgetBeforeConnecting(t *testing.T) {
+	b := redisQueryBudget{MaxRows: 3, MaxBytes: 4096, Timeout: time.Second}
+	for _, line := range []string{"HSCAN h 0 COUNT 2", "ZSCAN z 0 COUNT 2"} {
+		t.Run(line, func(t *testing.T) {
+			connected := false
+			_, err := runRedisCommandWithBudget(func(int) (model.RedisConn, error) {
+				connected = true
+				return nil, errors.New("must not connect")
+			}, "db0", line, "", b)
+			if err == nil || connected {
+				t.Fatalf("paired scan exceeded row budget before connection: err=%v connected=%v", err, connected)
+			}
+		})
+	}
+	for _, tc := range []struct{ line, count string }{
+		{"HSCAN h 0", "1"},
+		{"ZSCAN z 0", "1"},
+		{"HSCAN h 0 NOVALUES", "3"},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			client := redisBudgetClient{run: func(ctx context.Context, args ...interface{}) *redis.Cmd {
+				if args[len(args)-2] != "COUNT" || args[len(args)-1] != tc.count {
+					t.Fatalf("scan COUNT not adjusted for reply width: %v", args)
+				}
+				return redis.NewCmdResult([]interface{}{"0", []interface{}{}}, nil)
+			}}
+			if _, err := runRedisCommandWithBudget(func(int) (model.RedisConn, error) { return client, nil }, "db0", tc.line, "", b); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRedisQueryHashScanPreservesSensitiveFieldMasking(t *testing.T) {
+	q := redisQuery("HSCAN", []string{"HSCAN", "profile", "0", "COUNT", "2"}, []interface{}{"0", []interface{}{"email", "secret@example.com", "name", "alice"}}, "email")
+	if len(q.Data) != 4 || q.Data[0]["field"] != "email" || q.Data[1]["field"] == "secret@example.com" || q.Data[3]["field"] != "alice" {
+		t.Fatalf("HSCAN must mask sensitive field values and preserve other fields: %v", q.Data)
+	}
+	q = redisQuery("HSCAN", []string{"HSCAN", "user:email", "0", "COUNT", "1"}, []interface{}{"0", []interface{}{"address", "secret@example.com"}}, "email")
+	if len(q.Data) != 2 || q.Data[1]["field"] == "secret@example.com" {
+		t.Fatalf("HSCAN must also mask values of sensitive keys: %v", q.Data)
+	}
+	q = redisQuery("HSCAN", []string{"HSCAN", "profile", "0", "NOVALUES"}, []interface{}{"0", []interface{}{"email", "name"}}, "email")
+	if len(q.Data) != 2 || q.Data[0]["field"] != "email" || q.Data[1]["field"] != "name" {
+		t.Fatalf("HSCAN NOVALUES contains field names, not alternating values: %v", q.Data)
+	}
+}
+
+func TestRedisQueryScanDeduplicatesAndRefusesCluster(t *testing.T) {
+	b := redisQueryBudget{MaxRows: 2, MaxBytes: 4096, Timeout: time.Second}
+	client := redisBudgetClient{run: func(context.Context, ...interface{}) *redis.Cmd {
+		return redis.NewCmdResult([]interface{}{"8", []interface{}{"a", "a", "b"}}, nil)
+	}}
+	q, err := runRedisCommandWithBudget(func(int) (model.RedisConn, error) { return client, nil }, "db0", "SCAN 0", "", b)
+	if err != nil || len(q.Data) != 2 || q.Data[0]["key"] != "a" || q.Data[1]["key"] != "b" || q.Data[0]["cursor"] != "8" {
+		t.Fatalf("scan page=%v err=%v", q, err)
+	}
+	cluster := redis.NewClusterClient(&redis.ClusterOptions{Addrs: []string{"unreachable.invalid:6379"}})
+	defer cluster.Close()
+	_, err = runRedisCommandWithBudget(func(int) (model.RedisConn, error) { return cluster, nil }, "db0", "SCAN 0", "", b)
+	if err == nil || !strings.Contains(err.Error(), "Cluster SCAN") {
+		t.Fatalf("must refuse cluster before sending commands: %v", err)
+	}
+}
+
+func TestRedisMetadataTreeAnnotations(t *testing.T) {
+	nodes := redisMetadataTree(model.RedisMetadataResult{Names: []string{"key"}, Source: "cluster_scan", Truncated: true, NodesScanned: 2, NodesTotal: 2}, "Table", true)
+	if len(nodes) != 1 || nodes[0]["metadata_source"] != "cluster_scan" || nodes[0]["truncated"] != true || nodes[0]["nodes_scanned"] != 2 || nodes[0]["nodes_total"] != 2 {
+		t.Fatalf("metadata lost: %v", nodes)
+	}
+}
+
+func TestRedisQueryConnectionReceivesDeadline(t *testing.T) {
+	b := redisQueryBudget{MaxRows: 2, MaxBytes: 4096, Timeout: 100 * time.Millisecond}
+	called := false
+	client := redisBudgetClient{run: func(context.Context, ...interface{}) *redis.Cmd { return redis.NewCmdResult("value", nil) }}
+	_, err := runRedisCommandWithContextBudget(func(ctx context.Context, _ int) (model.RedisConn, error) {
+		called = true
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > b.Timeout {
+			t.Fatal("connection must share the execution deadline")
+		}
+		return client, nil
+	}, "db0", "GET k", "", b)
+	if err != nil || !called {
+		t.Fatalf("called=%v err=%v", called, err)
+	}
+}
+
+func TestRedisQueryScanResponseFlags(t *testing.T) {
+	for _, cursor := range []string{"0", "9"} {
+		q := redisQuery("SCAN", []string{"SCAN", "0"}, []interface{}{cursor, []interface{}{}}, "")
+		response := redisQueryResponse(q, "SCAN 0", true, 3, "")
+		data, err := msgpack.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]interface{}
+		if err := msgpack.Unmarshal(data, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded["cursor"] != cursor || decoded["has_more"] != (cursor != "0") || decoded["truncated"] != false || decoded["scan_page"] != true || decoded["export"] != true || decoded["results"] == nil {
+			t.Fatalf("missing scan/compatible response fields: %v", decoded)
+		}
 	}
 }

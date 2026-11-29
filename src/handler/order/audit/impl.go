@@ -20,8 +20,18 @@ import (
 	"fmt"
 	"github.com/cookieY/yee/logger"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"strings"
 	"time"
+)
+
+type workOrderExecutor interface {
+	Exec(context.Context, *api.ExecRequest) (*api.ExecReply, error)
+}
+
+var (
+	workOrderDB     = model.DB
+	workOrderClient = func() (workOrderExecutor, error) { return calls.Client() }
 )
 
 type Confirm struct {
@@ -57,7 +67,7 @@ func claimExecution(workId string, from ...int) bool {
 	if workId == "" || len(from) == 0 {
 		return false
 	}
-	res := model.DB().Model(&model.CoreSqlOrder{}).
+	res := workOrderDB().Model(&model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` IN ?", workId, from).
 		Updates(map[string]interface{}{
 			"status":       model.OrderStatusExecuting,
@@ -74,7 +84,7 @@ func FinalizeExecution(workId string, execErr error) {
 	if execErr != nil {
 		status = model.OrderStatusFailed
 	}
-	model.DB().Model(&model.CoreSqlOrder{}).
+	workOrderDB().Model(&model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` =?", workId, model.OrderStatusExecuting).
 		Updates(map[string]interface{}{"status": status})
 }
@@ -158,23 +168,36 @@ func execContext() (context.Context, context.CancelFunc) {
 }
 
 // ExecuteWorkOrder 执行单个工单并落明细/回滚/流水（引擎 Exec 或 gh-ost 二选一）。
+// 非 MySQL 回复缺少 ExecutionState 时，即使旧 Ok/Status 表示成功，
+// 仍保存为 unknown 并返回待人工核对错误，后续自动执行、重试和跳过均拒绝。
 // 调用方（人工执行、末级审批立即执行、定时 cron、批次执行、autoTask）必须先完成
 // 状态校验与原子抢占（executeClaimedOrder / cron 的 5→3），本函数自身不动工单状态。
 // 返回 oscAsync=true 表示本次由 gh-ost 在后台执行（收尾在其 goroutine），调用方
 // 不得再调 FinalizeExecution；actor 为操作者标识（审批人用户名、DelayScheduler 或
 // AutoTask Robot）。
 func ExecuteWorkOrder(order *model.CoreSqlOrder, actor string) (oscAsync bool, err error) {
+	return ExecuteWorkOrderWithLimit(order, actor, 0)
+}
+
+// ExecuteWorkOrderWithLimit 保留自动任务的影响数限制；0 表示仅使用规则集上限。
+// SQL 执行器读取 Rules.MaxAffectRows，取两者中更严格的非零值；Mongo/Redis 保留自身规则。
+func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffectRows uint32) (oscAsync bool, err error) {
 	var source model.CoreDataSource
 	if order == nil || order.WorkId == "" {
 		return false, errors.New(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
-	model.DB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source)
+	if err := workOrderDB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
+		return false, fmt.Errorf("读取工单数据源失败: %w", err)
+	}
 	// 所有数据源统一走引擎 Exec：MongoDB / Redis 由引擎的 execCommand 分支执行
 	// （硬保底 → 连接 → 前镜像 → 命令执行），SQL 由引擎的拆分执行路径处理；
 	// 落库（core_sql_records / core_rollbacks / 流程明细）由本函数按 Records/Rollback 统一写。
 	rule, err := factory.CheckDataSourceRule(source.RuleId)
-	if err != nil || rule == nil {
+	if err != nil {
 		return false, err
+	}
+	if rule == nil {
+		return false, errors.New("工单数据源规则不存在")
 	}
 	// 工单勾选了事务模式 → 覆写规则的 DMLTransaction（见 withTxMode 的拷贝说明）
 	rule = withTxMode(rule, order.TxMode)
@@ -190,97 +213,227 @@ func ExecuteWorkOrder(order *model.CoreSqlOrder, actor string) (oscAsync bool, e
 	// 大表 ALTER 由 gh-ost 接管做在线变更（进度写入 osc_info 供详情页展示）：
 	// gh-ost 在后台 goroutine 里跑并自行收尾，本调用立即返回；
 	// 不满足接管条件时返回 false，按原链路交给引擎执行
-	if handled, _ := RunOSC(order, &source, p, actor, rule); handled {
-		return true, nil
+	if source.DBType == 0 {
+		if handled, _ := RunOSC(order, &source, p, actor, rule); handled {
+			return true, nil
+		}
 	}
 
-	client, err := calls.Client()
+	client, err := workOrderClient()
 	if err != nil {
 		return false, err
+	}
+	wireRules := engine.AuditRoleToAPI(rule)
+	if source.DBType != model.DBTypeMongoDB && source.DBType != model.DBTypeRedis &&
+		maxAffectRows > 0 && (wireRules.MaxAffectRows == 0 || maxAffectRows < wireRules.MaxAffectRows) {
+		wireRules.MaxAffectRows = maxAffectRows
+	}
+	var marker *model.CoreSqlRecord
+	if source.DBType != 0 {
+		marker, err = prepareExecution(workOrderDB(), order, source.DBType, wireRules)
+		if err != nil {
+			return false, err
+		}
 	}
 	start := time.Now()
 	ctx, cancel := execContext()
 	defer cancel()
 	rep, err := client.Exec(ctx, &api.ExecRequest{
-		Order: calls.OrderToAPI(order),
-		Rules: engine.AuditRoleToAPI(rule),
+		Order:         calls.OrderToAPI(order),
+		Rules:         wireRules,
+		MaxAffectRows: maxAffectRows,
 		Source: &api.DataSource{
-			Ip:       source.IP,
-			Port:     int32(source.Port),
-			Username: source.Username,
-			Password: p,
-			Ca:       source.CAFile,
-			Cert:     source.Cert,
-			Key:      source.KeyFile,
-			Kind:     calls.DataSourceKind(source.DBType),
-			AuthDb:   source.AuthDatabase,
+			SourceID:   source.SourceId,
+			Ip:         source.IP,
+			Port:       int32(source.Port),
+			Username:   source.Username,
+			Password:   p,
+			Ca:         source.CAFile,
+			Cert:       source.Cert,
+			Key:        source.KeyFile,
+			Kind:       calls.DataSourceKind(source.DBType),
+			AuthDb:     source.AuthDatabase,
+			Connection: source.Connection,
 		},
 	})
+
+	execErr := calls.CombineReplyErr(rep, err)
+	if rep == nil && execErr == nil {
+		execErr = errors.New("引擎未返回执行结果，执行状态未知")
+	}
+	if rep != nil && !rep.Ok && execErr == nil {
+		execErr = errors.New("引擎执行失败")
+	}
+	if marker != nil && execErr == nil && rep.ExecutionState != "succeeded" {
+		execErr = errors.New("非 MySQL 执行结果未确认成功，请人工核对执行状态")
+	}
+
+	if saveErr := persistExecution(workOrderDB(), order, actor, rep, execErr, err != nil || rep == nil, marker); saveErr != nil {
+		return false, errors.Join(execErr, fmt.Errorf("工单执行结果落库失败，禁止自动重试: %w", saveErr))
+	}
 	if rep == nil {
-		return false, calls.CombineReplyErr(rep, err)
+		return false, execErr
 	}
-	// 先落执行明细与回滚语句：即使工单中途失败（部分语句已生效），也必须留下可回滚的依据。
-	// 逐条 Insert 收敛为一个事务的批量写入——半途失败会留下残缺明细，且逐条往返在
-	// 大工单下明显更慢。落库失败不推翻已发生的执行结果，记日志供排查。
-	records := make([]model.CoreSqlRecord, 0, len(rep.Records))
-	rollbacks := make([]model.CoreRollback, 0, len(rep.Rollback))
-	for _, r := range rep.Records {
-		rec := engine.RecordFromAPI(r)
-		records = append(records, model.CoreSqlRecord{
-			WorkId:    order.WorkId,
-			SQL:       rec.SQL,
-			State:     rec.Status,
-			Affectrow: rec.AffectRows,
-			Time:      time.Now().Format("2006-01-02 15:04"),
-			Error:     rec.Error,
-		})
-		// 执行成功的语句若带回了回滚语句，落到 core_rollbacks 供详情页「回滚语句」面板展示/重提
-		if rec.Status == "已执行" && rec.RollBack != "" {
-			rollbacks = append(rollbacks, model.CoreRollback{WorkId: order.WorkId, SQL: rec.RollBack})
-		}
-	}
-	// binlog 抓取到的整单回滚语句（覆盖多表/无主键/全表等全部场景），按语句逐条落库
-	for _, s := range rep.Rollback {
-		if s != "" {
-			rollbacks = append(rollbacks, model.CoreRollback{WorkId: order.WorkId, SQL: s})
-		}
-	}
-	if len(records) > 0 || len(rollbacks) > 0 {
-		if txErr := model.DB().Transaction(func(tx *gorm.DB) error {
-			if len(records) > 0 {
-				if err := tx.Create(&records).Error; err != nil {
-					return err
-				}
-			}
-			if len(rollbacks) > 0 {
-				return tx.Create(&rollbacks).Error
-			}
-			return nil
-		}); txErr != nil {
-			logger.DefaultLogger.Errorf("工单 %s 执行明细/回滚语句落库失败: %v", order.WorkId, txErr)
-		}
-	}
+
 	// 执行指标：成败与耗时（OSC 后台路径不计——耗时在其 goroutine 内不可测）
 	tp := "ddl"
 	if order.Type == vars.DML {
 		tp = "dml"
 	}
-	if rep.Ok {
+	if rep.Ok && execErr == nil {
 		metrics.OrdersTotal.With(tp, "success").Inc()
 	} else {
 		metrics.OrdersTotal.With(tp, "failed").Inc()
 	}
 	metrics.OrderExecDuration.Observe(time.Since(start))
-	if !rep.Ok {
-		return false, calls.CombineReplyErr(rep, err)
+	return false, execErr
+}
+
+// prepareExecution serializes even automatic callers on the order row. An unknown
+// marker must commit before dispatch, and survives any failure to store the reply.
+func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *api.AuditRole) (*model.CoreSqlRecord, error) {
+	marker := &model.CoreSqlRecord{
+		WorkId: order.WorkId, SQL: order.SQL, State: "unknown", ExecutionState: "unknown", AttemptState: "unknown",
+		Time: time.Now().Format("2006-01-02 15:04"),
 	}
-	model.DB().Create(&model.CoreWorkflowDetail{
-		WorkId:   order.WorkId,
-		Username: actor,
-		Time:     time.Now().Format("2006-01-02 15:04"),
-		Action:   i18n.DefaultLang.Load(i18n.ORDER_EXECUTE_STATE),
+	var namespace any
+	switch kind {
+	case model.DBTypeMongoDB:
+		marker.RuleVersion, namespace = rules.MongoRules.Version, rules.MongoRules
+	case model.DBTypeRedis:
+		marker.RuleVersion, namespace = rules.RedisRules.Version, rules.RedisRules
+	}
+	if namespace != nil {
+		snapshot, err := json.Marshal(namespace)
+		if err != nil {
+			return nil, fmt.Errorf("记录工单实际执行规则失败: %w", err)
+		}
+		marker.RulesSnapshot = model.JSON(snapshot)
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var current model.CoreSqlOrder
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("work_id =?", order.WorkId).First(&current).Error; err != nil {
+			return err
+		}
+		var records []model.CoreSqlRecord
+		if err := tx.Where("work_id =?", order.WorkId).Find(&records).Error; err != nil {
+			return err
+		}
+		if len(records) > 0 || order.Status == model.OrderStatusFailed || current.Status == model.OrderStatusFailed || current.Status == model.OrderStatusFinished {
+			if err := checkExecutionRecords(records); err != nil {
+				return err
+			}
+		}
+		return tx.Create(marker).Error
 	})
-	return false, nil
+	if err != nil {
+		return nil, fmt.Errorf("非 MySQL 执行保护失败: %w", err)
+	}
+	return marker, nil
+}
+
+func checkExecutionRecords(records []model.CoreSqlRecord) error {
+	states := make([]string, 0, len(records)*2)
+	for _, r := range records {
+		states = append(states, r.ExecutionState)
+		if r.AttemptState != "" {
+			states = append(states, r.AttemptState)
+		}
+	}
+	return engine.CheckExecutionRetry(states)
+}
+
+func normalizedExecutionState(state string) string {
+	switch state {
+	case "not_started", "succeeded", "failed", "partial", "unknown":
+		return state
+	default:
+		return "unknown"
+	}
+}
+
+func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep *api.ExecReply, execErr error, uncertain bool, marker *model.CoreSqlRecord) error {
+	nonMySQL := marker != nil
+	outcome := api.ExecReply{}
+	if rep != nil {
+		outcome = *rep
+	}
+	uncertain = nonMySQL && uncertain
+	if nonMySQL {
+		outcome.ExecutionState = normalizedExecutionState(outcome.ExecutionState)
+	}
+	if uncertain {
+		outcome.ExecutionState, outcome.Affected, outcome.AffectedKnown, outcome.AffectUnit = "unknown", 0, false, ""
+	}
+	records := make([]model.CoreSqlRecord, 0)
+	rollbacks := make([]model.CoreRollback, 0)
+	if rep != nil {
+		for _, r := range rep.Records {
+			record := model.CoreSqlRecord{WorkId: order.WorkId, Time: time.Now().Format("2006-01-02 15:04")}
+			if r != nil {
+				record.SQL, record.State, record.Affectrow, record.Error = r.Sql, r.Status, uint(r.AffectRows), r.Error
+				record.ExecutionState, record.Affected, record.AffectedKnown, record.AffectUnit = r.ExecutionState, r.Affected, r.AffectedKnown, r.AffectUnit
+				if r.Status == "已执行" && r.Rollback != "" {
+					rollbacks = append(rollbacks, model.CoreRollback{WorkId: order.WorkId, SQL: r.Rollback})
+				}
+			}
+			if nonMySQL {
+				record.ExecutionState = normalizedExecutionState(record.ExecutionState)
+			}
+			if uncertain {
+				record.ExecutionState, record.Affected, record.AffectedKnown, record.AffectUnit = "unknown", 0, false, ""
+			}
+			records = append(records, record)
+		}
+		for _, sql := range rep.Rollback {
+			if sql != "" {
+				rollbacks = append(rollbacks, model.CoreRollback{WorkId: order.WorkId, SQL: sql})
+			}
+		}
+	}
+	if outcome.RecoveryPlan != "" {
+		rollbacks = append(rollbacks, model.CoreRollback{WorkId: order.WorkId, RecoveryPlan: outcome.RecoveryPlan})
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if marker != nil {
+			result := *marker
+			result.ExecutionState, result.State = outcome.ExecutionState, outcome.ExecutionState
+			result.Affected, result.AffectedKnown, result.AffectUnit = outcome.Affected, outcome.AffectedKnown, outcome.AffectUnit
+			// Reuse the committed guard so the reply adds no duplicate SQL or count.
+			if len(records) > 0 {
+				result = records[0]
+				result.ID = marker.ID
+				records = records[1:]
+			}
+			result.RuleVersion, result.RulesSnapshot = marker.RuleVersion, marker.RulesSnapshot
+			result.AttemptState = outcome.ExecutionState
+			if execErr != nil && result.Error == "" {
+				result.Error = execErr.Error()
+			}
+			saved := tx.Model(marker).Select("sql", "state", "affectrow", "time", "error", "execution_state", "affected", "affected_known", "affect_unit", "attempt_state", "rule_version", "rules_snapshot").Updates(&result)
+			if saved.Error != nil {
+				return saved.Error
+			}
+			if saved.RowsAffected != 1 {
+				return errors.New("工单执行结果保护记录更新失败")
+			}
+		}
+		if len(records) > 0 {
+			if err := tx.Create(&records).Error; err != nil {
+				return err
+			}
+		}
+		if len(rollbacks) > 0 {
+			if err := tx.Create(&rollbacks).Error; err != nil {
+				return err
+			}
+		}
+		if rep != nil && rep.Ok && execErr == nil {
+			return tx.Create(&model.CoreWorkflowDetail{WorkId: order.WorkId, Username: actor,
+				Time: time.Now().Format("2006-01-02 15:04"), Action: i18n.DefaultLang.Load(i18n.ORDER_EXECUTE_STATE)}).Error
+		}
+		return nil
+	})
 }
 
 // remainingSQL 计算失败工单重试时应执行的剩余 SQL。
@@ -361,24 +514,48 @@ func remainingSQLAfter(sql string, records []model.CoreSqlRecord) (string, error
 	return remain, nil
 }
 
+// Non-MySQL commands retain their complete syntax: no command was started when
+// this policy permits continuation, so there is no executed prefix to remove.
+func retryExecutionSQL(db *gorm.DB, order *model.CoreSqlOrder, skip bool) (string, error) {
+	var source model.CoreDataSource
+	if err := db.Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
+		return "", err
+	}
+	var records []model.CoreSqlRecord
+	if err := db.Where("work_id =?", order.WorkId).Order("id asc").Find(&records).Error; err != nil {
+		return "", err
+	}
+	if source.DBType != 0 {
+		if err := checkExecutionRecords(records); err != nil {
+			return "", err
+		}
+		return order.SQL, nil
+	}
+	if skip {
+		return remainingSQLAfter(order.SQL, records)
+	}
+	executed := make([]model.CoreSqlRecord, 0, len(records))
+	for _, r := range records {
+		if r.State == "已执行" {
+			executed = append(executed, r)
+		}
+	}
+	return remainingSQL(order.SQL, executed)
+}
+
 // SkipAndContinue 数据订正场景的人工介入路径：执行中断后，人工已在数据库侧处理完
 // 失败语句（或确认放弃），从这里**跳过它继续执行后续语句**——与「重试」（把失败
 // 语句再跑一遍）互补。共用抢占(4→3)/收尾闸门与重试预览的定位逻辑。
 func SkipAndContinue(u *Confirm, user string) common.Resp {
 	var order model.CoreSqlOrder
-	model.DB().Where("work_id =?", u.WorkId).First(&order)
+	workOrderDB().Where("work_id =?", u.WorkId).First(&order)
 	if order.WorkId == "" {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
 	if order.Status != model.OrderStatusFailed {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RETRYABLE))
 	}
-	// 全量记录（已执行 + 失败，含历次尝试）：失败语句视为已处理，定位到它之后
-	var records []model.CoreSqlRecord
-	model.DB().Model(model.CoreSqlRecord{}).Select("`sql`").
-		Where("work_id =?", u.WorkId).
-		Order("id asc").Find(&records)
-	remain, err := remainingSQLAfter(order.SQL, records)
+	remain, err := retryExecutionSQL(workOrderDB(), &order, true)
 	if err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
@@ -389,7 +566,7 @@ func SkipAndContinue(u *Confirm, user string) common.Resp {
 		logger.DefaultLogger.Error(err)
 		return common.ERR_COMMON_MESSAGE(err)
 	}
-	model.DB().Create(&model.CoreWorkflowDetail{
+	workOrderDB().Create(&model.CoreWorkflowDetail{
 		WorkId:   order.WorkId,
 		Username: user,
 		Time:     time.Now().Format("2006-01-02 15:04"),
@@ -406,18 +583,14 @@ func SkipAndContinue(u *Confirm, user string) common.Resp {
 // 触发点共用防重复闸门；OSC 接管的工单重试即重新走 gh-ost（其自带影子表清理）。
 func RetryOrder(u *Confirm, user string) common.Resp {
 	var order model.CoreSqlOrder
-	model.DB().Where("work_id =?", u.WorkId).First(&order)
+	workOrderDB().Where("work_id =?", u.WorkId).First(&order)
 	if order.WorkId == "" {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
 	if order.Status != model.OrderStatusFailed {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RETRYABLE))
 	}
-	var executed []model.CoreSqlRecord
-	model.DB().Model(model.CoreSqlRecord{}).Select("`sql`").
-		Where("work_id =? AND state =?", u.WorkId, "已执行").
-		Order("id asc").Find(&executed)
-	remain, err := remainingSQL(order.SQL, executed)
+	remain, err := retryExecutionSQL(workOrderDB(), &order, false)
 	if err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
@@ -429,7 +602,7 @@ func RetryOrder(u *Confirm, user string) common.Resp {
 		logger.DefaultLogger.Error(err)
 		return common.ERR_COMMON_MESSAGE(err)
 	}
-	model.DB().Create(&model.CoreWorkflowDetail{
+	workOrderDB().Create(&model.CoreWorkflowDetail{
 		WorkId:   order.WorkId,
 		Username: user,
 		Time:     time.Now().Format("2006-01-02 15:04"),

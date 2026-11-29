@@ -22,6 +22,7 @@ import (
 	"Yearning-go/src/lib/pusher"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
+	"engine/rediscommand"
 	"errors"
 	"github.com/cookieY/sqlx"
 	"github.com/cookieY/yee"
@@ -184,7 +185,11 @@ func FetchRedisKeyDetail(c yee.Context) (err error) {
 	if u.SourceId == "" || u.DBType != model.DBTypeRedis {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
-	detail, derr := RedisKeyDetail(&u, model.RedisParseDB(c.QueryParam("schema")), key)
+	db, dbErr := rediscommand.ParseDB(c.QueryParam("schema"))
+	if dbErr != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(dbErr))
+	}
+	detail, derr := RedisKeyDetail(&u, db, key)
 	if derr != nil {
 		c.Logger().Error(derr.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(derr))

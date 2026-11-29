@@ -1,3 +1,5 @@
+import type { AffectUnit } from './execution';
+
 // 公共引用的type
 
 export interface LoginRespPayload {
@@ -81,7 +83,10 @@ export interface SQLTesting {
   level: number;
   error: string;
   sql: string;
-  affect_rows: string;
+  affect_rows: number | string;
+  affected?: number;
+  affected_known?: boolean;
+  affect_unit?: AffectUnit | '';
 }
 
 export interface AuditorList {

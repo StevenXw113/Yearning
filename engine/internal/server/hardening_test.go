@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"engine/api"
+	"engine/rediscommand"
 )
 
 // TestUnknownKindFailsClosed 未知 kind 显式拒绝：新增数据源若引擎侧未实现，
@@ -126,14 +127,14 @@ func TestMergeAlterKnownUnsafeCombos(t *testing.T) {
 
 // TestRedisParseDB 非法库名报错，不再静默落 db0。
 func TestRedisParseDB(t *testing.T) {
-	if n, err := redisParseDB("db5"); err != nil || n != 5 {
+	if n, err := rediscommand.ParseDB("db5"); err != nil || n != 5 {
 		t.Fatalf("db5 应解析为 5: %d %v", n, err)
 	}
-	if n, err := redisParseDB(""); err != nil || n != 0 {
-		t.Fatalf("空名应默认 db0: %d %v", n, err)
+	if _, err := rediscommand.ParseDB(""); err == nil {
+		t.Fatal("空名必须拒绝")
 	}
 	for _, bad := range []string{"5", "db", "dbx", "db-1", "database1"} {
-		if _, err := redisParseDB(bad); err == nil {
+		if _, err := rediscommand.ParseDB(bad); err == nil {
 			t.Fatalf("%q 应报错而不是静默落 db0", bad)
 		}
 	}

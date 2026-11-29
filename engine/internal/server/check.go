@@ -16,33 +16,19 @@ import (
 	"engine/internal/bytebase/plugin/parser/base"
 )
 
-// Check 按数据源方言分派审核。五个引擎各自独立实现、互不混用：
-//   - mongodb  → checkMongo（check_mongo.go）
-//   - redis    → checkRedis（check_redis.go）
-//   - postgres → checkPostgreSQL（check_pg.go）
-//   - doris    → checkDoris（check_doris.go，建表走 dorischeck，DML/查询走 MySQL 解析器）
-//   - mysql / 空 kind → checkSQL（check_sql.go；不填 kind 的历史调用方按 MySQL）
-//
-// 其余未知 kind 显式拒绝（fail-closed）：新增数据源若引擎侧未实现，静默按
-// MySQL 审会产出误报/漏报都难察觉的假结果，宁可报「不支持」。
+// Check dispatches through the registered engine; empty kind retains MySQL compatibility.
 func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckReply, error) {
 	if req == nil || strings.TrimSpace(req.Sql) == "" {
 		return &api.CheckReply{Ok: false, Error: "SQL 不能为空"}, nil
 	}
-	switch {
-	case isMongoSource(req.Source):
-		return checkMongo(req), nil
-	case isRedisSource(req.Source):
-		return checkRedis(req), nil
-	case isPostgreSQLSource(req.Source):
-		return checkPostgreSQL(ctx, req), nil
-	case isDorisSource(req.Source):
-		return checkDoris(ctx, req), nil
+	h, err := e.handler(req.Source.GetKind())
+	if err != nil {
+		return &api.CheckReply{Ok: false, Error: err.Error()}, nil
 	}
-	if k := strings.TrimSpace(req.Source.GetKind()); k != "" && !strings.EqualFold(k, "mysql") {
-		return &api.CheckReply{Ok: false, Error: "引擎暂不支持该数据源类型: " + k + "，请升级引擎或检查数据源配置"}, nil
+	if err := api.ValidateRules(h.kind, req.Rule); err != nil {
+		return &api.CheckReply{Error: err.Error()}, nil
 	}
-	return checkSQL(ctx, req), nil
+	return h.check(ctx, req)
 }
 
 // ---- 以下为 SQL 审核（MySQL / PostgreSQL 共用）的辅助 ----

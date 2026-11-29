@@ -1,6 +1,7 @@
 import { request, COMMON_URI, Res } from '@/config/request';
 import { OrderItem, OrderTableData, SQLTesting } from '@/types';
 import { Dayjs } from 'dayjs';
+import type { ExecutionRecord, RecoveryRecord } from '@/types/execution';
 
 export type RangeValue = [Dayjs, Dayjs];
 
@@ -196,22 +197,28 @@ export function getOrderResult(
   work_id: string,
   page: { current: number; pageSize: number },
 ) {
-  return request.get(`${COMMON_URI}/fetch/detail`, {
-    params: {
-      work_id: work_id,
-      page: page.current,
-      page_size: page.pageSize,
+  return request.get<Res<{ record: ExecutionRecord[]; count: number }>>(
+    `${COMMON_URI}/fetch/detail`,
+    {
+      params: {
+        work_id: work_id,
+        page: page.current,
+        page_size: page.pageSize,
+      },
     },
-  });
+  );
 }
 
 export function getOrderRollSQLS(work_id: string, page: number) {
-  return request.get(`${COMMON_URI}/fetch/roll`, {
-    params: {
-      work_id: work_id,
-      page: page,
+  return request.get<Res<{ sql: RecoveryRecord[]; count: number }>>(
+    `${COMMON_URI}/fetch/roll`,
+    {
+      params: {
+        work_id: work_id,
+        page: page,
+      },
     },
-  });
+  );
 }
 
 export function postOrderComment(args: Comment) {

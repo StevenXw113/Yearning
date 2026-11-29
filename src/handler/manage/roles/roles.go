@@ -89,7 +89,9 @@ func SuperRolesAdd(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
 	var after engine.AuditRole
-	_ = u.AuditRole.UnmarshalToJSON(&after)
+	if err = u.AuditRole.UnmarshalToJSON(&after); err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+	}
 	model.DB().Create(u)
 	writeRuleHistory(u.ID, engine.AuditRole{}, after, operatorName(c), "新增规则集")
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_RULE_IS_ADD)))
@@ -197,10 +199,14 @@ func SuperRoleRollback(c yee.Context) (err error) {
 // 全零会把强制类规则全关、禁止类规则全开，等于静默改变审核口径，因此要求显式
 // confirm=true 才放行；before 本来就是零值（首次配置）不算异常。
 func shouldRejectEmptyRuleSet(before, after *engine.AuditRole, confirm bool) bool {
-	if confirm || after == nil || !reflect.ValueOf(*after).IsZero() {
+	if confirm || after == nil || before == nil {
 		return false
 	}
-	return before != nil && !reflect.ValueOf(*before).IsZero()
+	// Version metadata must not bypass the existing empty-payload confirmation.
+	previous, next := *before, *after
+	previous.MongoRules.Version, previous.RedisRules.Version = 0, 0
+	next.MongoRules.Version, next.RedisRules.Version = 0, 0
+	return reflect.ValueOf(next).IsZero() && !reflect.ValueOf(previous).IsZero()
 }
 
 // loadRuleSet 读取规则集当前值：ruleId=0 为全局规则（内存缓存），>0 为 core_rules.id。

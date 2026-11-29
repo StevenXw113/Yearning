@@ -16,16 +16,55 @@
 // 只用标准库解析：本包不引入 go-redis，避免引擎依赖变重。
 package redischeck
 
-import "errors"
+import (
+	"engine/rediscommand"
+	"errors"
+	"fmt"
+	"strings"
+)
 
 // Check 审核一条 Redis 命令。
 //
 // 返回变更类型与命中的规则；第三个返回值非 nil 表示命令本身不可用：
 // 空命令、引号未闭合，或查询模式下出现的写命令。
 func Check(line string, cfg Config) (int, []Finding, error) {
+	return check(line, cfg, nil)
+}
+
+// CheckInDB audits against the actual selected schema; callers must pass the execution DB.
+func CheckInDB(line, schema string, cfg Config) (int, []Finding, error) {
+	db, err := rediscommand.ParseDB(schema)
+	if err != nil {
+		return KindDDL, nil, err
+	}
+	return check(line, cfg, &db)
+}
+
+func check(line string, cfg Config, db *int) (int, []Finding, error) {
+	if cfg.Version != RulesVersion {
+		return KindQuery, nil, fmt.Errorf("Redis rules version %d required", RulesVersion)
+	}
+	for name := range cfg.Levels {
+		if _, ok := names[name]; !ok {
+			return KindQuery, nil, fmt.Errorf("unknown rule level key %q", name)
+		}
+	}
 	cmd, err := Parse(line)
 	if err != nil {
-		return KindQuery, nil, err
+		return KindDDL, nil, err
+	}
+
+	if cfg.DbScope != "" {
+		lo, hi, ok := parseDbScope(cfg.DbScope)
+		if !ok || lo < 0 || hi < 0 || strings.TrimSpace(cfg.DbScope) == "" {
+			return cmd.Kind, nil, errors.New("invalid Redis DB scope")
+		}
+		if db == nil {
+			return cmd.Kind, nil, errors.New("Redis DB scope requires actual schema; use CheckInDB")
+		}
+		if *db < lo || *db > hi {
+			return cmd.Kind, []Finding{{Rule: "RedisDbScope", Level: LevelError, Message: fmt.Sprintf("DB %d 超出授权范围 %s", *db, cfg.DbScope)}}, nil
+		}
 	}
 
 	if cfg.queryMode() {
@@ -44,6 +83,9 @@ func Check(line string, cfg Config) (int, []Finding, error) {
 			continue
 		}
 		out = append(out, r.Check(cfg, cmd)...)
+	}
+	if cmd.validationErr != nil && Blocked(out) == nil {
+		out = append(out, Finding{Rule: "RedisCommandSyntax", Level: LevelError, Message: cmd.validationErr.Error()})
 	}
 	return cmd.Kind, out, nil
 }

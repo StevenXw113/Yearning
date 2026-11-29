@@ -2,9 +2,10 @@ package dbengine
 
 import (
 	"context"
+	"errors"
 
-	"Yearning-go/src/lib/rediscmd"
 	"Yearning-go/src/model"
+	"engine/rediscommand"
 )
 
 func init() { register(model.DBTypeRedis, redisEngine{}) }
@@ -13,13 +14,19 @@ type redisEngine struct{}
 
 func (redisEngine) Kind() string { return "redis" }
 
-func (redisEngine) ListDatabases(_ context.Context, src *model.CoreDataSource) ([]string, error) {
-	return src.RedisDatabases()
+func (redisEngine) ListDatabases(ctx context.Context, src *model.CoreDataSource) ([]string, error) {
+	result, err := src.RedisDatabasesResult(ctx)
+	return result.Names, err
 }
 
-func (redisEngine) ListCollections(_ context.Context, src *model.CoreDataSource, db string) ([]string, error) {
+func (redisEngine) ListCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]string, error) {
 	// Redis 的「表」就是键；按默认 pattern 抽样（上限由 model.RedisScanLimit 兜底）。
-	return src.RedisScanKeys(model.RedisParseDB(db), "", 0)
+	n, err := rediscommand.ParseDB(db)
+	if err != nil {
+		return nil, err
+	}
+	result, err := src.RedisScanKeysResult(ctx, n, "", 0)
+	return result.Names, err
 }
 
 func (redisEngine) DescribeTable(_ context.Context, _ *model.CoreDataSource, _, _ string) ([]Field, error) {
@@ -33,6 +40,12 @@ func (redisEngine) Highlight(_ *model.CoreDataSource, _ bool, _ string) []map[st
 }
 
 func (redisEngine) ValidateChange(_ *model.CoreDataSource, sql string) error {
-	_, _, err := rediscmd.Validate(sql)
-	return err
+	kind, _, err := rediscommand.Validate(sql)
+	if err != nil {
+		return err
+	}
+	if kind == rediscommand.KindQuery {
+		return errors.New("不是变更命令")
+	}
+	return nil
 }

@@ -349,25 +349,53 @@ func TestDorisRulesHaveFrontendEntries(t *testing.T) {
 	}
 }
 
-// auditRoleFields 返回 api.AuditRole 的全部线缆字段名（json tag，snake_case）。
+// auditRoleFields returns rule leaves, including the explicitly nested engine configurations.
 func auditRoleFields(t *testing.T) []string {
 	t.Helper()
-	st := reflect.TypeOf(api.AuditRole{})
-	out := make([]string, 0, st.NumField())
-	for i := 0; i < st.NumField(); i++ {
-		tag := st.Field(i).Tag.Get("json")
-		if idx := strings.Index(tag, ","); idx >= 0 {
-			tag = tag[:idx]
+	var out []string
+	var visit func(reflect.Type)
+	visit = func(st reflect.Type) {
+		for i := 0; i < st.NumField(); i++ {
+			f := st.Field(i)
+			if f.Anonymous && f.Type.Kind() == reflect.Struct {
+				visit(f.Type)
+				continue
+			}
+			tag := strings.Split(f.Tag.Get("json"), ",")[0]
+			if tag == "" {
+				tag = f.Name
+			}
+			out = append(out, tag)
 		}
-		if tag == "" {
-			tag = st.Field(i).Name
-		}
-		out = append(out, tag)
 	}
+	visit(reflect.TypeOf(api.AuditRole{}))
 	if len(out) == 0 {
-		t.Fatal("AuditRole 无字段，契约包可能有问题")
+		t.Fatal("AuditRole has no rule fields")
 	}
 	return out
+}
+
+func TestRuleConfigNamespaces(t *testing.T) {
+	role := reflect.TypeOf(api.AuditRole{})
+	for _, tc := range []struct {
+		field, namespace string
+		typ              reflect.Type
+	}{
+		{"MongoRules", "mongodb", reflect.TypeOf(api.MongoRules{})},
+		{"RedisRules", "redis", reflect.TypeOf(api.RedisRules{})},
+	} {
+		f, ok := role.FieldByName(tc.field)
+		if !ok || !f.Anonymous || f.Type != tc.typ || f.Tag.Get("json") != tc.namespace {
+			t.Fatalf("%s must embed its typed config under %s", tc.field, tc.namespace)
+		}
+		levels, ok := tc.typ.FieldByName("RuleLevels")
+		if !ok || levels.Tag.Get("json") != "rule_levels" {
+			t.Errorf("%s lacks its own rule_levels", tc.namespace)
+		}
+		if tc.typ.NumField() < 2 {
+			t.Errorf("%s has no rule fields", tc.namespace)
+		}
+	}
 }
 
 // normSwitch 规范化开关名后比较：Go/前端侧写 PascalCase（MongoForbidEmptyFilter），

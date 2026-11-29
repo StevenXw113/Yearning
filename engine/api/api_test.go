@@ -16,10 +16,10 @@ func TestAuditRoleRoundTrip(t *testing.T) {
 		SupportCharset: "utf8mb4", SupportCollation: "utf8mb4_general_ci",
 		MustHaveColumns: "id,created_at", DdlTablePrefix: "t_",
 		DdlColumnsMustHaveIndex: "phone", OscExpr: "pt-osc", OscSize: 1024,
-		RuleLevels:             map[string]string{"dml_where": "warn", "ddl_enable_drop_table": "error"},
-		DdlForbidTruncate:      true,
-		MongoForbidEmptyFilter: true, MongoMaxAffectRows: 1000, MongoIndexNameSpec: "idx_.*",
-		RedisKeyPrefix: "app:", RedisMaxWriteKeys: 500, RedisScanMatchRequired: true,
+		RuleLevels:               map[string]string{"dml_where": "warn", "ddl_enable_drop_table": "error"},
+		DdlForbidTruncate:        true,
+		MongoRules:               MongoRules{Version: 1, MongoForbidEmptyFilter: true, MongoMaxAffectRows: 1000, MongoIndexNameSpec: "idx_.*"},
+		RedisRules:               RedisRules{Version: 1, RedisKeyPrefix: "app:", RedisMaxWriteKeys: 500, RedisScanMatchRequired: true},
 		DorisRequireDistribution: true, DorisBucketLimit: 32, DorisReplicationNum: 3,
 	}
 	b, err := json.Marshal(in)

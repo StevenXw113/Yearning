@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"Yearning-go/src/model"
@@ -20,7 +21,7 @@ import (
 //   - 终态白名单 0 驳回 / 1 完成 / 4 失败 / 6 撤销——2 审核 / 3 执行 / 5 等待
 //     绝不触碰（gh-ost 后台收尾也在 3）；
 //   - 工单归档逐单独立事务（五表同进同出），中途崩溃不留撕裂；
-//   - INSERT IGNORE INTO archive SELECT *：work_id 已归档过就跳过插入、
+//   - INSERT IGNORE INTO archive (列名) SELECT 列名：work_id 已归档过就跳过插入、
 //     只删原表——重跑收敛（幂等），不会因历史残留死循环失败；
 //     DELETE 删除的行必然已在归档表（本轮插入或此前已归档）；
 //   - 每轮上限 archiveBatchLimit 单：首轮开启归档不会一口气搬几十万行锁库，
@@ -35,12 +36,15 @@ const archiveBatchLimit = 200
 const archiveQueryBatch = 5000
 
 // archiveOrderTables 工单归档涉及的全部表对（原表 → 归档表）。
-var archiveOrderTables = []struct{ from, to string }{
-	{"core_sql_orders", "core_sql_orders_archive"},
-	{"core_sql_records", "core_sql_records_archive"},
-	{"core_rollbacks", "core_rollbacks_archive"},
-	{"core_order_comments", "core_order_comments_archive"},
-	{"core_workflow_details", "core_workflow_details_archive"},
+var archiveOrderTables = []struct {
+	from, to string
+	row      any
+}{
+	{"core_sql_orders", "core_sql_orders_archive", &model.CoreSqlOrder{}},
+	{"core_sql_records", "core_sql_records_archive", &model.CoreSqlRecord{}},
+	{"core_rollbacks", "core_rollbacks_archive", &model.CoreRollback{}},
+	{"core_order_comments", "core_order_comments_archive", &model.CoreOrderComment{}},
+	{"core_workflow_details", "core_workflow_details_archive", &model.CoreWorkflowDetail{}},
 }
 
 // cronTabArchive 每日 03:30 执行归档（避开 TotalTickets 的 02:15）。
@@ -94,14 +98,32 @@ func archiveOrders(cutoff string) int {
 	return moved
 }
 
+// archiveColumnList uses model column names, so new and upgraded tables can have
+// different physical column order without changing the copied values.
+func archiveColumnList(db *gorm.DB, row any) (string, error) {
+	statement := &gorm.Statement{DB: db}
+	if err := statement.Parse(row); err != nil {
+		return "", err
+	}
+	columns := make([]string, len(statement.Schema.DBNames))
+	for i, name := range statement.Schema.DBNames {
+		columns[i] = statement.Quote(name)
+	}
+	return strings.Join(columns, ","), nil
+}
+
 // archiveOneOrder 单工单归档：五表 insert-ignore-select + delete 同一事务。
 // 任一步失败整体回滚——要么全在原表、要么全部收进归档表。
 func archiveOneOrder(workId string) error {
 	return model.DB().Transaction(func(tx *gorm.DB) error {
 		for _, t := range archiveOrderTables {
+			columns, err := archiveColumnList(tx, t.row)
+			if err != nil {
+				return fmt.Errorf("归档 %s 列清单: %w", t.from, err)
+			}
 			// IGNORE：该 work_id 曾归档过（人工恢复等边缘场景）时跳过插入、
 			// 只删原表，保证重跑收敛
-			if err := tx.Exec("INSERT IGNORE INTO `"+t.to+"` SELECT * FROM `"+t.from+"` WHERE work_id = ?", workId).Error; err != nil {
+			if err := tx.Exec("INSERT IGNORE INTO `"+t.to+"` ("+columns+") SELECT "+columns+" FROM `"+t.from+"` WHERE work_id = ?", workId).Error; err != nil {
 				return fmt.Errorf("迁移 %s: %w", t.from, err)
 			}
 			if err := tx.Exec("DELETE FROM `"+t.from+"` WHERE work_id = ?", workId).Error; err != nil {
@@ -116,10 +138,15 @@ func archiveOneOrder(workId string) error {
 // 分批「INSERT IGNORE → DELETE 同批」：DELETE 的行必然已在归档表
 // （本轮插入的，或更早已归档而被 IGNORE 跳过的），循环到插不进为止。
 func archiveQueryRecords(cutoff string) int64 {
+	columns, err := archiveColumnList(model.DB(), &model.CoreQueryRecord{})
+	if err != nil {
+		logger.DefaultLogger.Errorf("归档查询日志列清单失败: %v", err)
+		return 0
+	}
 	var total int64
 	for i := 0; i < 1000; i++ { // 硬上限防意外死循环（1000 批 = 500 万行/天，足够）
 		ins := model.DB().Exec(
-			"INSERT IGNORE INTO `core_query_records_archive` SELECT * FROM `core_query_records` WHERE `time` <= ? LIMIT ?",
+			"INSERT IGNORE INTO `core_query_records_archive` ("+columns+") SELECT "+columns+" FROM `core_query_records` WHERE `time` <= ? LIMIT ?",
 			cutoff, archiveQueryBatch)
 		if ins.Error != nil {
 			logger.DefaultLogger.Errorf("归档查询日志失败（第 %d 批后停止）: %v", i, ins.Error)
