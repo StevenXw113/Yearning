@@ -1,11 +1,6 @@
 // Package redischeck 实现 Redis 命令的静态审核。
 //
-// 上游 bytebase 不提供 Redis 审核规则：common.EngineSupportSQLReview(REDIS)
-// 返回 false，advisor 目录下也没有 redis 方言——proto 里的 Engine_REDIS 只是
-// 随包内化带进来的枚举值（能力矩阵必须穷举它），engine 的解析/审核链路一处都没用到。
-// 所以这一层是自研的。
-//
-// 与 SQL 侧的根本差别：SQL 审核建立在语法树之上，而 Redis 命令是一行文本，
+// 与 SQL 侧的根本差别：SQL 审核使用目标数据库原生校验，而 Redis 命令是一行文本，
 // 没有 AST 可依附。这里退一步，按 RESP 参数规则切词，再用「命令名 + 参数形态」
 // 做约束——够挡住最常见也最危险的操作（清库、服务端脚本、阻塞式全键扫描、
 // 运维管理命令、无 TTL 的写入）。

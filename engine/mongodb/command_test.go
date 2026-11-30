@@ -123,8 +123,8 @@ func TestAffected(t *testing.T) {
 
 // TestExecuteRollbackIntegration 需要真实实例：
 //
-//	MONGO_TEST_URI='mongodb://user:pwd@host:port/?authSource=admin' MONGO_TEST_DB=admin \
-//	  go test ./src/lib/mongodb/ -run Integration -v
+//	MONGO_TEST_URI='mongodb://user:pwd@host:port/?authSource=admin' MONGO_TEST_DB=yearning_test \
+//	  go test ./mongodb/ -run Integration -v
 func TestExecuteRollbackIntegration(t *testing.T) {
 	uri, dbName := os.Getenv("MONGO_TEST_URI"), os.Getenv("MONGO_TEST_DB")
 	if uri == "" || dbName == "" {
@@ -137,12 +137,27 @@ func TestExecuteRollbackIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = client.Disconnect(ctx) }()
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = client.Disconnect(cleanup)
+	})
 
-	coll := "yearning_it_tmp"
+	coll := "yearning_it_" + bson.NewObjectID().Hex()
 	c := client.Database(dbName).Collection(coll)
-	_ = c.Drop(ctx)
-	defer func() { _ = c.Drop(ctx) }()
+	if err := client.Database(dbName).CreateCollection(ctx, coll); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err := c.Drop(cleanup); err != nil {
+			t.Errorf("rollback fixture cleanup failed: %v", err)
+		}
+	})
+	fixtureCommand := func(text string) bson.D {
+		return cmd(strings.ReplaceAll(text, "yearning_it_tmp", coll))
+	}
 
 	if _, err := c.InsertMany(ctx, []interface{}{
 		bson.M{"_id": 1, "name": "alice", "age": 30},
@@ -152,7 +167,7 @@ func TestExecuteRollbackIntegration(t *testing.T) {
 	}
 
 	// 1) update：改一条，再用生成的回滚命令撤销
-	out, err := Execute(ctx, client, dbName, cmd(`{"update":"yearning_it_tmp","updates":[{"q":{"_id":1},"u":{"$set":{"age":99}}}]}`), 0)
+	out, err := Execute(ctx, client, dbName, fixtureCommand(`{"update":"yearning_it_tmp","updates":[{"q":{"_id":1},"u":{"$set":{"age":99}}}]}`), 0)
 	if err != nil {
 		t.Fatalf("update 执行失败: %v", err)
 	}
@@ -173,7 +188,7 @@ func TestExecuteRollbackIntegration(t *testing.T) {
 	}
 
 	// 2) delete：删一条再回滚，文档应原样回来
-	out, err = Execute(ctx, client, dbName, cmd(`{"delete":"yearning_it_tmp","deletes":[{"q":{"_id":2},"limit":1}]}`), 0)
+	out, err = Execute(ctx, client, dbName, fixtureCommand(`{"delete":"yearning_it_tmp","deletes":[{"q":{"_id":2},"limit":1}]}`), 0)
 	if err != nil {
 		t.Fatalf("delete 执行失败: %v", err)
 	}
@@ -189,7 +204,7 @@ func TestExecuteRollbackIntegration(t *testing.T) {
 	}
 
 	// 3) insert：插入再回滚，应被删掉
-	out, err = Execute(ctx, client, dbName, cmd(`{"insert":"yearning_it_tmp","documents":[{"_id":3,"name":"carol"}]}`), 0)
+	out, err = Execute(ctx, client, dbName, fixtureCommand(`{"insert":"yearning_it_tmp","documents":[{"_id":3,"name":"carol"}]}`), 0)
 	if err != nil {
 		t.Fatalf("insert 执行失败: %v", err)
 	}

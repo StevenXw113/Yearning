@@ -11,11 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bytebase/omni/mysql/ast"
-
-	storepb "engine/internal/bytebase/generated-go/store"
-	"engine/internal/bytebase/plugin/parser/base"
-	mysqlparser "engine/internal/bytebase/plugin/parser/mysql"
+	"engine/internal/sqltext"
 )
 
 // rollbackMaxRows 限制单条语句抓取的前镜像行数，避免大表全表扫描与结果集膨胀。
@@ -37,52 +33,49 @@ type rowQueryer interface {
 // 宁可不给回滚语句，也不给一条会写坏数据的反向语句。
 type rollbackBuilder struct {
 	*tableMeta
+	options sqltext.Options
 }
 
 func newRollbackBuilder(q rowQueryer, schema string) *rollbackBuilder {
-	return &rollbackBuilder{tableMeta: newTableMeta(q, schema)}
+	return &rollbackBuilder{tableMeta: newTableMeta(q, schema), options: sqltext.Options{Dialect: sqltext.MySQL}}
 }
 
 // build 返回单条语句的回滚 SQL 与告警；任何异常都返回空串，绝不影响执行本身。
 // 告警非空表示回滚语句缺失或不完整（如前镜像被行数上限截断），由调用方呈现给审批人。
 func (b *rollbackBuilder) build(ctx context.Context, text string) (string, string) {
-	parsed, err := base.ParseStatements(storepb.Engine_MYSQL, text)
-	if err != nil || len(parsed) == 0 {
+	tokens, err := sqltext.Scan(text, b.options)
+	if err != nil {
 		return "", ""
 	}
-	node, ok := mysqlparser.GetOmniNode(parsed[0].AST)
-	if !ok {
-		return "", ""
-	}
-	switch n := node.(type) {
-	case *ast.UpdateStmt:
+	n := sqltext.InspectDML(tokens)
+	switch n.Command {
+	case "UPDATE":
 		return b.update(ctx, text, n)
-	case *ast.DeleteStmt:
+	case "DELETE":
 		return b.delete(ctx, text, n)
-	case *ast.InsertStmt:
-		// REPLACE / ON DUPLICATE KEY UPDATE 会改写工单之前就存在的行：
-		// 按显式主键生成 DELETE 回滚会把那行旧行删掉（数据丢失），宁可不给回滚。
-		// binlog 路径能精确还原这类改写，不经过这里。
-		if n.IsReplace || len(n.OnDuplicateKey) > 0 {
-			return "", ""
+	case "INSERT":
+		if !n.UnsafeInsert {
+			return b.insert(ctx, n)
 		}
-		return b.insert(ctx, n)
 	}
 	return "", ""
 }
 
 // update 生成 UPDATE 的回滚：按前镜像逐行还原为改动前的值。
-func (b *rollbackBuilder) update(ctx context.Context, text string, n *ast.UpdateStmt) (string, string) {
-	tbl, ok := singleTable(n.Tables)
-	if !ok || n.Where == nil {
+func (b *rollbackBuilder) update(ctx context.Context, text string, n sqltext.DML) (string, string) {
+	if len(n.SetColumns) == 0 {
+		return "", ""
+	}
+	tbl, ok := n.Table, n.Single
+	if !ok || !n.HasWhere {
 		return "", ""
 	}
 	db, pks := b.primaryKeysOf(ctx, tbl)
 	if db == "" || len(pks) == 0 {
 		return "", ""
 	}
-	for _, a := range n.SetList { // 主键被改写后旧主键定位不到原行，放弃
-		if a.Column != nil && containsFold(pks, a.Column.Column) {
+	for _, name := range n.SetColumns {
+		if containsFold(pks, name) {
 			return "", ""
 		}
 	}
@@ -109,9 +102,9 @@ func (b *rollbackBuilder) update(ctx context.Context, text string, n *ast.Update
 }
 
 // delete 生成 DELETE 的回滚：把前镜像逐行重新 INSERT 回去。
-func (b *rollbackBuilder) delete(ctx context.Context, text string, n *ast.DeleteStmt) (string, string) {
-	tbl, ok := singleTable(n.Tables)
-	if !ok || n.Where == nil || len(n.Using) > 0 {
+func (b *rollbackBuilder) delete(ctx context.Context, text string, n sqltext.DML) (string, string) {
+	tbl, ok := n.Table, n.Single
+	if !ok || !n.HasWhere {
 		return "", ""
 	}
 	db, pks := b.primaryKeysOf(ctx, tbl)
@@ -137,8 +130,8 @@ func (b *rollbackBuilder) delete(ctx context.Context, text string, n *ast.Delete
 }
 
 // insert 生成 INSERT 的回滚：按语句里显式给出的主键字面量删除这些新行。
-func (b *rollbackBuilder) insert(ctx context.Context, n *ast.InsertStmt) (string, string) {
-	if n.Select != nil || n.TableSource != nil || len(n.SetList) > 0 || len(n.Values) == 0 || len(n.Columns) == 0 {
+func (b *rollbackBuilder) insert(ctx context.Context, n sqltext.DML) (string, string) {
+	if n.UnsafeInsert || len(n.Values) == 0 || len(n.Columns) == 0 {
 		return "", ""
 	}
 	db, pks := b.primaryKeysOf(ctx, n.Table)
@@ -147,9 +140,7 @@ func (b *rollbackBuilder) insert(ctx context.Context, n *ast.InsertStmt) (string
 	}
 	idx := map[string]int{}
 	for i, c := range n.Columns {
-		if c != nil {
-			idx[strings.ToLower(c.Column)] = i
-		}
+		idx[strings.ToLower(c)] = i
 	}
 	for _, pk := range pks {
 		if _, ok := idx[strings.ToLower(pk)]; !ok { // 主键没显式写，取不到新行主键
@@ -187,12 +178,16 @@ func truncationWarning(n int) string {
 
 // preImage 用原语句 WHERE 起的原文作为条件，抓取将被改动的行。
 // 条件原文直接复用（含 ORDER BY/LIMIT），保证抓到的正是这条语句将改动的行。
-func (b *rollbackBuilder) preImage(ctx context.Context, text, db string, tbl *ast.TableRef) ([][]any, []string, bool) {
-	cond, ok := topLevelWhere(text)
+func (b *rollbackBuilder) preImage(ctx context.Context, text, db string, tbl *sqltext.Table) ([][]any, []string, bool) {
+	cond, ok := topLevelWhere(text, b.options)
 	if !ok {
 		return nil, nil, false
 	}
-	if !hasLimit(cond) {
+	condTokens, err := sqltext.Scan(cond, b.options)
+	if err != nil {
+		return nil, nil, false
+	}
+	if sqltext.Find(condTokens, "LIMIT", 0) < 0 {
 		cond += fmt.Sprintf(" LIMIT %d", rollbackMaxRows)
 	}
 	q := fmt.Sprintf("SELECT * FROM %s WHERE %s", tableRefSQL(db, tbl), cond)
@@ -248,7 +243,7 @@ func (m *tableMeta) resolve(db, table string) (string, string, bool) {
 }
 
 // primaryKeysOf 返回语句里表的库名与主键列；主键缺失表示该表没有主键。
-func (m *tableMeta) primaryKeysOf(ctx context.Context, tbl *ast.TableRef) (string, []string) {
+func (m *tableMeta) primaryKeysOf(ctx context.Context, tbl *sqltext.Table) (string, []string) {
 	if tbl == nil {
 		return "", nil
 	}
@@ -301,15 +296,7 @@ func (m *tableMeta) columnQuery(ctx context.Context, query, db, table string) []
 	return out
 }
 
-func singleTable(exprs []ast.TableExpr) (*ast.TableRef, bool) {
-	if len(exprs) != 1 {
-		return nil, false
-	}
-	tbl, ok := exprs[0].(*ast.TableRef)
-	return tbl, ok
-}
-
-func tableRefSQL(db string, tbl *ast.TableRef) string {
+func tableRefSQL(db string, tbl *sqltext.Table) string {
 	q := quoteIdent(db) + "." + quoteIdent(tbl.Name)
 	if tbl.Alias != "" {
 		q += " AS " + quoteIdent(tbl.Alias)
@@ -331,43 +318,21 @@ func pkWhere(pks, cols []string, row []any) string {
 
 // topLevelWhere 返回语句顶层 WHERE 之后的原文（去掉结尾分号）。
 // 引号内文本与括号内的子查询会被跳过，避免把子查询的 WHERE 当成本条语句的条件。
-func topLevelWhere(text string) (string, bool) {
-	depth, pos := 0, -1
-	var quote byte
-	for i := 0; i < len(text); i++ {
-		c := text[i]
-		if quote != 0 {
-			switch {
-			case c == '\\':
-				i++
-			case c == quote:
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '\'', '"', '`':
-			quote = c
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth == 0 && keywordAt(text, i, "WHERE") {
-				pos = i
-			}
-		}
+func topLevelWhere(text string, options ...sqltext.Options) (string, bool) {
+	o := sqltext.Options{Dialect: sqltext.MySQL}
+	if len(options) > 0 {
+		o = options[0]
 	}
-	if pos < 0 {
+	tokens, err := sqltext.Scan(text, o)
+	if err != nil {
 		return "", false
 	}
-	cond := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text[pos+len("WHERE"):]), ";"))
-	if cond == "" {
+	i := sqltext.Find(tokens, "WHERE", 0)
+	if i < 0 {
 		return "", false
 	}
-	return cond, true
+	cond := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text[tokens[i].End:]), ";"))
+	return cond, cond != ""
 }
 
 // keywordAt 判断 text[i:] 是否以 keyword 开头且两侧是词边界。
@@ -439,23 +404,14 @@ func literal(v any) string {
 }
 
 // literalFromExpr 把 INSERT 语句里的字面量渲染成 SQL 字面量。
-func literalFromExpr(n ast.ExprNode) (string, bool) {
-	switch x := n.(type) {
-	case *ast.IntLit:
-		return strconv.FormatInt(x.Value, 10), true
-	case *ast.FloatLit:
-		return x.Value, true
-	case *ast.StringLit:
-		return quote(x.Value), true
-	case *ast.BoolLit:
-		if x.Value {
-			return "1", true
+func literalFromExpr(t sqltext.Token) (string, bool) {
+	if t.Literal {
+		if len(t.Text) < 2 || t.Text[0] != '\'' || strings.Contains(t.Text, "\\") {
+			return "", false
 		}
-		return "0", true
-	case *ast.NullLit:
-		return "NULL", true
+		return quote(strings.ReplaceAll(t.Text[1:len(t.Text)-1], "''", "'")), true
 	}
-	return "", false
+	return sqltext.Literal(t)
 }
 
 // quote 渲染字符串字面量。含单引号或反斜杠的值改用十六进制字面量：

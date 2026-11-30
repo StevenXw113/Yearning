@@ -9,7 +9,7 @@ var (
 )
 
 // Register 注册一条自定义规则，通常在 init 中调用。
-// 规则为 nil 或重名会 panic——与 Bytebase advisor.Register 的行为一致，
+// 规则为 nil 或重名会 panic——保持注册表唯一，
 // 让配置错误在启动/测试期就暴露，而不是静默失效。
 func Register(r Rule) {
 	if r == nil {

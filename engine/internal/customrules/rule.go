@@ -1,12 +1,10 @@
 // Package customrules 存放团队自研的审核规则。
 //
-// 与 internal/bytebase（从 Bytebase 上游同步、可被整体覆盖）**物理隔离**：
-// scripts/sync-bytebase.sh 只重建 internal/bytebase，绝不触碰本目录，
-// 因此升级上游时这里写的规则不会被冲掉。
-//
-// 自定义规则与上游规则由 server.Check 编排在一起：两者命中都映射为统一的 Record。
+// 与 SQL 方言策略共同由 server.Check 编排，命中映射为统一 Record。
 // 新增规则：实现 Rule，并在本包的 init 中 Register 即可（见 drop.go 示例）。
 package customrules
+
+import "engine/internal/sqltext"
 
 // Level 是规则严重级别，取值与 enginev1.Record.Level 一致
 // （0 critical / 1 error / 2 warning / 3 info）。数值越小越严重。
@@ -37,6 +35,7 @@ type Context struct {
 	SQL string
 	// Schema 为当前数据库，可能为空。
 	Schema string
+	Tokens []sqltext.Token
 }
 
 // Finding 是一条自定义规则的命中结果。

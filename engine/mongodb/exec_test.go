@@ -223,6 +223,12 @@ func TestExecuteRecoveryPreservesBSONTypes(t *testing.T) {
 					restored := raw.Lookup(tc.documentPath...).Document()
 					// Compare fields individually because snapshot maps may reorder top-level keys.
 					for _, field := range before {
+						if tc.name == "update" && field.Key == "_id" {
+							if _, err := restored.LookupErr("_id"); err == nil {
+								t.Error("update recovery must preserve _id through the selector")
+							}
+							continue
+						}
 						gotValue, wantValue := restored.Lookup(field.Key), want.Lookup(field.Key)
 						if !gotValue.Equal(wantValue) {
 							t.Errorf("restored field %q = %v (%s), want %v (%s)", field.Key, gotValue, gotValue.Type, wantValue, wantValue.Type)

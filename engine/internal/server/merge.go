@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"engine/api"
-	"engine/internal/mysqlparse"
+	"engine/internal/sqltext"
 )
 
 // reAlterTable 匹配 "ALTER TABLE <表名>" 前缀，表名支持反引号或裸标识符。
@@ -19,7 +19,7 @@ func (e *Engine) MergeAlterTables(_ context.Context, req *api.MergeAlterTablesRe
 	if req == nil || strings.TrimSpace(req.Sqls) == "" {
 		return &api.MergeAlterTablesReply{Ok: false, Error: "SQL 不能为空"}, nil
 	}
-	stmts, err := mysqlparse.Split(req.Sqls)
+	stmts, err := sqltext.SplitMySQL(req.Sqls)
 	if err != nil {
 		return &api.MergeAlterTablesReply{Ok: false, Error: err.Error()}, nil
 	}
@@ -71,8 +71,8 @@ func (e *Engine) MergeAlterTables(_ context.Context, req *api.MergeAlterTablesRe
 	// 拼出非法 SQL 会让工单直接执行失败）：
 	//   - ALGORITHM=/LOCK= 子句一条 ALTER 只能出现一次；
 	//   - FULLTEXT/SPATIAL 索引一条 ALTER 里最多一个；
-	//   - 合并结果还须过得了语法解析。
-	if !mergeSafe(bodies) || mysqlparse.Check(merged) != nil {
+	//   - 合并结果需词法完整；语法由后续原生审核校验。
+	if !mergeSafe(bodies) || sqltext.CheckLexical(merged) != nil {
 		return &api.MergeAlterTablesReply{Ok: true, Sql: strings.Join(stmts, "; ")}, nil
 	}
 	return &api.MergeAlterTablesReply{Ok: true, Sql: merged}, nil

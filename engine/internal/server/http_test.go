@@ -49,12 +49,13 @@ func postJSON(t *testing.T, cli *http.Client, url, token string, v any) (*http.R
 
 // TestEngineHTTPWire 全方法线缆端到端:JSON 进出,业务语义与旧 gRPC 版一致。
 func TestEngineHTTPWire(t *testing.T) {
+	src := nativeTestSource(t, "mysql")
 	base, stop := startHTTPTest(t, "")
 	defer stop()
 	cli := &http.Client{Timeout: 10 * time.Second}
 
 	// Check 已实现,应返回 Ok=true 且对合法 SQL 拆分出记录。
-	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: src, Schema: "native_audit",
 		Sql: "SELECT 1; SELECT 2", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusOK {
 		t.Fatalf("Check status=%d body=%s", rep.StatusCode, body)
@@ -88,7 +89,7 @@ func TestEngineHTTPWire(t *testing.T) {
 	// Query:合法 SQL 拆出语句。
 	rep, body = postJSON(t, cli, base+"/v1/query", "",
 		&api.QueryRequest{Kind: "mysql",
-			Sql: "SELECT 1; SELECT 2", InsulateWordList: "phone,email"})
+			Source: src, Schema: "native_audit", Sql: "SELECT 1; SELECT 2", InsulateWordList: "phone,email"})
 	var qr api.QueryReply
 	_ = json.Unmarshal(body, &qr)
 	if rep.StatusCode != http.StatusOK || !qr.Ok || len(qr.Records) != 2 {

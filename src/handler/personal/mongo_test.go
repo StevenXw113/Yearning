@@ -2,12 +2,16 @@ package personal
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"Yearning-go/src/model"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -92,11 +96,40 @@ func TestMongoCommandIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	// v2 起 Connect 不再收 ctx
-	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
+		if e.DatabaseName != dbName || (e.CommandName != "find" && e.CommandName != "aggregate" && e.CommandName != "listCollections" && e.CommandName != "listIndexes" && e.CommandName != "count" && e.CommandName != "distinct") {
+			return
+		}
+		fields, err := e.Command.Elements()
+		if err != nil {
+			t.Errorf("inspect query command: %v", err)
+			return
+		}
+		n := 0
+		for _, field := range fields {
+			if field.Key() == "maxTimeMS" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s must contain exactly one maxTimeMS, got %d", e.CommandName, n)
+		}
+		if comment, ok := e.Command.Lookup("comment").StringValueOK(); ok && comment == "yearning-budget-short" {
+			value, ok := e.Command.Lookup("maxTimeMS").Int64OK()
+			if !ok || value <= 0 || value > 5000 {
+				t.Errorf("smaller user budget lost: %d", value)
+			}
+		}
+	}}
+	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetMonitor(monitor))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = client.Disconnect(ctx) }()
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = client.Disconnect(cleanup)
+	})
 
 	// listCollections 是只读的非游标命令：验证 RunCommand → mongoRows → 表格契约这条链路
 	q, err := runMongoCommand(client, dbName, `{"listCollections":1}`, "")
@@ -116,4 +149,85 @@ func TestMongoCommandIntegration(t *testing.T) {
 	if _, err := runMongoCommand(client, dbName, `not-json`, ""); err == nil {
 		t.Error("非法 JSON 应报错")
 	}
+	if os.Getenv("YEARNING_MONGO_TEST_WRITES") != "1" {
+		return
+	}
+	collection := "yearning_query_" + bson.NewObjectID().Hex()
+	coll := client.Database(dbName).Collection(collection)
+	if err := client.Database(dbName).CreateCollection(ctx, collection); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err := coll.Drop(cleanup); err != nil {
+			t.Errorf("query fixture cleanup failed: %v", err)
+		}
+	})
+	if _, err := coll.InsertMany(ctx, []any{
+		bson.D{{Key: "_id", Value: 1}, {Key: "email", Value: "fixture@example.test"}, {Key: "group", Value: "a"}},
+		bson.D{{Key: "_id", Value: 2}, {Key: "email", Value: "fixture@example.test"}, {Key: "group", Value: "a"}},
+		bson.D{{Key: "_id", Value: 3}, {Key: "email", Value: "fixture@example.test"}, {Key: "group", Value: "b"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	previous := model.GloOther.Load()
+	other := *previous
+	other.Limit = 2
+	model.GloOther.Store(&other)
+	t.Cleanup(func() { model.GloOther.Store(previous) })
+	t.Run("FindLimitMaskingAndFields", func(t *testing.T) {
+		q, err := runMongoCommand(client, dbName, fmt.Sprintf(`{"find":%q,"filter":{},"sort":{"_id":1},"limit":9999}`, collection), "EMAIL")
+		if err != nil || len(q.Data) != 2 || len(q.Field) != 3 {
+			t.Fatalf("query contract: rows/fields mismatch: %v %v", q, err)
+		}
+		for _, row := range q.Data {
+			if row["email"] == "fixture@example.test" || row["email"] == nil {
+				t.Fatal("sensitive field was not masked")
+			}
+		}
+		if q.Field[0]["title"] != "_id" || q.Field[0]["fixed"] != "left" {
+			t.Fatal("field ordering contract changed")
+		}
+		q, err = runMongoCommand(client, dbName, fmt.Sprintf(`{"find":%q,"limit":1,"maxTimeMS":5000,"comment":"yearning-budget-short"}`, collection), "")
+		if err != nil || len(q.Data) != 1 {
+			t.Fatalf("smaller user limit lost: %v", err)
+		}
+	})
+	t.Run("AggregateCountDistinctAndIndexes", func(t *testing.T) {
+		for _, command := range []string{
+			fmt.Sprintf(`{"aggregate":%q,"pipeline":[{"$sort":{"_id":1}}],"cursor":{}}`, collection),
+			fmt.Sprintf(`{"count":%q,"query":{"group":"a"}}`, collection),
+			fmt.Sprintf(`{"distinct":%q,"key":"group"}`, collection),
+			fmt.Sprintf(`{"listIndexes":%q}`, collection),
+		} {
+			q, err := runMongoCommand(client, dbName, command, "")
+			if err != nil || len(q.Data) == 0 || len(q.Data) > 2 {
+				t.Fatalf("read command failed: %s: %v", command, err)
+			}
+			if strings.Contains(command, `"count"`) && q.Data[0]["n"] != int32(2) && q.Data[0]["n"] != int64(2) {
+				t.Fatalf("count result mismatch: %v", q.Data)
+			}
+		}
+	})
+	t.Run("WritesAndOutputStagesHaveNoEffects", func(t *testing.T) {
+		for _, command := range []string{
+			fmt.Sprintf(`{"delete":%q,"deletes":[{"q":{},"limit":0}]}`, collection),
+			fmt.Sprintf(`{"update":%q,"updates":[{"q":{},"u":{"$set":{"changed":true}},"multi":true}]}`, collection),
+			fmt.Sprintf(`{"aggregate":%q,"pipeline":[{"$out":%q}],"cursor":{}}`, collection, collection),
+			fmt.Sprintf(`{"aggregate":%q,"pipeline":[{"$merge":%q}],"cursor":{}}`, collection, collection),
+		} {
+			if _, err := runMongoCommand(client, dbName, command, ""); err == nil {
+				t.Fatalf("query allowed a write: %s", command)
+			}
+		}
+		n, err := coll.CountDocuments(ctx, bson.D{})
+		if err != nil || n != 3 {
+			t.Fatalf("blocked query changed fixture: count=%d err=%v", n, err)
+		}
+		n, err = coll.CountDocuments(ctx, bson.D{{Key: "changed", Value: true}})
+		if err != nil || n != 0 {
+			t.Fatal("blocked update modified fixture")
+		}
+	})
 }

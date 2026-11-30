@@ -16,6 +16,8 @@ import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/lib/permission"
+	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"engine/rediscommand"
 
@@ -29,6 +31,13 @@ import (
 // 正常命令是毫秒级的，30 秒已相当宽裕；需要长时间执行的命令
 // （KEYS 全量遍历之类）本来就被只读白名单与审核规则挡在外面。
 const redisCommandTimeout = 30 * time.Second
+
+func redisMetadataPermitted(c yee.Context, sourceID string) bool {
+	user := new(factory.Token).JwtParse(c).Username
+	return user != "" && sourceID != "" && permission.NewPermissionService(model.DB()).Equal(&permission.Control{
+		User: user, Kind: vars.QUERY, SourceId: sourceID,
+	})
+}
 
 // FetchRedisDatabaseInfo 列出 Redis 的逻辑库（db0..dbN，树的第一层）。
 // 契约与 MySQL / Mongo 版一致：带上 db_type，前端据此决定右键生成什么语句。
@@ -675,7 +684,7 @@ func redisQueryWithLimit(name string, args []string, res interface{}, insulateWo
 	showKey := scalarKeyCommands[strings.ToUpper(name)] && key != ""
 	scalar := func(v interface{}) *Query {
 		val := redisDisplay(v)
-		if sensitive(key) {
+		if sensitive(key) || (strings.EqualFold(name, "HGET") && len(args) > 2 && sensitive(args[2])) {
 			val = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
 		}
 		q := new(Query)
@@ -698,7 +707,7 @@ func redisQueryWithLimit(name string, args []string, res interface{}, insulateWo
 				break
 			}
 			val := p[1]
-			if sensitive(p[0]) {
+			if sensitive(key) || sensitive(p[0]) {
 				val = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
 			}
 			query.Data = append(query.Data, map[string]interface{}{"field": p[0], "value": val})
@@ -774,6 +783,9 @@ func redisQueryWithLimit(name string, args []string, res interface{}, insulateWo
 				if hashValues && i%2 == 1 && (sensitive(key) || sensitive(redisDisplayRaw(items[i-1]))) {
 					val = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
 				}
+				if (strings.EqualFold(name, "SSCAN") || strings.EqualFold(name, "ZSCAN")) && sensitive(key) {
+					val = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
+				}
 				query.Data = append(query.Data, map[string]interface{}{"cursor": cursor, title: val})
 			}
 			return query
@@ -784,7 +796,7 @@ func redisQueryWithLimit(name string, args []string, res interface{}, insulateWo
 			for i := 0; i+1 < len(v) && uint64(len(query.Data)) < limit; i += 2 {
 				f := redisDisplay(v[i])
 				val := redisDisplay(v[i+1])
-				if sensitive(f) {
+				if sensitive(key) || sensitive(f) {
 					val = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
 				}
 				query.Data = append(query.Data, map[string]interface{}{"field": f, "value": val})
@@ -796,9 +808,13 @@ func redisQueryWithLimit(name string, args []string, res interface{}, insulateWo
 			if uint64(len(query.Data)) >= limit {
 				break
 			}
+			val := redisDisplay(item)
+			if sensitive(key) || (strings.EqualFold(name, "HMGET") && i+2 < len(args) && sensitive(args[i+2])) {
+				val = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
+			}
 			query.Data = append(query.Data, map[string]interface{}{
 				"index": i,
-				"value": redisDisplay(item),
+				"value": val,
 			})
 		}
 		return query

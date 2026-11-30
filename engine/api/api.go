@@ -102,7 +102,7 @@ type AuditRole struct {
 
 // MongoRules contains MongoDB switches, execution limits and level overrides.
 type MongoRules struct {
-	// ------- MongoDB 审核规则(internal/mongocheck,自研;上游 bytebase 无此方言)-------
+	// ------- MongoDB 审核规则(internal/mongocheck,自研)-------
 	// 语义与 SQL 侧一致:开关可关,级别走 RuleLevels(key=字段名)。
 	MongoForbidEmptyFilter    bool `json:"mongo_forbid_empty_filter"`
 	MongoForbidDangerous      bool `json:"mongo_forbid_dangerous"`
@@ -148,7 +148,7 @@ type MongoRules struct {
 
 // RedisRules contains Redis switches, limits and level overrides.
 type RedisRules struct {
-	// ------- Redis 审核规则(internal/redischeck,自研;上游 bytebase 无此方言)-------
+	// ------- Redis 审核规则(internal/redischeck,自研)-------
 	// 每个开关与一条规则一一对应(名称一致),由 archguard 核对。
 	// --- 基础校验与权限 ---
 	RedisCommandSyntax           bool   `json:"redis_command_syntax"`
@@ -340,9 +340,11 @@ type QueryRequest struct {
 	Sql              string `json:"sql"`
 	Limit            uint64 `json:"limit"`
 	InsulateWordList string `json:"insulate_word_list"`
-	// Kind 数据源方言(mysql / postgres / mongodb / redis)。查询预检据此选解析器;
-	// 空值按 mysql 处理。
-	Kind string `json:"kind"`
+	// Kind 数据源方言(mysql / postgres / mongodb / redis)。查询预检据此选原生数据库;
+	// 必须显式指定。
+	Kind   string      `json:"kind"`
+	Source *DataSource `json:"source,omitempty"`
+	Schema string      `json:"schema,omitempty"`
 }
 
 type QueryReply struct {

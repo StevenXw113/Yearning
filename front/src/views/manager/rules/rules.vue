@@ -15,12 +15,6 @@
       <a-button v-if="!isAdd" style="margin-right: 8px" @click="onHistory">{{
         $t('ruleHistory')
       }}</a-button>
-      <a-button
-        v-if="global"
-        style="margin-right: 8px"
-        @click="onCheckUpstream"
-        >{{ $t('upstreamCheck') }}</a-button
-      >
       <a-button type="primary" @click="onSave">{{
         $t('common.save')
       }}</a-button>
@@ -157,7 +151,6 @@
     updateRules,
     updateGlobalRules,
     addRules,
-    checkUpstreamRules,
     getRuleHistory,
     rollbackRule,
     buildMongoRuleSetDefinition,
@@ -165,7 +158,7 @@
     type RuleSetDefinition,
   } from '@/apis/rules';
   import { App } from 'ant-design-vue';
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   import { useI18n } from 'vue-i18n';
 
   const props = defineProps<{
@@ -368,25 +361,6 @@
       });
     }
     emit('ok');
-  };
-
-  // 只检测：上游规则随引擎编译，页面不会自动更新任何文件。
-  const onCheckUpstream = async () => {
-    const { data } = await checkUpstreamRules();
-    if (data.code !== 1200) return; // 非 1200 已由请求拦截器统一提示
-    const { current, latest, hasUpdate, note } = data.payload;
-    if (note) {
-      message.warning(note);
-      return;
-    }
-    if (hasUpdate) {
-      modal.warning({
-        title: t('upstreamNew'),
-        content: t('upstreamNewDesc', { current, latest }),
-      });
-    } else {
-      message.success(t('upstreamLatest', { version: current }));
-    }
   };
 
   // 全局规则的历史挂在 rule_id=0 上，规则集历史挂在各自的 id 上（与后端一致）。

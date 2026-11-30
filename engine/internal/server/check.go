@@ -2,28 +2,21 @@ package server
 
 import (
 	"context"
-	"fmt"
-	"strings"
-
 	"engine/api"
 	"engine/internal/customrules"
-	"engine/internal/mysqlparse"
-
-	storepb "engine/internal/bytebase/generated-go/store"
-	bbadvisor "engine/internal/bytebase/plugin/advisor"
-	_ "engine/internal/bytebase/plugin/advisor/mysql" // 注册 MySQL 审核规则实现（80+ 条）
-	_ "engine/internal/bytebase/plugin/advisor/pg"    // 注册 PostgreSQL 审核规则实现（54 条）
-	"engine/internal/bytebase/plugin/parser/base"
+	"engine/internal/sqlcheck"
+	"engine/internal/sqltext"
+	"fmt"
+	"strings"
 )
 
-// Check dispatches through the registered engine; empty kind retains MySQL compatibility.
 func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckReply, error) {
 	if req == nil || strings.TrimSpace(req.Sql) == "" {
-		return &api.CheckReply{Ok: false, Error: "SQL 不能为空"}, nil
+		return &api.CheckReply{Error: "SQL 不能为空"}, nil
 	}
 	h, err := e.handler(req.Source.GetKind())
 	if err != nil {
-		return &api.CheckReply{Ok: false, Error: err.Error()}, nil
+		return &api.CheckReply{Error: err.Error()}, nil
 	}
 	if err := api.ValidateRules(h.kind, req.RuleSet); err != nil {
 		return &api.CheckReply{Error: err.Error()}, nil
@@ -31,53 +24,7 @@ func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckRe
 	return h.check(ctx, req)
 }
 
-// ---- 以下为 SQL 审核（MySQL / PostgreSQL 共用）的辅助 ----
-
-// errText 把解析错误安全转成文案。
-func errText(err error) string {
-	if err == nil {
-		return "语句为空"
-	}
-	return err.Error()
-}
-
-// review 对已解析的单条 SQL 依次执行规则，返回最严重的一条建议（error 优先于 warning）。
-func review(ctx context.Context, engine storepb.Engine, stmts []base.ParsedStatement, schema string, rules []*storepb.SQLReviewRule) (*storepb.Advice, error) {
-	size := 0
-	for _, s := range stmts {
-		size += len(s.Text)
-	}
-	checkCtx := bbadvisor.Context{
-		DBType:              engine,
-		CurrentDatabase:     schema,
-		ParsedStatements:    stmts,
-		StatementsTotalSize: size,
-	}
-	var warn *storepb.Advice
-	for _, rule := range rules {
-		checkCtx.Rule = rule
-		advices, err := bbadvisor.Check(ctx, engine, rule.GetType(), checkCtx)
-		if err != nil {
-			if mysqlparse.IsUnknownAdvisorError(err) {
-				// 该方言没有实现这条规则（例如 PostgreSQL 没有 MySQL 的自增/无符号/LIMIT 规则）。
-				// 规则集是 MySQL 语义的、两方言共用，这里的缺失不是错误，跳过即可。
-				continue
-			}
-			return nil, err
-		}
-		for _, a := range advices {
-			if a.GetStatus() == storepb.Advice_ERROR {
-				return a, nil
-			}
-			if warn == nil && a.GetStatus() == storepb.Advice_WARNING {
-				warn = a
-			}
-		}
-	}
-	return warn, nil
-}
-
-// customStatus 把自研规则的级别渲染成与上游规则一致的状态文案。
+// customStatus 把自研规则的级别渲染成审核状态文案。
 func customStatus(l customrules.Level) string {
 	switch l {
 	case customrules.LevelWarning:
@@ -156,40 +103,41 @@ func appendMultiDDLCheck(recs []*api.Record, stmts []string, rules *api.AuditRol
 	})
 }
 
-// auditSQLStatement 单条语句的 SQL 方言审核：自研规则 → 语法解析 → advisor
-// 错误组 → 降级组（警告/观察）。mysql / postgres / doris(DML) 三条路径共用，
-// 方言差异只在 engine 参数；影响行数估算等方言专属增强由调用方在返回的
-// Record 上追加。返回的 parsed 供调用方复用（避免重复解析）。
-func auditSQLStatement(ctx context.Context, engine storepb.Engine, text, schema string, rule *api.AuditRole, plan reviewPlan) (*api.Record, []base.ParsedStatement) {
-	rec := &api.Record{Sql: text, Schema: schema, Status: "审核通过", Level: 0}
-	if f, ok := runCustomRules(rule, text, schema); ok {
-		rec.Error = fmt.Sprintf("[%s] %s", f.Title, f.Content)
-		rec.Status, rec.Level = customStatus(f.Level), uint32(f.Level)
-		return rec, nil
+// auditSQLStatement evaluates local policy facts. Native validation is performed
+// separately on the same statement before a successful audit is returned.
+func auditSQLStatement(_ context.Context, dialect sqltext.Dialect, text, schema string, role *api.AuditRole, plan reviewPlan) (*api.Record, []sqltext.Token) {
+	tokens, err := sqltext.Scan(text, sqltext.Options{Dialect: dialect})
+	if err != nil {
+		return &api.Record{Sql: text, Schema: schema, Status: "语法错误", Level: 1, Error: "SQL 词法错误: " + err.Error()}, nil
 	}
-	parsed, perr := base.ParseStatements(engine, text)
-	switch {
-	case perr != nil || len(parsed) == 0:
-		rec.Error, rec.Status, rec.Level = "SQL 语法错误: "+errText(perr), "语法错误", 1
-	default:
-		advice, rerr := review(ctx, engine, parsed, schema, plan.error)
-		switch {
-		case rerr != nil:
-			rec.Error, rec.Status, rec.Level = "SQL 语法错误: "+rerr.Error(), "语法错误", 1
-		case advice != nil:
-			rec.Error, rec.Status, rec.Level = adviceText(advice), "审核不通过", 1
-		default:
-			rec.Error, rec.Status, rec.Level = downgraded(ctx, engine, parsed, schema, plan)
-		}
-	}
-	return rec, parsed
+	return auditTokens(tokens, dialect, text, schema, role, plan), tokens
 }
 
-// findingsRecord 把自研规则包（mongocheck / redischeck / dorischeck，三者助手
-// 同构）的命中映射成统一 Record：msgs 为空表示未命中，保持「审核通过」；
-// 命中时按 blocked 区分拦截与仅提示（警告/观察不拦提交，与 SQL 侧降级语义一致）。
+func auditTokens(tokens []sqltext.Token, dialect sqltext.Dialect, text, schema string, role *api.AuditRole, plan reviewPlan) *api.Record {
+	rec := &api.Record{Sql: text, Schema: schema, Status: "审核通过"}
+	if f, ok := runCustomRules(role, text, schema, tokens); ok {
+		rec.Error = fmt.Sprintf("[%s] %s", f.Title, f.Content)
+		rec.Status, rec.Level = customStatus(f.Level), uint32(f.Level)
+		return rec
+	}
+	for _, g := range []struct {
+		rules  []*sqlcheck.Rule
+		status string
+		level  uint32
+	}{{plan.error, "审核不通过", 1}, {plan.warning, "警告", 2}, {plan.observe, "观察", 3}} {
+		for _, rule := range g.rules {
+			if f := sqlcheck.Check(rule, tokens, dialect); f != nil {
+				rec.Error = fmt.Sprintf("[%s] %s", f.Title, f.Content)
+				rec.Status, rec.Level = g.status, g.level
+				return rec
+			}
+		}
+	}
+	return rec
+}
+
 func findingsRecord(sql, schema, msgs string, severity int, blocked bool) *api.Record {
-	rec := &api.Record{Sql: sql, Schema: schema, Status: "审核通过", Level: 0}
+	rec := &api.Record{Sql: sql, Schema: schema, Status: "审核通过"}
 	if msgs == "" {
 		return rec
 	}
@@ -206,38 +154,7 @@ func findingsRecord(sql, schema, msgs string, severity int, blocked bool) *api.R
 	return rec
 }
 
-// adviceText 把 Bytebase 建议渲染成检测结果里的错误文案。
-func adviceText(a *storepb.Advice) string {
-	return fmt.Sprintf("[%s] %s", a.GetTitle(), a.GetContent())
-}
-
-// downgraded 在错误级规则未命中时，按「警告 → 观察」继续判定，返回记录需要的
-// 文案/状态/级别（Yearning 约定：0 通过 1 错误 2 警告 3 信息，前端只拦 level===1）。
-// 两组都不命中时返回空文案，记录保持「审核通过」。
-func downgraded(ctx context.Context, engine storepb.Engine, stmts []base.ParsedStatement, schema string, plan reviewPlan) (string, string, uint32) {
-	for _, g := range []struct {
-		rules []*storepb.SQLReviewRule
-		text  string
-		level uint32
-	}{
-		{plan.warning, "警告", 2},
-		{plan.observe, "观察", 3},
-	} {
-		advice, err := review(ctx, engine, stmts, schema, g.rules)
-		if err != nil || advice == nil {
-			continue
-		}
-		return adviceText(advice), g.text, g.level
-	}
-	return "", "", 0
-}
-
-// runCustomRules 执行自研规则层（internal/customrules），返回最严重的一条命中。
-// role 为 nil（未配置审核规则）时不启用自研规则，与历史语义保持一致。
-//
-// 自研规则与上游规则分属两层：前者在 internal/customrules（同步不覆盖），
-// 后者在 internal/bytebase（可被 sync-bytebase.sh 整体重建）。
-func runCustomRules(role *api.AuditRole, sql, schema string) (customrules.Finding, bool) {
+func runCustomRules(role *api.AuditRole, sql, schema string, tokens []sqltext.Token) (customrules.Finding, bool) {
 	if role == nil {
 		return customrules.Finding{}, false
 	}
@@ -246,7 +163,7 @@ func runCustomRules(role *api.AuditRole, sql, schema string) (customrules.Findin
 		AllowDropTable:    role.GetDdlEnableDropTable(),
 		ForbidTruncate:    role.GetDdlForbidTruncate(),
 	}
-	ctx := customrules.Context{SQL: sql, Schema: schema}
+	ctx := customrules.Context{SQL: sql, Schema: schema, Tokens: tokens}
 
 	var hit []customrules.Finding
 	for _, r := range customrules.All() {

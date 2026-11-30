@@ -4,6 +4,7 @@ import (
 	"Yearning-go/src/engine"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
+	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/model"
@@ -48,7 +49,7 @@ type Query struct {
 	Data  []map[string]interface{} `msgpack:"data"`
 }
 
-func (q *QueryDeal) PreCheck(insulateWordList string, dbType int) error {
+func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSource) error {
 	client, err := calls.Client()
 	if err != nil {
 		return err
@@ -60,7 +61,9 @@ func (q *QueryDeal) PreCheck(insulateWordList string, dbType int) error {
 		Limit:            model.GloOther.Load().Limit,
 		InsulateWordList: insulateWordList,
 		// 方言：PostgreSQL 走 PostgreSQL 解析器，mysql/mongo/redis 由引擎按 kind 分流（此处主要修正 PostgreSQL 预检）
-		Kind: calls.DataSourceKind(dbType),
+		Kind:   calls.DataSourceKind(source.DBType),
+		Schema: q.Ref.Schema,
+		Source: &api.DataSource{SourceID: source.SourceId, Kind: calls.DataSourceKind(source.DBType), Ip: source.IP, Port: int32(source.Port), Username: source.Username, Password: enc.Decrypt(model.C.General.SecretKey, source.Password), Ca: source.CAFile, Cert: source.Cert, Key: source.KeyFile},
 	})
 	if rep == nil || !rep.Ok {
 		return calls.CombineReplyErr(rep, err)

@@ -191,13 +191,22 @@ func runMongoCommand(client *mongo.Client, schema, command, insulateWordList str
 	if err := mongodb.ValidateQuery(cmd); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), mongoCommandTimeout)
-	defer cancel()
 	limit := model.GloOther.Load().Limit
 	if limit == 0 || limit > 1000 {
 		limit = 1000
 	}
 	cmd = boundedMongoQuery(cmd, int64(limit))
+	budget := mongoBudgetValue(mongoField(cmd, "maxTimeMS"), int64(mongoCommandTimeout/time.Millisecond))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(budget)*time.Millisecond)
+	defer cancel()
+	// The driver adds maxTimeMS from the deadline; retain the user budget in
+	// the context and omit the explicit field to avoid duplicate BSON fields.
+	for i, field := range cmd {
+		if field.Key == "maxTimeMS" {
+			cmd = append(cmd[:i], cmd[i+1:]...)
+			break
+		}
+	}
 	var wire bson.Raw
 	if err := client.Database(schema).RunCommand(ctx, cmd).Decode(&wire); err != nil {
 		return nil, err

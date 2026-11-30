@@ -18,7 +18,7 @@ import (
 )
 
 // selfRulesManifestName 是自研规则的清单文件（engine/SELF_RULES.md），
-// 与上游规则清单 RULES.md 并列：那份管「上游有没有被漏掉」，这份管「自己写的有没有被漏掉」。
+// SQL 策略另见 RULES.md。
 const selfRulesManifestName = "SELF_RULES.md"
 
 // selfRuleGroups 是清单里小节的固定顺序。
@@ -523,14 +523,14 @@ func renderSelfRulesManifest(rules []selfRule) string {
 	b.WriteString("本文件由 `internal/archguard/self_rules_manifest_test.go` 生成并核对：\n\n")
 	b.WriteString("- 更新：`UPDATE_SELF_RULES_MANIFEST=1 go test ./internal/archguard -run TestSelfRule`\n")
 	b.WriteString("- 核对：`go test ./internal/archguard -run TestSelfRule`（CI 每次都会跑）\n\n")
-	b.WriteString("自研规则 = 上游 bytebase 没有、本仓库自己实现的规则，分两处存放：\n\n")
+	b.WriteString("本清单登记项目维护的通用 SQL、MongoDB、Redis 与 Doris 规则：\n\n")
 	b.WriteString("- `internal/customrules`：SQL 侧（上游虽有 SQL 规则，但这几条静态规则上游没有实现）\n")
 	b.WriteString("- `internal/mongocheck`：MongoDB 侧（上游完全没有 Mongo 审核能力，\n")
 	b.WriteString("  `common.EngineSupportSQLReview(MONGODB)` 为 false，advisor 目录里也没有 mongodb 方言）\n\n")
 	b.WriteString("每条规则的开关都必须在 `api.AuditRole` 里存在：否则规则页配不出来、\n")
 	b.WriteString("`rule_levels` 里的级别也取不到（引擎按字段名查 map）。这条由\n")
 	b.WriteString("`TestSelfRuleSwitchesExistInAuditRole` 核对，反方向由 `TestMongoSwitchesAreImplemented` 兜住。\n\n")
-	b.WriteString("上游规则清单见同目录的 `RULES.md`（那份管「上游新增的有没有被漏掉」，与本文件互补）。\n")
+	b.WriteString("SQL 方言策略清单见同目录的 `RULES.md`。\n")
 
 	for _, g := range selfRuleGroups {
 		var items []selfRule

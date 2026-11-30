@@ -1,3 +1,5 @@
+> 历史设计记录：SQL 审核实现已于 2026-11-30 改为数据库原生校验与项目规则，当前说明见 engine/README.md。
+
 # 多引擎实施设计
 
 2026-11-28。依据已批准的 REDIS_ENGINE_REFACTOR_PLAN.md，执行顺序为公共接入、MongoDB、Redis。只有 MySQL 保持历史兼容。

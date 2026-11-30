@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"engine/api"
+	"engine/internal/sqltext"
 
 	_ "github.com/go-sql-driver/mysql"
 )
@@ -96,16 +97,22 @@ func TestAttachRollbackWarning(t *testing.T) {
 	attachRollbackWarning(recs, "")
 }
 
-// TestRollbackBuilderSkipsODKUAndReplace 回归：REPLACE / ON DUPLICATE KEY UPDATE
+// TestRollbackBuilderSkipsUnsafeInserts 回归：REPLACE / ON DUPLICATE KEY UPDATE
 // 会改写工单之前就存在的行，按显式主键生成 DELETE 回滚会把那行旧行删掉。
+// INSERT SELECT / TABLE 也无法从语句中推导新行主键。
 // 这类语句必须返回空（宁可不给回滚），且判定在建连查元数据之前就能完成（离线可测）。
-func TestRollbackBuilderSkipsODKUAndReplace(t *testing.T) {
+func TestRollbackBuilderSkipsUnsafeInserts(t *testing.T) {
 	rb := newRollbackBuilder(nil, "")
 	ctx := context.Background()
 	for _, s := range []string{
 		"INSERT INTO t (id, name) VALUES (1, 'a') ON DUPLICATE KEY UPDATE name = VALUES(name)",
 		"REPLACE INTO t (id, name) VALUES (1, 'a')",
+		"INSERT INTO t (id, name) SELECT id, name FROM source_t",
+		"INSERT INTO t (id, name) TABLE source_t",
 	} {
+		if err := sqltext.CheckLexical(s); err != nil {
+			t.Fatalf("测试 SQL 应可解析: %s: %v", s, err)
+		}
 		if got, warn := rb.build(ctx, s); got != "" || warn != "" {
 			t.Fatalf("不应生成回滚语句（会删掉工单前就存在的行）: %s -> %s (%s)", s, got, warn)
 		}

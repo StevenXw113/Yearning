@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -81,18 +82,23 @@ func TestMongoLiveIntegration(t *testing.T) {
 	rules := func(limit int32) *api.AuditRole {
 		return &api.AuditRole{MongoRules: api.MongoRules{MongoMaxAffectRows: limit}}
 	}
-	execute := func(t *testing.T, command bson.D, policy *api.AuditRole) *api.ExecReply {
+	executeWithApproval := func(t *testing.T, command bson.D, policy *api.AuditRole, approval *api.DBAApproval) *api.ExecReply {
 		t.Helper()
 		encoded, err := bson.MarshalExtJSON(command, true, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, Order: &api.Order{Sql: string(encoded), DataBase: database, SourceId: source.SourceID, WorkId: "mongo-live-test"}})
+		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, DBAApproval: approval, Order: &api.Order{Sql: string(encoded), DataBase: database, SourceId: source.SourceID, WorkId: "mongo-live-test"}})
 		if err != nil || reply == nil {
 			t.Fatalf("engine transport error: %v", err)
 		}
 		return reply
 	}
+	execute := func(t *testing.T, command bson.D, policy *api.AuditRole) *api.ExecReply {
+		t.Helper()
+		return executeWithApproval(t, command, policy, nil)
+	}
+	fixtureApproval := &api.DBAApproval{Approved: true, Approver: "integration-test", Reason: "isolated disposable fixture only"}
 	confirmed := func(t *testing.T, reply *api.ExecReply, affected uint64) {
 		t.Helper()
 		if !reply.Ok || reply.ExecutionState != "succeeded" || !reply.AffectedKnown || reply.Affected != affected || reply.AffectUnit != "document" {
@@ -104,11 +110,9 @@ func TestMongoLiveIntegration(t *testing.T) {
 		var plan struct {
 			Mode     string   `json:"mode"`
 			Database string   `json:"database"`
-			SourceID string   `json:"source_id"`
-			Manual   bool     `json:"requires_manual_approval"`
 			Commands []string `json:"commands"`
 		}
-		if json.Unmarshal([]byte(reply.RecoveryPlan), &plan) != nil || plan.Mode != "manual_review" || plan.Database != database || plan.SourceID != source.SourceID || !plan.Manual || len(plan.Commands) == 0 {
+		if json.Unmarshal([]byte(reply.RecoveryPlan), &plan) != nil || plan.Mode != "manual_review" || plan.Database != database || len(plan.Commands) == 0 {
 			t.Fatal("missing or invalid manual recovery candidate")
 		}
 		// Explicit fixture verification only: each candidate re-enters Engine.Exec.
@@ -117,7 +121,9 @@ func TestMongoLiveIntegration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			restored := execute(t, command, rules(0))
+			policy := rules(0)
+			policy.MongoForbidImmutableId = true
+			restored := execute(t, command, policy)
 			if !restored.Ok {
 				t.Fatalf("isolated fixture recovery failed: %s", restored.Error)
 			}
@@ -133,6 +139,62 @@ func TestMongoLiveIntegration(t *testing.T) {
 			t.Fatalf("%s count=%d want=%d: %v", collection, got, want, err)
 		}
 	}
+
+	t.Run("HTTPAuthenticationAndRuleLevels", func(t *testing.T) {
+		if _, err := db.Collection("http_policy").InsertMany(ctx, []any{bson.D{{Key: "_id", Value: 1}, {Key: "fixture", Value: true}, {Key: "v", Value: 0}}, bson.D{{Key: "_id", Value: 2}, {Key: "fixture", Value: true}, {Key: "v", Value: 0}}}); err != nil {
+			t.Fatal(err)
+		}
+		token := bson.NewObjectID().Hex()
+		base, stop := startHTTPTest(t, token)
+		defer stop()
+		cli := &http.Client{Timeout: 30 * time.Second}
+		command := `{"update":"http_policy","updates":[{"q":{"fixture":true},"u":{"$set":{"v":9}},"multi":true}]}`
+		request := &api.ExecRequest{Source: source, RuleSet: rules(0), Order: &api.Order{Sql: command, DataBase: database, SourceId: source.SourceID}}
+		response, _ := postJSON(t, cli, base+"/v1/exec", "", request)
+		if response.StatusCode != http.StatusUnauthorized {
+			t.Fatal("HTTP engine accepted missing token")
+		}
+		count(t, "http_policy", bson.D{{Key: "v", Value: 0}}, 2)
+		for _, tc := range []struct {
+			level    string
+			severity uint32
+			value    int
+		}{{"error", 1, 1}, {"warn", 2, 2}, {"observe", 3, 3}} {
+			t.Run(tc.level, func(t *testing.T) {
+				policy := rules(0)
+				policy.MongoForbidMultiWrite = true
+				policy.MongoRules.RuleLevels = map[string]string{"MongoForbidMultiWrite": tc.level}
+				encoded, err := bson.MarshalExtJSON(update("http_policy", bson.D{{Key: "fixture", Value: true}}, bson.D{{Key: "v", Value: tc.value}}, true), true, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response, body := postJSON(t, cli, base+"/v1/check", token, &api.CheckRequest{Source: source, Schema: database, Sql: string(encoded), RuleSet: policy, Mode: "write"})
+				var checked api.CheckReply
+				if json.Unmarshal(body, &checked) != nil || response.StatusCode != http.StatusOK || !checked.Ok || len(checked.Records) != 1 || checked.Records[0].Level != tc.severity || checked.Records[0].RuleID != "mongo.multi_write" {
+					t.Fatalf("HTTP policy check failed for %s", tc.level)
+				}
+				request.Order.Sql = string(encoded)
+				request.RuleSet = policy
+				response, body = postJSON(t, cli, base+"/v1/exec", token, request)
+				var reply api.ExecReply
+				if json.Unmarshal(body, &reply) != nil || response.StatusCode != http.StatusOK {
+					t.Fatal("invalid HTTP execution response")
+				}
+				if tc.level == "error" {
+					if reply.Ok {
+						t.Fatal("error-level rule allowed a write")
+					}
+					count(t, "http_policy", bson.D{{Key: "v", Value: 0}}, 2)
+					return
+				}
+				confirmed(t, &reply, 2)
+				count(t, "http_policy", bson.D{{Key: "v", Value: tc.value}}, 2)
+				if len(reply.Records) != 1 || !strings.Contains(reply.Records[0].Error, "multi") {
+					t.Fatal("nonblocking policy finding was not retained")
+				}
+			})
+		}
+	})
 
 	t.Run("CRUDCountsAndReviewedRecovery", func(t *testing.T) {
 		insert := bson.D{{Key: "insert", Value: "crud"}, {Key: "documents", Value: bson.A{bson.D{{Key: "_id", Value: 1}, {Key: "v", Value: 1}}, bson.D{{Key: "_id", Value: 2}, {Key: "v", Value: 1}}}}}
@@ -189,6 +251,41 @@ func TestMongoLiveIntegration(t *testing.T) {
 		}
 		if got := after.Lookup("long").Type; got != bson.TypeInt64 {
 			t.Errorf("recovery changed BSON type of unchanged field long: got=%s want=%s", got, bson.TypeInt64)
+		}
+	})
+
+	t.Run("RecoveryPreservesBSONTypes", func(t *testing.T) {
+		decimal, err := bson.ParseDecimal128("1234.567890123456789")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []any{bson.NewObjectID(), int64(7)} {
+			filter := bson.D{{Key: "_id", Value: id}}
+			fixture := bson.D{{Key: "_id", Value: id}, {Key: "v", Value: int32(1)}, {Key: "long", Value: int64(42)}, {Key: "date", Value: bson.NewDateTimeFromTime(time.UnixMilli(1700000000123))}, {Key: "decimal", Value: decimal}, {Key: "binary", Value: bson.Binary{Subtype: 0, Data: []byte{0, 1, 255}}}, {Key: "nested", Value: bson.D{{Key: "values", Value: bson.A{int64(9), bson.NewObjectID(), nil}}}}}
+			if _, err := db.Collection("typed_recovery").InsertOne(ctx, fixture); err != nil {
+				t.Fatal(err)
+			}
+			before, err := db.Collection("typed_recovery").FindOne(ctx, filter).Raw()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, command := range []bson.D{
+				update("typed_recovery", filter, bson.D{{Key: "v", Value: int32(2)}}, false),
+				{{Key: "delete", Value: "typed_recovery"}, {Key: "deletes", Value: bson.A{bson.D{{Key: "q", Value: filter}, {Key: "limit", Value: 1}}}}},
+			} {
+				reply := execute(t, command, rules(0))
+				confirmed(t, reply, 1)
+				recover(t, reply)
+				after, err := db.Collection("typed_recovery").FindOne(ctx, filter).Raw()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, field := range []string{"_id", "v", "long", "date", "decimal", "binary", "nested"} {
+					if !before.Lookup(field).Equal(after.Lookup(field)) {
+						t.Fatalf("%s recovery changed BSON field %s", command[0].Key, field)
+					}
+				}
+			}
 		}
 	})
 
@@ -258,14 +355,19 @@ func TestMongoLiveIntegration(t *testing.T) {
 		policy := rules(0)
 		policy.MongoForbidDropCollection = true
 		reply := execute(t, bson.D{{Key: "drop", Value: "ddl"}}, policy)
-		if reply.Ok || reply.ExecutionState != "not_started" {
+		if reply.Ok || !strings.Contains(reply.Error, "DBA") {
 			t.Fatal("drop rule did not stop execution")
 		}
 		names, err := db.ListCollectionNames(ctx, bson.D{{Key: "name", Value: "ddl"}})
 		if err != nil || len(names) != 1 {
 			t.Fatalf("blocked DDL changed collection: %v", err)
 		}
-		reply = execute(t, bson.D{{Key: "drop", Value: "ddl"}}, rules(0))
+		reply = executeWithApproval(t, bson.D{{Key: "drop", Value: "ddl"}}, rules(0), &api.DBAApproval{Approved: true})
+		if reply.Ok {
+			t.Fatal("incomplete DBA approval allowed drop")
+		}
+		count(t, "ddl", bson.D{}, 0)
+		reply = executeWithApproval(t, bson.D{{Key: "drop", Value: "ddl"}}, rules(0), fixtureApproval)
 		if !reply.Ok {
 			t.Fatalf("isolated drop failed: %s", reply.Error)
 		}
@@ -293,7 +395,7 @@ func TestMongoLiveIntegration(t *testing.T) {
 			{{Key: "revokeRolesFromUser", Value: username}, {Key: "roles", Value: bson.A{bson.D{{Key: "role", Value: "readWrite"}, {Key: "db", Value: database}}}}},
 			{{Key: "dropUser", Value: username}},
 		} {
-			reply := execute(t, command, rules(0))
+			reply := executeWithApproval(t, command, rules(0), fixtureApproval)
 			if !reply.Ok || reply.RecoveryPlan != "" {
 				t.Fatalf("database-local %s failed: %s", command[0].Key, strings.ReplaceAll(reply.Error, password, "[redacted]"))
 			}

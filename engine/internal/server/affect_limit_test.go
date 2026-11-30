@@ -34,10 +34,12 @@ func TestAffectRowOverLimit(t *testing.T) {
 // TestCheckAffectRowLimitOnEstimate 审核期比对：MySQL 的 INSERT 估算行数
 // （VALUES 元组数，无需连库）超过 MaxAffectRows 时判「审核不通过」。
 func TestCheckAffectRowLimitOnEstimate(t *testing.T) {
+	_, src := nativeTestDB(t, "mysql")
 	sql := "INSERT INTO t (id, name) VALUES (1,'a'),(2,'b'),(3,'c')"
-	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{Source: src,
 
 		Sql:     sql,
+		Schema:  "native_audit",
 		RuleSet: &api.AuditRole{MaxAffectRows: 2},
 	})
 	if err != nil {
@@ -52,9 +54,10 @@ func TestCheckAffectRowLimitOnEstimate(t *testing.T) {
 	}
 
 	// 未配置上限：估算行数照记，但不拦截
-	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: src,
 
 		Sql:     sql,
+		Schema:  "native_audit",
 		RuleSet: &api.AuditRole{},
 	})
 	if r2 := rep2.Records[0]; r2.AffectRows != 3 || r2.Level != 0 || r2.Error != "" {

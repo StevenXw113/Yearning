@@ -21,9 +21,13 @@ func dorisReq(sql string) *api.CheckRequest {
 // CREATE TABLE」路由，混合工单（DML + Doris 建表 DDL）会被 MySQL 拆分器整单误报
 // 语法错误。现在逐条语句路由，与 exec_doris 的切分一致。
 func TestCheckDorisMixedOrderRoutesPerStatement(t *testing.T) {
-	sql := "INSERT INTO t1 (id) VALUES (1);\n" +
+	_, src := nativeTestDB(t, "mysql")
+	src.Kind = "doris"
+	sql := "INSERT INTO t (id) VALUES (1);\n" +
 		"CREATE TABLE `db`.`t2` (id INT) DISTRIBUTED BY HASH(id) BUCKETS 10 PROPERTIES(\"replication_num\" = \"1\")"
-	rep, err := testEngine().Check(context.Background(), dorisReq(sql))
+	req := dorisReq(sql)
+	req.Source, req.Schema = src, "native_audit"
+	rep, err := testEngine().Check(context.Background(), req)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}

@@ -8,12 +8,11 @@ import (
 	"time"
 
 	"engine/api"
-	"engine/internal/mysqlparse"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	storepb "engine/internal/bytebase/generated-go/store"
+	"engine/internal/sqltext"
 )
 
 // connectPostgreSQL 打开 PostgreSQL 连接：目标 schema（Yearning 里 PostgreSQL 的「库」）通过连接参数
@@ -100,7 +99,12 @@ func postgresqlDSNValue(s string) string {
 // （连接的 search_path 已在连接参数里）。与 MySQL 的关键差异：没有 binlog /
 // 前镜像回滚（PostgreSQL 侧尚未实现，回滚语句留空）。
 func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-	stmts, err := mysqlparse.SplitEngine(storepb.Engine_POSTGRES, req.Order.Sql)
+	scanSession, err := openNativeSQL(ctx, req.Source, req.Order.DataBase, sqltext.Postgres)
+	if err != nil {
+		return &api.ExecReply{Error: "连接原生数据源失败: " + err.Error()}, nil
+	}
+	stmts, err := sqltext.Split(req.Order.Sql, scanSession.options)
+	scanSession.conn.Close()
 	if err != nil || len(stmts) == 0 {
 		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
 	}
@@ -109,7 +113,6 @@ func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api
 	if err != nil {
 		return &api.ExecReply{Ok: false, Error: "连接数据库失败: " + err.Error()}, nil
 	}
-	defer db.Close()
 
-	return execSQLStatements(ctx, db, stmts, req, storepb.Engine_POSTGRES, nil, nil)
+	return execSQLStatements(ctx, db, stmts, req, sqltext.Postgres, nil, nil)
 }

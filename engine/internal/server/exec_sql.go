@@ -6,9 +6,8 @@ import (
 	"fmt"
 
 	"engine/api"
-	"engine/internal/mysqlparse"
 
-	storepb "engine/internal/bytebase/generated-go/store"
+	"engine/internal/sqltext"
 )
 
 // execSQLStatements mysql / postgres 共用的逐条执行骨架：
@@ -26,13 +25,18 @@ func execSQLStatements(
 	db *sql.DB,
 	stmts []string,
 	req *api.ExecRequest,
-	dialect storepb.Engine,
+	dialect sqltext.Dialect,
 	buildRollback func(ctx context.Context, q rowQueryer, text string) (string, string),
 	capture func(ctx context.Context) ([]string, string),
 ) (*api.ExecReply, error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return &api.ExecReply{Error: "获取执行连接失败: " + err.Error()}, nil
+	}
+	defer conn.Close()
 	tx, dmlTx := (*sql.Tx)(nil), false
 	if req.RuleSet != nil && req.RuleSet.DmlTransaction && orderType(req.Order.Type) == "dml" {
-		txNew, err := db.BeginTx(ctx, nil)
+		txNew, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return &api.ExecReply{Ok: false, Error: "开启事务失败: " + err.Error()}, nil
 		}
@@ -42,7 +46,7 @@ func execSQLStatements(
 		if dmlTx {
 			return tx.ExecContext(ctx, q)
 		}
-		return db.ExecContext(ctx, q)
+		return conn.ExecContext(ctx, q)
 	}
 
 	// finish 收尾：失败回滚事务（binlog 抓取照做——事务已回滚时抓不到本工单事件，
@@ -77,7 +81,17 @@ func execSQLStatements(
 	recs := make([]*api.Record, 0, len(stmts))
 	for _, text := range stmts {
 		rec := &api.Record{Sql: text, Status: "执行中", Level: 0}
-		if perr := mysqlparse.CheckEngine(dialect, text); perr != nil {
+		var preflight interface {
+			PrepareContext(context.Context, string) (*sql.Stmt, error)
+		} = conn
+		if dmlTx {
+			preflight = tx
+		}
+		prepared, perr := preflight.PrepareContext(ctx, text)
+		if perr == nil {
+			perr = prepared.Close()
+		}
+		if perr != nil {
 			rec.Error = "SQL 语法错误: " + perr.Error()
 			rec.Status, rec.Level = "执行失败", 1
 			recs = append(recs, rec)
@@ -85,7 +99,7 @@ func execSQLStatements(
 		}
 		var rwarn string
 		if buildRollback != nil {
-			var q rowQueryer = db
+			var q rowQueryer = conn
 			if dmlTx {
 				q = tx
 			}

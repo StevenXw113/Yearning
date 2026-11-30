@@ -1,9 +1,6 @@
 // Package mongocheck 实现 MongoDB 命令的静态审核。
 //
-// 上游 bytebase 不提供 Mongo 审核规则（common.EngineSupportSQLReview(MONGODB)
-// 返回 false，advisor 目录里也没有 mongodb 方言），所以这里自研。
-//
-// 与 SQL 侧的根本差别：SQL 审核建立在语法树之上，而 Mongo 命令就是一段
+// 与 SQL 侧的根本差别：SQL 审核使用目标数据库原生校验，而 Mongo 命令就是一段
 // extended JSON，没有可审核的 AST。这里退一步，用「命令名 + 若干关键字段 +
 // 操作符形态」做约束——够挡住最常见也最危险的操作（全集合改删、服务端脚本、
 // 删库、无索引形态的查询）。

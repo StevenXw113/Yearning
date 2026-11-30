@@ -11,7 +11,7 @@ type engineHandler struct {
 	kind  string
 	check func(context.Context, *api.CheckRequest) (*api.CheckReply, error)
 	exec  func(*Engine, context.Context, *api.ExecRequest) (*api.ExecReply, error)
-	query func(*api.QueryRequest) *api.QueryReply
+	query func(context.Context, *api.QueryRequest) *api.QueryReply
 }
 
 type engineRegistry struct{ handlers map[string]engineHandler }

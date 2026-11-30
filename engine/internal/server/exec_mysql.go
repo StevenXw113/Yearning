@@ -4,14 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"strings"
+	"time"
 
 	"engine/api"
-	"engine/internal/mysqlparse"
 
-	_ "github.com/go-sql-driver/mysql"
+	mysql "github.com/go-sql-driver/mysql"
 
-	storepb "engine/internal/bytebase/generated-go/store"
+	"engine/internal/sqltext"
 )
 
 // mysqlDSN 构造 MySQL DSN。首期支持明文 TCP；配了 CA/Cert/Key 则启用 TLS。
@@ -23,19 +24,28 @@ func mysqlDSN(s *api.DataSource, db string) (string, error) {
 	if user == "" {
 		user = "root"
 	}
-	tlsParam := ""
+	cfg := mysql.NewConfig()
+	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr, cfg.DBName = user, s.Password, "tcp", net.JoinHostPort(s.Ip, fmt.Sprint(s.Port)), db
+	cfg.Params = map[string]string{"charset": "utf8mb4"}
+	cfg.ParseTime, cfg.Loc = true, time.Local
+	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 5*time.Second, 30*time.Second, 30*time.Second
 	if s.Ca != "" || s.Cert != "" || s.Key != "" {
-		tlsParam = "&tls=preferred"
+		cfg.TLSConfig = "preferred"
 	}
-	return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=Local%s",
-		user, s.Password, s.Ip, s.Port, db, tlsParam), nil
+	return cfg.FormatDSN(), nil
 }
 
 // execSQL 执行 MySQL 工单：连接与切库后走共享骨架 execSQLStatements
 // （事务、语法预检、影响行数上限），回滚两级方案的挂载在这里：
 // binlog 抓取优先（capture 钩子），不可用时退回前镜像（buildRollback 钩子）。
 func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-	stmts, err := mysqlparse.Split(req.Order.Sql)
+	scanSession, err := openNativeSQL(ctx, req.Source, req.Order.DataBase, sqltext.MySQL)
+	if err != nil {
+		return &api.ExecReply{Error: "连接原生数据源失败: " + err.Error()}, nil
+	}
+	stmts, err := sqltext.Split(req.Order.Sql, scanSession.options)
+	scanOptions := scanSession.options
+	scanSession.conn.Close()
 	if err != nil || len(stmts) == 0 {
 		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
 	}
@@ -62,7 +72,7 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 	var capture func(ctx context.Context) ([]string, string)
 	if req.Order.Backup == 1 {
 		meta := newTableMeta(db, req.Order.DataBase)
-		if c, ok := newBinlogCapture(ctx, req.Source, db, meta, req.Order.DataBase, stmts); ok {
+		if c, ok := newBinlogCapture(ctx, req.Source, db, meta, req.Order.DataBase, stmts, scanOptions); ok {
 			capture = func(ctx context.Context) ([]string, string) {
 				return captureRollback(ctx, c, db)
 			}
@@ -80,12 +90,13 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 					rbDB = newRollbackBuilder(q, req.Order.DataBase)
 					b = rbDB
 				}
+				b.options = scanOptions
 				return b.build(ctx, text)
 			}
 		}
 	}
 
-	return execSQLStatements(ctx, db, stmts, req, storepb.Engine_MYSQL, buildRollback, capture)
+	return execSQLStatements(ctx, db, stmts, req, sqltext.MySQL, buildRollback, capture)
 }
 
 // captureRollback 执行完成（含提交）后读取 binlog 位点并抓取整单回滚语句。

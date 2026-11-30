@@ -16,6 +16,9 @@ func TestForbidDrop(t *testing.T) {
 		{"允许删表后放行", Config{AllowDropTable: true}, "DROP TABLE t", false},
 		{"前缀相同但不命中", Config{}, "DROP TABLESPACE ts", false},
 		{"普通语句不命中", Config{}, "SELECT 1", false},
+		{"前导注释不绕过", Config{}, "/* review */ DROP TABLE t", true},
+		{"关键字间注释不绕过", Config{}, "DROP/* review */TABLE t", true},
+		{"临时表不绕过", Config{}, "DROP TEMPORARY TABLE t", true},
 	}
 
 	rule := forbidDrop{}

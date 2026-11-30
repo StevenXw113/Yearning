@@ -8,9 +8,11 @@ import (
 )
 
 func TestQuerySplitAndInsulate(t *testing.T) {
+	src := nativeTestSource(t, "mysql")
 	rep, err := NewEngine().Query(context.Background(), &api.QueryRequest{Kind: "mysql",
 
-		Sql:              "SELECT id FROM users; SELECT * FROM orders",
+		Sql:    "SELECT 1; SELECT 2",
+		Source: src, Schema: "native_audit",
 		InsulateWordList: "phone, email",
 	})
 	if err != nil {
@@ -32,7 +34,7 @@ func TestQuerySplitAndInsulate(t *testing.T) {
 	}
 }
 
-func TestQuerySyntaxError(t *testing.T) {
+func TestQueryMissingSourceRejected(t *testing.T) {
 	rep, _ := NewEngine().Query(context.Background(), &api.QueryRequest{Kind: "mysql",
 		Sql: "SELECT * FORM t"})
 	if !rep.Ok {

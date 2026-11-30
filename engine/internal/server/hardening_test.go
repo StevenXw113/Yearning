@@ -41,8 +41,8 @@ func TestUnknownKindFailsClosed(t *testing.T) {
 	mrep, _ := NewEngine().Check(context.Background(), &api.CheckRequest{
 		Sql: "SELECT 1", RuleSet: &api.AuditRole{}, Source: &api.DataSource{Kind: "mysql"},
 	})
-	if !mrep.Ok {
-		t.Fatalf("kind=mysql 应正常放行: %+v", mrep)
+	if mrep.Ok || !strings.Contains(mrep.Error, "数据源") {
+		t.Fatalf("kind=mysql 缺少连接信息应拒绝: %+v", mrep)
 	}
 
 	// 空 kind 必须被明确拒绝：不再隐式按 MySQL 审核，

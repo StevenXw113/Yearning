@@ -1,59 +1,83 @@
 package server
 
 import (
+	"context"
 	"engine/api"
-	storepb "engine/internal/bytebase/generated-go/store"
-	"engine/internal/mysqlparse"
+	"engine/internal/sqltext"
+	"fmt"
+	"strings"
+	"time"
 )
 
-// queryDialect 查询预检（拆分 + 语法检查 + 只读白名单 + 带回敏感词表），方言由调用方给定。
-// Doris 的查询/DML 语法兼容 MySQL，走 MySQL 方言；PostgreSQL 的 WITH 可接写语句，扫描器会识别。
-func queryDialect(engine storepb.Engine, req *api.QueryRequest) *api.QueryReply {
-	stmts, err := mysqlparse.SplitEngine(engine, req.Sql)
+func queryDialect(ctx context.Context, d sqltext.Dialect, req *api.QueryRequest) *api.QueryReply {
+	// Reject writes before connecting. The caller still enforces read-only execution.
+	raw, err := sqltext.Split(req.Sql, sqltext.Options{Dialect: d})
 	if err != nil {
-		return &api.QueryReply{Ok: false, Error: err.Error()}
+		return &api.QueryReply{Error: err.Error()}
 	}
-	// 空返回：整体语法失败，报错阻断。
-	if len(stmts) == 0 {
-		if perr := mysqlparse.CheckEngine(engine, req.Sql); perr != nil {
-			return &api.QueryReply{Ok: false, Error: "SQL 语法错误: " + perr.Error()}
+	for _, text := range raw {
+		if !isReadOnlyQuery(text) {
+			return &api.QueryReply{Ok: true, Records: []*api.Record{{Sql: text, Level: 1, Error: "查询页仅允许只读语句，变更请走工单申请"}}}
 		}
-		return &api.QueryReply{Ok: true, Records: nil}
 	}
-
+	if req.Source == nil || normalizeKind(req.Source.Kind) != normalizeKind(req.Kind) {
+		return &api.QueryReply{Error: "查询原生校验需要匹配的数据源"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	s, err := openNativeSQL(ctx, req.Source, req.Schema, d)
+	if err != nil {
+		return &api.QueryReply{Error: "连接原生审核数据源失败: " + err.Error()}
+	}
+	defer s.conn.Close()
+	stmts, err := sqltext.Split(req.Sql, s.options)
+	if err != nil {
+		return &api.QueryReply{Error: err.Error()}
+	}
 	recs := make([]*api.Record, 0, len(stmts))
 	for _, text := range stmts {
-		rec := &api.Record{
-			Sql:   text,
-			Level: 0,
-		}
-		if perr := mysqlparse.CheckEngine(engine, text); perr != nil {
-			rec.Error = "SQL 语法错误: " + perr.Error()
-			rec.Level = 1
-		} else if !isReadOnlyQuery(text) {
-			// 只读白名单（引擎侧纵深防御）：主程序本地执行是第一道，这里再拦一次
-			rec.Error = "查询页仅允许只读语句（SELECT/SHOW/DESC/EXPLAIN 等），变更请走工单申请"
-			rec.Level = 1
-		}
-		// 敏感字段词表逐条附带，Yearning 本地据此收敛字段内容。
-		if iwl := splitList(req.InsulateWordList); len(iwl) > 0 {
-			rec.InsulateWordList = iwl
+		rec := &api.Record{Sql: text, InsulateWordList: splitList(req.InsulateWordList)}
+		tokens, scanErr := sqltext.Scan(text, s.options)
+		if scanErr != nil {
+			rec.Level, rec.Error = 1, scanErr.Error()
+		} else if !nativeReadOnly(tokens) {
+			rec.Level, rec.Error = 1, "查询页仅允许只读语句"
+		} else if err := s.validate(ctx, text); err != nil {
+			rec.Level, rec.Error = 1, fmt.Sprintf("数据库原生语法/语义校验失败: %v", err)
 		}
 		recs = append(recs, rec)
 	}
 	return &api.QueryReply{Ok: true, Records: recs}
 }
 
-func querySQL(req *api.QueryRequest) *api.QueryReply {
-	return queryDialect(storepb.Engine_MYSQL, req)
+func nativeReadOnly(t []sqltext.Token) bool {
+	if len(t) == 0 || !queryReadOnlyPrefixes[strings.ToLower(t[0].Text)] {
+		return false
+	}
+	if t[0].Is("SHOW") || t[0].Is("DESC") || t[0].Is("DESCRIBE") {
+		return true
+	}
+	for i, v := range t {
+		if v.Is("INTO") || v.Is("ANALYZE") || v.Is("ANALYSE") {
+			return false
+		}
+		for _, word := range queryWriteKeywords {
+			if v.Is(word) {
+				if v.Is("UPDATE") && i > 0 && (t[i-1].Is("FOR") || t[i-1].Is("KEY")) {
+					continue
+				}
+				return false
+			}
+		}
+	}
+	return true
 }
-
-func queryPostgreSQL(req *api.QueryRequest) *api.QueryReply {
-	return queryDialect(storepb.Engine_POSTGRES, req)
+func querySQL(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
+	return queryDialect(ctx, sqltext.MySQL, r)
 }
-
-// queryDoris：查询/DML 语法兼容 MySQL，直接走 MySQL 方言；建表 DDL 不会出现在
-// 查询页（只执行只读查询），故无需处理 Doris 特有语法。
-func queryDoris(req *api.QueryRequest) *api.QueryReply {
-	return queryDialect(storepb.Engine_MYSQL, req)
+func queryPostgreSQL(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
+	return queryDialect(ctx, sqltext.Postgres, r)
+}
+func queryDoris(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
+	return queryDialect(ctx, sqltext.MySQL, r)
 }

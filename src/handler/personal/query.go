@@ -141,6 +141,9 @@ func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 
 	// Redis 同理：没有 SHOW DATABASES，「库」是 db0..dbN 的编号选择器
 	if u.DBType == model.DBTypeRedis {
+		if !redisMetadataPermitted(c, u.SourceId) {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
+		}
 		list, redisErr := FetchRedisDatabaseInfo(&u)
 		if redisErr != nil {
 			c.Logger().Error(redisErr.Error())
@@ -172,13 +175,17 @@ func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 // 与 WS 执行同一套查询工单鉴权——这里能拿到命令建议，但真正执行仍要过 WS 的只读白名单。
 func FetchRedisKeyDetail(c yee.Context) (err error) {
 	user := new(factory.Token).JwtParse(c).Username
-	if _, ok := permitQueryOrder(user); !ok {
+	queryOrder, ok := permitQueryOrder(user)
+	if !ok {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("查询权限已失效或未申请，请重新申请查询"))
 	}
 	sourceId := c.QueryParam("source_id")
 	key := c.QueryParam("key")
 	if sourceId == "" || key == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
+	}
+	if !redisMetadataPermitted(c, sourceId) || (model.GloOther.Load().Query && queryOrder.SourceId != sourceId) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
 	}
 	var u model.CoreDataSource
 	model.DB().Where("source_id =?", sourceId).First(&u)
@@ -219,6 +226,9 @@ func FetchQueryTableInfo(c yee.Context) (err error) {
 
 	// Redis 的「表」是键名（SCAN 抽样，不遍历整个键空间）
 	if u.DBType == model.DBTypeRedis {
+		if !redisMetadataPermitted(c, u.SourceId) {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
+		}
 		list, redisErr := FetchRedisKeyInfo(&u, t)
 		if redisErr != nil {
 			c.Logger().Error(redisErr.Error())
@@ -355,7 +365,7 @@ func SocketQueryResults(c yee.Context) (err error) {
 
 				var queryData []*Query
 
-				if err := msg.PreCheck(core.insulateWordList, core.dbType); err != nil {
+				if err := msg.PreCheck(core.insulateWordList, &u); err != nil {
 					if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()})); err != nil {
 						c.Logger().Error(err)
 					}

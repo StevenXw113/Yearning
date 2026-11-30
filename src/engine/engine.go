@@ -71,7 +71,7 @@ type AuditRole struct {
 // MongoRules is the persisted MongoDB rule configuration.
 type MongoRules struct {
 	// --- MongoDB 审核规则（自研，实现在 engine/internal/mongocheck）---
-	// 上游 bytebase 没有 Mongo 规则，这几项与 SQL 规则同构：开关 + RuleLevel 级别，
+	// Mongo 规则与 SQL 规则同构：开关 + RuleLevel 级别，
 	// 都存在同一份规则集 JSON 里。true = 启用该限制。
 	MongoForbidEmptyFilter      bool `json:"MongoForbidEmptyFilter"`
 	MongoForbidDangerous        bool `json:"MongoForbidDangerous"`
@@ -107,7 +107,7 @@ type MongoRules struct {
 // RedisRules is the persisted Redis rule configuration.
 type RedisRules struct {
 	// --- Redis 审核规则（自研，实现在 engine/internal/redischeck）---
-	// 上游 bytebase 同样没有 Redis 规则，这几项与 SQL/Mongo 规则同构：
+	// Redis 规则与 SQL/Mongo 规则同构：
 	// 开关 + RuleLevel 级别，都存在同一份规则集 JSON 里。
 	// 字段名必须与 redischeck 里的规则名逐字一致：规则页按它存开关、按它存级别。
 	// --- 基础校验与权限 ---

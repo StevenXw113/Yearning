@@ -1,10 +1,6 @@
 # internal/mongocheck
 
-MongoDB 审核规则。上游 bytebase **完全没有** Mongo 审核能力
-（`common.EngineSupportSQLReview(MONGODB)` 为 false，`plugin/advisor/` 下没有 mongodb 方言），
-本包是自研的，与 `internal/customrules`（SQL 侧自研规则）并列。
-
-`internal/bytebase` 是上游的内化副本（`scripts/sync-bytebase.sh` 整体重建），本包**不受同步影响**。
+MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 MongoDB 驱动。
 
 ## 设计目标
 

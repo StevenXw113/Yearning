@@ -5,7 +5,7 @@
 - 更新：`UPDATE_SELF_RULES_MANIFEST=1 go test ./internal/archguard -run TestSelfRule`
 - 核对：`go test ./internal/archguard -run TestSelfRule`（CI 每次都会跑）
 
-自研规则 = 上游 bytebase 没有、本仓库自己实现的规则，分两处存放：
+本清单登记项目维护的通用 SQL、MongoDB、Redis 与 Doris 规则：
 
 - `internal/customrules`：SQL 侧（上游虽有 SQL 规则，但这几条静态规则上游没有实现）
 - `internal/mongocheck`：MongoDB 侧（上游完全没有 Mongo 审核能力，
@@ -15,7 +15,7 @@
 `rule_levels` 里的级别也取不到（引擎按字段名查 map）。这条由
 `TestSelfRuleSwitchesExistInAuditRole` 核对，反方向由 `TestMongoSwitchesAreImplemented` 兜住。
 
-上游规则清单见同目录的 `RULES.md`（那份管「上游新增的有没有被漏掉」，与本文件互补）。
+SQL 方言策略清单见同目录的 `RULES.md`。
 
 ## SQL 侧 · internal/customrules（2 条）
 

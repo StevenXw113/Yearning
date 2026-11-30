@@ -12,14 +12,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bytebase/omni/mysql/ast"
+	"engine/internal/sqltext"
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
 
 	"engine/api"
-	storepb "engine/internal/bytebase/generated-go/store"
-	"engine/internal/bytebase/plugin/parser/base"
-	mysqlparser "engine/internal/bytebase/plugin/parser/mysql"
 )
 
 // binlogCaptureTimeout 是等待 binlog 事件的上限：超过就用手头已有的事件生成回滚，不阻塞执行。
@@ -52,7 +49,7 @@ type binlogCapture struct {
 }
 
 // newBinlogCapture 记录工单执行前的 binlog 位点；binlog 不可用时返回 false，调用方改用前镜像方案。
-func newBinlogCapture(ctx context.Context, src *api.DataSource, db *sql.DB, meta *tableMeta, schema string, stmts []string) (*binlogCapture, bool) {
+func newBinlogCapture(ctx context.Context, src *api.DataSource, db *sql.DB, meta *tableMeta, schema string, stmts []string, options sqltext.Options) (*binlogCapture, bool) {
 	if src == nil || src.Ip == "" {
 		return nil, false
 	}
@@ -63,7 +60,7 @@ func newBinlogCapture(ctx context.Context, src *api.DataSource, db *sql.DB, meta
 	// 只保留真实存在的表：DELETE u FROM a4 u 这类写法会把别名 u 也解析成表引用，
 	// 用存在性校验剔掉别名，同时保证不会漏掉真正的目标表。
 	tables := map[string]bool{}
-	for name := range targetTables(schema, stmts) {
+	for name := range targetTables(schema, stmts, options) {
 		db, table, ok := strings.Cut(name, ".")
 		if ok && len(meta.columns(ctx, db, table)) > 0 {
 			tables[name] = true
@@ -375,48 +372,24 @@ func isUpdateRows(t replication.EventType) bool {
 }
 
 // targetTables 解析出工单涉及的表（"db.table"）：窗口内可能有其他会话的写入，按表过滤掉。
-func targetTables(schema string, stmts []string) map[string]bool {
+func targetTables(schema string, stmts []string, options ...sqltext.Options) map[string]bool {
 	out := map[string]bool{}
-	collect := func(expr ast.TableExpr, schema string) {}
-	collect = func(expr ast.TableExpr, schema string) {
-		switch n := expr.(type) {
-		case *ast.TableRef:
-			db := n.Schema
+	o := sqltext.Options{Dialect: sqltext.MySQL}
+	if len(options) > 0 {
+		o = options[0]
+	}
+	for _, text := range stmts {
+		tokens, err := sqltext.Scan(text, o)
+		if err != nil {
+			continue
+		}
+		for _, tbl := range sqltext.TargetTables(tokens) {
+			db := tbl.Schema
 			if db == "" {
 				db = schema
 			}
-			if db != "" && n.Name != "" {
-				out[db+"."+n.Name] = true
-			}
-		case *ast.JoinClause:
-			collect(n.Left, schema)
-			collect(n.Right, schema)
-		}
-	}
-	for _, text := range stmts {
-		parsed, err := base.ParseStatements(storepb.Engine_MYSQL, text)
-		if err != nil || len(parsed) == 0 {
-			continue
-		}
-		node, ok := mysqlparser.GetOmniNode(parsed[0].AST)
-		if !ok {
-			continue
-		}
-		switch n := node.(type) {
-		case *ast.InsertStmt:
-			if n.Table != nil {
-				collect(n.Table, schema)
-			}
-		case *ast.UpdateStmt:
-			for _, e := range n.Tables {
-				collect(e, schema)
-			}
-		case *ast.DeleteStmt:
-			for _, e := range n.Tables {
-				collect(e, schema)
-			}
-			for _, e := range n.Using {
-				collect(e, schema)
+			if db != "" && tbl.Name != "" {
+				out[db+"."+tbl.Name] = true
 			}
 		}
 	}

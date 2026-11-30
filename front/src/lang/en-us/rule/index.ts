@@ -83,11 +83,6 @@ export default {
   customRuleDeleted: 'Custom rule deleted',
 
   ruleSearchTips: 'Please enter a rule description to search',
-  upstreamCheck: 'Check upstream',
-  upstreamLatest: 'Already up to date ({version})',
-  upstreamNew: 'New upstream version',
-  upstreamNewDesc:
-    'Current {current}, upstream latest {latest}. Updating happens in the source tree: run ./scripts/upgrade-engine.sh inside engine/ (syncs upstream and regenerates the rule list; add --preview to dry-run first), then redeploy the engine (see engine/README.md). This page only detects.',
   ruleHistory: 'Change history',
   ruleHelp: 'How to use',
   ruleDeleteConfirm:
@@ -101,9 +96,9 @@ export default {
   ruleHelpEnable:
     'Enable: tick the switch and save. Set the level to "observe" or "notify" first and watch for false positives before promoting it to "block".',
   ruleHelpDelete:
-    'Delete: to merely disable it, untick the switch (or set the level to observe). To remove it for good, delete the rule file and its switch wiring (proto / app / frontend). Rule sets themselves can be deleted in the Custom rules tab; deletion is refused while a data source uses it.',
+    'Delete: to merely disable it, untick the switch (or set the level to observe). To remove it for good, delete the rule file and its switch wiring (API / app / frontend). Rule sets themselves can be deleted in the Custom rules tab; deletion is refused while a data source uses it.',
   ruleHelpDoc:
-    'Full details: engine/internal/customrules/README.md and the "把上游规则接到开关上" section in engine/README.md.',
+    'Full details: engine/internal/customrules/README.md and the "规则开发" section in engine/README.md.',
   ruleOperator: 'Operator',
   ruleCreatedAt: 'Time',
   ruleLevelTitle: 'Level',

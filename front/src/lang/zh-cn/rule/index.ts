@@ -75,11 +75,6 @@ export default {
   customRuleDeleted: '自定义规则已删除',
 
   ruleSearchTips: '请输入规则描述进行搜索',
-  upstreamCheck: '检测上游更新',
-  upstreamLatest: '已是最新版本（{version}）',
-  upstreamNew: '上游规则有新版本',
-  upstreamNewDesc:
-    '当前 {current}，上游最新 {latest}。更新在源码侧完成：在 engine 目录执行 ./scripts/upgrade-engine.sh（自动同步上游并生成新规则，加 --preview 可先预演影响面），随后重新部署引擎即可（步骤见 engine/README.md）。本页只做检测，不会自动改动代码。',
   ruleHistory: '变更历史',
   ruleHelp: '使用说明',
   ruleDeleteConfirm: '删除该规则集？（若正被数据源使用会被拒绝）',
@@ -93,7 +88,7 @@ export default {
   ruleHelpDelete:
     '删除：只想停用就取消勾选（或设为「观察」）；要彻底移除需删掉规则文件并清掉对应开关的前端/proto/主程序接线。规则集本身可在「自定义规则」标签页删除，被数据源引用时会被拒绝。',
   ruleHelpDoc:
-    '完整说明见仓库 engine/internal/customrules/README.md 与 engine/README.md「把上游规则接到开关上」。',
+    '完整说明见仓库 engine/internal/customrules/README.md 与 engine/README.md「规则开发」。',
   ruleOperator: '操作人',
   ruleCreatedAt: '时间',
   ruleLevelTitle: '级别',

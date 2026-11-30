@@ -15,7 +15,6 @@ func isRedisSource(src *api.DataSource) bool {
 
 // checkRedis 审核 Redis 命令。
 //
-// 上游 bytebase 有 SQL 方言规则但没有 Redis 规则
 // （common.EngineSupportSQLReview(REDIS) 返回 false，advisor 目录里也没有 redis 方言），
 // 所以走 internal/redischeck：按 RESP 参数规则切词后用「命令名 + 参数形态」判定。
 // req.Mode 决定审哪一种：空/write = 变更命令，query = 只读命令（写命令直接拒绝）。

@@ -1,7 +1,5 @@
 package customrules
 
-import "strings"
-
 func init() {
 	Register(forbidTruncate{})
 }
@@ -32,10 +30,8 @@ func (forbidTruncate) Check(cfg Config, c Context) []Finding {
 	if !cfg.ForbidTruncate {
 		return nil
 	}
-	// 与 forbid-drop 一致：先小写 + 压缩空白，再看是否以关键字开头，
-	// 避免把 truncate_log 这类同前缀标识符误伤。
-	norm := reMultiSpace.ReplaceAllString(strings.ToLower(strings.TrimSpace(c.SQL)), " ")
-	if hasPrefixWord(norm, "truncate") {
+	tokens := statementTokens(c)
+	if len(tokens) > 0 && tokens[0].Is("TRUNCATE") {
 		return []Finding{{
 			Title:   "forbid-truncate",
 			Content: "禁止执行 TRUNCATE 操作（不可回滚，如需清空数据请改用 DELETE 并走审批）",

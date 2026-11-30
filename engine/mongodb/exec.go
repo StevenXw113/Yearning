@@ -454,9 +454,17 @@ func restoreUpdates(coll string, before []bson.M, upsert bool) []string {
 	}
 	commands := make([]string, 0, len(before))
 	for _, d := range before {
+		// MongoDB preserves _id on replacement; keep it only in the selector so
+		// recovery candidates also pass the immutable-ID audit rule.
+		replacement := make(bson.D, 0, len(d))
+		for _, field := range toDocValue(d) {
+			if field.Key != "_id" {
+				replacement = append(replacement, field)
+			}
+		}
 		update := bson.D{
 			{Key: "q", Value: bson.D{{Key: "_id", Value: d["_id"]}}},
-			{Key: "u", Value: toDocValue(d)},
+			{Key: "u", Value: replacement},
 			{Key: "upsert", Value: upsert},
 		}
 		commands = append(commands, mustJSON(bson.D{

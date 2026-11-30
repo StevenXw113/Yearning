@@ -2,7 +2,7 @@
 # 上下文为仓库根目录；前端见 docker/frontend.Dockerfile，引擎见 engine/Dockerfile
 
 # ---------- 阶段一：Go 后端编译 ----------
-FROM golang:1.26 AS build
+FROM golang:1.27 AS build
 ARG GOPROXY_URL=https://goproxy.cn,direct
 ENV GOPROXY=$GOPROXY_URL \
     CGO_ENABLED=0

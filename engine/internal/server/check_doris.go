@@ -7,7 +7,7 @@ import (
 	"engine/api"
 	"engine/internal/dorischeck"
 
-	storepb "engine/internal/bytebase/generated-go/store"
+	"engine/internal/sqltext"
 )
 
 // isDorisSource 判断审核目标是否为 Doris 数据源（kind 由主程序按 db_type 映射）。
@@ -31,9 +31,15 @@ func checkDoris(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
 		return &api.CheckReply{Ok: true}
 	}
 
-	const engine = storepb.Engine_MYSQL
+	const engine = sqltext.MySQL
 	plan := reviewRules(req.RuleSet, engine)
 	recs := make([]*api.Record, 0, len(stmts))
+	var native *nativeSQLSession
+	defer func() {
+		if native != nil {
+			native.conn.Close()
+		}
+	}()
 	for _, text := range stmts {
 		if dorischeck.Parse(text) != nil {
 			// 建表 DDL：dorischeck 一条语句一条记录
@@ -44,6 +50,18 @@ func checkDoris(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
 		}
 		// DML/查询：MySQL 方言审核（不做影响行数估算）
 		rec, _ := auditSQLStatement(ctx, engine, text, req.Schema, req.RuleSet, plan)
+		if native == nil {
+			var err error
+			native, err = openNativeSQL(ctx, req.Source, req.Schema, engine)
+			if err != nil {
+				rec.Level, rec.Status, rec.Error = 1, "原生校验失败", "连接 Doris 原生校验数据源失败: "+err.Error()
+				recs = append(recs, rec)
+				continue
+			}
+		}
+		if err := native.validate(ctx, text); err != nil {
+			rec.Level, rec.Status, rec.Error = 1, "原生校验失败", "数据库原生语法/语义校验失败: "+err.Error()
+		}
 		recs = append(recs, rec)
 	}
 	return &api.CheckReply{Ok: true, Records: recs}

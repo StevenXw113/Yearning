@@ -5,22 +5,11 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 )
-
-// bytebasePkgPrefix 是内化代码的 import 前缀。
-const bytebasePkgPrefix = "engine/internal/bytebase"
-
-// allowedImporters 是允许直接依赖内化 Bytebase 代码的包（适配层）。
-// 其余任何包都不得直接 import，以把上游 API 漂移的影响面钉死在这里。
-var allowedImporters = []string{
-	"internal/mysqlparse/",
-	"internal/server/",
-}
 
 func moduleRoot(t *testing.T) string {
 	t.Helper()
@@ -94,38 +83,6 @@ func importsOf(t *testing.T, path string) []string {
 	return out
 }
 
-// TestBytebaseCouplingBoundary 保证只有适配层能 import 内化代码。
-// 违反时说明有新的调用点绕过了适配层，上游一变就会引发更大范围的重构。
-func TestBytebaseCouplingBoundary(t *testing.T) {
-	root := moduleRoot(t)
-	var violations []string
-	for _, path := range goFiles(t, root, "") {
-		rel := filepath.ToSlash(mustRel(t, root, path))
-		if strings.HasPrefix(rel, "internal/bytebase/") {
-			continue // 内化代码自身
-		}
-		for _, imp := range importsOf(t, path) {
-			if !strings.HasPrefix(imp, bytebasePkgPrefix) {
-				continue
-			}
-			allowed := false
-			for _, p := range allowedImporters {
-				if strings.HasPrefix(rel, p) {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				violations = append(violations, rel+" -> "+imp)
-			}
-		}
-	}
-	if len(violations) > 0 {
-		t.Errorf("以下文件直接依赖内化 Bytebase 代码，请改为通过适配层（%v）调用：\n  %s",
-			allowedImporters, strings.Join(violations, "\n  "))
-	}
-}
-
 func mustRel(t *testing.T, base, target string) string {
 	t.Helper()
 	rel, err := filepath.Rel(base, target)
@@ -135,69 +92,23 @@ func mustRel(t *testing.T, base, target string) string {
 	return rel
 }
 
-var (
-	enumBlockRe = regexp.MustCompile(`(?s)SQLReviewRule_Type_name = map\[int32\]string\{(.*?)\n\}`)
-	enumNameRe  = regexp.MustCompile(`"([A-Z][A-Z0-9_]*)"`)
-	registerRe  = regexp.MustCompile(`advisor\.Register\(\s*storepb\.Engine_MYSQL\s*,\s*storepb\.SQLReviewRule_([A-Z][A-Z0-9_]*)\b`)
-	// \b 用于排除 SQLReviewRule_Type / SQLReviewRule_NumberPayload 这类
-	// 非规则类型标识（否则会误捕获首字母 T / N）。
-	usedTypeRe = regexp.MustCompile(`storepb\.SQLReviewRule_([A-Z][A-Z0-9_]*)\b`)
-)
-
-// levelAndSentinelNames 是 SQLReviewRule_ 前缀下但**不是**规则类型的标识
-// （Level 取值与哨兵值），静态扫描时需排除。
-var levelAndSentinelNames = map[string]bool{
-	"ERROR":             true,
-	"WARNING":           true,
-	"TYPE_UNSPECIFIED":  true,
-	"LEVEL_UNSPECIFIED": true,
-}
-
-// TestBytebaseRuleMappingConsistent 静态校验 rules.go 用到的规则类型
-// 都能在枚举与 MySQL 注册表中找到，避免运行期才报 "unknown advisor"。
-func TestBytebaseRuleMappingConsistent(t *testing.T) {
+func TestNoVendoredAuditEngine(t *testing.T) {
 	root := moduleRoot(t)
-
-	// 1. 枚举全集；2. MySQL 侧已注册；3. rules.go 实际使用（三个扫描器与规则清单测试共用）
-	enumNames := scanEnumNames(t, root)
-	registered := scanMySQLRegistered(t, root)
-	used := scanEnabledRules(t, root)
-
-	var notInEnum, notRegistered []string
-	for n := range used {
-		if !enumNames[n] {
-			notInEnum = append(notInEnum, n)
-		}
-		if !registered[n] {
-			notRegistered = append(notRegistered, n)
+	if _, err := os.Stat(filepath.Join(root, "internal", "bytebase")); !os.IsNotExist(err) {
+		t.Fatal("removed vendor directory still exists")
+	}
+	for _, p := range goFiles(t, root, "") {
+		for _, imp := range importsOf(t, p) {
+			if strings.Contains(imp, "bytebase") {
+				t.Errorf("forbidden audit dependency: %s: %s", p, imp)
+			}
 		}
 	}
-	sort.Strings(notInEnum)
-	sort.Strings(notRegistered)
-	if len(notInEnum) > 0 {
-		t.Errorf("rules.go 引用了枚举中不存在的规则类型（上游可能已改名/删除）: %v", notInEnum)
+	mod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(notRegistered) > 0 {
-		t.Errorf("rules.go 引用了 MySQL 未注册的规则类型（运行期会报 unknown advisor）: %v", notRegistered)
-	}
-	t.Logf("枚举 %d 条，MySQL 已注册 %d 条，rules.go 使用 %d 条，校验通过",
-		len(enumNames), len(registered), len(used))
-}
-
-// TestSyncDoesNotTouchCustomRules 保证同步只重建 internal/bytebase，
-// 不会触碰自研规则目录 internal/customrules——否则同步会冲掉自定义规则。
-func TestSyncDoesNotTouchCustomRules(t *testing.T) {
-	root := moduleRoot(t)
-	for _, rel := range []string{
-		"scripts/sync-bytebase.sh",
-		"scripts/trim-bytebase.py",
-	} {
-		src, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatalf("读取 %s 失败: %v", rel, err)
-		}
-		if strings.Contains(string(src), "customrules") {
-			t.Errorf("%s 引用了 customrules：同步可能覆盖自研规则目录", rel)
-		}
+	if strings.Contains(string(mod), "bytebase") {
+		t.Error("vendor dependency remains in go.mod")
 	}
 }
