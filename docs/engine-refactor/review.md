@@ -47,3 +47,39 @@
 首次追加审查连接真实MongoDB，扩展恢复类型测试失败并记录4项P2，详见 [真实 MongoDB 验证与审查](mongodb-live-review-2026-11-29.md)。用户随后授权修复，4项均已修复，真实MongoDB完整回归通过。本地Redis7.4验证又复现并修复hash字段过期未拦截，五类型、预算、TTL、候选恢复及引擎完整链路通过，见 [审查修复与真实Redis验证](redis-live-fixes-2026-11-29.md)。最新结果优先于本文件2026-11-28的离线验收结论。
 
 修复复核：主线程按方案核对四项修复、MySQL兼容及真实结果，独立只读审查再次核对生产调用链、BSON序列化、WATCH源键与目标快照、HFE拦截和回归测试，未发现新增阻塞问题或可复现未解决缺陷。Redis7.0缺少字段过期命令的分支仅做静态核对，本轮真实版本为7.4.0。临时实例已确认DB0/DB2无残留键、进程退出、端口关闭，下载包及运行目录删除。
+
+
+## 2026-11-30 单一契约与公共接入复核
+
+本轮复核对象：提交 `fe1434a`（159 文件，+2899 / -2062），覆盖 engine/、src/、front/src 与文档。复核以独立执行的测试与浏览器验证为准，不采信实现方自报。
+
+### Critical（已修）
+| 问题 | 处置 |
+| --- | --- |
+| `src/handler/fetch/fetch.go` 的库/表列表仍走 `s.DBType != 0` 分支 + MySQL 内联 `SHOW DATABASES` / `SHOW TABLES`，五种引擎存在两条元数据路径 | 改为统一 `dbengine.For(s.DBType).ListDatabases/ListCollections`；`sqlEngine` 已实现等价语义（系统库剔除 + `ExcludeDbList` + `SHOW TABLES FROM`） |
+| `api.ValidateRules(kind, nil)` 返回 nil，空规则集静默放行 | 改为 fail-closed：nil 规则集返回「规则集为空，拒绝派发」，Check 与 Exec 走同一函数 |
+| 引擎 `normalizeKind` 把空 kind 隐式映射为 mysql，未配置类型的数据源按 MySQL 审核 | 删除兜底，空 kind 明确拒绝并提示显式配置 |
+
+### Major（已修）
+| 问题 | 处置 |
+| --- | --- |
+| `engine/internal/server/exec.go` 的 `h.kind != "mysql"` 分支使 MySQL 拿不到 `ExecutionState` / `AffectedKnown` / `AffectUnit`，三种 SQL 引擎结果语义不一致 | 去掉特例，mysql / postgres / doris 统一填充执行结果语义与逐条 Record 同名字段 |
+| `RecoveryPlan.Version` 与 MongoDB 内联恢复计划的 `json:"version"` 残留，恢复候选仍带版本号且 `parseRecovery` 以版本号判真伪 | 删除字段与校验，改为校验必需字段（Kind / Mode / DB / Keys 与 Pre 一致 / RequiresManualApproval / 数量上限），并显式拒绝仍带 `version` 键的旧候选 |
+| 前端存在 5 处 MySQL 专用分支（`dbTypeDialect` 的 `default→'mysql'`、`DBType` 数字常量、`dbForm` 写死 `db_type:0/port:3306`、未知引擎 Redis 端口兜底、`execution.ts` 的 `dbType===2||===3`） | 全部改为按 `/fetch/engines` 目录描述符渲染；目录缺项时拒绝创建/保存并提示未知引擎 |
+
+### Minor
+| 问题 | 处置 |
+| --- | --- |
+| `front/src/views/manager/rules/rules.vue:240` 的 `vue/no-dupe-keys`（`engine` prop 与 `engine` ref 同名） | 既存问题，非本轮引入，未擅自扩大改动 |
+| 申请/查询链路的 SQL 回滚入口仍按数字 `db_type` 分支 | 本轮范围外，建议后续改走目录 kind；注意 `results.vue` 改走目录时需在目录加载失败时保留回滚入口，否则会丢功能 |
+
+### 保留项复核（确认未误删）
+- `CoreSqlRecord.RuleVersion`：工单执行记录的规则快照标记，非数据源版本，保留。
+- 历史工单记录 `execution_state` 等新列为空时回退 `state` / `affect_row`：空值防御，不是旧版本兼容层，保留。
+- `/api/v2` 接口路径前缀、应用版本字符串、AGPL 文案、GORM `SkipInitializeWithVersion`、bytebase 生成代码：均非数据源契约版本，保留。
+
+### 独立验证证据
+- `cd engine && go test ./... -count=1`：14 个有测试的包全部 ok（含 `api` / `ruleset` / `internal/server` / `mongocheck` / `redischeck` / `rediscmd` / `mongo` / `mongodb` / `rediscommand` / `redisconn` / `mongoconn` / `dorischeck` / `archguard` / `customrules`）。
+- 仓库根 `go test ./...`：全绿；`go build ./...`：通过。
+- 前端 `pnpm test`：15 个文件 / 101 项全通过；`pnpm exec vue-tsc --noEmit`：exit 0；`vite build`：成功。
+- 浏览器：规则页 MongoDB / Redis 页签名称下方分别显示 `mongo.*` 与 `redis_*` 稳定契约键标签；工单项目行动作显示「展开 / 收起」，与同行「详情」按钮同宽，状态与行展开同步；数据源表单按引擎目录渲染，目录缺项时禁用保存。

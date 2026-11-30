@@ -70,3 +70,34 @@
 6. 新增引擎按描述目录、连接/规则契约、注册处理器和元数据适配接入，复用工单、权限、审计与结果契约；实例能力探测和自动恢复流程另行设计实现。
 
 代码保留在当前工作分支，未提交、推送或重启服务。工作区原有 bin/ 保持原状。使用说明见 docs/USER_GUIDE.md，实施审查见 review.md。
+
+
+## 2026-11-30 单一契约与公共接入完成报告
+
+提交：`fe1434a`（已推送 `origin/dev`）。范围：engine/、src/、front/src、docs。
+
+### 实施结果
+- 契约收口：连接、规则、规则集、引擎能力目录不再有 version 字段与版本校验；不保留旧格式兼容层、双读与自动转换。`CheckRequest` / `ExecRequest` 只剩 `RuleSet *AuditRole`，原 `Rule` / `Rules` 与 `[]byte` Definition 并行通道已删除。
+- 能力保留：MongoDB「按数据源绑定规则集 + DBA 硬底线」仍在。引擎侧由 `RuleSet` 现场构造 Definition 后执行 `EnforceMongoDBAApprovalRules` 与 `ValidateMongoDefinition`；`ruleset` 包与 `CoreRules.Definition` 持久化保留。
+- 公共接入：引擎侧删除空 kind 兜底与 MySQL 结果特例；主程序 `dbengine` 能力化（`FieldInfo` / `IndexInfo`、`Flavor` / `RetryMode` / `Policy`、`AdvisorTables`），五种引擎统一经 `dbengine.For(dbType)` 接入；fetch 的库/表列表统一走 dbengine，删除 MySQL 内联路径；前端五种引擎按 `/fetch/engines` 目录渲染。
+- 规则集导入导出：去掉 `export_version`，按结构判断（有 `definition` 走 Definition 导入，有 `audit_role` 走 envelope 导入）；历史快照统一为裸 `CoreRules` JSON。
+- 界面：规则名下方展示 `mongo.*` / `redis_*` 稳定契约键标签；工单项目行动作改为与「详情」同宽的「展开 / 收起」；全站统一双主题 token、紧凑表格、可见焦点、减少动效与登录页对比度。
+
+### 验证
+| 范围 | 命令 | 结果 |
+| --- | --- | --- |
+| engine | `go test ./... -count=1` | 14 个有测试的包全部 ok |
+| 仓库根 | `go test ./...`、`go build ./...` | 通过 |
+| front | `pnpm test` | 15 个文件 / 101 项通过 |
+| front | `pnpm exec vue-tsc --noEmit`、`vite build` | 通过 |
+| 部署 | `http://127.0.0.1:8000` `/health` | `status: ok`，引擎 `ok` |
+| 浏览器 | 规则页 / 工单列表 / 数据源表单 | 契约键标签、展开收起、目录渲染均正常 |
+
+本轮未连接真实数据库验证；MongoDB / Redis 的真实行为证据仍以 2026-11-29 的真实环境报告为准。
+
+### 限制与上线提示
+1. **存量数据源必须显式配置 kind**：空 kind 兜底已删除，kind 为空的数据源将无法派发审核或执行。用户已明确不考虑旧版本兼容，部署前需核对 `core_data_sources` 的类型映射。
+2. **旧恢复候选不再被接受**：`parseRecovery` 显式拒绝仍带 `version` 键的候选，存量 `core_rollbacks.recovery_plan` 需重新生成。
+3. **历史工单记录**：新列 `execution_state` / `affected` / `affected_known` / `affect_unit` 为空时，前端回退旧的 `state` / `affect_row` 显示，历史详情不会空白。
+4. **MySQL 执行结果语义变化**：MySQL 现在与 PostgreSQL / Doris 一样写入真实执行状态与影响数，不再是「未知」；前端已按记录字段判定。
+5. `front/src/views/manager/rules/rules.vue:240` 的 `vue/no-dupe-keys` 为既存 lint 问题，非本轮引入。
