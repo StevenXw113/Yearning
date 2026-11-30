@@ -6,6 +6,7 @@
           <a-form-item :label="$t('common.table.post.time')">
             <a-range-picker
               v-model:value="expr.picker"
+              value-format="YYYY-MM-DD HH:mm"
               :ranges="ranges"
               format="YYYY-MM-DD HH:mm"
               show-time
@@ -101,11 +102,12 @@
 </template>
 
 <script lang="ts" setup>
-  import { ref, onMounted } from 'vue';
+  import { ref } from 'vue';
   import dayjs from 'dayjs';
   import { OrderExpr, RangeValue } from '@/apis/orderPostApis';
   import { OrderState } from '@/types';
 
+  const props = defineProps<{ initialExpr?: OrderExpr }>();
   const advanced = ref(false);
 
   const ranges = {
@@ -122,9 +124,10 @@
     text: '',
     username: '',
     work_id: '',
+    ...props.initialExpr,
   });
 
-  let init_expr = {} as OrderExpr;
+  const init_expr = { ...expr.value };
 
   const emit = defineEmits(['search']);
 
@@ -149,10 +152,6 @@
     expr.value = Object.assign({}, init_expr);
     emit('search', expr.value);
   };
-
-  onMounted(() => {
-    init_expr = Object.assign({}, expr.value);
-  });
 </script>
 
 <style lang="less" scoped>

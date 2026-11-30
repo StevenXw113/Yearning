@@ -16,13 +16,21 @@ import (
 	"time"
 )
 
+func queryListScope(mine, isRecord bool, user string) func(*gorm.DB) *gorm.DB {
+	if mine {
+		return common.AccordingToUsernameEqual(user)
+	}
+	return common.AccordingQueryToAssigned(isRecord, user)
+}
+
 func FetchQueryOrder(c yee.Context) (err error) {
-	common.WsPageList(c, true, func(_ string, claims jwt.MapClaims, u *common.PageList[[]model.CoreQueryOrder]) {
+	mine := c.QueryParam("tp") == "mine"
+	common.WsPageList(c, true, func(user string, claims jwt.MapClaims, u *common.PageList[[]model.CoreQueryOrder]) {
 		isRecord, _ := claims["is_record"].(bool)
-		name, _ := claims["name"].(string)
+		scope := queryListScope(mine, isRecord, user)
 		u.Paging().OrderBy("(status = 2) DESC, date DESC").Query(
 			// 审批人只看分派给自己的；审计员与超管看全部（原先 tp=record 时反被过滤，审计员看不到别人的记录）
-			common.AccordingQueryToAssigned(isRecord, name),
+			scope,
 			common.AccordingToUsername(u.Expr.Username),
 			common.AccordingToRealName(u.Expr.RealName),
 			common.AccordingToDate(u.Expr.Picker),

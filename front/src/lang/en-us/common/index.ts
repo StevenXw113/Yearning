@@ -93,11 +93,6 @@ export default {
   'common.bash.self.query': 'My Query work order',
   'common.bash.self.audit': 'My review Order',
 
-  'common.home.workspace': 'Workspace',
-  'common.home.title': 'Overview',
-  'common.home.description':
-    'Platform activity and your daily work at a glance.',
-  'common.home.refresh': 'Refresh',
   'common.home.overview': 'Platform overview',
   'common.home.changeOrders': 'Change orders',
   'common.home.queryOrders': 'Query orders',
@@ -108,6 +103,8 @@ export default {
   'common.home.recentDays': 'Last {days} days',
   'common.home.personalWindow': 'Recent activity',
   'common.home.trend': 'Order activity',
+  'common.home.expandTrend': 'Expand order activity chart',
+  'common.home.selectTrendDay': 'Select a bar to view daily order counts',
   'common.home.trendHint': 'Latest 7 recorded days · Daily platform orders',
   'common.home.noTrend': 'No activity data yet',
   'common.home.dailyDetails': 'View daily breakdown',

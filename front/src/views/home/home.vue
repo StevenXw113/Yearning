@@ -1,21 +1,5 @@
 <template>
   <main class="home-dashboard">
-    <header class="dashboard-header">
-      <div>
-        <p class="dashboard-eyebrow">{{ t('common.home.workspace') }}</p>
-        <h1>{{ t('common.home.title') }}</h1>
-        <p class="dashboard-description">{{ t('common.home.description') }}</p>
-      </div>
-      <a-button
-        class="dashboard-refresh"
-        :loading="refreshing"
-        @click="refreshAll"
-      >
-        <template #icon><ReloadOutlined aria-hidden="true" /></template>
-        {{ t('common.home.refresh') }}
-      </a-button>
-    </header>
-
     <div v-if="bannerError" class="dashboard-error" role="status">
       <ExclamationCircleOutlined aria-hidden="true" />
       <span>{{ t('common.home.metricsError') }}</span>
@@ -32,8 +16,11 @@
       <article v-for="metric in overview" :key="metric.key" class="metric-card">
         <div class="metric-heading"
           ><span>{{ metric.label }}</span
-          ><span class="metric-icon" aria-hidden="true"
-            ><component :is="metric.icon" /></span
+          ><RouterLink
+            class="metric-icon"
+            :to="metric.to"
+            :aria-label="metric.label"
+            ><component :is="metric.icon" aria-hidden="true" /></RouterLink
         ></div>
         <a-skeleton-input v-if="bannerLoading" active class="metric-skeleton" />
         <strong v-else class="metric-value">{{
@@ -59,7 +46,11 @@
           :class="{ 'pending-metric': metric.key === 'self_audit' }"
         >
           <dt>{{ metric.label }}</dt
-          ><dd>{{ bannerLoading ? '—' : formatCount(metric.value) }}</dd>
+          ><dd
+            ><RouterLink :to="metric.to" :aria-label="metric.label">{{
+              bannerLoading ? '—' : formatCount(metric.value)
+            }}</RouterLink></dd
+          >
         </div>
       </dl>
     </section>
@@ -75,13 +66,29 @@
             ><div
               ><h2 id="trend-heading">{{ t('common.home.trend') }}</h2
               ><p>{{ t('common.home.trendHint') }}</p></div
-            ><LineChartOutlined class="panel-icon" aria-hidden="true"
-          /></div>
+            ><button
+              class="trend-expand"
+              type="button"
+              :aria-label="t('common.home.expandTrend')"
+              :title="t('common.home.expandTrend')"
+              aria-haspopup="dialog"
+              :aria-expanded="trendExpanded"
+              :disabled="bannerLoading || bannerError"
+              @click="trendExpanded = true"
+              ><LineChartOutlined class="panel-icon" aria-hidden="true"
+            /></button>
+          </div>
           <a-skeleton v-if="bannerLoading" active :paragraph="{ rows: 5 }" />
           <div v-else-if="bannerError" class="panel-state">{{
             t('common.home.metricsError')
           }}</div>
-          <ActivityTrend v-else :activity="banner?.total_order ?? []" />
+          <ActivityTrend
+            v-else
+            v-model:selected-date="trendSelectedDate"
+            v-model:show-change="showChange"
+            v-model:show-query="showQuery"
+            :activity="banner?.total_order ?? []"
+          />
         </section>
 
         <section
@@ -119,18 +126,34 @@
         @retry="getRanking"
       />
     </div>
+    <a-modal
+      v-model:open="trendExpanded"
+      :title="t('common.home.trend')"
+      :footer="null"
+      :width="960"
+      :style="{ top: '8vh', maxWidth: 'calc(100vw - 32px)' }"
+    >
+      <p class="trend-modal-hint">{{ t('common.home.trendHint') }}</p>
+      <ActivityTrend
+        v-model:selected-date="trendSelectedDate"
+        v-model:show-change="showChange"
+        v-model:show-query="showQuery"
+        :activity="banner?.total_order ?? []"
+        expanded
+      />
+    </a-modal>
   </main>
 </template>
 
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue';
+  import { RouterLink } from 'vue-router';
   import { useI18n } from 'vue-i18n';
   import {
     DatabaseOutlined,
     FileTextOutlined,
     SearchOutlined,
     TeamOutlined,
-    ReloadOutlined,
     LineChartOutlined,
     NotificationOutlined,
     ExclamationCircleOutlined,
@@ -152,7 +175,10 @@
   const boardContent = ref('');
   const boardLoading = ref(true);
   const boardError = ref(false);
-  const refreshing = ref(false);
+  const trendExpanded = ref(false);
+  const trendSelectedDate = ref('');
+  const showChange = ref(true);
+  const showQuery = ref(true);
   const formatCount = (value: number | undefined) =>
     value === undefined || !Number.isFinite(value)
       ? '—'
@@ -164,6 +190,7 @@
       value: banner.value?.order,
       caption: t('common.home.allTime'),
       icon: FileTextOutlined,
+      to: '/server/order/audit/list',
     },
     {
       key: 'query',
@@ -171,6 +198,7 @@
       value: banner.value?.query,
       caption: t('common.home.allTime'),
       icon: SearchOutlined,
+      to: '/server/query/list',
     },
     {
       key: 'source',
@@ -178,6 +206,7 @@
       value: banner.value?.source,
       caption: t('common.home.configuredSources'),
       icon: DatabaseOutlined,
+      to: '/manager/db',
     },
     {
       key: 'user',
@@ -185,6 +214,7 @@
       value: banner.value?.user,
       caption: t('common.home.platformAccounts'),
       icon: TeamOutlined,
+      to: '/manager/user',
     },
   ]);
   const personal = computed(() => [
@@ -192,21 +222,34 @@
       key: 'self_dml',
       label: t('common.bash.self.dml'),
       value: banner.value?.self_dml,
+      to: {
+        path: '/server/order/common/list',
+        query: { type: '1', days: '30' },
+      },
     },
     {
       key: 'self_ddl',
       label: t('common.bash.self.ddl'),
       value: banner.value?.self_ddl,
+      to: {
+        path: '/server/order/common/list',
+        query: { type: '0', days: '30' },
+      },
     },
     {
       key: 'self_query',
       label: t('common.bash.self.query'),
       value: banner.value?.self_query,
+      to: { path: '/server/query/list', query: { scope: 'mine', days: '30' } },
     },
     {
       key: 'self_audit',
       label: t('common.bash.self.audit'),
       value: banner.value?.self_audit,
+      to: {
+        path: '/server/order/audit/list',
+        query: { status: '2', days: '30' },
+      },
     },
   ]);
   const windowLabel = computed(() =>
@@ -264,16 +307,7 @@
       boardLoading.value = false;
     }
   };
-  const refreshAll = async () => {
-    if (refreshing.value) return;
-    refreshing.value = true;
-    try {
-      await Promise.all([getBanner(), getRanking(), getBoard()]);
-    } finally {
-      refreshing.value = false;
-    }
-  };
-  onMounted(refreshAll);
+  onMounted(() => Promise.all([getBanner(), getRanking(), getBoard()]));
 </script>
 
 <style scoped>
@@ -282,35 +316,6 @@
     margin: 0 auto;
     padding: 8px 0 24px;
     color: var(--ui-text);
-  }
-  .dashboard-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-    margin-bottom: 24px;
-  }
-  .dashboard-eyebrow {
-    margin: 0 0 4px;
-    color: var(--ui-focus);
-    font-size: 12px;
-    font-weight: 600;
-  }
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    line-height: 1.4;
-    letter-spacing: -0.5px;
-    font-weight: 650;
-  }
-  .dashboard-description {
-    margin: 6px 0 0;
-    color: var(--ui-text-muted);
-    font-size: 14px;
-  }
-  .dashboard-refresh {
-    min-height: 44px;
-    flex-shrink: 0;
   }
   .overview-grid {
     display: grid;
@@ -342,6 +347,30 @@
     background: var(--ui-surface-2);
     color: var(--ui-focus);
     font-size: 17px;
+    text-decoration: none;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .metric-icon:hover,
+  .personal-metrics a:hover {
+    color: var(--ui-focus);
+    background: var(--ui-surface-2);
+  }
+  .metric-icon:focus-visible,
+  .personal-metrics a:focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 3px;
+  }
+  .personal-metrics a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 4px;
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 5px;
   }
   .metric-value {
     display: block;
@@ -535,19 +564,6 @@
     }
   }
   @media (max-width: 480px) {
-    .dashboard-header {
-      align-items: flex-start;
-      gap: 12px;
-    }
-    h1 {
-      font-size: 24px;
-    }
-    .dashboard-description {
-      font-size: 13px;
-    }
-    .dashboard-refresh {
-      padding-inline: 10px;
-    }
     .overview-grid {
       gap: 12px;
     }
@@ -567,6 +583,45 @@
     .personal-metrics {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 20px 16px;
+    }
+  }
+  .trend-expand {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    transition:
+      background 160ms ease,
+      border-color 160ms ease;
+  }
+  .trend-expand:hover:not(:disabled),
+  .trend-expand[aria-expanded='true'] {
+    background: var(--ui-surface-2);
+    border-color: var(--ui-border);
+  }
+  .trend-expand:hover .panel-icon {
+    color: var(--ui-focus);
+  }
+  .trend-expand:focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 2px;
+  }
+  .trend-expand:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+  .trend-modal-hint {
+    margin: 0 0 24px;
+    color: var(--ui-text-muted);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .trend-expand {
+      transition: none;
     }
   }
 </style>

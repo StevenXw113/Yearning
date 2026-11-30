@@ -7,6 +7,8 @@
     ></PageHeader>
     <a-card>
       <QuerySearch
+        :key="route.fullPath"
+        :initial-expr="initialExpr"
         @search="
           (exp) => {
             tblRef.expr = exp;
@@ -61,17 +63,14 @@
 </template>
 
 <script lang="ts" setup>
-  import {
-    IQueryListResp,
-    QueryExpr,
-    QueryParams,
-    queryStopOrder,
-  } from '@/apis/query';
+  import { IQueryListResp, QueryParams, queryStopOrder } from '@/apis/query';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import QueryProfile from '@/components/queryProfile/queryProfile.vue';
   import { checkSchema, StateQueryUsage } from '@/lib';
   import QuerySearch from './querySearch.vue';
-  import { reactive, ref } from 'vue';
+  import { computed, reactive, ref, watch } from 'vue';
+  import { useRoute } from 'vue-router';
+  import { queryListFilters } from '@/lib/orderListFilters';
   import { useI18n } from 'vue-i18n';
   import { tableRef } from '@/components/table';
   import { useElementSize, useWebSocket } from '@vueuse/core';
@@ -92,6 +91,11 @@
   const { t } = useI18n();
 
   const userStore = useUserStore();
+  const route = useRoute();
+  const isMine = computed(
+    () => !props.isRecord && route.query.scope === 'mine',
+  );
+  const initialExpr = computed(() => queryListFilters(route.query));
 
   const profile = ref();
 
@@ -135,15 +139,12 @@
     pageCount: 0,
     defaultPageSize: 20,
     isloop: true,
-    expr: {
-      work_id: '',
-      username: '',
-      status: 7,
-    } as QueryExpr,
+    expr: { ...initialExpr.value },
     websocket: useWebSocket(
-      `${checkSchema()}/api/v2/audit/query/list?tp=${
-        props.isRecord ? 'record' : 'order'
-      }`,
+      computed(
+        () =>
+          `${checkSchema()}/api/v2/audit/query/list?tp=${props.isRecord ? 'record' : isMine.value ? 'mine' : 'order'}`,
+      ),
       {
         autoReconnect: {
           retries: 3,
@@ -168,8 +169,15 @@
     },
   });
 
-  const title = {
-    title: t('order.query.title'),
-    subTitle: t('order.query.desc'),
-  };
+  watch(initialExpr, (expr) => {
+    tblRef.expr = { ...expr };
+    tbl.value?.manual(true);
+  });
+  const title = computed(() => ({
+    title: isMine.value ? t('common.bash.self.query') : t('order.query.title'),
+    subTitle:
+      isMine.value && route.query.days === '30'
+        ? t('common.home.recentDays', { days: 30 })
+        : t('order.query.desc'),
+  }));
 </script>

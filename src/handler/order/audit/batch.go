@@ -44,6 +44,19 @@ func BatchExecute(c yee.Context) (err error) {
 	for i := range orders {
 		o := &orders[i]
 		r := batchExecuteResult{WorkId: o.WorkId, Source: o.Source, DataBase: o.DataBase, Ok: true}
+		// 每条执行前重新读取，避免并发批次用旧快照越过失败或仍在执行的前序工单。
+		if err := model.DB().Where("work_id =?", o.WorkId).First(o).Error; err != nil {
+			r.Ok = false
+			r.Msg = "读取工单状态失败，请刷新后重试"
+			results = append(results, r)
+			break
+		}
+		if o.Status == model.OrderStatusFailed || o.Status == model.OrderStatusExecuting {
+			r.Ok = false
+			r.Msg = "批次已停止：该工单执行失败或仍在执行，请处理后再继续"
+			results = append(results, r)
+			break
+		}
 		if o.Status != 5 {
 			r.Msg = "已跳过（未到执行阶段或已终结）"
 			results = append(results, r)
@@ -54,11 +67,11 @@ func BatchExecute(c yee.Context) (err error) {
 			results = append(results, r)
 			continue
 		}
-		// 抢占失败=其他会话正在执行或状态已变化，跳过该条继续（并非 SQL 失败）
+		// 抢占失败时停止，不能在前序工单结果未知时执行后续依赖。
 		if !claimExecution(o, model.OrderStatusWaiting) {
 			r.Msg = "已跳过（并发执行或状态已变化）"
 			results = append(results, r)
-			continue
+			break
 		}
 		oscAsync, err := ExecuteWorkOrder(o, user.Username)
 		if err != nil {
@@ -72,8 +85,10 @@ func BatchExecute(c yee.Context) (err error) {
 		if !oscAsync {
 			FinalizeExecution(o.WorkId, nil)
 		} else {
-			// OSC 在后台跑，状态由其 goroutine 收尾；批次继续下一条
+			// OSC 在后台跑，等其完成后再触发批次，避免后续明细先于变更完成。
 			r.Msg = "OSC(gh-ost) 已在后台启动，进度见该工单详情「OSC」面板"
+			results = append(results, r)
+			break
 		}
 		results = append(results, r)
 	}

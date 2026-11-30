@@ -181,7 +181,7 @@
             style="width: 280px"
             allow-clear
           />
-          <a-button :loading="loadingBatch" @click="loadBatch">查询</a-button>
+          <a-button :loading="loadingBatch" @click="loadBatch()">查询</a-button>
           <a-popconfirm
             title="按提交顺序串行执行批次内所有等待执行的子工单，任一失败即停止，确认执行？"
             @confirm="doExecute"
@@ -321,7 +321,7 @@
     0: { txt: '已驳回', color: 'red' },
     1: { txt: '执行成功', color: 'green' },
     2: { txt: '审核中', color: 'blue' },
-    3: { txt: '等待定时执行', color: 'orange' },
+    3: { txt: '执行中', color: 'blue' },
     4: { txt: '执行失败', color: 'red' },
     5: { txt: '等待执行', color: 'orange' },
     6: { txt: '已撤回', color: 'default' },
@@ -462,6 +462,10 @@
         text: text.value,
         items,
       });
+      if (data.code !== 1200) {
+        message.error(data.text);
+        return;
+      }
       message.success(`提交成功，批次号：${data.payload}`);
       batchId.value = data.payload as string;
       await loadBatch();
@@ -470,7 +474,7 @@
     }
   };
 
-  const loadBatch = async () => {
+  const loadBatch = async (clearResults = true) => {
     if (!batchId.value) return;
     loadingBatch.value = true;
     try {
@@ -482,7 +486,7 @@
         return;
       }
       batchRef.data = data.payload || [];
-      execResults.value = [];
+      if (clearResults) execResults.value = [];
     } finally {
       loadingBatch.value = false;
     }
@@ -492,8 +496,12 @@
     executing.value = true;
     try {
       const { data } = await executeBatchOrder(batchId.value);
+      if (data.code !== 1200) {
+        message.error(data.text);
+        return;
+      }
       execResults.value = data.payload || [];
-      await loadBatch();
+      await loadBatch(false);
     } finally {
       executing.value = false;
     }

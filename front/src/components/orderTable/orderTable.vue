@@ -3,6 +3,7 @@
     <a-card>
       <order-table-search
         ref="search"
+        :initial-expr="initialExpr"
         @search="
           (exp) => {
             tblRef.expr = exp;
@@ -73,7 +74,9 @@
               class="project-toggle"
               @click.stop="toggleProject(record)"
             >
-              {{ $t(isProjectExpanded(record) ? 'common.pick' : 'common.unfold') }}
+              {{
+                $t(isProjectExpanded(record) ? 'common.pick' : 'common.unfold')
+              }}
             </a-button>
           </template>
         </template>
@@ -92,9 +95,10 @@
 <script lang="ts" setup>
   import StateTags from './stateTags.vue';
   import OrderTableSearch from './orderTableSearch.vue';
-  import { onBeforeRouteUpdate, useRoute } from 'vue-router';
+  import { useRoute } from 'vue-router';
   import { onMounted, reactive, ref } from 'vue';
-  import { OrderExpr, checkUri } from '@/apis/orderPostApis';
+  import { checkUri } from '@/apis/orderPostApis';
+  import { orderListFilters } from '@/lib/orderListFilters';
   import { OrderTableData, OrderState } from '@/types';
   import { useUserStore, useOrderStore } from '@/store';
   import { useI18n } from 'vue-i18n';
@@ -126,6 +130,7 @@
   const container = ref();
 
   const route = useRoute();
+  const initialExpr = orderListFilters(route.query);
 
   const visible = ref<boolean>(false);
 
@@ -286,12 +291,7 @@
     // 工单列表：固定列宽 + 可拖拽，超长内容截断悬停看全文
     resizable: true,
     defaultPageSize: 20,
-    expr: {
-      status: 8,
-      type: 2,
-      text: '',
-      username: '',
-    } as OrderExpr,
+    expr: { ...initialExpr },
     isloop: true,
     websocket: useWebSocket(
       `${checkSchema()}${checkUri(route.params.tp as string)}`,
@@ -300,6 +300,7 @@
           retries: 3,
         },
         protocols: [userStore.account.token],
+        onConnected: () => tbl.value?.manual(),
         onMessage: (e, event) => {
           let payload = JSON.parse(event.data);
           tblRef.data = groupByProject(payload.payload.data);
@@ -335,11 +336,6 @@
   const onClose = () => {
     visible.value = false;
   };
-
-  onBeforeRouteUpdate((to) => {
-    isAudit.value = to.params.tp as string;
-    tbl.value.manual();
-  });
 
   onMounted(async () => {
     isAudit.value = route.params.tp as string;

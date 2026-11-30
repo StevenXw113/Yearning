@@ -1,6 +1,6 @@
 <template>
   <PageHeader :title="title.title" :sub-title="title.subTitle"></PageHeader>
-  <OrderTable></OrderTable>
+  <OrderTable :key="route.fullPath"></OrderTable>
 </template>
 
 <script lang="ts" setup name="server/order/audit">

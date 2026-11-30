@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
+import { createRouter, createMemoryHistory } from 'vue-router';
 import i18n from '@/lang';
 import Home from '../home.vue';
 import ActivityTrend from '../activityTrend.vue';
@@ -15,7 +16,11 @@ vi.mock('@/apis/dash', () => ({
 }));
 vi.mock('@/apis/board', () => ({ getBoardContext: vi.fn() }));
 enableAutoUnmount(afterEach);
-const plugins = [Antd, i18n];
+const router = createRouter({
+  history: createMemoryHistory(),
+  routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+});
+const plugins = [Antd, i18n, router];
 const banner: DashboardBanner = {
   order: 12345,
   query: 500,
@@ -25,7 +30,7 @@ const banner: DashboardBanner = {
   self_ddl: 4,
   self_query: 9,
   self_audit: 2,
-  window_days: 90,
+  window_days: 30,
   total_order: [
     { date: '2026-11-30', total_order: 4, total_query: 8 },
     { date: '2026-11-29', total_order: 12, total_query: 0 },
@@ -56,15 +61,41 @@ describe('homepage workspace', () => {
     );
     const wrapper = mount(Home, { global: { plugins } });
     await flushPromises();
-    expect(wrapper.find('h1').text()).toBe('数据概览');
+    expect(wrapper.find('.dashboard-header').exists()).toBe(false);
+    expect(wrapper.find('.dashboard-refresh').exists()).toBe(false);
     expect(wrapper.findAll('.metric-value').map((node) => node.text())).toEqual(
       ['12,345', '0', '8', '12'],
     );
-    expect(wrapper.find('.period-label').text()).toBe('近 90 天');
+    expect(wrapper.find('.period-label').text()).toBe('近 30 天');
     expect(
       wrapper.findAll('.personal-metrics dd').map((node) => node.text()),
     ).toEqual(['7', '4', '9', '2']);
     expect(wrapper.findAll('.metric-card .ant-progress')).toHaveLength(0);
+  });
+
+  it('links each overview icon and personal count to the matching function and filters', async () => {
+    const wrapper = mount(Home, { global: { plugins } });
+    await flushPromises();
+    expect(
+      wrapper.findAll('.metric-icon').map((link) => link.attributes('href')),
+    ).toEqual([
+      '/server/order/audit/list',
+      '/server/query/list',
+      '/manager/db',
+      '/manager/user',
+    ]);
+    const links = wrapper.findAll('.personal-metrics a');
+    expect(links.map((link) => link.attributes('href'))).toEqual([
+      '/server/order/common/list?type=1&days=30',
+      '/server/order/common/list?type=0&days=30',
+      '/server/query/list?scope=mine&days=30',
+      '/server/order/audit/list?status=2&days=30',
+    ]);
+    await links[0].trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe(
+      '/server/order/common/list?type=1&days=30',
+    );
   });
 
   it('finishes independent sections after a metrics failure and lets the user retry', async () => {
@@ -110,16 +141,14 @@ describe('homepage workspace', () => {
     expect(wrapper.find('.board-content').html()).not.toContain('onerror');
   });
 
-  it('refreshes all three data sections once, and handles empty responses honestly', async () => {
-    const wrapper = mount(Home, { global: { plugins } });
-    await flushPromises();
+  it('handles empty responses honestly without the removed refresh bar', async () => {
     vi.mocked(getBannerContext).mockResolvedValueOnce(bannerReply(null));
     vi.mocked(getBoardContext).mockResolvedValueOnce(boardReply('<p><br></p>'));
-    await wrapper.find('.dashboard-refresh').trigger('click');
+    const wrapper = mount(Home, { global: { plugins } });
     await flushPromises();
-    expect(getBannerContext).toHaveBeenCalledTimes(2);
-    expect(getBoardContext).toHaveBeenCalledTimes(2);
-    expect(getTopContext).toHaveBeenCalledTimes(2);
+    expect(getBannerContext).toHaveBeenCalledTimes(1);
+    expect(getBoardContext).toHaveBeenCalledTimes(1);
+    expect(getTopContext).toHaveBeenCalledTimes(1);
     expect(wrapper.find('.dashboard-error').exists()).toBe(true);
     expect(wrapper.find('.board-empty').text()).toBe('暂无公告');
   });
@@ -128,9 +157,9 @@ describe('homepage workspace', () => {
     i18n.global.locale.value = 'en_US';
     const wrapper = mount(Home, { global: { plugins } });
     await flushPromises();
-    expect(wrapper.find('h1').text()).toBe('Overview');
-    expect(wrapper.find('.period-label').text()).toBe('Last 90 days');
-    expect(wrapper.find('.dashboard-refresh').text()).toBe('Refresh');
+    expect(wrapper.find('#personal-heading').text()).toBe('My work');
+    expect(wrapper.find('.period-label').text()).toBe('Last 30 days');
+    expect(wrapper.find('.dashboard-refresh').exists()).toBe(false);
     expect(wrapper.find('.board-empty').text()).toBe('No announcements');
   });
 });

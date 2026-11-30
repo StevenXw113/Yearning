@@ -43,6 +43,7 @@
             <a-form-item :label="$t('order.query.table.time')">
               <a-range-picker
                 v-model:value="expr.picker"
+                value-format="YYYY-MM-DD HH:mm"
                 format="YYYY-MM-DD HH:mm"
                 show-time
                 :ranges="{
@@ -79,10 +80,11 @@
 
 <script lang="ts" setup>
   import { QueryExpr } from '@/apis/query';
-  import { ref, unref } from 'vue';
+  import { ref } from 'vue';
   import dayjs from 'dayjs';
 
   const emit = defineEmits(['search']);
+  const props = defineProps<{ initialExpr?: QueryExpr }>();
 
   let expr = ref<QueryExpr>({
     username: '',
@@ -90,6 +92,7 @@
     work_id: '',
     export: 0,
     real_name: '',
+    ...props.initialExpr,
   });
 
   const initExpr = Object.assign({}, expr.value);
@@ -98,7 +101,7 @@
 
   const cancel = () => {
     expr.value = Object.assign({}, initExpr);
-    emit('search', unref(initExpr));
+    emit('search', expr.value);
   };
 
   const search = () => {

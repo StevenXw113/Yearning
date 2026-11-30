@@ -44,7 +44,7 @@ type bannerCount struct {
 
 // bannerWindowDays：「我的」三项只看近期数据。不加窗口时条件聚合要扫整表，
 // 表上带 SQL/Text/OSCInfo 三个 longtext，工单量大后首页每次刷新都是聚类全扫。
-const bannerWindowDays = 90
+const bannerWindowDays = 30
 
 func DashBanner(c yee.Context) (err error) {
 	var b bannerCount
@@ -58,7 +58,7 @@ func DashBanner(c yee.Context) (err error) {
 
 	// 「我的」限时间窗口，date 是 varchar(50) 的 "2006-01-02 15:04"，前缀比较可走 date_idx
 	b.WindowDays = bannerWindowDays
-	since := time.Now().AddDate(0, 0, -bannerWindowDays).Format("2006-01-02")
+	since := time.Now().AddDate(0, 0, 1-bannerWindowDays).Format("2006-01-02")
 
 	var sqlRow struct {
 		SelfDDL   int64

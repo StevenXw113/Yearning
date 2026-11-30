@@ -15,7 +15,7 @@ export interface QueryExpr {
   status: number;
   real_name: '';
   export: number;
-  picker?: RangeValue;
+  picker?: RangeValue | string[];
 }
 
 export interface QueryResp {
@@ -109,11 +109,7 @@ export interface IRedisKeyDetail {
   sql: string;
 }
 
-export function queryRedisKey(
-  source_id: string,
-  schema: string,
-  key: string,
-) {
+export function queryRedisKey(source_id: string, schema: string, key: string) {
   return request.get<Res<IRedisKeyDetail>>(`${COMMON_URI}/query/redis_key`, {
     params: {
       source_id: source_id,
