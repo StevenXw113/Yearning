@@ -22,42 +22,6 @@
       <login-form></login-form>
     </div>
 
-    <div class="footer">
-      <a-row>
-        <a-col :span="24">
-          <div style="text-align: center">
-            <a-space size="large">
-              <a-typography-link
-                href="https://yearning.io"
-                target="_blank"
-                style="color: #ffffff"
-                >{{ $t('common.about') }}</a-typography-link
-              >
-              <a-tooltip>
-                <template #title>{{ $t('common.qq') }}</template>
-                {{ $t('common.community') }}
-              </a-tooltip>
-              <a-typography-link
-                style="color: #ffffff"
-                @click="announce.open()"
-              >
-                {{ $t('common.statement') }}
-              </a-typography-link>
-              <a-typography-link
-                href="https://www.gnu.org/licenses/agpl-3.0.en.html"
-                target="_blank"
-                style="color: #ffffff"
-                >AGPL3.0</a-typography-link
-              >
-              <div style="text-align: center">{{ Copyright }}</div>
-            </a-space>
-          </div>
-        </a-col>
-      </a-row>
-    </div>
-
-    <Announce ref="announce"></Announce>
-
     <a-modal v-model:open="is_open" :title="$t('user.form.title')">
       <template #footer></template>
       <Register
@@ -72,15 +36,12 @@
 <script lang="ts" setup>
   import LoginForm from '@/views/login/login-form.vue';
   import { ref, onMounted } from 'vue';
-  import { Copyright, Version } from '@/config/vars';
+  import { Version } from '@/config/vars';
   import CommonMixin from '@/mixins/common';
   import Register from '@/components/user/registerForm.vue';
-  import Announce from '../common/announce.vue';
   import { systemRegisterState } from '@/apis/loginApi';
 
   const is_register = ref(false);
-
-  const announce = ref();
 
   const register = ref();
 
@@ -111,17 +72,6 @@
     gap: 1rem;
     color: aliceblue;
     font-size: 20px;
-  }
-
-  .footer {
-    position: absolute;
-    bottom: 6px;
-    height: 40px;
-    /*脚部的高度*/
-    clear: both;
-    margin-left: 2%;
-    z-index: 999;
-    color: white;
   }
 
   video {

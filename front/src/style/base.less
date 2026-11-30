@@ -13,10 +13,7 @@
   --menu-sub-color: rgba(255, 255, 255, 0.7);
   --menu-sub-active: rgba(255, 255, 255, 0.95);
   --border-split: #3e4451;
-  --total-color: #fff;
   --state-color: rgb(193, 205, 214);
-  --chart-meta: rgba(255, 255, 255, 0.6);
-  --chart-border: #fff;
   --editor-border: #3e4451;
 }
 
@@ -29,10 +26,7 @@
   --menu-sub-color: rgba(0, 0, 0, 0.65);
   --menu-sub-active: rgba(0, 0, 0, 0.88);
   --border-split: #efefef;
-  --total-color: #000;
   --state-color: #1b1b1b;
-  --chart-meta: rgba(0, 0, 0, 0.6);
-  --chart-border: #000;
   --editor-border: #efefef;
 }
 
@@ -47,6 +41,7 @@
   --ui-space-6: 24px;
   --ui-radius: 6px;
   --ui-focus: #1e40af;
+  --ui-chart-secondary: #0f766e;
   --ui-text: #0f172a;
   --ui-text-muted: #475569;
   --ui-surface: #ffffff;
@@ -57,6 +52,7 @@
 
 :root[data-theme='dark'] {
   --ui-focus: #6ea8d8;
+  --ui-chart-secondary: #5eead4;
   --ui-text: #e6edf7;
   --ui-text-muted: #9fb3c8;
   --ui-surface: #1b232e;
@@ -73,13 +69,21 @@ html {
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
   color: var(--ui-text);
 }
 
-:where(a, button, [role='button'], .ant-select, .ant-picker, .ant-input-number) {
+:where(
+  a,
+  button,
+  [role='button'],
+  .ant-select,
+  .ant-picker,
+  .ant-input-number
+) {
   cursor: pointer;
 }
 
@@ -196,72 +200,6 @@ body {
 
 .state_color {
   color: var(--state-color);
-}
-
-.total {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  word-break: break-all;
-  white-space: nowrap;
-  color: var(--total-color);
-  margin-top: 4px;
-  margin-bottom: 0;
-  font-size: 30px;
-  line-height: 38px;
-  height: 38px;
-}
-
-.chart-card-header {
-  position: relative;
-  overflow: hidden;
-  width: 100%;
-
-  .meta {
-    position: relative;
-    overflow: hidden;
-    width: 100%;
-    color: var(--chart-meta);
-    font-size: 14px;
-    line-height: 22px;
-  }
-}
-
-.chart-card-action {
-  cursor: pointer;
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-
-.chart-card-footer {
-  border-top: 0.5px solid var(--chart-border);
-  padding-top: 9px;
-  margin-top: 8px;
-
-  >* {
-    position: relative;
-  }
-
-  .field {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin: 0;
-  }
-}
-
-.chart-card-content {
-  margin-bottom: 30px;
-  position: relative;
-  height: 46px;
-  width: 100%;
-
-  .content-fix {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: 100%;
-  }
 }
 
 /* ── 列表页筛选栏（.table-page-search-wrapper）──

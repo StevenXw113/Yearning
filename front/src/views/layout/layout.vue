@@ -58,7 +58,9 @@
                   <a-button
                     type="text"
                     :aria-label="
-                      isDark ? $t('common.theme.light') : $t('common.theme.dark')
+                      isDark
+                        ? $t('common.theme.light')
+                        : $t('common.theme.dark')
                     "
                     @click="changeTheme"
                   >
@@ -112,24 +114,17 @@
         <a-row>
           <!-- minWidth:0 让 flex 项可以收缩，否则宽表格会把整页顶出横向滚动条 -->
           <a-layout-content
-            :style="{ margin: '16px 20px 0', overflow: 'initial', minWidth: 0 }"
+            :style="{
+              margin: '16px 20px 24px',
+              overflow: 'initial',
+              minWidth: 0,
+            }"
           >
             <router-view v-slot="{ Component }">
               <component :is="Component" />
             </router-view>
           </a-layout-content>
         </a-row>
-
-        <a-layout-footer
-          :style="{ textAlign: 'center', width: '100%', padding: '12px 16px' }"
-        >
-          <a-space>
-            <span>{{ Copyright }}</span>
-            <a href="https://next.yearning.io" target="_blank">{{
-              $t('common.help')
-            }}</a>
-          </a-space>
-        </a-layout-footer>
       </a-layout>
     </a-layout>
   </div>
@@ -137,7 +132,6 @@
 
 <script setup lang="ts">
   import { toggleTheme, isDark as themeIsDark } from '@/style/theme';
-  import { Copyright } from '@/config/vars';
   import Menu from '@/components/menu/menu.vue';
   import { useUserStore } from '@/store';
   import { useRouter } from 'vue-router';
