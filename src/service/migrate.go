@@ -251,6 +251,20 @@ func Migrate() {
 func UpdateData() {
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_CHECKING_UPDATE))
 	autoMigrate(coreModels...)
+	// 统一契约后数据源模型不再使用这些历史列，但旧库里它们仍是 NOT NULL 且无默认值，
+	// GORM 插入不再写这些列会报 Field xxx doesn't have a default value。
+	// 这里按列名幂等补默认值，只处理实际存在的列，避免影响新库。
+	for _, stmt := range []string{
+		"ALTER TABLE core_data_sources MODIFY id_c varchar(50) NOT NULL DEFAULT ''",
+		"ALTER TABLE core_data_sources MODIFY allow_diag_commands tinyint NOT NULL DEFAULT 0",
+		"ALTER TABLE core_data_sources MODIFY redis_mode varchar(20) NOT NULL DEFAULT ''",
+		"ALTER TABLE core_data_sources MODIFY mongo_replica_set varchar(128) NOT NULL DEFAULT ''",
+		"ALTER TABLE core_data_sources MODIFY mongo_auth_mechanism varchar(32) NOT NULL DEFAULT ''",
+	} {
+		if err := model.DB().Exec(stmt).Error; err != nil {
+			model.DefaultLogger.Errorf("数据源历史列默认值修复失败: %v", err)
+		}
+	}
 	// 回填工单列表分组键（CoreSqlOrder.GroupKey）：普通工单=工单号(自增 id)，
 	// 项目级工单=批次号。列表分页由 GroupedOrderPage 按该列分组走索引，
 	// 见 common.GroupedOrderPage 的注释。
