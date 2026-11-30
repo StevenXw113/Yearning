@@ -8,7 +8,7 @@ import (
 // structureCfg 打开批次 4 的全部开关与参数。
 // 集合名前缀不在默认集里：其它用例的集合名都叫 users，开了前缀规范会互相污染。
 func structureCfg() Config {
-	return Config{Version: RulesVersion,
+	return Config{
 		ForbidCappedConvert:  true,
 		ForbidCollMod:        true,
 		IndexKeyLimit:        5,
@@ -26,7 +26,7 @@ func TestCheckCappedConvert(t *testing.T) {
 	if hit := Blocked(findings); hit == nil || hit.Rule != RuleCappedConvert {
 		t.Errorf("convertToCapped 应被拦截, got %+v", findings)
 	}
-	if _, findings, _ := Check(q, Config{Version: RulesVersion}); Blocked(findings) != nil {
+	if _, findings, _ := Check(q, Config{}); Blocked(findings) != nil {
 		t.Error("开关关闭时不该命中")
 	}
 }
@@ -112,7 +112,7 @@ func TestCheckCollectionNaming(t *testing.T) {
 
 // QueryOnlyAndSharedCfg 性能规则：4 条共用（变更+查询），3 条只用查询模式
 func perfCfg(mode Mode) Config {
-	return Config{Version: RulesVersion,
+	return Config{
 		Mode:                mode,
 		RegexUnanchored:     true,
 		NegationOperator:    true,

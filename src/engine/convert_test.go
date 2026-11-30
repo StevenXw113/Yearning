@@ -143,13 +143,10 @@ func isSelfRuleField(name string) bool {
 
 func TestAuditRoleToAPINamespacedRules(t *testing.T) {
 	var role AuditRole
-	if err := json.Unmarshal([]byte(`{"DMLWhere":true,"DMLMaxInsertRows":19,"MaxAffectRows":25,"RuleLevel":{"DMLWhere":"warn"},"mongodb":{"version":1,"MongoForbidEmptyFilter":true,"MongoMaxAffectRows":17,"MongoForbidImmutableId":true,"RuleLevel":{"MongoForbidEmptyFilter":"observe"}},"redis":{"version":1,"RedisRequireTtl":true,"RedisMinTtl":60,"RuleLevel":{"RedisRequireTtl":"error"}}}`), &role); err != nil {
+	if err := json.Unmarshal([]byte(`{"DMLWhere":true,"DMLMaxInsertRows":19,"MaxAffectRows":25,"RuleLevel":{"DMLWhere":"warn"},"mongodb":{"MongoForbidEmptyFilter":true,"MongoMaxAffectRows":17,"MongoForbidImmutableId":true,"RuleLevel":{"MongoForbidEmptyFilter":"observe"}},"redis":{"RedisRequireTtl":true,"RedisMinTtl":60,"RuleLevel":{"RedisRequireTtl":"error"}}}`), &role); err != nil {
 		t.Fatal(err)
 	}
 	got := AuditRoleToAPI(&role)
-	if got.MongoRules.Version != RulesVersion || got.RedisRules.Version != RulesVersion {
-		t.Fatalf("namespace versions lost: %+v", got)
-	}
 	if !got.DmlWhere || got.DmlMaxInsertRows != 19 || got.MaxAffectRows != 25 || got.RuleLevels["DMLWhere"] != "warn" {
 		t.Fatalf("MySQL mapping changed: %+v", got)
 	}
@@ -161,5 +158,29 @@ func TestAuditRoleToAPINamespacedRules(t *testing.T) {
 	}
 	if AuditRoleToAPI(nil) != nil {
 		t.Fatal("nil rules must stay nil")
+	}
+}
+
+func TestAuditRoleFromAPI(t *testing.T) {
+	in := &api.AuditRole{
+		MongoRules: api.MongoRules{
+			MongoForbidMultiWrite:   true,
+			MongoForbidAdminCommand: true,
+			MongoLargeInList:        10,
+			MongoMaxAffectRows:      20,
+		},
+	}
+	got := AuditRoleFromAPI(in)
+	if got == nil {
+		t.Fatal("AuditRoleFromAPI() = nil")
+	}
+	if !got.MongoForbidMultiWrite || !got.MongoForbidAdminCommand {
+		t.Fatalf("Mongo 规则映射丢失: %#v", got)
+	}
+	if got.MongoLargeInList != 10 || got.MongoMaxAffectRows != 20 {
+		t.Fatalf("Mongo 参数映射错误: large=%d affect=%d", got.MongoLargeInList, got.MongoMaxAffectRows)
+	}
+	if AuditRoleFromAPI(nil) != nil {
+		t.Fatal("nil 输入应返回 nil")
 	}
 }

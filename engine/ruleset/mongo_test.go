@@ -9,19 +9,19 @@ import (
 
 func TestMongoManifestUsesStableNamespaceIDs(t *testing.T) {
 	m := MongoManifest()
-	if m.SchemaVersion != SchemaVersion || m.Dialect != DialectMongoDB || m.Scope != ScopeDataSource {
+	if m.Dialect != DialectMongoDB || m.Scope != ScopeDataSource {
 		t.Fatalf("unexpected manifest header: %+v", m)
 	}
 	seen := map[string]ManifestRule{}
 	for _, r := range m.Rules {
-		if r.ID == "" || r.LegacyID == "" || len(r.Modes) == 0 {
+		if r.ID == "" || r.AuditRoleField == "" || len(r.Modes) == 0 {
 			t.Fatalf("incomplete manifest rule: %+v", r)
 		}
 		if !isMongoNamespaceID(r.ID) {
 			t.Fatalf("rule id must use mongo.* namespace: %q", r.ID)
 		}
-		if r.ID == r.LegacyID {
-			t.Fatalf("legacy id must not be v2 id: %q", r.ID)
+		if r.ID == r.AuditRoleField {
+			t.Fatalf("audit role field must not be a stable rule id: %q", r.ID)
 		}
 		if _, dup := seen[r.ID]; dup {
 			t.Fatalf("duplicate manifest rule id: %q", r.ID)
@@ -66,7 +66,7 @@ func TestMongoDefinitionRoundTrip(t *testing.T) {
 	if err := ValidateMongoDefinition(def); err != nil {
 		t.Fatal(err)
 	}
-	if def.SchemaVersion != SchemaVersion || def.Dialect != DialectMongoDB || def.Scope != ScopeDataSource {
+	if def.Dialect != DialectMongoDB || def.Scope != ScopeDataSource {
 		t.Fatalf("unexpected definition header: %+v", def)
 	}
 	if def.Settings.MaxAffectRows != 1000 {

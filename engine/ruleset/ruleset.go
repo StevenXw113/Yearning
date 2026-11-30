@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-const SchemaVersion = 2
-
 type Dialect string
 
 const (
@@ -53,18 +51,14 @@ type Rule struct {
 }
 
 type Definition struct {
-	SchemaVersion int      `json:"schema_version"`
-	Dialect       Dialect  `json:"dialect"`
-	Dialects      []string `json:"dialects,omitempty"`
-	Scope         Scope    `json:"scope"`
-	Settings      Settings `json:"settings"`
-	Rules         []Rule   `json:"rules"`
+	Dialect  Dialect  `json:"dialect"`
+	Dialects []string `json:"dialects,omitempty"`
+	Scope    Scope    `json:"scope"`
+	Settings Settings `json:"settings"`
+	Rules    []Rule   `json:"rules"`
 }
 
 func (d Definition) Validate(known map[string]struct{}) error {
-	if d.SchemaVersion != SchemaVersion {
-		return fmt.Errorf("unsupported rule set schema version %d", d.SchemaVersion)
-	}
 	if d.Dialect == "" {
 		return errors.New("rule set dialect is required")
 	}

@@ -10,7 +10,7 @@
 
 ## 规则配置
 
-平台持久化类型为 `src/engine.AuditRole`，内部引擎 API 类型为 `engine/api.AuditRole`。两者都嵌入类型化的 `MongoRules` / `RedisRules`，并通过 `json:"mongodb"` / `json:"redis"` 输出嵌套结构。两个规则命名空间的 `Version` 均使用 JSON 字段 `version`：非空配置必须为 1，未知版本拒绝；空配置可按 0 保存，但不可用于该引擎执行。前端默认对象及保存 payload 为两个命名空间补齐版本 1，未知版本保留供服务端拒绝。
+平台持久化类型为 `src/engine.AuditRole`，内部引擎 API 类型为 `engine/api.AuditRole`。两者都嵌入类型化的 `MongoRules` / `RedisRules`，并通过 `json:"mongodb"` / `json:"redis"` 输出嵌套结构。规则命名空间使用单一契约，不含版本字段；平台持久化与内部引擎 API 都按 `mongodb` / `redis` 嵌套结构读写。
 
 | 契约 | MySQL / SQL 既有字段 | MongoDB | Redis |
 | --- | --- | --- | --- |
@@ -21,14 +21,14 @@
 
 ## 连接契约
 
-`api.ConnectionConfig` 是版本化连接契约，`CoreDataSource.Connection` 以 JSON 持久化，对外为 `connection`。当前只接受 `version: 1`；`kind` 必须匹配数据源引擎，并且仅携带对应分支：
+`api.ConnectionConfig` 是统一连接契约，`CoreDataSource.Connection` 以 JSON 持久化，对外为 `connection`。`kind` 必须匹配数据源引擎，并且仅携带对应分支：
 
 | kind | 引擎连接字段 |
 | --- | --- |
 | `mongodb` | `mongodb.address`、`mongodb.port`、`mongodb.auth_db` |
 | `redis` | `redis.address`、`redis.port`、`redis.mode` |
 
-认证与 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，不移入连接 JSON。MongoDB / Redis 不回退读取旧 `IP` / `Port`（JSON 为 `ip` / `port`）、`redis_mode` 或 MongoDB 旧 `auth_database`。缺失连接对象、版本不支持或 kind 不匹配应报配置错误；非 MySQL 旧开发数据源必须重配，不做历史连接格式兼容或自动迁移。
+认证与 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，不移入连接 JSON。MongoDB / Redis 不回退读取旧 `IP` / `Port`（JSON 为 `ip` / `port`）、`redis_mode` 或 MongoDB 旧 `auth_database`。缺失连接对象或 kind 不匹配应报配置错误；非 MySQL 旧开发数据源必须重配，不读取历史连接格式、不自动迁移。
 
 MongoDB 连接由共享 `engine/mongoconn` 配置构造，支持裸地址、seed 列表及 `mongodb://` / `mongodb+srv://` URI。URI 不允许内嵌凭据；用户名/密码使用公共字段，非空 `connection.mongodb.auth_db` 覆盖 URI 的 `authSource`。保留受支持的 URI 连接选项，URI 中不得存放密钥。URI 中的 `retryWrites=true` 不能覆盖系统禁用写重试的设置。
 
@@ -69,13 +69,13 @@ CA、客户端证书及私钥使用 PEM 内容，证书与私钥必须成对。�
 
 MongoDB / Redis 的恢复能力语义为 `manual_review`。能力 descriptor 只说明支持类型，不能替代实例权限检查、审批或执行前核对。返回计划只是候选，前端以转义文本只读展示，不创建自动恢复入口。当前没有恢复执行审批 API，不能将 `requires_manual_approval` 字段解释成已经实现的审批能力。
 
-引擎服务统一出口为候选绑定 `source_id`、`source_fingerprint`、`work_id`、`database`、`created_at`、`expires_at` 和 `requires_manual_approval: true`。生成及过期时间采用 UTC，过期时间为生成后 24 小时。缺少有效源 ID 或有效版本化连接配置时不输出候选；源指纹用于人工核对身份与配置，不保证目标数据未发生变化。到期时间仅供人工审核参考，不代表具备服务端恢复执行、审批或过期拦截能力，未过期也不构成安全恢复保证。
+引擎服务统一出口为候选绑定 `source_id`、`source_fingerprint`、`work_id`、`database`、`created_at`、`expires_at` 和 `requires_manual_approval: true`。生成及过期时间采用 UTC，过期时间为生成后 24 小时。缺少有效源 ID 或有效连接配置时不输出候选；源指纹用于人工核对身份与配置，不保证目标数据未发生变化。到期时间仅供人工审核参考，不代表具备服务端恢复执行、审批或过期拦截能力，未过期也不构成安全恢复保证。
 
 MongoDB 前镜像与变更之间不具备并发安全恢复保证；有计划不代表使用了事务或能整体回滚。Redis 的 TTL、并发写入和后续业务变化也会影响候选有效性。候选存在不能作为完整、原子、无损恢复的承诺。任何后续恢复应由有权限人员确认现场与审批范围；未知执行结果先核实实际写入，禁止自动重试或自动执行候选。
 
 ## 验证关注点
 
 - 规则测试应检查嵌套字段、默认值及引擎内级别，MySQL JSON 与 Go 语义保持原样。
-- 连接测试应覆盖 URI 选项、严格 TLS、版本及 kind 校验、拒绝 URI 内嵌凭据、必填 `connection.redis.mode`、db0 限制和禁写重试，并确认不从旧连接字段回退。
+- 连接测试应覆盖 URI 选项、严格 TLS 及 kind 校验、拒绝 URI 内嵌凭据、必填 `connection.redis.mode`、db0 限制和禁写重试，并确认不从旧连接字段回退。
 - 结果测试应覆盖五种状态、已知零值、未知数量、文档/键/行单位和旧 MySQL 默认列回退。
 - 恢复展示测试应覆盖只读转义、manual_review 文案及 MongoDB / Redis 无 SQL 回滚提交入口；后端验证候选来源绑定与缺失配置时停止输出，不将人工审核要求误写为已实现的恢复执行审批 API。

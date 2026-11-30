@@ -32,14 +32,14 @@ func checkPostgreSQL(ctx context.Context, req *api.CheckRequest) *api.CheckReply
 		return &api.CheckReply{Ok: true}
 	}
 
-	plan := reviewRules(req.Rule, engine)
+	plan := reviewRules(req.RuleSet, engine)
 	recs := make([]*api.Record, 0, len(stmts))
 	for _, text := range stmts {
-		rec, _ := auditSQLStatement(ctx, engine, text, req.Schema, req.Rule, plan)
+		rec, _ := auditSQLStatement(ctx, engine, text, req.Schema, req.RuleSet, plan)
 		recs = append(recs, rec)
 	}
 	// 整单级校验：多条 DDL 需规则集显式允许（PostgreSQL 的 DDL 可事务化，但
 	// 「一个工单一条 DDL」是产品一致性策略，两方言行为保持一致）
-	recs = appendMultiDDLCheck(recs, stmts, req.Rule)
+	recs = appendMultiDDLCheck(recs, stmts, req.RuleSet)
 	return &api.CheckReply{Ok: true, Records: recs}
 }

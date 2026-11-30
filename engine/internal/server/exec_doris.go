@@ -147,7 +147,7 @@ func (e *Engine) execDoris(ctx context.Context, req *api.ExecRequest) (*api.Exec
 			rec.AffectRows = uint32(n)
 		}
 		// 规则集影响行数上限：超限即中止（已执行的不可撤回，但不再放行后续语句）
-		if over, limit := affectRowOverLimit(req.Rules, orderType(req.Order.Type), rec.AffectRows); over {
+		if over, limit := affectRowOverLimit(req.RuleSet, orderType(req.Order.Type), rec.AffectRows); over {
 			rec.Error = fmt.Sprintf("影响行数 %d 超过规则集上限 %d，已中止执行", rec.AffectRows, limit)
 			rec.Status = "执行失败"
 			rec.Level = 1

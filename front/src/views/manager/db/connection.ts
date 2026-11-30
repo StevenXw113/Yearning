@@ -1,8 +1,8 @@
 import { onMounted, ref } from 'vue';
 import {
   loadDBTypes,
-  dbConnectionVersion,
   dbTypeKind,
+  dbTypePort,
   type Source,
   type RedisMode,
 } from '@/apis/db';
@@ -19,7 +19,7 @@ export function sourceAddress(source: Source): string {
   const kind = dbTypeKind(source.db_type);
   if (kind === 'mongodb' || kind === 'redis') {
     const config = source.connection;
-    if (config?.version !== 1 || config.kind !== kind) return '';
+    if (!config || config.kind !== kind) return '';
     return config.kind === 'mongodb'
       ? (config.mongodb?.address ?? '')
       : (config.redis?.address ?? '');
@@ -43,11 +43,13 @@ export function sourceForm(
   for (const key of ['ca_file', 'cert', 'key_file'] as const) {
     if (form[key] === '') delete (form as Partial<Source>)[key];
   }
-  if (kind === 'mongodb' || kind === 'redis' || kind === undefined) {
+  // 连接配置只属于目录里声明了连接形态的引擎（MongoDB / Redis）；
+  // 其它引擎用地址/端口字段，目录缺项时保持原样，由调用方按未知引擎拒绝提交。
+  if (kind === 'mongodb' || kind === 'redis') {
     form.ip = '';
-    form.port = kind === 'mongodb' ? 27017 : 6379;
+    form.port = dbTypePort(source.db_type, 0);
     const config = source.connection;
-    if (config?.version === 1 && config.kind === kind) {
+    if (config && config.kind === kind) {
       if (config.kind === 'mongodb' && config.mongodb) {
         form.ip = config.mongodb.address;
         form.port = config.mongodb.port;
@@ -72,14 +74,13 @@ export function sourcePayload(
     ip,
     port,
     connection: _connection,
-    redis_mode: _legacyMode,
+    redis_mode: _deprecatedRedisMode,
     ...common
   } = form as SourceForm & { redis_mode?: unknown };
   if (kind === 'mongodb') {
     return {
       ...common,
       connection: {
-        version: 1,
         kind,
         mongodb: { address: ip, port: port || 0, auth_db: auth_database },
       },
@@ -90,7 +91,6 @@ export function sourcePayload(
     return {
       ...common,
       connection: {
-        version: 1,
         kind,
         redis: { address: ip, port: port || 0, mode: redisMode },
       },
@@ -107,10 +107,6 @@ export function connectionProblem(
   const english = locale === 'en_US';
   if (!kind) return english ? 'Unknown datasource engine.' : '未知数据源引擎。';
   if (kind !== 'mongodb' && kind !== 'redis') return '';
-  if (dbConnectionVersion(form.db_type) !== 1)
-    return english
-      ? 'Unsupported connection configuration version.'
-      : '不支持此引擎的连接配置版本。';
   if (
     !form.ip.trim() ||
     (kind === 'redis' &&
@@ -161,8 +157,8 @@ export function connectionFields(
       : '引擎目录加载失败。',
     retry: english ? 'Retry' : '重试',
     reconfigure: english
-      ? 'This datasource has no version 1 connection configuration. Reconfigure it before saving or testing.'
-      : '此数据源缺少版本 1 连接配置，请重新配置后再保存或测试。',
+      ? 'This datasource has no connection configuration. Reconfigure it before saving or testing.'
+      : '此数据源缺少连接配置，请重新配置后再保存或测试。',
     modeLabel: english ? 'Redis mode' : 'Redis 模式',
     modes: [
       { value: 'standalone', label: 'Standalone' },

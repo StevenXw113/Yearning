@@ -47,9 +47,9 @@ func TestSplitDorisStatements(t *testing.T) {
 func TestCheckDorisCommentSemicolon(t *testing.T) {
 	sql := "CREATE TABLE t1 (id INT) DISTRIBUTED BY HASH(id) BUCKETS 8 -- k; v\n;"
 	rep, err := testEngine().Check(t.Context(), &api.CheckRequest{
-		Sql:    sql,
-		Rule:   &api.AuditRole{},
-		Source: &api.DataSource{Kind: "doris"},
+		Sql:     sql,
+		RuleSet: &api.AuditRole{},
+		Source:  &api.DataSource{Kind: "doris"},
 	})
 	if err != nil {
 		t.Fatalf("err: %v", err)

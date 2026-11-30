@@ -26,16 +26,16 @@ func TestConnectMongoRejectsInvalidConfig(t *testing.T) {
 func TestExecMongoRechecksMultiWrite(t *testing.T) {
 	rules := &api.AuditRole{MongoRules: api.MongoRules{MongoForbidMultiWrite: true}}
 	req := &api.ExecRequest{
-		Order:  &api.Order{Sql: `{"delete":"orders","deletes":[{"q":{"tenant":1},"limit":0}]}`},
-		Rules:  rules,
-		Source: &api.DataSource{Kind: "mongodb"},
+		Order:   &api.Order{Sql: `{"delete":"orders","deletes":[{"q":{"tenant":1},"limit":0}]}`},
+		RuleSet: rules,
+		Source:  &api.DataSource{Kind: "mongodb"},
 	}
 	rep, err := new(Engine).execMongo(context.Background(), req)
 	if err != nil || rep == nil || rep.Ok || !strings.Contains(rep.Error, "deletes[0].limit") {
 		t.Fatalf("expected execution-time rule rejection, got %+v, %v", rep, err)
 	}
 	rules.MongoRules.RuleLevels = map[string]string{"MongoForbidMultiWrite": "warn"}
-	warns, err := recheckMongoRules(req, ruleset.MongoDefinitionFromAPI(req.Rules))
+	warns, err := recheckMongoRules(req, ruleset.MongoDefinitionFromAPI(req.RuleSet))
 	if err != nil || len(warns) != 1 || !strings.Contains(warns[0], "deletes[0].limit") {
 		t.Fatalf("expected execution-time warning, got %v, %v", warns, err)
 	}
@@ -43,10 +43,9 @@ func TestExecMongoRechecksMultiWrite(t *testing.T) {
 
 func TestExecMongoDBAApprovalDoesNotMaskNormalError(t *testing.T) {
 	def := ruleset.Definition{
-		SchemaVersion: ruleset.SchemaVersion,
-		Dialect:       ruleset.DialectMongoDB,
-		Dialects:      []string{string(ruleset.DialectMongoDB)},
-		Scope:         ruleset.ScopeDataSource,
+		Dialect:  ruleset.DialectMongoDB,
+		Dialects: []string{string(ruleset.DialectMongoDB)},
+		Scope:    ruleset.ScopeDataSource,
 		Rules: []ruleset.Rule{
 			{ID: "mongo.collection.drop", Enabled: true, Level: ruleset.LevelError},
 			{

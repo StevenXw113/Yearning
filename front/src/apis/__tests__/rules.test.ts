@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildMongoRuleSetDefinition,
   isRuleSetCompatibleWithDBType,
@@ -6,9 +6,40 @@ import {
   mongoRuleIdsFromAuditRole,
   type RuleSetSettings,
 } from '@/apis/rules';
-import { DBType } from '@/apis/db';
+import { loadDBTypes } from '@/apis/db';
+import { request } from '@/config/request';
 
-describe('MongoDB 规则集 v2', () => {
+vi.mock('@/config/request', () => ({
+  COMMON_URI: '/api/v2',
+  request: { get: vi.fn() },
+}));
+
+// 引擎 id 由公共目录下发：这里的 db_type 只是目录夹具，前端代码不写死。
+const DBType = {
+  MySQL: 0,
+  PostgreSQL: 1,
+  MongoDB: 2,
+  Redis: 3,
+  Doris: 4,
+} as const;
+
+beforeEach(async () => {
+  vi.mocked(request.get).mockResolvedValue({
+    data: {
+      code: 1200,
+      payload: [
+        { db_type: 0, kind: 'mysql', name: 'MySQL' },
+        { db_type: 1, kind: 'postgres', name: 'PostgreSQL' },
+        { db_type: 2, kind: 'mongodb', name: 'MongoDB' },
+        { db_type: 3, kind: 'redis', name: 'Redis' },
+        { db_type: 4, kind: 'doris', name: 'Doris' },
+      ],
+    },
+  });
+  await loadDBTypes();
+});
+
+describe('MongoDB 规则集', () => {
   it('稳定 ID 使用 mongo.* 命名空间', () => {
     const ids = mongoRuleIdsFromAuditRole({
       MongoForbidMultiWrite: true,
@@ -32,6 +63,7 @@ describe('MongoDB 规则集 v2', () => {
     expect(ids).toContain('mongo.account.privilege');
     expect(def.dialect).toBe('mongodb');
     expect(def.scope).toBe('data_source');
+    expect(def).not.toHaveProperty('schema_version');
   });
 
   it('规则集按数据源类型预过滤', () => {
@@ -58,7 +90,6 @@ describe('MongoDB 规则集 v2', () => {
   it('updates an existing MongoDB definition without losing unknown or disabled state', () => {
     const updated = updateMongoRuleSetDefinition(
       {
-        schema_version: 2,
         dialect: 'mongodb',
         dialects: ['mongodb'],
         scope: 'data_source',
@@ -112,11 +143,11 @@ describe('MongoDB 规则集 v2', () => {
     });
   });
 
-  it('keeps legacy SQL compatible with MySQL and PostgreSQL only', () => {
-    const legacySQL = { dialect: '', audit_role: { DDLForbidTruncate: true } } as any;
-    expect(isRuleSetCompatibleWithDBType(legacySQL, DBType.MySQL)).toBe(true);
-    expect(isRuleSetCompatibleWithDBType(legacySQL, DBType.PostgreSQL)).toBe(true);
-    expect(isRuleSetCompatibleWithDBType(legacySQL, DBType.MongoDB)).toBe(false);
+  it('keeps SQL rule sets compatible with MySQL and PostgreSQL only', () => {
+    const sqlRuleSet = { dialect: '', audit_role: { DDLForbidTruncate: true } } as any;
+    expect(isRuleSetCompatibleWithDBType(sqlRuleSet, DBType.MySQL)).toBe(true);
+    expect(isRuleSetCompatibleWithDBType(sqlRuleSet, DBType.PostgreSQL)).toBe(true);
+    expect(isRuleSetCompatibleWithDBType(sqlRuleSet, DBType.MongoDB)).toBe(false);
   });
 
   it('rejects explicit dialect metadata that disagrees with rule content', () => {
@@ -128,7 +159,7 @@ describe('MongoDB 规则集 v2', () => {
     ).toBe(false);
   });
 
-  it('identifies and isolates Redis and Doris legacy rule sets', () => {
+  it('identifies and isolates Redis and Doris rule sets', () => {
     const redisRuleSet = {
       dialect: '',
       audit_role: { RedisForbidDebug: true },
@@ -143,7 +174,7 @@ describe('MongoDB 规则集 v2', () => {
     expect(isRuleSetCompatibleWithDBType(dorisWithSQL, DBType.MySQL)).toBe(false);
   });
 
-  it('rejects mixed legacy dialects', () => {
+  it('rejects mixed dialects', () => {
     expect(
       isRuleSetCompatibleWithDBType(
         {

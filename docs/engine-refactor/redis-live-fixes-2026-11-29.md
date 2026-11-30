@@ -36,7 +36,7 @@
 | 人工恢复候选 | 在专属测试键显式回放 RESTORE REPLACE ABSTTL，二进制值和原到期时间一致；恢复后旧后镜像不再通过验证 |
 | 条件写入/部分结果 | SET NX/XX及已存在目的键COPY的未执行分支确认影响0；写入成功但后镜像超限，返回partial/影响数未知，实际新值保留 |
 | 不支持类型/元数据 | stream源COPY和带字段级过期hash在提交前拒绝；目的键原数据、TTL及源字段保持 |
-| engine/internal/server/redis_live_test.go | 共用 version1 standalone连接、Engine.Check/Exec、MSET预计2→真实2→重复0、db2隔离、最新规则限制1键时拒绝2键、恢复计划身份/库/工单/manual绑定 |
+| engine/internal/server/redis_live_test.go | 共用当前契约 standalone 连接、Engine.Check/Exec、MSET预计2→真实2→重复0、db2隔离、最新规则限制1键时拒绝2键、恢复计划身份/库/工单/manual绑定 |
 
 真实 MongoDB8.3.7同时重新执行完整引擎套件，7个直接子用例及2个限额子用例全部通过，包括 CRUD恢复、int64类型、部分写入、影响数、1000/1001文档、16 MiB、索引DDL、库内临时用户授权与撤权。测试库 `yearning_it_6b0b84712ec08ffdd7c906b9` 清理成功，临时用户已删除。原始失败及问题追踪保留在 [MongoDB报告](mongodb-live-review-2026-11-29.md)。
 

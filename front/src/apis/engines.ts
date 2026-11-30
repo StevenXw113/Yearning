@@ -1,8 +1,6 @@
 import { request, COMMON_URI, type Res } from '@/config/request';
 
 export interface EngineDescriptor {
-  connection_version: number;
-  rules_version: number;
   db_type: number;
   kind: string;
   name: string;

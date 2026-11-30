@@ -18,8 +18,8 @@ func TestAuditRoleRoundTrip(t *testing.T) {
 		DdlColumnsMustHaveIndex: "phone", OscExpr: "pt-osc", OscSize: 1024,
 		RuleLevels:               map[string]string{"dml_where": "warn", "ddl_enable_drop_table": "error"},
 		DdlForbidTruncate:        true,
-		MongoRules:               MongoRules{Version: 1, MongoForbidEmptyFilter: true, MongoMaxAffectRows: 1000, MongoIndexNameSpec: "idx_.*"},
-		RedisRules:               RedisRules{Version: 1, RedisKeyPrefix: "app:", RedisMaxWriteKeys: 500, RedisScanMatchRequired: true},
+		MongoRules:               MongoRules{MongoForbidEmptyFilter: true, MongoMaxAffectRows: 1000, MongoIndexNameSpec: "idx_.*"},
+		RedisRules:               RedisRules{RedisKeyPrefix: "app:", RedisMaxWriteKeys: 500, RedisScanMatchRequired: true},
 		DorisRequireDistribution: true, DorisBucketLimit: 32, DorisReplicationNum: 3,
 	}
 	b, err := json.Marshal(in)
@@ -88,7 +88,7 @@ func TestCheckRequestWireShape(t *testing.T) {
 		Sql: "select 1", Schema: "db", Lang: "zh_CN", Mode: "query",
 		Source: &DataSource{Ip: "10.0.0.1", Port: 3306, Username: "u", Password: "p",
 			Kind: "mongodb", AuthDb: "business"},
-		Rule: &AuditRole{DmlWhere: true},
+		RuleSet: &AuditRole{DmlWhere: true},
 	}
 	b, _ := json.Marshal(in)
 	for _, key := range []string{`"auth_db"`, `"mode"`, `"max_affect_rows"`} {

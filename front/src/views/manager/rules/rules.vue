@@ -146,7 +146,6 @@
     filterByEngine,
     categoryCounts,
     ruleConfig,
-    withRuleVersions,
     type RuleCategory,
     type RuleEngine,
   } from './rules';
@@ -238,7 +237,7 @@
   ];
 
   // 规则开关仍按引擎命名空间存放（MongoDB/Redis 的新架构），DBA 硬底线只在 UI 上锁死。
-  const engine = ref<Rules>(withRuleVersions());
+  const engine = ref<Rules>({});
   const currentDefinition = ref<RuleSetDefinition | null>(null);
 
   const isMongoRuleSet = computed(() => props.engine === 'mongo');
@@ -281,7 +280,7 @@
   const applyRules = (r: Rules) => {
     engine.value = r;
     if (isMongoRuleSet.value) {
-      // DBA 硬底线规则在 UI 与 v2 Definition 中都不可关闭。
+      // DBA 硬底线规则在 UI 与 Definition 中都不可关闭。
       for (const name of [
         'MongoForbidDropCollection',
         'MongoForbidAdminCommand',
@@ -317,11 +316,11 @@
   ) => {
     applyRules(r);
     id.value = ids;
-    // v2 Definition 是引擎事实来源；编辑时带着它保存，避免丢掉 UI 未映射的规则。
+    // Definition 是引擎事实来源；编辑时带着它保存，避免丢掉 UI 未映射的规则。
     currentDefinition.value = definition ?? null;
   };
 
-  // Definition 生成器按旧的扁平 Mongo* 字段读取；audit_role 仍保留命名空间结构。
+  // Definition 生成器按扁平的 Mongo* 字段读取；audit_role 仍保留命名空间结构。
   const mongoDefinitionAudit = (audit: Rules): Rules => {
     const nested = (audit.mongodb ?? {}) as Record<string, unknown>;
     const flat = { ...audit, ...nested } as Rules;
@@ -333,7 +332,7 @@
   };
 
   const onSave = async () => {
-    const audit = withRuleVersions(engine.value);
+    const audit = engine.value;
     const definitionAudit = mongoDefinitionAudit(audit);
     if (props.isAdd) {
       await addRules({

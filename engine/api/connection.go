@@ -10,11 +10,8 @@ import (
 	"strings"
 )
 
-const ConnectionVersion = 1
-
 // ConnectionConfig isolates engine settings. Credentials use the encrypted common fields.
 type ConnectionConfig struct {
-	Version int                    `json:"version"`
 	Kind    string                 `json:"kind"`
 	MongoDB *MongoConnectionConfig `json:"mongodb,omitempty"`
 	Redis   *RedisConnectionConfig `json:"redis,omitempty"`
@@ -31,8 +28,8 @@ type RedisConnectionConfig struct {
 }
 
 func (c *ConnectionConfig) Validate(kind string) error {
-	if c == nil || c.Version != ConnectionVersion || c.Kind != kind {
-		return fmt.Errorf("%s connection configuration version 1 required; reconfigure the datasource", kind)
+	if c == nil || c.Kind != kind {
+		return fmt.Errorf("invalid %s connection configuration; reconfigure the datasource", kind)
 	}
 	var address string
 	var port int
@@ -80,10 +77,10 @@ func (c *ConnectionConfig) Validate(kind string) error {
 	return nil
 }
 
-// UnmarshalJSON enforces the versioned namespace at every JSON boundary, including
+// UnmarshalJSON enforces the namespace at every JSON boundary, including
 // engine HTTP requests and persisted sources. It never echoes secret input.
 func (c *ConnectionConfig) UnmarshalJSON(data []byte) error {
-	if err := checkConnectionObject(data, map[string]bool{"version": true, "kind": true, "mongodb": true, "redis": true}, true); err != nil {
+	if err := checkConnectionObject(data, map[string]bool{"kind": true, "mongodb": true, "redis": true}, true); err != nil {
 		return err
 	}
 	type plain ConnectionConfig

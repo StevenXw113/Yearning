@@ -25,7 +25,7 @@ func (e *Engine) Exec(ctx context.Context, req *api.ExecRequest) (*api.ExecReply
 	emetrics.ActiveExecs.Add(1)
 	defer emetrics.ActiveExecs.Add(-1)
 	var rep *api.ExecReply
-	if ruleErr := api.ValidateRules(h.kind, req.Rules); ruleErr != nil {
+	if ruleErr := api.ValidateRules(h.kind, req.RuleSet); ruleErr != nil {
 		rep = &api.ExecReply{Error: ruleErr.Error()}
 	} else {
 		rep, err = h.exec(e, ctx, req)
@@ -37,9 +37,11 @@ func (e *Engine) Exec(ctx context.Context, req *api.ExecRequest) (*api.ExecReply
 		rep.AffectUnit = descriptor.AffectUnit
 		rep.Records = []*api.Record{{Sql: req.Order.Sql, Status: "执行失败", Error: rep.Error, Level: 1, ExecutionState: rep.ExecutionState, AffectedKnown: true, AffectUnit: rep.AffectUnit}}
 	}
+	// 三种 SQL 引擎（mysql / postgres / doris）统一填充结果语义：
+	// 执行状态、受影响行数是否已知、计量单位与逐条记录的同名语义。
 	if rep != nil && rep.ExecutionState == "" {
 		descriptor, ok := api.EngineByKind(h.kind)
-		if ok && descriptor.Language == "sql" && h.kind != "mysql" {
+		if ok && descriptor.Language == "sql" {
 			rep.ExecutionState = "unknown"
 			rep.AffectUnit = descriptor.AffectUnit
 			if rep.Ok && err == nil {

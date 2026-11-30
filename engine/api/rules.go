@@ -9,9 +9,7 @@ import (
 	"strings"
 )
 
-const RulesVersion = 1
-
-// UnmarshalJSON keeps legacy SQL fields permissive while checking engine namespaces.
+// UnmarshalJSON keeps SQL fields permissive while checking engine namespaces.
 func (r *AuditRole) UnmarshalJSON(data []byte) error {
 	type plain AuditRole
 	var next plain
@@ -26,7 +24,7 @@ func (r *AuditRole) UnmarshalJSON(data []byte) error {
 }
 
 // DecodeRuleNamespaces is shared by wire and persisted rules. Namespace fields use
-// exact JSON tags; SQL's historical top-level decoder remains unchanged.
+// exact JSON tags.
 func DecodeRuleNamespaces(data []byte, mongo, redis any) error {
 	seen := map[string]bool{}
 	return ruleObject(data, func(key string, raw json.RawMessage) error {
@@ -80,27 +78,7 @@ func decodeRuleNamespace(data []byte, target any) error {
 	if err := json.Unmarshal(data, target); err != nil {
 		return err
 	}
-	value := reflect.ValueOf(target).Elem()
-	if err := validateRuleNamespaceValue(value); err != nil {
-		return err
-	}
-	version := value.FieldByName("Version").Int()
-	if version == RulesVersion {
-		return nil
-	}
-	if version != 0 {
-		return fmt.Errorf("unsupported rules version %d", version)
-	}
-	for i := 0; i < value.NumField(); i++ {
-		v := value.Field(i)
-		if v.Kind() == reflect.Map && v.Len() == 0 {
-			continue
-		}
-		if !v.IsZero() {
-			return fmt.Errorf("nonempty rules require version %d", RulesVersion)
-		}
-	}
-	return nil
+	return validateRuleNamespaceValue(reflect.ValueOf(target).Elem())
 }
 
 func ruleObject(data []byte, visit func(string, json.RawMessage) error) error {
@@ -146,7 +124,7 @@ func ruleNamespaceSchema(typ reflect.Type) (map[string]bool, map[string]bool, st
 			levelKey = key
 			continue
 		}
-		if f.Name == "Version" || f.Name == "MongoMaxAffectRows" {
+		if f.Name == "MongoMaxAffectRows" {
 			continue
 		}
 		// Persisted tags preserve canonical rule names (including Id/Ttl spelling).
@@ -160,20 +138,17 @@ func ruleNamespaceSchema(typ reflect.Type) (map[string]bool, map[string]bool, st
 	return fields, ruleNames, levelKey
 }
 
-// ValidateRules rejects unsupported operational configurations before any connection.
-// SQL rule compatibility is unchanged.
+// ValidateRules 在连接数据源前校验运行期规则配置。
+// 规则集为空一律拒绝：缺规则集意味着零配置放行，等同于关掉全部审核规则。
 func ValidateRules(kind string, r *AuditRole) error {
+	if r == nil {
+		return fmt.Errorf("规则集为空，拒绝派发")
+	}
 	var namespace any
 	switch kind {
 	case "mongodb":
-		if r == nil || r.MongoRules.Version != RulesVersion {
-			return fmt.Errorf("MongoDB rules version %d required", RulesVersion)
-		}
 		namespace = r.MongoRules
 	case "redis":
-		if r == nil || r.RedisRules.Version != RulesVersion {
-			return fmt.Errorf("Redis rules version %d required", RulesVersion)
-		}
 		namespace = r.RedisRules
 	default:
 		return nil
@@ -186,9 +161,6 @@ func validateRuleNamespaceValue(value reflect.Value) error {
 	_, names, _ := ruleNamespaceSchema(value.Type())
 	for i := 0; i < value.NumField(); i++ {
 		field, schema := value.Field(i), value.Type().Field(i)
-		if schema.Name == "Version" {
-			continue
-		}
 		switch field.Kind() {
 		case reflect.Int, reflect.Int32, reflect.Int64:
 			if field.Int() < 0 {

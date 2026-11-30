@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getEngines } from '../engines';
-import { DB_TYPES, dbTypeLabel, dbTypePort, loadDBTypes } from '../db';
+import {
+  DB_TYPES,
+  dbTypeKind,
+  dbTypeLabel,
+  dbTypePort,
+  loadDBTypes,
+} from '../db';
 import { request } from '@/config/request';
 
 vi.mock('@/config/request', () => ({
@@ -39,5 +45,41 @@ describe('authenticated public engine catalog', () => {
     expect(dbTypePort(17, 1)).toBe(3306);
     expect(dbTypePort(29, 1)).toBe(6379);
     expect(dbTypePort(999, 1234)).toBe(1234);
+  });
+
+  it('accepts engine descriptors without catalog version fields', async () => {
+    vi.mocked(request.get).mockResolvedValue({
+      data: {
+        code: 1200,
+        payload: [{ db_type: 2, kind: 'mongodb', name: 'MongoDB' }],
+      },
+    });
+    await loadDBTypes();
+    expect(DB_TYPES.value).toEqual([{ value: 2, label: 'MongoDB' }]);
+    expect(dbTypeKind(2)).toBe('mongodb');
+  });
+
+  it('publishes every engine kind carried by the catalog', async () => {
+    vi.mocked(request.get).mockResolvedValue({
+      data: {
+        code: 1200,
+        payload: [
+          { db_type: 0, kind: 'mysql', name: 'MySQL' },
+          { db_type: 1, kind: 'postgres', name: 'PostgreSQL' },
+          { db_type: 2, kind: 'mongodb', name: 'MongoDB' },
+          { db_type: 3, kind: 'redis', name: 'Redis' },
+          { db_type: 4, kind: 'doris', name: 'Doris' },
+        ],
+      },
+    });
+    await loadDBTypes();
+    expect(DB_TYPES.value.map((item) => item.label)).toEqual([
+      'MySQL',
+      'PostgreSQL',
+      'MongoDB',
+      'Redis',
+      'Doris',
+    ]);
+    expect(dbTypeKind(4)).toBe('doris');
   });
 });

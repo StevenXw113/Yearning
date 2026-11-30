@@ -52,18 +52,18 @@ func TestRuleWritesRejectInvalidNamespaces(t *testing.T) {
 	e.POST("/update", SuperRoleUpdate)
 	e.POST("/restore", SuperRoleRollback)
 	for _, invalid := range []string{
-		`{"mongodb":{"version":1,"typo":true}}`,
-		`{"redis":{"version":1,"typo":true}}`,
-		`{"mongodb":{"version":2}}`,
-		`{"redis":{"version":2}}`,
-		`{"mongodb":{"MongoForbidWhere":true}}`,
-		`{"redis":{"RedisRequireTtl":true}}`,
-		`{"mongodb":{"version":1,"RuleLevel":{"MongoMaxAffectRows":"warn"}}}`,
-		`{"redis":{"version":1,"RuleLevel":{"RedisTypo":"warn"}}}`,
-		`{"mongodb":{"version":1,"RuleLevel":{"MongoForbidWhere":"off"}}}`,
-		`{"redis":{"version":1,"RuleLevel":{"RedisRequireTtl":"warning"}}}`,
-		`{"mongodb":{"version":1,"MongoMaxAffectRows":-1}}`,
-		`{"redis":{"version":1,"RedisMaxReadElements":-1}}`,
+		`{"mongodb":{"typo":true}}`,
+		`{"redis":{"typo":true}}`,
+		`{"mongodb":{"MongoForbidWhere":true,"mongoforbidwhere":false}}`,
+		`{"redis":{"RedisRequireTtl":true,"redis_require_ttl":false}}`,
+		`{"mongodb":{"RuleLevel":{"MongoMaxAffectRows":"warn"}}}`,
+		`{"redis":{"RuleLevel":{"RedisTypo":"warn"}}}`,
+		`{"mongodb":{"RuleLevel":{"MongoForbidWhere":"off"}}}`,
+		`{"redis":{"RuleLevel":{"RedisRequireTtl":"warning"}}}`,
+		`{"mongodb":{"MongoMaxAffectRows":-1}}`,
+		`{"redis":{"RedisMaxReadElements":-1}}`,
+		`{"mongodb":{},"MongoDB":{}}`,
+		`{"mongodb":{"MongoForbidWhere":true,"MongoForbidWhere":false}}`,
 	} {
 		for _, path := range []string{"/save", "/add", "/update", "/restore"} {
 			t.Run(path+invalid, func(t *testing.T) {

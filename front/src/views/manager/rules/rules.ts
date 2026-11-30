@@ -14,7 +14,8 @@ interface Rule {
   // level 规则自带的默认级别（引擎缺少配置时用的那一档），只用于把级别下拉显示成
   // 「默认(拦截/提示/观察)」。必须与引擎的 DefaultLevel 一致，由 archguard 护栏核对。
   level?: 'error' | 'warn' | 'observe';
-  // MongoDB v2 稳定公开 ID；旧字段名只是兼容层。
+  // 规则页名称下方展示的稳定契约键：MongoDB 为 mongo.* ID，
+  // Redis 为 redis 命名空间的 JSON 键。
   ids?: string[];
   // dropCollection / renameCollection / 账号权限必须走 DBA 特批，前端不允许关闭。
   dbaApproval?: boolean;
@@ -772,11 +773,21 @@ const MONGO_DBA_APPROVAL_IDS = [
   'mongo.account.privilege',
 ];
 
+// Redis 规则使用固定 JSON 契约键（engine/api.RedisRules 的 json tag）作为稳定标识，
+// 例如 RedisForbidDangerous -> redis_forbid_dangerous。与规则名严格同构，
+// archguard 已保证前后端开关名一一对应，这里只做命名风格转换。
+const redisContractId = (name: string) =>
+  name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+
 for (const item of rule) {
-  const ids = MONGO_RULE_ID_MAP[item.name];
-  if (ids) {
-    item.ids = ids;
-    item.dbaApproval = ids.some((id) => MONGO_DBA_APPROVAL_IDS.includes(id));
+  const mongoIds = MONGO_RULE_ID_MAP[item.name];
+  if (mongoIds) {
+    item.ids = mongoIds;
+    item.dbaApproval = mongoIds.some((id) =>
+      MONGO_DBA_APPROVAL_IDS.includes(id),
+    );
+  } else if (item.type === 'Redis') {
+    item.ids = [redisContractId(item.name)];
   }
   if (item.name === 'MongoMaxAffectRows') {
     item.settingKey = 'settings.max_affect_rows';
@@ -841,15 +852,7 @@ export function categoryCounts(
 
 // Only MongoDB and Redis have dedicated persisted namespaces; SQL fields stay flat.
 export function ruleConfig(config: Rules, name: string): EngineRuleConfig {
-  if (name.startsWith('Mongo')) return (config.mongodb ??= { version: 1 });
-  if (name.startsWith('Redis')) return (config.redis ??= { version: 1 });
+  if (name.startsWith('Mongo')) return (config.mongodb ??= {});
+  if (name.startsWith('Redis')) return (config.redis ??= {});
   return config as EngineRuleConfig;
-}
-
-export function withRuleVersions(config: Rules = {}): Rules {
-  return {
-    ...config,
-    mongodb: { ...config.mongodb, version: config.mongodb?.version || 1 },
-    redis: { ...config.redis, version: config.redis?.version || 1 },
-  };
 }

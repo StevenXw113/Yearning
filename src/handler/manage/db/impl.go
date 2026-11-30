@@ -25,8 +25,8 @@ type CommonDBPost struct {
 	WordList      []string             `json:"word_list"`
 }
 
-// UnmarshalJSON keeps the legacy request envelope while strictly decoding every
-// field within the versioned connection namespace, including nested options.
+// UnmarshalJSON keeps the request envelope while strictly decoding every
+// field within the connection namespace, including nested options.
 func (u *CommonDBPost) UnmarshalJSON(data []byte) error {
 	type plain CommonDBPost
 	var envelope struct {
@@ -59,7 +59,7 @@ func validateConnection(source *model.CoreDataSource) error {
 	if !ok {
 		return errors.New("unsupported datasource engine")
 	}
-	if descriptor.ConnectionVersion > 0 {
+	if descriptor.Kind == "mongodb" || descriptor.Kind == "redis" {
 		return source.Connection.Validate(descriptor.Kind)
 	}
 	if source.Connection != nil {
@@ -274,7 +274,7 @@ func dataSourceDialect(dbType int) ruleset.Dialect {
 }
 
 // validateDataSourceRuleBinding 校验数据源只能绑定本方言规则集。
-// 空方言且无 Definition 的旧规则集保持兼容；v2 MongoDB 规则集必须声明 mongodb。
+// MongoDB 规则集必须声明 mongodb，并携带合法的 Definition。
 func validateDataSourceRuleBinding(source *model.CoreDataSource) error {
 	if source == nil || source.RuleId == 0 {
 		return nil
@@ -298,42 +298,17 @@ func validateRuleSetBinding(source *model.CoreDataSource, rule *model.CoreRules)
 	if rule.Dialect != "" && rule.Dialect != string(expected) {
 		return fmt.Errorf("%s 数据源不能绑定 %s 规则集", expected, rule.Dialect)
 	}
-	inferred, err := factory.InferLegacyRuleDialect(rule)
-	if err != nil {
-		return err
-	}
 	if len(rule.Definition) > 0 {
 		if expected != ruleset.DialectMongoDB {
-			return errors.New("仅 MongoDB 支持 v2 规则集")
+			return errors.New("仅 MongoDB 支持规则集定义")
 		}
 		def, err := ruleset.Decode(rule.Definition)
 		if err != nil {
-			return fmt.Errorf("MongoDB v2 规则集 Definition 非法: %w", err)
+			return fmt.Errorf("MongoDB 规则集 Definition 非法: %w", err)
 		}
 		if err := ruleset.ValidateMongoDefinition(def); err != nil {
-			return fmt.Errorf("MongoDB v2 规则集非法: %w", err)
+			return fmt.Errorf("MongoDB 规则集非法: %w", err)
 		}
-		return nil
-	}
-
-	if !legacyRuleDialectCompatible(expected, inferred) {
-		return fmt.Errorf("%s 数据源不能绑定 %s 规则集", expected, legacyRuleDialectLabel(inferred))
 	}
 	return nil
-}
-
-func legacyRuleDialectCompatible(expected ruleset.Dialect, inferred factory.LegacyRuleDialect) bool {
-	switch expected {
-	case ruleset.DialectMySQL, ruleset.DialectPostgres:
-		return inferred == factory.LegacyRuleDialectSQL || inferred == ""
-	default:
-		return string(inferred) == string(expected)
-	}
-}
-
-func legacyRuleDialectLabel(inferred factory.LegacyRuleDialect) string {
-	if inferred == "" {
-		return "未知方言"
-	}
-	return string(inferred)
 }

@@ -30,7 +30,7 @@
         </template>
         <template v-if="column.dataIndex === 'dialect'">
           <a-tag :color="record.dialect ? 'blue' : 'default'">
-            {{ record.dialect || 'legacy' }}
+            {{ record.dialect || '—' }}
           </a-tag>
         </template>
         <template v-if="column.dataIndex === 'rule_ids'">
@@ -303,13 +303,13 @@
 
   const currentRecord = ref<CustomRule | null>(null);
 
-  const ruleSetType = ref<'legacy' | 'mongo'>('legacy');
+  const ruleSetType = ref<'general' | 'mongo'>('general');
 
   const { t } = useI18n();
 
   const ruleSetTypeOptions = [
-    { label: t('ruleSetTypeLegacy'), value: 'legacy' },
-    { label: 'MongoDB v2', value: 'mongo' },
+    { label: t('ruleSetTypeGeneral'), value: 'general' },
+    { label: 'MongoDB', value: 'mongo' },
   ];
 
   const col = [
@@ -347,7 +347,7 @@
   const openCreate = () => {
     ist_add.value = true;
     currentRecord.value = null;
-    ruleSetType.value = 'legacy';
+    ruleSetType.value = 'general';
     desc.value = '';
     is_open.value = true;
   };
@@ -355,7 +355,7 @@
   const openProfile = (record: CustomRule) => {
     ist_add.value = false;
     currentRecord.value = record;
-    ruleSetType.value = isMongoRuleSet(record) ? 'mongo' : 'legacy';
+    ruleSetType.value = isMongoRuleSet(record) ? 'mongo' : 'general';
     desc.value = record.desc;
     r.value?.onRules(record.audit_role, record.id || 0, record.definition);
     is_open.value = true;
@@ -397,13 +397,30 @@
     { label: 'PostgreSQL', value: 'postgres' },
   ];
 
+  // 导入只接受单一契约的无版本结构：不再靠版本号辨认，而是按字段结构判断。
+  const isCanonicalRuleSetImport = (
+    payload: RuleSetImportPayload | null,
+  ): boolean => {
+    if (!payload) return false;
+    const record = payload as unknown as Record<string, unknown>;
+    return (
+      !('export_version' in record) &&
+      !('schema_version' in record) &&
+      !('version' in record) &&
+      typeof record.dialect === 'string' &&
+      typeof record.scope === 'string' &&
+      ('audit_role' in record || Array.isArray(record.rules))
+    );
+  };
+
+  // SQL 导出是带 audit_role 的无版本结构，导入时需选择目标数据源方言。
   const isSqlRuleSetImport = computed(() => {
     const payload = importPayload.value;
     return Boolean(
       payload &&
-        'export_version' in payload &&
-        payload.export_version === 1 &&
-        payload.dialect === 'sql',
+        isCanonicalRuleSetImport(payload) &&
+        payload.dialect === 'sql' &&
+        'audit_role' in payload,
     );
   });
 
@@ -453,7 +470,7 @@
     { title: t('ruleStableId'), dataIndex: 'id', width: 230 },
     { title: t('common.table.name'), dataIndex: 'name', width: 160 },
     { title: t('common.desc'), dataIndex: 'desc' },
-    { title: t('ruleLegacyId'), dataIndex: 'legacy_id', width: 220 },
+    { title: t('ruleAuditRoleField'), dataIndex: 'audit_role_field', width: 220 },
     { title: t('ruleLevelTitle'), dataIndex: 'default_level', width: 100 },
     { title: t('ruleParam'), dataIndex: 'param_type', width: 150 },
     {

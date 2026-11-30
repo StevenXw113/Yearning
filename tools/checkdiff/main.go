@@ -92,7 +92,7 @@ func main() {
 	diffs := 0
 	for _, st := range corpus {
 		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-		req := &api.CheckRequest{Sql: st.sql, Schema: st.schema, Rule: rule, Lang: "zh_CN"}
+		req := &api.CheckRequest{Sql: st.sql, Schema: st.schema, RuleSet: rule, Lang: "zh_CN"}
 		o, oerr := oldCaller.Check(ctx, req)
 		n, nerr := newCaller.Check(ctx, req)
 		cancel()

@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   rule as rules,
   RULE_CATEGORIES,
+  RULE_ENGINES,
   filterRules,
   categoryCounts,
+  ruleEngines,
   type RuleCategory,
 } from '../rules';
 
@@ -31,6 +33,29 @@ describe('规则分类契约', () => {
     }
     expect(sum).toBe(rules.length);
     expect(counts.all).toBe(rules.length);
+  });
+
+  it('五种引擎页签都有对应规则', () => {
+    expect(RULE_ENGINES.map((engine) => engine.key)).toEqual([
+      'mysql',
+      'postgres',
+      'mongo',
+      'redis',
+      'doris',
+    ]);
+    for (const engine of RULE_ENGINES) {
+      expect(
+        rules.some((r) => ruleEngines(r).includes(engine.key)),
+        engine.key,
+      ).toBe(true);
+    }
+  });
+
+  it('稳定契约键:MongoDB 用 mongo.*,Redis 用 redis_* JSON 键', () => {
+    const mongo = rules.find((r) => r.name === 'MongoForbidMultiWrite');
+    expect(mongo?.ids).toEqual(['mongo.multi_write']);
+    const redis = rules.find((r) => r.name === 'RedisForbidDangerous');
+    expect(redis?.ids).toEqual(['redis_forbid_dangerous']);
   });
 
   it('filterRules:all 返回全量,分类只含该类', () => {

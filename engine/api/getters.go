@@ -1,6 +1,5 @@
-// Package api 的取值方法:与旧 gRPC 生成代码同形态的 nil 安全 getter。
-// 引擎实现层(rules.go/check.go 等)大量使用 GetX 风格,且 proto getter 对 nil
-// 接收者返回零值——本文件保留该语义,调用面在协议切换中零改动。
+// Package api 的取值方法:nil 安全 getter。
+// 引擎实现层(rules.go/check.go 等)大量使用 GetX 风格,对 nil 接收者返回零值。
 // 由 api.go 字段机械生成;新增契约字段时同步补一行即可。
 package api
 

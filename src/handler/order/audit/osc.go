@@ -130,9 +130,9 @@ func checkAlter(order *model.CoreSqlOrder, source *model.CoreDataSource, passwor
 			Kind:     calls.DataSourceKind(source.DBType),
 			AuthDb:   source.AuthDatabase,
 		},
-		Lang: model.C.General.Lang,
-		Rule: engine.AuditRoleToAPI(rule),
-		Mode: engine.CheckModeWrite,
+		Lang:    model.C.General.Lang,
+		RuleSet: engine.AuditRoleToAPI(rule),
+		Mode:    engine.CheckModeWrite,
 	})
 	if err != nil || rep == nil || !rep.Ok {
 		return false, fmt.Sprintf("引擎审核失败: %v", calls.CombineReplyErr(rep, err))

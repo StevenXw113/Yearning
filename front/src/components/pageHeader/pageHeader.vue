@@ -1,12 +1,12 @@
 <template>
   <a-page-header
+    class="page-header"
     :title="props.title"
     :ghost="false"
     @back="() => $router.go(-1)"
   >
-    <span style="opacity: 0.8">{{ props.subTitle }}</span>
+    <span class="page-header-subtitle">{{ props.subTitle }}</span>
   </a-page-header>
-  <div style="margin-top: 5px"></div>
 </template>
 
 <script lang="ts" setup>
@@ -15,3 +15,13 @@
     subTitle: string;
   }>();
 </script>
+
+<style scoped>
+  .page-header {
+    margin-bottom: var(--ui-space-3);
+  }
+  .page-header-subtitle {
+    color: var(--ui-text-muted);
+    font-size: 12px;
+  }
+</style>

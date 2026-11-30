@@ -22,7 +22,7 @@ func TestPlanCommandsPreserveAbsoluteExpiryAndBinary(t *testing.T) {
 	const expiry int64 = 1800000000123
 	s := Snapshot{Key: "k", Type: "string", Exists: true, Dump: []byte{0, 255, 10, 34}, ExpiresAtMS: expiry}
 	s.Fingerprint = fingerprint(true, s.Dump, expiry)
-	plan := RecoveryPlan{Version: 1, Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{"k"}, Pre: []Snapshot{s}, RequiresManualApproval: true}
+	plan := RecoveryPlan{Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{"k"}, Pre: []Snapshot{s}, RequiresManualApproval: true}
 	data, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func TestPlanCommandsPersistentAndAbsent(t *testing.T) {
 	s := Snapshot{Key: "persist", Type: "string", Exists: true, ExpiresAtMS: -1, Dump: []byte("data")}
 	s.Fingerprint = fingerprint(true, s.Dump, -1)
 	absent := Snapshot{Key: "absent", Type: "none", ExpiresAtMS: -2, Fingerprint: fingerprint(false, nil, -2)}
-	plan := RecoveryPlan{Version: 1, Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{s.Key, absent.Key}, Pre: []Snapshot{s, absent}, RequiresManualApproval: true}
+	plan := RecoveryPlan{Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{s.Key, absent.Key}, Pre: []Snapshot{s, absent}, RequiresManualApproval: true}
 	got, err := PlanCommands(encodePlan(plan))
 	want := [][]interface{}{{"RESTORE", "persist", int64(0), []byte("data"), "REPLACE"}, {"DEL", "absent"}}
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -177,7 +177,7 @@ func TestCaptureRejectsLimitsAboveRecoveryCapacity(t *testing.T) {
 func TestPlanCommandsRejectsZeroAbsoluteExpiry(t *testing.T) {
 	s := Snapshot{Key: "k", Type: "string", Exists: true, Dump: []byte("old"), ExpiresAtMS: 0}
 	s.Fingerprint = fingerprint(true, s.Dump, 0)
-	plan := RecoveryPlan{Version: 1, Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{"k"}, Pre: []Snapshot{s}, RequiresManualApproval: true}
+	plan := RecoveryPlan{Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{"k"}, Pre: []Snapshot{s}, RequiresManualApproval: true}
 	if cmds, err := PlanCommands(encodePlan(plan)); err == nil {
 		t.Fatalf("zero absolute expiry would become persistent: %v", cmds)
 	}
@@ -386,5 +386,48 @@ func TestCaptureRemainingBudgetIsNotReset(t *testing.T) {
 	snaps, err := CaptureWithOptions(context.Background(), c, []string{"a", "b"}, SnapshotLimits{MaxBytes: 13})
 	if err == nil || snaps != nil || !reflect.DeepEqual(budgets, []int64{13, 6}) {
 		t.Fatalf("snapshots=%v budgets=%v err=%v", snaps, budgets, err)
+	}
+}
+
+// TestParseRecoveryRejectsMissingRequiredFields 恢复候选不再有版本号，
+// 改由必需字段（Kind/Mode/DB/Keys/Pre/RequiresManualApproval）把关。
+func TestParseRecoveryRejectsMissingRequiredFields(t *testing.T) {
+	s := Snapshot{Key: "k", Type: "string", Exists: true, ExpiresAtMS: -1, Dump: []byte("data")}
+	s.Fingerprint = fingerprint(true, s.Dump, -1)
+	base := RecoveryPlan{Kind: "redis", Mode: "manual_review", DB: 3, Keys: []string{"k"}, Pre: []Snapshot{s}, RequiresManualApproval: true}
+	if _, err := parseRecovery(encodePlan(base)); err != nil {
+		t.Fatalf("合法候选应被接受: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*RecoveryPlan)
+	}{
+		{"missing kind", func(p *RecoveryPlan) { p.Kind = "" }},
+		{"missing mode", func(p *RecoveryPlan) { p.Mode = "" }},
+		{"negative db", func(p *RecoveryPlan) { p.DB = -1 }},
+		{"no keys", func(p *RecoveryPlan) { p.Keys = nil; p.Pre = nil }},
+		{"keys length mismatch", func(p *RecoveryPlan) { p.Keys = append(p.Keys, "k2") }},
+		{"manual approval required", func(p *RecoveryPlan) { p.RequiresManualApproval = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := base
+			plan.Keys = append([]string(nil), base.Keys...)
+			plan.Pre = append([]Snapshot(nil), base.Pre...)
+			tc.mutate(&plan)
+			if _, err := parseRecovery(encodePlan(plan)); err == nil {
+				t.Fatalf("缺必需字段的候选应被拒绝: %+v", plan)
+			}
+		})
+	}
+}
+
+// TestParseRecoveryRejectsLegacyVersionedCandidate 旧版带 version 字段的候选
+// 不再被接受：恢复候选是持久化 JSON，格式已统一，去掉版本号后旧候选直接失效。
+func TestParseRecoveryRejectsLegacyVersionedCandidate(t *testing.T) {
+	s := Snapshot{Key: "k", Type: "string", Exists: true, ExpiresAtMS: -1, Dump: []byte("data")}
+	s.Fingerprint = fingerprint(true, s.Dump, -1)
+	legacy := `{"version":1,"kind":"redis","mode":"manual_review","db":3,"keys":["k"],"pre":[{"key":"k","type":"string","exists":true,"dump":"ZGF0YQ==","expiry":-1,"fingerprint":"` + s.Fingerprint + `"}],"requires_manual_approval":true}`
+	if _, err := parseRecovery(legacy); err == nil {
+		t.Fatal("带 version 的旧候选应被拒绝")
 	}
 }

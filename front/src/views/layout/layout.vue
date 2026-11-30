@@ -25,12 +25,20 @@
                 <menu-unfold-outlined
                   v-if="collapsed"
                   class="trigger"
+                  role="button"
+                  tabindex="0"
+                  aria-label="Toggle sidebar"
                   @click="() => (collapsed = !collapsed)"
+                  @keydown.enter="() => (collapsed = !collapsed)"
                 />
                 <menu-fold-outlined
                   v-else
                   class="trigger"
+                  role="button"
+                  tabindex="0"
+                  aria-label="Toggle sidebar"
                   @click="() => (collapsed = !collapsed)"
+                  @keydown.enter="() => (collapsed = !collapsed)"
                 />
                 <a-button type="text" @click="toggle">
                   <template v-if="isFullscreen" #icon>
@@ -47,7 +55,13 @@
                     isDark ? $t('common.theme.light') : $t('common.theme.dark')
                   "
                 >
-                  <a-button type="text" @click="changeTheme">
+                  <a-button
+                    type="text"
+                    :aria-label="
+                      isDark ? $t('common.theme.light') : $t('common.theme.dark')
+                    "
+                    @click="changeTheme"
+                  >
                     <!-- 图标库(icons-vue 7)没有 sun/moon，内联两条描边路径，颜色跟 currentColor -->
                     <template #icon>
                       <svg
@@ -98,7 +112,7 @@
         <a-row>
           <!-- minWidth:0 让 flex 项可以收缩，否则宽表格会把整页顶出横向滚动条 -->
           <a-layout-content
-            :style="{ margin: '24px 16px 0', overflow: 'initial', minWidth: 0 }"
+            :style="{ margin: '16px 20px 0', overflow: 'initial', minWidth: 0 }"
           >
             <router-view v-slot="{ Component }">
               <component :is="Component" />
@@ -106,7 +120,9 @@
           </a-layout-content>
         </a-row>
 
-        <a-layout-footer :style="{ textAlign: 'center', width: '100%' }">
+        <a-layout-footer
+          :style="{ textAlign: 'center', width: '100%', padding: '12px 16px' }"
+        >
           <a-space>
             <span>{{ Copyright }}</span>
             <a href="https://next.yearning.io" target="_blank">{{

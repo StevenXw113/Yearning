@@ -7,7 +7,7 @@ import (
 
 func TestAuditRoleMongoPersistenceNamespace(t *testing.T) {
 	var role AuditRole
-	data := []byte(`{"DMLWhere":true,"MaxAffectRows":23,"RuleLevel":{"DMLWhere":"warn"},"mongodb":{"version":1,"MongoForbidEmptyFilter":true,"MongoMaxAffectRows":17,"MongoForbidImmutableId":true,"RuleLevel":{"MongoForbidEmptyFilter":"observe"}}}`)
+	data := []byte(`{"DMLWhere":true,"MaxAffectRows":23,"RuleLevel":{"DMLWhere":"warn"},"mongodb":{"MongoForbidEmptyFilter":true,"MongoMaxAffectRows":17,"MongoForbidImmutableId":true,"RuleLevel":{"MongoForbidEmptyFilter":"observe"}}}`)
 	if err := json.Unmarshal(data, &role); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestAuditRoleMongoPersistenceNamespace(t *testing.T) {
 
 func TestAuditRoleRedisPersistenceNamespace(t *testing.T) {
 	var role AuditRole
-	if err := json.Unmarshal([]byte(`{"redis":{"version":1,"RedisForbidDangerous":true,"RedisMaxWriteKeys":12,"RedisRequireTtl":true,"RuleLevel":{"RedisForbidDangerous":"warn"}}}`), &role); err != nil {
+	if err := json.Unmarshal([]byte(`{"redis":{"RedisForbidDangerous":true,"RedisMaxWriteKeys":12,"RedisRequireTtl":true,"RuleLevel":{"RedisForbidDangerous":"warn"}}}`), &role); err != nil {
 		t.Fatal(err)
 	}
 	if !role.RedisForbidDangerous || role.RedisMaxWriteKeys != 12 || !role.RedisRequireTTL {

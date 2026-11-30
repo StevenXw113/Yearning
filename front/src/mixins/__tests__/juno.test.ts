@@ -32,7 +32,7 @@ describe('SQL detection affected counts', () => {
       expected: '2 个键',
     },
     {
-      name: 'legacy MySQL count',
+      name: 'historical MySQL count',
       record: { affect_rows: '99' },
       expected: '99',
     },

@@ -11,7 +11,7 @@ import (
 // allOn 打开全部开关，用于验证规则本身；阈值取一个宽松值。
 // Key 规范类配置（前缀 / 保护键 / 敏感键 / DB 范围）留空，避免干扰其他用例。
 func allOn() Config {
-	return Config{Version: RulesVersion,
+	return Config{
 		CommandSyntax:           true,
 		UnknownCommand:          true,
 		KeyExtraction:           true,
@@ -103,7 +103,7 @@ func TestRegisteredRules(t *testing.T) {
 			t.Errorf("规则 %s 的名称应以 Redis 开头（proto 字段前缀约定）", r.Name())
 		}
 		// 每条规则都要有对应的 Config 字段，否则开关永远读不到
-		if !(Config{Version: RulesVersion}).Has(r.Name()) {
+		if !(Config{}).Has(r.Name()) {
 			t.Errorf("规则 %s 在 Config 里没有同名字段：开关会变成「勾了不生效」", r.Name())
 		}
 	}
@@ -185,7 +185,7 @@ func TestReadOnlySubcommandsAllowed(t *testing.T) {
 }
 
 func TestCommandSyntax(t *testing.T) {
-	cfg := Config{Version: RulesVersion, CommandSyntax: true}
+	cfg := Config{CommandSyntax: true}
 	bad := []string{
 		"SET app:k",
 		"SET app:k v NX XX",
@@ -212,7 +212,7 @@ func TestCommandSyntax(t *testing.T) {
 }
 
 func TestUnknownCommand(t *testing.T) {
-	cfg := Config{Version: RulesVersion, UnknownCommand: true}
+	cfg := Config{UnknownCommand: true}
 	for _, line := range []string{"JSON.SET app:k $ {}", "BF.ADD app:k v", "FT.SEARCH idx *"} {
 		_, findings, _ := Check(line, cfg)
 		if Blocked(findings) == nil {
@@ -264,7 +264,7 @@ func TestKeyExtraction(t *testing.T) {
 }
 
 func TestKeyPrefixChecksTargetKeys(t *testing.T) {
-	cfg := Config{Version: RulesVersion, KeyPrefix: "app:", Mode: ModeWrite}
+	cfg := Config{KeyPrefix: "app:", Mode: ModeWrite}
 	_, findings, _ := Check("RENAME app:x other:y", cfg)
 	hit := Blocked(findings)
 	if hit == nil {
@@ -280,7 +280,7 @@ func TestKeyPrefixChecksTargetKeys(t *testing.T) {
 }
 
 func TestKeyPatternRules(t *testing.T) {
-	cfg := Config{Version: RulesVersion,
+	cfg := Config{
 		ForbiddenKeyPattern: "sys:*, lock:*",
 		SensitiveKeyAccess:  "*token*, *secret*",
 		Mode:                ModeWrite,
@@ -296,7 +296,7 @@ func TestKeyPatternRules(t *testing.T) {
 }
 
 func TestDbScope(t *testing.T) {
-	cfg := Config{Version: RulesVersion, DbScope: "0-3", Mode: ModeWrite}
+	cfg := Config{DbScope: "0-3", Mode: ModeWrite}
 	if _, f, e := CheckInDB("SET k v", "db5", cfg); e == nil && Blocked(f) == nil {
 		t.Fatal("out-of-scope actual DB must fail")
 	}
@@ -306,7 +306,7 @@ func TestDbScope(t *testing.T) {
 }
 
 func TestTtlRules(t *testing.T) {
-	cfg := Config{Version: RulesVersion, MinTTL: 60, MaxTTL: 3600, ImmediateExpire: true, Mode: ModeWrite}
+	cfg := Config{MinTTL: 60, MaxTTL: 3600, ImmediateExpire: true, Mode: ModeWrite}
 
 	_, findings, _ := Check("SET app:k v EX 30", cfg)
 	if !hasFinding(findings, "RedisMinTtl", LevelWarn) {
@@ -327,7 +327,7 @@ func TestTtlRules(t *testing.T) {
 }
 
 func TestWriteLimitRules(t *testing.T) {
-	cfg := Config{Version: RulesVersion, MaxWriteKeys: 2, MaxDeleteKeys: 2, MaxWriteElements: 2, Mode: ModeWrite}
+	cfg := Config{MaxWriteKeys: 2, MaxDeleteKeys: 2, MaxWriteElements: 2, Mode: ModeWrite}
 
 	_, findings, _ := Check("DEL a b c", cfg)
 	if !hasFinding(findings, "RedisMaxDeleteKeys", LevelError) {
@@ -344,7 +344,7 @@ func TestWriteLimitRules(t *testing.T) {
 }
 
 func TestConfigFromAPIFillsSwitches(t *testing.T) {
-	role := &api.AuditRole{RedisRules: api.RedisRules{Version: 1,
+	role := &api.AuditRole{RedisRules: api.RedisRules{
 		RedisForbidDangerous:     true,
 		RedisMaxWriteKeys:        100,
 		RedisKeyPrefix:           "app:",
@@ -382,7 +382,7 @@ func TestConfigFromAPIFillsSwitches(t *testing.T) {
 }
 
 func TestLevelFromRuleLevels(t *testing.T) {
-	cfg := Config{Version: RulesVersion, DeleteKey: true}
+	cfg := Config{DeleteKey: true}
 	_, f, e := Check("DEL k", cfg)
 	if e != nil || Severity(f) != 2 {
 		t.Fatalf("default warning: %v %v", e, f)
@@ -407,7 +407,7 @@ func TestLevelFromRuleLevels(t *testing.T) {
 
 func TestSwitchesOffMeansNoConfigurableFinding(t *testing.T) {
 	for _, line := range []string{"SET k v", "DEL k", "HSET h f v"} {
-		if _, f, e := Check(line, Config{Version: RulesVersion}); e != nil || len(f) != 0 {
+		if _, f, e := Check(line, Config{}); e != nil || len(f) != 0 {
 			t.Errorf("supported command with rules off %q: %v %v", line, e, f)
 		}
 	}
@@ -450,7 +450,7 @@ func TestCheckUsageErrors(t *testing.T) {
 
 // 每个 AuditRole 里的 Redis 开关都必须能在 Config 里找到对应字段
 func TestConfigCoversContractSwitches(t *testing.T) {
-	st := reflect.TypeOf(api.RedisRules{Version: 1})
+	st := reflect.TypeOf(api.RedisRules{})
 	found := 0
 	for i := 0; i < st.NumField(); i++ {
 		name := st.Field(i).Name
@@ -458,7 +458,7 @@ func TestConfigCoversContractSwitches(t *testing.T) {
 			continue
 		}
 		found++
-		if !(Config{Version: RulesVersion}).Has(name) {
+		if !(Config{}).Has(name) {
 			t.Errorf("契约字段 %s 在 Config 里没有对应字段（会导致该开关永远不生效）", name)
 		}
 	}

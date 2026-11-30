@@ -26,7 +26,7 @@ func TestMongoLiveMetadata(t *testing.T) {
 	}
 	source := &CoreDataSource{DBType: DBTypeMongoDB,
 		Username:   os.Getenv("YEARNING_MONGO_TEST_USERNAME"),
-		Connection: &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: address, AuthDB: authDB}},
+		Connection: &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: address, AuthDB: authDB}},
 	}
 	if password := os.Getenv("YEARNING_MONGO_TEST_PASSWORD"); password != "" {
 		source.Password = enc.Encrypt(C.General.SecretKey, password)

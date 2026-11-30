@@ -1,11 +1,10 @@
 import { COMMON_URI, Res, request } from '@/config/request';
 import { AxiosPromise } from 'axios';
-import { DBType, dbTypeDialect } from './db';
+import { dbTypeDialect } from './db';
 
 export type RuleValue = string | number | boolean;
 
 export interface EngineRuleConfig {
-  version?: number;
   [key: string]: RuleValue | Record<string, string> | undefined;
   RuleLevel?: Record<string, string>;
 }
@@ -38,7 +37,6 @@ export interface RuleSetRule {
 }
 
 export interface RuleSetDefinition {
-  schema_version: number;
   dialect: string;
   dialects?: string[];
   scope: string;
@@ -48,7 +46,7 @@ export interface RuleSetDefinition {
 
 export interface RuleManifestRule {
   id: string;
-  legacy_id: string;
+  audit_role_field: string;
   name: string;
   desc: string;
   category: string;
@@ -63,7 +61,6 @@ export interface RuleManifestRule {
 }
 
 export interface RuleManifest {
-  schema_version: number;
   dialect: string;
   scope: string;
   rules: RuleManifestRule[];
@@ -82,7 +79,6 @@ export interface CustomRule {
 }
 
 export interface RuleSetExport {
-  export_version: number;
   dialect: 'mysql' | 'postgres' | 'mongodb' | 'redis' | 'doris' | 'sql';
   compatible_dialects?: string[];
   scope: string;
@@ -138,8 +134,8 @@ export function importRuleSet(
   });
 }
 
-// MongoDB v2 公开规则 ID。旧 AuditRole 字段只是兼容层，不能作为对外稳定 ID。
-const MONGO_LEGACY_ID_MAP: Record<string, string[]> = {
+// MongoDB 稳定契约键：对外使用 mongo.* 公开规则 ID，AuditRole 字段名仅作内部映射键。
+const MONGO_RULE_FIELD_MAP: Record<string, string[]> = {
   MongoForbidEmptyFilter: ['mongo.empty_filter'],
   MongoForbidDangerous: ['mongo.dangerous_command'],
   MongoForbidWhere: ['mongo.where'],
@@ -175,7 +171,7 @@ export const MONGO_DBA_APPROVAL_IDS = [
 
 interface MongoRuleMeta {
   id: string;
-  legacy: string;
+  auditRoleField: string;
   level: RuleSetLevel;
   paramKey?: string;
   paramType?: 'number' | 'string';
@@ -184,107 +180,107 @@ interface MongoRuleMeta {
 const MONGO_RULE_META: MongoRuleMeta[] = [
   {
     id: 'mongo.empty_filter',
-    legacy: 'MongoForbidEmptyFilter',
+    auditRoleField: 'MongoForbidEmptyFilter',
     level: 'error',
   },
   {
     id: 'mongo.dangerous_command',
-    legacy: 'MongoForbidDangerous',
+    auditRoleField: 'MongoForbidDangerous',
     level: 'error',
   },
-  { id: 'mongo.where', legacy: 'MongoForbidWhere', level: 'error' },
+  { id: 'mongo.where', auditRoleField: 'MongoForbidWhere', level: 'error' },
   {
     id: 'mongo.collection.drop',
-    legacy: 'MongoForbidDropCollection',
+    auditRoleField: 'MongoForbidDropCollection',
     level: 'error',
   },
   {
     id: 'mongo.collection.rename',
-    legacy: 'MongoForbidDropCollection',
+    auditRoleField: 'MongoForbidDropCollection',
     level: 'error',
   },
   {
     id: 'mongo.system_collection',
-    legacy: 'MongoForbidSystemCollection',
+    auditRoleField: 'MongoForbidSystemCollection',
     level: 'error',
   },
   {
     id: 'mongo.account.privilege',
-    legacy: 'MongoForbidAdminCommand',
+    auditRoleField: 'MongoForbidAdminCommand',
     level: 'error',
   },
   {
     id: 'mongo.immutable_id',
-    legacy: 'MongoForbidImmutableId',
+    auditRoleField: 'MongoForbidImmutableId',
     level: 'error',
   },
-  { id: 'mongo.upsert', legacy: 'MongoForbidUpsert', level: 'error' },
-  { id: 'mongo.multi_write', legacy: 'MongoForbidMultiWrite', level: 'error' },
+  { id: 'mongo.upsert', auditRoleField: 'MongoForbidUpsert', level: 'error' },
+  { id: 'mongo.multi_write', auditRoleField: 'MongoForbidMultiWrite', level: 'error' },
   {
     id: 'mongo.capped_convert',
-    legacy: 'MongoForbidCappedConvert',
+    auditRoleField: 'MongoForbidCappedConvert',
     level: 'error',
   },
-  { id: 'mongo.coll_mod', legacy: 'MongoForbidCollMod', level: 'warn' },
+  { id: 'mongo.coll_mod', auditRoleField: 'MongoForbidCollMod', level: 'warn' },
   {
     id: 'mongo.index_key_limit',
-    legacy: 'MongoIndexKeyLimit',
+    auditRoleField: 'MongoIndexKeyLimit',
     level: 'warn',
     paramKey: 'max_keys',
     paramType: 'number',
   },
   {
     id: 'mongo.index_name_spec',
-    legacy: 'MongoIndexNameSpec',
+    auditRoleField: 'MongoIndexNameSpec',
     level: 'warn',
     paramKey: 'pattern',
     paramType: 'string',
   },
   {
     id: 'mongo.collection_prefix',
-    legacy: 'MongoCollectionPrefix',
+    auditRoleField: 'MongoCollectionPrefix',
     level: 'warn',
     paramKey: 'prefix',
     paramType: 'string',
   },
   {
     id: 'mongo.max_collection_name_len',
-    legacy: 'MongoMaxCollectionNameLen',
+    auditRoleField: 'MongoMaxCollectionNameLen',
     level: 'warn',
     paramKey: 'max_length',
     paramType: 'number',
   },
   {
     id: 'mongo.regex_unanchored',
-    legacy: 'MongoRegexUnanchored',
+    auditRoleField: 'MongoRegexUnanchored',
     level: 'warn',
   },
   {
     id: 'mongo.negation_operator',
-    legacy: 'MongoNegationOperator',
+    auditRoleField: 'MongoNegationOperator',
     level: 'warn',
   },
-  { id: 'mongo.or_clause', legacy: 'MongoOrClause', level: 'warn' },
+  { id: 'mongo.or_clause', auditRoleField: 'MongoOrClause', level: 'warn' },
   {
     id: 'mongo.large_in_list',
-    legacy: 'MongoLargeInList',
+    auditRoleField: 'MongoLargeInList',
     level: 'warn',
     paramKey: 'max_items',
     paramType: 'number',
   },
   {
     id: 'mongo.query.no_filter',
-    legacy: 'MongoQueryForbidNoFilter',
+    auditRoleField: 'MongoQueryForbidNoFilter',
     level: 'warn',
   },
   {
     id: 'mongo.query.no_lookup',
-    legacy: 'MongoQueryForbidLookup',
+    auditRoleField: 'MongoQueryForbidLookup',
     level: 'warn',
   },
   {
     id: 'mongo.query.no_limit',
-    legacy: 'MongoQueryForbidNoLimit',
+    auditRoleField: 'MongoQueryForbidNoLimit',
     level: 'warn',
   },
 ];
@@ -301,14 +297,14 @@ const mongoLevels = (audit: Rules): Record<string, string> => {
   return value || {};
 };
 
-// 将旧 AuditRole 展示为稳定 mongo.* ID。DBA 硬底线是安全边界，可显式要求始终展示。
+// 将 AuditRole 字段展示为稳定 mongo.* 契约键。DBA 硬底线是安全边界，可显式要求始终展示。
 export function mongoRuleIdsFromAuditRole(
   audit: Rules,
   includeDBABaseline = false,
 ): string[] {
   const out = new Set<string>();
-  for (const [legacy, ids] of Object.entries(MONGO_LEGACY_ID_MAP)) {
-    if (isConfiguredValue((audit as Record<string, unknown>)[legacy])) {
+  for (const [auditRoleField, ids] of Object.entries(MONGO_RULE_FIELD_MAP)) {
+    if (isConfiguredValue((audit as Record<string, unknown>)[auditRoleField])) {
       ids.forEach((id) => out.add(id));
     }
   }
@@ -318,12 +314,12 @@ export function mongoRuleIdsFromAuditRole(
   return [...out];
 }
 
-// 前端在保存 MongoDB 规则集时生成 v2 Definition；后端仍会重新校验并双写兼容层。
+// 前端在保存 MongoDB 规则集时生成 Definition；后端会重新校验。
 export function buildMongoRuleSetDefinition(audit: Rules): RuleSetDefinition {
   const levels = mongoLevels(audit);
   const rules: RuleSetRule[] = [];
   for (const meta of MONGO_RULE_META) {
-    const raw = (audit as Record<string, unknown>)[meta.legacy];
+    const raw = (audit as Record<string, unknown>)[meta.auditRoleField];
     const isDBABaseline = (
       MONGO_DBA_APPROVAL_IDS as readonly string[]
     ).includes(meta.id);
@@ -334,7 +330,7 @@ export function buildMongoRuleSetDefinition(audit: Rules): RuleSetDefinition {
     const rule: RuleSetRule = {
       id: meta.id,
       enabled: true,
-      level: (levels[meta.legacy] as RuleSetLevel) || meta.level,
+      level: (levels[meta.auditRoleField] as RuleSetLevel) || meta.level,
     };
     if (meta.paramKey && meta.paramType) {
       const value = raw as string | number | undefined;
@@ -356,7 +352,6 @@ export function buildMongoRuleSetDefinition(audit: Rules): RuleSetDefinition {
     rules.push(rule);
   }
   return {
-    schema_version: 2,
     dialect: 'mongodb',
     dialects: ['mongodb'],
     scope: 'data_source',
@@ -376,7 +371,6 @@ export function updateMongoRuleSetDefinition(
   if (!current) return buildMongoRuleSetDefinition(audit);
   const levels = mongoLevels(audit);
   const base = JSON.parse(JSON.stringify(current)) as RuleSetDefinition;
-  base.schema_version = 2;
   base.dialect = 'mongodb';
   base.dialects = ['mongodb'];
   base.scope = 'data_source';
@@ -386,7 +380,7 @@ export function updateMongoRuleSetDefinition(
   };
 
   for (const meta of MONGO_RULE_META) {
-    const raw = (audit as Record<string, unknown>)[meta.legacy];
+    const raw = (audit as Record<string, unknown>)[meta.auditRoleField];
     const isDBABaseline = (
       MONGO_DBA_APPROVAL_IDS as readonly string[]
     ).includes(meta.id);
@@ -415,7 +409,7 @@ export function updateMongoRuleSetDefinition(
     const nextRule: RuleSetRule = {
       id: meta.id,
       enabled,
-      level: (levels[meta.legacy] as RuleSetLevel) || meta.level,
+      level: (levels[meta.auditRoleField] as RuleSetLevel) || meta.level,
       ...(hasParams ? { params } : {}),
       ...(existing?.reason !== undefined ? { reason: existing.reason } : {}),
     };
@@ -428,13 +422,13 @@ export function updateMongoRuleSetDefinition(
   return base;
 }
 
-// 数据源绑定前按方言预过滤。空 dialect 的旧规则集保持兼容；MongoDB 只允许纯 Mongo 规则集。
-type LegacyRuleDialect = 'sql' | 'mongodb' | 'redis' | 'doris';
+// 数据源绑定前按方言预过滤。未声明 dialect 的规则集按内容推断方言；MongoDB 只允许纯 Mongo 规则集。
+type RuleDialect = 'sql' | 'mongodb' | 'redis' | 'doris';
 
-const inferLegacyRuleDialect = (
+const inferRuleDialect = (
   audit: Rules,
-): LegacyRuleDialect | '' => {
-  const detected = new Set<LegacyRuleDialect>();
+): RuleDialect | '' => {
+  const detected = new Set<RuleDialect>();
   const add = (key: string, value: unknown) => {
     if (!isConfiguredValue(value)) return;
     if (key.startsWith('Mongo')) detected.add('mongodb');
@@ -466,7 +460,7 @@ const inferLegacyRuleDialect = (
   return '';
 };
 
-// 数据源绑定前按方言预过滤。旧 SQL 规则集无法区分 MySQL/PostgreSQL，保留双向兼容；
+// 数据源绑定前按方言预过滤。SQL 规则集无法区分 MySQL/PostgreSQL，保留双向兼容；
 // MongoDB / Redis / Doris 必须绑定各自专用规则集。
 export function isRuleSetCompatibleWithDBType(
   ruleSet: Pick<CustomRule, 'dialect' | 'audit_role' | 'definition'>,
@@ -474,7 +468,7 @@ export function isRuleSetCompatibleWithDBType(
 ): boolean {
   const dialect = ruleSet.dialect || ruleSet.definition?.dialect || '';
   const expected = dbTypeDialect(dbType);
-  const inferred = inferLegacyRuleDialect(ruleSet.audit_role || {});
+  const inferred = inferRuleDialect(ruleSet.audit_role || {});
   const inferredCompatible =
     expected === 'mysql' || expected === 'postgres'
       ? inferred === 'sql' || inferred === ''

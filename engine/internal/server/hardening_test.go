@@ -15,7 +15,7 @@ func TestUnknownKindFailsClosed(t *testing.T) {
 	src := &api.DataSource{Kind: "clickhouse"}
 
 	rep, err := NewEngine().Check(context.Background(), &api.CheckRequest{
-		Sql: "SELECT 1", Rule: &api.AuditRole{}, Source: src,
+		Sql: "SELECT 1", RuleSet: &api.AuditRole{}, Source: src,
 	})
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -37,14 +37,21 @@ func TestUnknownKindFailsClosed(t *testing.T) {
 		t.Fatalf("Query 未知 kind 应拒绝: %+v", qrep)
 	}
 
-	// mysql 与空 kind 仍按 MySQL（历史调用方行为不变）
-	for _, kind := range []string{"mysql", ""} {
-		mrep, _ := NewEngine().Check(context.Background(), &api.CheckRequest{
-			Sql: "SELECT 1", Rule: &api.AuditRole{}, Source: &api.DataSource{Kind: kind},
-		})
-		if !mrep.Ok {
-			t.Fatalf("kind=%q 应按 MySQL 放行: %+v", kind, mrep)
-		}
+	// 显式 mysql 仍正常派发
+	mrep, _ := NewEngine().Check(context.Background(), &api.CheckRequest{
+		Sql: "SELECT 1", RuleSet: &api.AuditRole{}, Source: &api.DataSource{Kind: "mysql"},
+	})
+	if !mrep.Ok {
+		t.Fatalf("kind=mysql 应正常放行: %+v", mrep)
+	}
+
+	// 空 kind 必须被明确拒绝：不再隐式按 MySQL 审核，
+	// 否则新增数据源漏配类型时产出的是「看起来正常」的假结果。
+	emptyRep, _ := NewEngine().Check(context.Background(), &api.CheckRequest{
+		Sql: "SELECT 1", RuleSet: &api.AuditRole{}, Source: &api.DataSource{},
+	})
+	if emptyRep.Ok || !strings.Contains(emptyRep.Error, "不支持") {
+		t.Fatalf("空 kind 应被拒绝: %+v", emptyRep)
 	}
 }
 
@@ -88,7 +95,7 @@ func TestIsReadOnlyQuery(t *testing.T) {
 // TestQueryRejectsWriteStatement 查询页预检端到端：写语句以 level=1 记录返回，
 // 主程序 PreCheck 读到 rec.Error 即拒绝，本地不会再执行。
 func TestQueryRejectsWriteStatement(t *testing.T) {
-	for _, kind := range []string{"", "mysql", "postgres", "doris"} {
+	for _, kind := range []string{"mysql", "postgres", "doris"} {
 		rep, err := NewEngine().Query(context.Background(), &api.QueryRequest{Sql: "DELETE FROM t WHERE id=1", Kind: kind})
 		if err != nil {
 			t.Fatalf("kind=%q err: %v", kind, err)

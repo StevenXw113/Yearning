@@ -1,7 +1,7 @@
 package mongocheck
 
-// legacyRuleIDs 是旧 AuditRole 字段名到 v2 稳定规则 ID 的映射。
-// v2 对外只暴露 mongo.* 命名空间 ID；旧字段名只作为兼容层存在。
+// legacyRuleIDs 是 AuditRole 规则名到稳定规则 ID 的映射。
+// 对外只暴露 mongo.* 命名空间 ID；规则名用于与前端规则开关对齐。
 var legacyRuleIDs = map[string][]string{
 	RuleEmptyFilter:          {"mongo.empty_filter"},
 	RuleDangerous:            {"mongo.dangerous_command"},
@@ -27,7 +27,7 @@ var legacyRuleIDs = map[string][]string{
 	RuleQueryNoLimit:         {"mongo.query.no_limit"},
 }
 
-// RuleIDs 返回旧规则名对应的全部 v2 稳定 ID。
+// RuleIDs 返回规则名对应的全部稳定 ID。
 func RuleIDs(legacy string) []string {
 	ids, ok := legacyRuleIDs[legacy]
 	if !ok {
@@ -36,7 +36,7 @@ func RuleIDs(legacy string) []string {
 	return append([]string(nil), ids...)
 }
 
-// RuleID 返回旧规则名的主 v2 ID。
+// RuleID 返回规则名的主稳定 ID。
 func RuleID(legacy string) string {
 	ids := RuleIDs(legacy)
 	if len(ids) == 0 {
@@ -45,7 +45,7 @@ func RuleID(legacy string) string {
 	return ids[0]
 }
 
-// KnownLegacyRules 返回已声明稳定 ID 的旧规则名，供规则清单与回归测试使用。
+// KnownLegacyRules 返回已声明稳定 ID 的规则名，供规则清单与回归测试使用。
 func KnownLegacyRules() []string {
 	out := make([]string, 0, len(legacyRuleIDs))
 	for name := range legacyRuleIDs {

@@ -13,17 +13,10 @@ func isMongoSource(src *api.DataSource) bool {
 	return src != nil && strings.EqualFold(src.GetKind(), "mongodb")
 }
 
-// checkMongo 审核 MongoDB 命令。RuleSet 是 v2 数据源规则集，优先级高于 Rule；
-// Rule 为空规则集时仅作为旧调用方兼容层。
+// checkMongo 审核 MongoDB 命令。规则集统一由 CheckRequest.RuleSet 承载，
+// 经 MongoDefinitionFromAPI 转换后强制启用 DBA 硬底线规则。
 func checkMongo(req *api.CheckRequest) *api.CheckReply {
-	def := ruleset.MongoDefinitionFromAPI(req.Rule)
-	if len(req.RuleSet) > 0 {
-		decoded, err := ruleset.Decode(req.RuleSet)
-		if err != nil {
-			return &api.CheckReply{Ok: false, Error: err.Error()}
-		}
-		def = decoded
-	}
+	def := ruleset.MongoDefinitionFromAPI(req.RuleSet)
 	ruleset.EnforceMongoDBAApprovalRules(&def)
 	engine := mongoe.New(nil)
 	decision, err := engine.AuditDefinition(nil, mongoe.Input{

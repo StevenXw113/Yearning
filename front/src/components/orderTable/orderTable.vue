@@ -11,7 +11,13 @@
         "
       >
       </order-table-search>
-      <c-table ref="tbl" :tbl-ref="tblRef" :size="props.size">
+      <c-table
+        ref="tbl"
+        :tbl-ref="tblRef"
+        :size="props.size"
+        :expanded-row-keys="expandedRowKeys"
+        @expanded-rows-change="onExpandedRowsChange"
+      >
         <template #bodyCell="{ column, text, record }">
           <template v-if="column.dataIndex === 'type'">
             <span>{{ text === 0 ? 'DDL' : 'DML' }}</span>
@@ -60,9 +66,15 @@
                 >{{ $t('order.delay') }}</a-button
               >
             </a-space>
-            <span v-else style="color: #999"
-              >{{ record.children?.length || 0 }} 个子工单，点击展开审核</span
+            <a-button
+              v-else
+              type="primary"
+              size="small"
+              class="project-toggle"
+              @click.stop="toggleProject(record)"
             >
+              {{ $t(isProjectExpanded(record) ? 'common.pick' : 'common.unfold') }}
+            </a-button>
           </template>
         </template>
       </c-table>
@@ -123,6 +135,20 @@
   const orderStore = useOrderStore();
 
   const tbl = ref();
+
+  // 项目行的展开状态由动作列开关与表格行点击共同维护，文案随状态切换。
+  const expandedRowKeys = ref<string[]>([]);
+  const isProjectExpanded = (record: any) =>
+    expandedRowKeys.value.includes(record.key);
+  const toggleProject = (record: any) => {
+    const key = String(record.key);
+    const keys = new Set(expandedRowKeys.value);
+    keys.has(key) ? keys.delete(key) : keys.add(key);
+    expandedRowKeys.value = [...keys];
+  };
+  const onExpandedRowsChange = (keys: readonly (string | number)[]) => {
+    expandedRowKeys.value = keys.map(String);
+  };
 
   const isAudit = ref('');
 
@@ -248,7 +274,7 @@
     {
       title: t('common.action'),
       dataIndex: 'action',
-      width: 210,
+      width: 150,
       fixed: 'right', // 详情/延迟操作固定在右侧，横向滚动时始终可点
     },
   ];
@@ -345,5 +371,10 @@
   }
   :deep(.ant-table-filter-trigger) {
     margin-left: 4px;
+  }
+
+  /* 项目行动作：与「详情」同为 small primary 按钮、同为两字文案，宽度自然一致 */
+  :deep(.project-toggle.ant-btn) {
+    white-space: nowrap;
   }
 </style>

@@ -39,7 +39,7 @@ func ValidLevel(l Level) bool {
 type Mode string
 
 const (
-	// ModeWrite 变更命令审核（mode 为空时同此，保证旧调用方行为不变）
+	// ModeWrite 变更命令审核（mode 为空时同此）
 	ModeWrite Mode = "write"
 	// ModeQuery 只读命令审核（查询页）
 	ModeQuery Mode = "query"
@@ -47,8 +47,8 @@ const (
 
 // Finding 一条命中的规则
 type Finding struct {
-	Rule                string // 旧规则名，兼容存量前端与 RuleLevels
-	RuleID              string // v2 稳定规则 ID（mongo.*）
+	Rule                string // 规则名，供前端与 RuleLevels 使用
+	RuleID              string // 稳定规则 ID（mongo.*）
 	Level               Level  // 拦截 / 提示 / 观察
 	Message             string
 	RequiresDBAApproval bool // 命中硬安全底线，必须走 DBA 特批

@@ -5,7 +5,7 @@ import "testing"
 func TestUnsafeCommandsBlockedWithAllRulesDisabled(t *testing.T) {
 	for _, line := range []string{"MEMORY PURGE", "MEMORY DOCTOR", "SLOWLOG RESET", "LATENCY RESET", "JSON.SET k $ {}", "SET k v BOGUS", "XGROUP CREATE secret g 0", "COPY a b DB 1"} {
 		for _, mode := range []Mode{ModeQuery, ModeWrite} {
-			_, findings, err := Check(line, Config{Version: RulesVersion, Mode: mode})
+			_, findings, err := Check(line, Config{Mode: mode})
 			if err == nil && Blocked(findings) == nil {
 				t.Errorf("%s: %q escaped safety validation", mode, line)
 			}
@@ -19,7 +19,7 @@ func TestScopeUsesActualSchema(t *testing.T) {
 		if mode == ModeWrite {
 			line = "SET k v"
 		}
-		cfg := Config{Version: RulesVersion, Mode: mode, DbScope: "1-3"}
+		cfg := Config{Mode: mode, DbScope: "1-3"}
 		for _, schema := range []string{"db0", "db4", "garbage", ""} {
 			_, findings, err := CheckInDB(line, schema, cfg)
 			if err == nil && Blocked(findings) == nil {
@@ -40,7 +40,7 @@ func TestScopeUsesActualSchema(t *testing.T) {
 }
 
 func TestSharedKeyPositionsAndOptionValues(t *testing.T) {
-	cfg := Config{Version: RulesVersion, Mode: ModeQuery, KeyPrefix: "app:"}
+	cfg := Config{Mode: ModeQuery, KeyPrefix: "app:"}
 	for _, line := range []string{"MEMORY USAGE secret", "OBJECT ENCODING secret", "XINFO STREAM secret", "XREAD STREAMS secret 0"} {
 		_, f, e := Check(line, cfg)
 		if e == nil && Blocked(f) == nil {
@@ -53,13 +53,13 @@ func TestSharedKeyPositionsAndOptionValues(t *testing.T) {
 			t.Errorf("wrong key position for %s: %v %v", line, e, f)
 		}
 	}
-	if _, f, e := Check("SET NX EX EX 60", Config{Version: RulesVersion, CommandSyntax: true}); e != nil || Blocked(f) != nil {
+	if _, f, e := Check("SET NX EX EX 60", Config{CommandSyntax: true}); e != nil || Blocked(f) != nil {
 		t.Fatalf("key/value are not options: %v %v", e, f)
 	}
 }
 
 func TestEmptyKeyCannotBypassAllowedPatterns(t *testing.T) {
-	cfg := Config{Version: RulesVersion, KeyPrefix: "tenant:"}
+	cfg := Config{KeyPrefix: "tenant:"}
 	_, findings, err := CheckInDB(`SET "" value`, "db0", cfg)
 	if err == nil && Blocked(findings) == nil {
 		t.Fatal("empty Redis key bypassed allowed patterns")
@@ -68,7 +68,7 @@ func TestEmptyKeyCannotBypassAllowedPatterns(t *testing.T) {
 
 func TestRejectedCommandIsNeverClassifiedAsQuery(t *testing.T) {
 	for _, line := range []string{"NEWUNKNOWN k", `GET "unterminated`} {
-		kind, findings, err := CheckInDB(line, "db0", Config{Version: RulesVersion})
+		kind, findings, err := CheckInDB(line, "db0", Config{})
 		if (err == nil && Blocked(findings) == nil) || kind == KindQuery {
 			t.Fatalf("invalid command %q classified as read: kind=%d findings=%v err=%v", line, kind, findings, err)
 		}

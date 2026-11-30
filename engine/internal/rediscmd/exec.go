@@ -91,7 +91,7 @@ func ExecuteWithOptions(ctx context.Context, client redis.UniversalClient, line 
 		if e != nil {
 			return e
 		}
-		plan := RecoveryPlan{Version: 1, Kind: "redis", Mode: "manual_review", DB: db, Keys: keys, Pre: pre, RequiresManualApproval: true}
+		plan := RecoveryPlan{Kind: "redis", Mode: "manual_review", DB: db, Keys: keys, Pre: pre, RequiresManualApproval: true}
 		// Persist the pre-image even when EXEC's acknowledgement is lost.
 		out.RecoveryPlan, e = preparePlan(plan)
 		if e != nil {

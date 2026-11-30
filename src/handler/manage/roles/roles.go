@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"engine/ruleset"
-
 	"github.com/cookieY/yee"
 	"gorm.io/gorm"
 )
@@ -184,19 +182,19 @@ func SuperRoleRollback(c yee.Context) (err error) {
 	}
 	snapshot, err := decodeRuleSetHistorySnapshot(h.Before)
 	if err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
+	}
+	restored, err := restoreRuleSetFromHistory(snapshot)
+	if err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
 	}
 	// 先按当前命名空间契约校验快照：非法载荷必须在任何规则集读取/写入之前拦下。
 	var target engine.AuditRole
-	if err := engine.UnmarshalLegacyRuleSet(snapshot, &target); err != nil {
+	if err := json.Unmarshal(restored.AuditRole, &target); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
 	}
 	beforeAudit, exists := loadRuleSet(h.RuleId)
 	current, _ := loadRuleSetRecord(h.RuleId)
-	restored, err := restoreRuleSetFromHistory(current, snapshot)
-	if err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
 	if h.RuleId == 0 {
 		if !exists {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
@@ -231,11 +229,7 @@ func shouldRejectEmptyRuleSet(before, after *engine.AuditRole, confirm bool) boo
 	if confirm || after == nil || before == nil {
 		return false
 	}
-	// Version metadata must not bypass the existing empty-payload confirmation.
-	previous, next := *before, *after
-	previous.MongoRules.Version, previous.RedisRules.Version = 0, 0
-	next.MongoRules.Version, next.RedisRules.Version = 0, 0
-	return reflect.ValueOf(next).IsZero() && !reflect.ValueOf(previous).IsZero()
+	return reflect.ValueOf(*after).IsZero() && !reflect.ValueOf(*before).IsZero()
 }
 
 // loadRuleSet 读取规则集当前值：ruleId=0 为全局规则（内存缓存），>0 为 core_rules.id。
@@ -251,14 +245,13 @@ func loadRuleSet(ruleId uint) (engine.AuditRole, bool) {
 	if errors.Is(model.DB().Model(model.CoreRules{}).Where("id =?", ruleId).First(&r).Error, gorm.ErrRecordNotFound) {
 		return out, false
 	}
-	if err := engine.UnmarshalLegacyRuleSet(r.AuditRole, &out); err != nil {
+	if err := json.Unmarshal(r.AuditRole, &out); err != nil {
 		return out, false
 	}
 	return out, true
 }
 
-// loadRuleSetRecord 读取规则集当前行。回滚 MongoDB v2 时必须知道当前 dialect，
-// 因为空 v2 规则集的兼容层可能没有任何 Mongo 开关字段。
+// loadRuleSetRecord 读取规则集当前行，供回滚时记录变更前状态。
 func loadRuleSetRecord(ruleId uint) (*model.CoreRules, bool) {
 	if ruleId == 0 {
 		return nil, false
@@ -270,102 +263,33 @@ func loadRuleSetRecord(ruleId uint) (*model.CoreRules, bool) {
 	return &rule, true
 }
 
-const ruleSetHistoryVersion = 1
-
-type ruleSetHistorySnapshot struct {
-	HistoryVersion int        `json:"history_version"`
-	ID             uint       `json:"id,omitempty"`
-	Desc           string     `json:"desc"`
-	AuditRole      model.JSON `json:"audit_role"`
-	Definition     model.JSON `json:"definition"`
-	Dialect        string     `json:"dialect"`
-	Scope          string     `json:"scope"`
-}
-
-func ruleSetHistorySnapshotFromRule(rule *model.CoreRules) ruleSetHistorySnapshot {
-	if rule == nil {
-		return ruleSetHistorySnapshot{HistoryVersion: ruleSetHistoryVersion}
-	}
-	return ruleSetHistorySnapshot{
-		HistoryVersion: ruleSetHistoryVersion,
-		ID:             rule.ID,
-		Desc:           rule.Desc,
-		AuditRole:      rule.AuditRole,
-		Definition:     rule.Definition,
-		Dialect:        rule.Dialect,
-		Scope:          rule.Scope,
-	}
-}
-
 func emptyRuleSetHistoryField(raw json.RawMessage) bool {
 	value := strings.TrimSpace(string(raw))
 	return value == "" || value == "null"
 }
 
+// decodeRuleSetHistorySnapshot 校验 CoreRules JSON 快照，拒绝空载荷。
 func decodeRuleSetHistorySnapshot(data []byte) (model.JSON, error) {
-	var probe struct {
-		HistoryVersion int `json:"history_version"`
+	var presence struct {
+		AuditRole  json.RawMessage `json:"audit_role"`
+		Definition json.RawMessage `json:"definition"`
 	}
-	if err := json.Unmarshal(data, &probe); err != nil {
+	if err := json.Unmarshal(data, &presence); err != nil {
 		return nil, fmt.Errorf("规则集历史快照非法: %w", err)
 	}
-	switch probe.HistoryVersion {
-	case ruleSetHistoryVersion:
-		var presence struct {
-			AuditRole  json.RawMessage `json:"audit_role"`
-			Definition json.RawMessage `json:"definition"`
-		}
-		if err := json.Unmarshal(data, &presence); err != nil {
-			return nil, fmt.Errorf("规则集历史快照非法: %w", err)
-		}
-		if emptyRuleSetHistoryField(presence.AuditRole) && emptyRuleSetHistoryField(presence.Definition) {
-			return nil, errors.New("规则集历史快照为空，无法回滚")
-		}
-		var snapshot ruleSetHistorySnapshot
-		if err := json.Unmarshal(data, &snapshot); err != nil {
-			return nil, fmt.Errorf("规则集历史快照非法: %w", err)
-		}
-	case 0:
-		var legacy map[string]json.RawMessage
-		if err := json.Unmarshal(data, &legacy); err != nil {
-			return nil, fmt.Errorf("旧规则集历史快照非法: %w", err)
-		}
-	default:
-		return nil, fmt.Errorf("不支持的规则集历史快照版本: %d", probe.HistoryVersion)
+	if emptyRuleSetHistoryField(presence.AuditRole) && emptyRuleSetHistoryField(presence.Definition) {
+		return nil, errors.New("规则集历史快照为空，无法回滚")
 	}
 	return model.JSON(data), nil
 }
 
-// restoreRuleSetFromHistory supports both the versioned full CoreRules snapshot and the
-// legacy AuditRole-only snapshot. Legacy MongoDB history is still normalized to v2.
-func restoreRuleSetFromHistory(current *model.CoreRules, snapshot model.JSON) (*model.CoreRules, error) {
-	var versioned ruleSetHistorySnapshot
-	if err := json.Unmarshal(snapshot, &versioned); err == nil && versioned.HistoryVersion == ruleSetHistoryVersion {
-		return &model.CoreRules{
-			ID:         versioned.ID,
-			Desc:       versioned.Desc,
-			AuditRole:  versioned.AuditRole,
-			Definition: versioned.Definition,
-			Dialect:    versioned.Dialect,
-			Scope:      versioned.Scope,
-		}, nil
+// restoreRuleSetFromHistory 直接把 CoreRules JSON 快照还原成规则集。
+func restoreRuleSetFromHistory(snapshot model.JSON) (*model.CoreRules, error) {
+	var out model.CoreRules
+	if err := json.Unmarshal(snapshot, &out); err != nil {
+		return nil, fmt.Errorf("规则集历史快照非法: %w", err)
 	}
-
-	out := &model.CoreRules{AuditRole: snapshot}
-	if current == nil {
-		return out, nil
-	}
-	isMongo := current.Dialect == string(ruleset.DialectMongoDB)
-	if !isMongo {
-		isMongo = looksLikeMongoAuditRole(out)
-	}
-	if isMongo {
-		out.Dialect = string(ruleset.DialectMongoDB)
-		if err := normalizeMongoRuleSet(out); err != nil {
-			return nil, fmt.Errorf("恢复 MongoDB v2 规则集失败: %w", err)
-		}
-	}
-	return out, nil
+	return &out, nil
 }
 
 // applyRestoredRuleSet 使用 map 更新，确保回滚能把 dialect/definition/scope 清空或覆盖。
@@ -392,25 +316,29 @@ func applyRuleSet(ruleId uint, rules model.JSON) {
 	model.DB().Model(model.CoreRules{}).Where("id =?", ruleId).Updates(&model.CoreRules{AuditRole: rules})
 }
 
-// writeRuleHistory 记录一次规则集变更，供审计与一键回滚。
+// ruleHistorySnapshot 把全局规则包装成与其他规则集一致的 CoreRules JSON 快照。
+func ruleHistorySnapshot(rules engine.AuditRole) model.JSON {
+	audit, _ := json.Marshal(rules)
+	snapshot, _ := json.Marshal(&model.CoreRules{AuditRole: model.JSON(audit)})
+	return snapshot
+}
+
+// writeRuleHistory 记录一次全局规则变更，供审计与一键回滚。
 func writeRuleHistory(ruleId uint, before, after engine.AuditRole, operator, note string) {
-	b, _ := json.Marshal(before)
-	a, _ := json.Marshal(after)
 	model.DB().Create(&model.CoreRuleSetHistory{
 		RuleId:    ruleId,
-		Before:    b,
-		After:     a,
+		Before:    ruleHistorySnapshot(before),
+		After:     ruleHistorySnapshot(after),
 		Operator:  operator,
 		Note:      note,
 		CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
 	})
 }
 
-// writeRuleSetHistory stores the complete CoreRules snapshot, preserving unknown v2 rules
-// and settings that are not represented by the legacy AuditRole form.
+// writeRuleSetHistory 直接保存完整的 CoreRules JSON 快照。
 func writeRuleSetHistory(ruleId uint, before, after *model.CoreRules, operator, note string) {
-	b, _ := json.Marshal(ruleSetHistorySnapshotFromRule(before))
-	a, _ := json.Marshal(ruleSetHistorySnapshotFromRule(after))
+	b, _ := json.Marshal(before)
+	a, _ := json.Marshal(after)
 	model.DB().Create(&model.CoreRuleSetHistory{
 		RuleId:    ruleId,
 		Before:    b,

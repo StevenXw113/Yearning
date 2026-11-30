@@ -11,7 +11,7 @@ import (
 // 也是最容易静默失效的一层——名字对不上不会报错，只是开关永远读到零值。
 func TestConfigFromAPI(t *testing.T) {
 	role := &api.AuditRole{
-		MongoRules: api.MongoRules{Version: 1, MongoForbidEmptyFilter: true, MongoForbidWhere: true, RuleLevels: map[string]string{RuleEmptyFilter: "warn"}},
+		MongoRules: api.MongoRules{MongoForbidEmptyFilter: true, MongoForbidWhere: true, RuleLevels: map[string]string{RuleEmptyFilter: "warn"}},
 	}
 	cfg := ConfigFromAPI(role, ModeQuery)
 
@@ -35,7 +35,7 @@ func TestConfigFromAPI(t *testing.T) {
 		t.Errorf("未配级别时应取默认 error, got %q", got)
 	}
 	// 配了非法级别：回落默认级别，不静默变成「不拦」
-	bad := ConfigFromAPI(&api.AuditRole{MongoRules: api.MongoRules{Version: 1, MongoForbidWhere: true, RuleLevels: map[string]string{RuleWhere: "bogus"}}}, ModeWrite)
+	bad := ConfigFromAPI(&api.AuditRole{MongoRules: api.MongoRules{MongoForbidWhere: true, RuleLevels: map[string]string{RuleWhere: "bogus"}}}, ModeWrite)
 	if got := bad.Level(whereRule); got != LevelError {
 		t.Errorf("非法级别应回落 error, got %q", got)
 	}
@@ -52,12 +52,12 @@ func TestConfigFromAPI(t *testing.T) {
 // TestConfigQueryModeNormalize 模式的空白与大小写不敏感（主程序传的是原始字符串）
 func TestConfigQueryModeNormalize(t *testing.T) {
 	for _, m := range []Mode{"query", "QUERY", " Query ", ModeQuery} {
-		if !(Config{Version: RulesVersion, Mode: m}).queryMode() {
+		if !(Config{Mode: m}).queryMode() {
 			t.Errorf("Mode=%q 应识别为查询模式", m)
 		}
 	}
 	for _, m := range []Mode{"", "write", "WRITE", "unknown"} {
-		if (Config{Version: RulesVersion, Mode: m}).queryMode() {
+		if (Config{Mode: m}).queryMode() {
 			t.Errorf("Mode=%q 不该被识别为查询模式", m)
 		}
 	}
@@ -65,7 +65,7 @@ func TestConfigQueryModeNormalize(t *testing.T) {
 
 func TestConfigFromAPIMongoNamespace(t *testing.T) {
 	var role api.AuditRole
-	if err := json.Unmarshal([]byte(`{"rule_levels":{"MongoForbidEmptyFilter":"error"},"mongodb":{"version":1,"mongo_forbid_empty_filter":true,"mongo_index_key_limit":5,"mongo_collection_prefix":"app_","rule_levels":{"MongoForbidEmptyFilter":"observe"}}}`), &role); err != nil {
+	if err := json.Unmarshal([]byte(`{"rule_levels":{"MongoForbidEmptyFilter":"error"},"mongodb":{"mongo_forbid_empty_filter":true,"mongo_index_key_limit":5,"mongo_collection_prefix":"app_","rule_levels":{"MongoForbidEmptyFilter":"observe"}}}`), &role); err != nil {
 		t.Fatal(err)
 	}
 	cfg := ConfigFromAPI(&role, ModeQuery)

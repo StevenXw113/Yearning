@@ -18,7 +18,7 @@ func TestEditSourceTLSFieldPresence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := sourceHarness(t, model.CoreDataSource{SourceId: "saved", CAFile: "saved-ca", Cert: "saved-cert", KeyFile: "saved-private-key"})
-			body := `{"tp":"edit","db":{"source_id":"saved","source":"renamed","db_type":3,"connection":{"version":1,"kind":"redis","redis":{"address":"new-host","port":6379,"mode":"standalone"}}` + tc.fields + "}}"
+			body := `{"tp":"edit","db":{"source_id":"saved","source":"renamed","db_type":3,"connection":{"kind":"redis","redis":{"address":"new-host","port":6379,"mode":"standalone"}}` + tc.fields + "}}"
 			response := sourceRequest(t, http.MethodPost, body)
 			if responseCode(t, response) != 1200 {
 				t.Fatalf("edit failed: %s", response.Body)
@@ -36,7 +36,7 @@ func TestEditSourceTLSFieldPresence(t *testing.T) {
 func TestEditConnectionTestReusesStoredCredentials(t *testing.T) {
 	storedPassword := enc.Encrypt(model.C.General.SecretKey, "saved-password")
 	store := sourceHarness(t, model.CoreDataSource{SourceId: "saved", Password: storedPassword, CAFile: "saved-ca", Cert: "saved-cert", KeyFile: "saved-private-key", Connection: redisConfig("standalone")})
-	body := `{"tp":"test","db":{"source_id":"saved","db_type":3,"password":"","connection":{"version":1,"kind":"redis","redis":{"address":"new-host","port":6379,"mode":"cluster"}}}}`
+	body := `{"tp":"test","db":{"source_id":"saved","db_type":3,"password":"","connection":{"kind":"redis","redis":{"address":"new-host","port":6379,"mode":"cluster"}}}}`
 	called := false
 	response := sourceRequestWithConnector(t, http.MethodPost, body, func(source *model.CoreDataSource) error {
 		called = true
@@ -109,7 +109,7 @@ func TestConnectionTestCredentialOverridesAndFailures(t *testing.T) {
 
 func TestConnectionTestRedactsCredentialErrors(t *testing.T) {
 	sourceHarness(t, model.CoreDataSource{SourceId: "saved", Password: enc.Encrypt(model.C.General.SecretKey, "saved-password"), CAFile: "saved-ca", Cert: "saved-cert", KeyFile: "saved-private-key"})
-	body := `{"tp":"test","db":{"source_id":"saved","db_type":3,"connection":{"version":1,"kind":"redis","redis":{"address":"r1","port":6379,"mode":"standalone"}}}}`
+	body := `{"tp":"test","db":{"source_id":"saved","db_type":3,"connection":{"kind":"redis","redis":{"address":"r1","port":6379,"mode":"standalone"}}}}`
 	response := sourceRequestWithConnector(t, http.MethodPost, body, func(source *model.CoreDataSource) error {
 		return errors.New("dial failed: " + source.Password + " " + source.CAFile + " " + source.Cert + " " + source.KeyFile)
 	})

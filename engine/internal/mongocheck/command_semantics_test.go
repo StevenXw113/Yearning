@@ -32,7 +32,7 @@ func TestSharedQuerySafetyBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantErr := mongodb.ValidateQuery(doc)
-			for _, cfg := range []Config{{Version: RulesVersion, Mode: ModeQuery}, {Version: RulesVersion, Mode: ModeQuery, ForbidWhere: true, Levels: map[string]string{RuleWhere: "observe"}}} {
+			for _, cfg := range []Config{{Mode: ModeQuery}, {Mode: ModeQuery, ForbidWhere: true, Levels: map[string]string{RuleWhere: "observe"}}} {
 				_, _, gotErr := Check(text, cfg)
 				if wantErr == nil || gotErr == nil || gotErr.Error() != wantErr.Error() {
 					t.Fatalf("check error = %v; shared validation error = %v", gotErr, wantErr)
@@ -69,17 +69,17 @@ func TestWriteReviewKeepsConfigurableRules(t *testing.T) {
 		cfg  Config
 		kind int
 	}{
-		{`{"update":"users","updates":[{"q":{},"u":{"$set":{"a":1}}}]}`, RuleEmptyFilter, Config{Version: RulesVersion, ForbidEmptyFilter: true}, KindDML},
-		{`{"dropDatabase":1}`, RuleDangerous, Config{Version: RulesVersion, ForbidDangerous: true}, KindDDL},
-		{`{"mapReduce":"users","out":"result"}`, RuleDangerous, Config{Version: RulesVersion, ForbidDangerous: true}, KindDDL},
-		{`{"delete":"users","deletes":[{"q":{"$where":"true"},"limit":1}]}`, RuleWhere, Config{Version: RulesVersion, ForbidWhere: true}, KindDML},
-		{`{"createUser":"u","pwd":"p"}`, RuleAdminCommand, Config{Version: RulesVersion, ForbidAdminCommand: true}, KindDDL},
-		{`{"drop":"users"}`, RuleDropCollection, Config{Version: RulesVersion, ForbidDropCollection: true}, KindDDL},
+		{`{"update":"users","updates":[{"q":{},"u":{"$set":{"a":1}}}]}`, RuleEmptyFilter, Config{ForbidEmptyFilter: true}, KindDML},
+		{`{"dropDatabase":1}`, RuleDangerous, Config{ForbidDangerous: true}, KindDDL},
+		{`{"mapReduce":"users","out":"result"}`, RuleDangerous, Config{ForbidDangerous: true}, KindDDL},
+		{`{"delete":"users","deletes":[{"q":{"$where":"true"},"limit":1}]}`, RuleWhere, Config{ForbidWhere: true}, KindDML},
+		{`{"createUser":"u","pwd":"p"}`, RuleAdminCommand, Config{ForbidAdminCommand: true}, KindDDL},
+		{`{"drop":"users"}`, RuleDropCollection, Config{ForbidDropCollection: true}, KindDDL},
 	}
 	for _, tc := range cases {
 		t.Run(tc.rule+tc.text, func(t *testing.T) {
 			// DBA 硬底线不可关闭，和这里验证的可配置开关分开统计。
-			if kind, findings, err := Check(tc.text, Config{Version: RulesVersion}); err != nil || len(nonDBAFindings(findings)) != 0 || kind != tc.kind {
+			if kind, findings, err := Check(tc.text, Config{}); err != nil || len(nonDBAFindings(findings)) != 0 || kind != tc.kind {
 				t.Fatalf("disabled rule: kind=%d, findings=%+v, error=%v", kind, findings, err)
 			}
 			for _, level := range []Level{LevelError, LevelWarn, LevelObserve} {
@@ -109,7 +109,7 @@ func TestWriteReviewKeepsConfigurableRules(t *testing.T) {
 }
 
 func TestReviewUsesBSONValuesAndExactFields(t *testing.T) {
-	if _, findings, err := Check(`{"find":"users","sort":{"a":1},"limit":{"$numberInt":"5"}}`, Config{Version: RulesVersion, Mode: ModeQuery, QueryForbidNoLimit: true}); err != nil || len(findings) != 0 {
+	if _, findings, err := Check(`{"find":"users","sort":{"a":1},"limit":{"$numberInt":"5"}}`, Config{Mode: ModeQuery, QueryForbidNoLimit: true}); err != nil || len(findings) != 0 {
 		t.Fatalf("BSON integer limit ignored: findings=%+v, error=%v", findings, err)
 	}
 	parsed, err := Parse(`{"findAndModify":"users","query":{"a":1},"update":{"$set":{"a":2}}}`)
@@ -141,7 +141,7 @@ func TestSharedReadOnlyAllowlist(t *testing.T) {
 			if err := mongodb.ValidateQuery(doc); err != nil {
 				t.Fatalf("public query: %v", err)
 			}
-			if _, findings, err := Check(text, Config{Version: RulesVersion, Mode: ModeQuery}); err != nil || len(findings) != 0 {
+			if _, findings, err := Check(text, Config{Mode: ModeQuery}); err != nil || len(findings) != 0 {
 				t.Fatalf("check query: findings=%+v, error=%v", findings, err)
 			}
 		})

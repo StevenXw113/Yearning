@@ -4,7 +4,7 @@
     :title="$t('db.edit.title')"
     width="1000px"
     :ok-text="$t('common.save')"
-    :ok-button-props="{ disabled: catalogLoading || catalogFailed }"
+    :ok-button-props="{ disabled: formBlocked }"
     @ok="editDB"
   >
     <a-alert
@@ -198,7 +198,7 @@
               type="primary"
               ghost
               :loading="loading"
-              :disabled="catalogLoading || catalogFailed"
+              :disabled="formBlocked"
               @click="checkConn"
               >{{ $t('db.test') }}
             </a-button>
@@ -234,7 +234,14 @@
     useEngineCatalog,
   } from './connection';
   import { useCommonStore } from '@/store';
-  import { createSource, dbTypeKind, dbTypeLabel, Source } from '@/apis/db';
+  import {
+    createSource,
+    dbCatalogEmpty,
+    dbTypeDescriptor,
+    dbTypeKind,
+    dbTypeLabel,
+    Source,
+  } from '@/apis/db';
   import { querySchemaList } from '@/apis/source';
   import { CustomRule, isRuleSetCompatibleWithDBType } from '@/apis/rules';
   import { getSettingInfo } from '@/apis/setting';
@@ -310,7 +317,20 @@
     environment_tag: '',
     allow_diag_commands: false,
     is_production: false,
+    db_type: -1,
   } as SourceForm);
+
+  // 当前数据源的引擎描述符：目录缺项时为 undefined（未知引擎，不对任何引擎写死特例）。
+  const engine = computed(() => dbTypeDescriptor(dbForm.value.db_type));
+
+  // 目录没加载、加载失败、目录为空，或数据源的引擎不在目录里：都不能保存/测试。
+  const formBlocked = computed(
+    () =>
+      catalogLoading.value ||
+      catalogFailed.value ||
+      dbCatalogEmpty.value ||
+      !engine.value,
+  );
 
   const connection = computed(() =>
     connectionFields(
@@ -363,8 +383,11 @@
       needsConfiguration.value =
         (kind === 'mongodb' || kind === 'redis') &&
         (!pendingSource.connection ||
-          pendingSource.connection.version !== 1 ||
           pendingSource.connection.kind !== kind);
+      // 目录里仍没有这个引擎：按未知引擎提示，保存按钮保持禁用。
+      connectionError.value = kind
+        ? ''
+        : connectionProblem(dbForm.value, kind, locale.value);
     }
   };
 
@@ -376,16 +399,19 @@
     needsConfiguration.value =
       (kind === 'mongodb' || kind === 'redis') &&
       (!vl.connection ||
-        vl.connection.version !== 1 ||
         vl.connection.kind !== kind);
-    connectionError.value = '';
+    // 目录里没有这个引擎：不猜类型，按未知引擎拒绝保存。
+    connectionError.value = kind
+      ? ''
+      : connectionProblem(dbForm.value, kind, locale.value);
     turnState();
     excludeDB.value = (dbForm.value.exclude_db_list ?? '').split(',');
     insulateWord.value = (dbForm.value.insulate_word_list ?? '')
       .split(',')
       .map((i: string) => i.trim())
       .filter(Boolean);
-    if (!needsConfiguration.value && !catalogFailed.value) fetchSchema();
+    if (!needsConfiguration.value && !catalogFailed.value && kind)
+      fetchSchema();
     const { data } = await getFlowProfile(dbForm.value.flow_id);
     steps.value = data.payload.steps;
   };

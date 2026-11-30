@@ -71,13 +71,12 @@ func New(client *driver.Client) *Engine {
 	return &Engine{client: client}
 }
 
-// Audit audits with the legacy wire contract. It remains available for old callers,
-// but new data-source rule sets should use AuditDefinition.
+// Audit audits with the AuditRole rule contract.
 func (e *Engine) Audit(ctx context.Context, input Input, rules *api.AuditRole) (Decision, error) {
 	return e.auditAPI(ctx, input, rules, nil)
 }
 
-// AuditDefinition audits a v2 MongoDB data-source rule set. Invalid definitions
+// AuditDefinition audits a MongoDB data-source rule set. Invalid definitions
 // fail closed before command execution.
 func (e *Engine) AuditDefinition(ctx context.Context, input Input, def ruleset.Definition) (Decision, error) {
 	return e.AuditDefinitionWithApproval(ctx, input, def, nil)
@@ -93,7 +92,7 @@ func (e *Engine) AuditDefinitionWithApproval(ctx context.Context, input Input, d
 	return e.auditAPI(ctx, input, ruleset.MongoDefinitionToAPI(def), approval)
 }
 
-// Execute executes with the legacy wire contract. High-risk commands are blocked
+// Execute executes with the AuditRole rule contract. High-risk commands are blocked
 // because this entry has no DBA approval.
 func (e *Engine) Execute(ctx context.Context, order Order, rules *api.AuditRole) (Result, error) {
 	def := ruleset.MongoDefinitionFromAPI(rules)
@@ -186,9 +185,9 @@ func (e *Engine) auditAPI(ctx context.Context, input Input, rules *api.AuditRole
 
 // RequiresDBAApproval is the public pre-flight check used by the main application.
 // It never imports engine/internal from the root module and returns the stable
-// v2 rule ID for the special-approval workflow.
+// stable rule ID for the special-approval workflow.
 func RequiresDBAApproval(command string) (bool, string, string, error) {
-	_, findings, err := mongocheck.Check(command, mongocheck.Config{Version: mongocheck.RulesVersion, Mode: ModeWrite})
+	_, findings, err := mongocheck.Check(command, mongocheck.Config{Mode: ModeWrite})
 	if err != nil {
 		return false, "", "", err
 	}

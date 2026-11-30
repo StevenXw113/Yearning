@@ -141,7 +141,7 @@ func CheckDataSourceRule(ruleId int) (*engine.AuditRole, error) {
 		var r model.CoreRules
 		var rule engine.AuditRole
 		model.DB().Where("id = ?", ruleId).First(&r)
-		if err := engine.UnmarshalLegacyRuleSet(r.AuditRole, &rule); err != nil {
+		if err := json.Unmarshal(r.AuditRole, &rule); err != nil {
 			return nil, err
 		}
 		return &rule, nil
@@ -151,9 +151,9 @@ func CheckDataSourceRule(ruleId int) (*engine.AuditRole, error) {
 
 // CheckDataSourceRuleSet 返回数据源生效的规则。
 //
-// RuleId != 0 时只读该规则集：优先使用 v2 Definition，不回退、不合并全局规则。
-// MongoDB 的旧 AuditRole 会被转换为 v2 Definition；其他数据源继续返回旧 AuditRole。
-// RuleId == 0 保持存量兼容，回退全局规则。
+// RuleId != 0 时只读该规则集：优先使用 Definition，不回退、不合并全局规则。
+// MongoDB 的 Definition 会被转换回 AuditRole 供引擎请求使用；其他数据源直接使用 AuditRole。
+// RuleId == 0 回退全局规则。
 func CheckDataSourceRuleSet(source *model.CoreDataSource) (*ruleset.Definition, *engine.AuditRole, error) {
 	if source == nil {
 		return nil, nil, errors.New("数据源为空，无法读取规则集")
@@ -180,13 +180,13 @@ func CheckDataSourceRuleSet(source *model.CoreDataSource) (*ruleset.Definition, 
 			if err := ruleset.ValidateMongoDefinition(def); err != nil {
 				return nil, nil, fmt.Errorf("数据源规则集 #%d 非法: %w", source.RuleId, err)
 			}
-			return &def, nil, nil
+			return &def, engine.AuditRoleFromAPI(ruleset.MongoDefinitionToAPI(def)), nil
 		}
-		return nil, nil, fmt.Errorf("数据源类型 #%d 暂不支持 v2 规则集 #%d", source.DBType, source.RuleId)
+		return nil, nil, fmt.Errorf("数据源类型 #%d 暂不支持规则集定义 #%d", source.DBType, source.RuleId)
 	}
 
 	var old engine.AuditRole
-	if err := engine.UnmarshalLegacyRuleSet(r.AuditRole, &old); err != nil {
+	if err := json.Unmarshal(r.AuditRole, &old); err != nil {
 		return nil, nil, fmt.Errorf("解析数据源规则集 #%d 失败: %w", source.RuleId, err)
 	}
 	if source.DBType == model.DBTypeMongoDB {

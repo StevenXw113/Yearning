@@ -69,7 +69,7 @@ describe('archived execution results', () => {
     expect(item.find('.ant-tag-green').exists()).toBe(false);
   });
 
-  it('preserves legacy MySQL counts and distinguishes partial completion', async () => {
+  it('preserves historical MySQL counts and distinguishes partial completion', async () => {
     const wrapper = await showArchive([
       {
         sql: 'update example',

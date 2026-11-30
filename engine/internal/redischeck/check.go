@@ -41,9 +41,6 @@ func CheckInDB(line, schema string, cfg Config) (int, []Finding, error) {
 }
 
 func check(line string, cfg Config, db *int) (int, []Finding, error) {
-	if cfg.Version != RulesVersion {
-		return KindQuery, nil, fmt.Errorf("Redis rules version %d required", RulesVersion)
-	}
 	for name := range cfg.Levels {
 		if _, ok := names[name]; !ok {
 			return KindQuery, nil, fmt.Errorf("unknown rule level key %q", name)

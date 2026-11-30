@@ -74,9 +74,9 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 	}
 	switch kind {
 	case model.DBTypeMongoDB:
-		s.source.Connection = &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
+		s.source.Connection = &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
 	case model.DBTypeRedis:
-		s.source.Connection = &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "standalone"}}
+		s.source.Connection = &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "standalone"}}
 	}
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: s, SkipInitializeWithVersion: true}), &gorm.Config{
 		DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent),
@@ -612,8 +612,8 @@ func TestExecuteWorkOrderForwardsTypedConnection(t *testing.T) {
 		kind       int
 		connection *api.ConnectionConfig
 	}{
-		{"mongo", model.DBTypeMongoDB, &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongodb://seed-a:27018,seed-b:27019/?replicaSet=rs0", Port: 27018, AuthDB: "audit"}}},
-		{"redis", model.DBTypeRedis, &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "redis-a:6380,redis-b:6381", Port: 6380, Mode: "cluster"}}},
+		{"mongo", model.DBTypeMongoDB, &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongodb://seed-a:27018,seed-b:27019/?replicaSet=rs0", Port: 27018, AuthDB: "audit"}}},
+		{"redis", model.DBTypeRedis, &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "redis-a:6380,redis-b:6381", Port: 6380, Mode: "cluster"}}},
 		{"mongo missing connection", model.DBTypeMongoDB, nil},
 		{"redis missing connection", model.DBTypeRedis, nil},
 	} {
@@ -673,8 +673,8 @@ func TestExecuteWorkOrderBindsRulesBeforeDispatch(t *testing.T) {
 			originalRules := model.GloRole.Load()
 			t.Cleanup(func() { model.GloRole.Store(originalRules) })
 			model.GloRole.Store(&engine.AuditRole{
-				MongoRules: engine.MongoRules{Version: 1, MongoMaxAffectRows: 37, RuleLevel: map[string]string{"MongoMaxAffectRows": "warn"}},
-				RedisRules: engine.RedisRules{Version: 1, RedisKeyPrefix: "orders:", RedisMaxWriteKeys: 23, RuleLevel: map[string]string{"RedisMaxWriteKeys": "observe"}},
+				MongoRules: engine.MongoRules{MongoMaxAffectRows: 37, RuleLevel: map[string]string{"MongoMaxAffectRows": "warn"}},
+				RedisRules: engine.RedisRules{RedisKeyPrefix: "orders:", RedisMaxWriteKeys: 23, RuleLevel: map[string]string{"RedisMaxWriteKeys": "observe"}},
 			})
 			var expected string
 			checkSnapshot := func(record model.CoreSqlRecord) {
@@ -696,9 +696,9 @@ func TestExecuteWorkOrderBindsRulesBeforeDispatch(t *testing.T) {
 			}
 			var store *executionStore
 			store = executionHarness(t, kind, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-				var namespace any = req.Rules.MongoRules
+				var namespace any = req.RuleSet.MongoRules
 				if kind == model.DBTypeRedis {
-					namespace = req.Rules.RedisRules
+					namespace = req.RuleSet.RedisRules
 				}
 				encoded, err := json.Marshal(namespace)
 				if err != nil {
@@ -741,49 +741,38 @@ func TestExecuteWorkOrderBindsRulesBeforeDispatch(t *testing.T) {
 
 func TestExecuteWorkOrderRetainsRuleBindingOnUncertainResult(t *testing.T) {
 	for _, kind := range []int{model.DBTypeMongoDB, model.DBTypeRedis} {
-		for _, version := range []int{0, 1, 7} {
-			for _, failPersistence := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%d/version%d/persistence%t", kind, version, failPersistence), func(t *testing.T) {
-					originalRules := model.GloRole.Load()
-					t.Cleanup(func() { model.GloRole.Store(originalRules) })
-					model.GloRole.Store(&engine.AuditRole{
-						MongoRules: engine.MongoRules{Version: version, MongoMaxAffectRows: 37},
-						RedisRules: engine.RedisRules{Version: version, RedisMaxWriteKeys: 23},
-					})
-					var before model.CoreSqlRecord
-					var store *executionStore
-					store = executionHarness(t, kind, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-						before = store.records[0]
-						if before.RuleVersion != version || len(before.RulesSnapshot) == 0 {
-							t.Fatalf("dispatch rule version inferred or snapshot missing: %+v", before)
-						}
-						var snapshot struct {
-							Version int `json:"version"`
-						}
-						if err := json.Unmarshal(before.RulesSnapshot, &snapshot); err != nil {
-							t.Fatal(err)
-						}
-						if snapshot.Version != version {
-							t.Fatalf("snapshot version=%d want=%d", snapshot.Version, version)
-						}
-						if failPersistence {
-							return &api.ExecReply{Ok: true, ExecutionState: "succeeded", Records: []*api.Record{{Sql: "command one", ExecutionState: "succeeded"}}}, nil
-						}
-						return nil, errors.New("transport unavailable")
-					}))
-					store.failResults = failPersistence
-					if _, err := ExecuteWorkOrder(&store.order, "tester"); err == nil {
-						t.Fatal("uncertain result reported success")
-					}
-					if len(store.records) != 1 {
-						t.Fatalf("guard missing: %+v", store.records)
-					}
-					after := store.records[0]
-					if after.ExecutionState != "unknown" || after.RuleVersion != version || string(after.RulesSnapshot) != string(before.RulesSnapshot) {
-						t.Fatalf("uncertainty lost original rule evidence: before=%+v after=%+v", before, after)
-					}
+		for _, failPersistence := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/persistence%t", kind, failPersistence), func(t *testing.T) {
+				originalRules := model.GloRole.Load()
+				t.Cleanup(func() { model.GloRole.Store(originalRules) })
+				model.GloRole.Store(&engine.AuditRole{
+					MongoRules: engine.MongoRules{MongoMaxAffectRows: 37},
+					RedisRules: engine.RedisRules{RedisMaxWriteKeys: 23},
 				})
-			}
+				var before model.CoreSqlRecord
+				var store *executionStore
+				store = executionHarness(t, kind, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
+					before = store.records[0]
+					if before.RuleVersion == 0 || len(before.RulesSnapshot) == 0 {
+						t.Fatalf("dispatch rule binding or snapshot missing: %+v", before)
+					}
+					if failPersistence {
+						return &api.ExecReply{Ok: true, ExecutionState: "succeeded", Records: []*api.Record{{Sql: "command one", ExecutionState: "succeeded"}}}, nil
+					}
+					return nil, errors.New("transport unavailable")
+				}))
+				store.failResults = failPersistence
+				if _, err := ExecuteWorkOrder(&store.order, "tester"); err == nil {
+					t.Fatal("uncertain result reported success")
+				}
+				if len(store.records) != 1 {
+					t.Fatalf("guard missing: %+v", store.records)
+				}
+				after := store.records[0]
+				if after.ExecutionState != "unknown" || after.RuleVersion != before.RuleVersion || string(after.RulesSnapshot) != string(before.RulesSnapshot) {
+					t.Fatalf("uncertainty lost original rule evidence: before=%+v after=%+v", before, after)
+				}
+			})
 		}
 	}
 }

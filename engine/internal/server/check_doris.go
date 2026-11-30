@@ -32,18 +32,18 @@ func checkDoris(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
 	}
 
 	const engine = storepb.Engine_MYSQL
-	plan := reviewRules(req.Rule, engine)
+	plan := reviewRules(req.RuleSet, engine)
 	recs := make([]*api.Record, 0, len(stmts))
 	for _, text := range stmts {
 		if dorischeck.Parse(text) != nil {
 			// 建表 DDL：dorischeck 一条语句一条记录
-			findings := dorischeck.Check(text, dorischeck.ConfigFromAPI(req.Rule))
+			findings := dorischeck.Check(text, dorischeck.ConfigFromAPI(req.RuleSet))
 			recs = append(recs, findingsRecord(text, req.Schema,
 				dorischeck.Messages(findings), dorischeck.Severity(findings), dorischeck.Blocked(findings) != nil))
 			continue
 		}
 		// DML/查询：MySQL 方言审核（不做影响行数估算）
-		rec, _ := auditSQLStatement(ctx, engine, text, req.Schema, req.Rule, plan)
+		rec, _ := auditSQLStatement(ctx, engine, text, req.Schema, req.RuleSet, plan)
 		recs = append(recs, rec)
 	}
 	return &api.CheckReply{Ok: true, Records: recs}

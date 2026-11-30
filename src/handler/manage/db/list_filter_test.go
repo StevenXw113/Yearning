@@ -47,10 +47,10 @@ func TestFetchSourceFiltersTypedAddresses(t *testing.T) {
 					}
 					continue
 				}
-				// Only version 1 in the matching engine namespace is searchable; SQL keeps ip.
+				// 只按匹配的 kind 命名空间读取地址；SQL 仍使用 ip。
 				for _, fragment := range []string{
-					"CASE db_type WHEN ? THEN CASE WHEN JSON_EXTRACT(connection, '$.version') = 1 AND JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'mongodb' THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.mongodb.address')) END",
-					"WHEN ? THEN CASE WHEN JSON_EXTRACT(connection, '$.version') = 1 AND JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'redis' THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.redis.address')) END",
+					"CASE db_type WHEN ? THEN CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'mongodb' THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.mongodb.address')) END",
+					"WHEN ? THEN CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'redis' THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.redis.address')) END",
 					"ELSE ip END LIKE ?",
 				} {
 					if !strings.Contains(q.sql, fragment) {

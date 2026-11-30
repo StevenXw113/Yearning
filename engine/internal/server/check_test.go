@@ -13,9 +13,10 @@ import (
 func testEngine() *Engine { return NewEngine() }
 
 func TestCheckSyntaxError(t *testing.T) {
-	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "SELEC 1 FROM",
-		Rule: &api.AuditRole{},
+	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "SELEC 1 FROM",
+		RuleSet: &api.AuditRole{},
 	})
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -29,9 +30,10 @@ func TestCheckSyntaxError(t *testing.T) {
 }
 
 func TestCheckMultiStatementSplit(t *testing.T) {
-	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "SELECT 1; SELECT 2; SELECT 3",
-		Rule: &api.AuditRole{},
+	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "SELECT 1; SELECT 2; SELECT 3",
+		RuleSet: &api.AuditRole{},
 	})
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -49,17 +51,19 @@ func TestCheckMultiStatementSplit(t *testing.T) {
 
 func TestCheckDropWhenForbidden(t *testing.T) {
 	// DDLEnableDropTable 语义为“允许删除表”，未开启即禁止。
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "DROP TABLE users",
-		Rule: &api.AuditRole{},
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "DROP TABLE users",
+		RuleSet: &api.AuditRole{},
 	})
 	if rep.Records[0].Error == "" {
 		t.Fatalf("expected drop blocked, got %+v", rep.Records[0])
 	}
 	// 开启后放行。
-	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "DROP TABLE users",
-		Rule: &api.AuditRole{DdlEnableDropTable: true},
+	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "DROP TABLE users",
+		RuleSet: &api.AuditRole{DdlEnableDropTable: true},
 	})
 	if rep2.Records[0].Error != "" {
 		t.Fatalf("expected drop allowed, got %+v", rep2.Records[0])
@@ -68,17 +72,19 @@ func TestCheckDropWhenForbidden(t *testing.T) {
 
 func TestCheckCreateTableRequirePK(t *testing.T) {
 	sql := "CREATE TABLE t (id INT, name VARCHAR(10))"
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  sql,
-		Rule: &api.AuditRole{DdlEnablePrimaryKey: true},
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     sql,
+		RuleSet: &api.AuditRole{DdlEnablePrimaryKey: true},
 	})
 	if !strings.Contains(rep.Records[0].Error, "TABLE_REQUIRE_PK") {
 		t.Fatalf("expected pk rule hit, got %+v", rep.Records[0])
 	}
 
-	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(10))",
-		Rule: &api.AuditRole{DdlEnablePrimaryKey: true},
+	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(10))",
+		RuleSet: &api.AuditRole{DdlEnablePrimaryKey: true},
 	})
 	if rep2.Records[0].Error != "" {
 		t.Fatalf("expected pass with pk, got %+v", rep2.Records[0])
@@ -90,9 +96,10 @@ func TestCheckCreateTableRequirePK(t *testing.T) {
 // 这两个开关开启时，规则内曾 nil 解引用 panic，被 advisor 兜住后误报成「SQL 语法错误」，
 // 导致所有 DDL 审核都失败。
 func TestCheckDDLNotPanicOnMetadataRules(t *testing.T) {
-	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{
+	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
 		Sql: "CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(20))",
-		Rule: &api.AuditRole{
+		RuleSet: &api.AuditRole{
 			DdlMaxKey:              5,
 			DdlCheckColumnNullable: true,
 		},
@@ -109,9 +116,10 @@ func TestCheckDDLNotPanicOnMetadataRules(t *testing.T) {
 }
 
 func TestCheckTableNamingPrefix(t *testing.T) {
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "CREATE TABLE bad_name (id INT PRIMARY KEY)",
-		Rule: &api.AuditRole{DdlTablePrefix: "app_"},
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "CREATE TABLE bad_name (id INT PRIMARY KEY)",
+		RuleSet: &api.AuditRole{DdlTablePrefix: "app_"},
 	})
 	if !strings.Contains(rep.Records[0].Error, "NAMING_TABLE") {
 		t.Fatalf("expected naming rule hit, got %+v", rep.Records[0])
@@ -120,18 +128,20 @@ func TestCheckTableNamingPrefix(t *testing.T) {
 
 func TestCheckUpdateWithoutWhere(t *testing.T) {
 	// 规则要求 DML 必须有 where
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "UPDATE users SET name='x'",
-		Rule: &api.AuditRole{DmlWhere: true},
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "UPDATE users SET name='x'",
+		RuleSet: &api.AuditRole{DmlWhere: true},
 	})
 	if !strings.Contains(rep.Records[0].Error, "WHERE") {
 		t.Fatalf("expected no-where blocked, got %+v", rep.Records[0])
 	}
 
 	// 合法 update 应放行
-	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "UPDATE users SET name='x' WHERE id=1",
-		Rule: &api.AuditRole{DmlWhere: true},
+	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "UPDATE users SET name='x' WHERE id=1",
+		RuleSet: &api.AuditRole{DmlWhere: true},
 	})
 	if rep2.Records[0].Error != "" {
 		t.Fatalf("expected pass with where, got %+v", rep2.Records[0])
@@ -139,9 +149,10 @@ func TestCheckUpdateWithoutWhere(t *testing.T) {
 }
 
 func TestCheckDeleteWithoutWhere(t *testing.T) {
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "DELETE FROM orders",
-		Rule: &api.AuditRole{DmlWhere: true},
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "DELETE FROM orders",
+		RuleSet: &api.AuditRole{DmlWhere: true},
 	})
 	if !strings.Contains(rep.Records[0].Error, "WHERE") {
 		t.Fatalf("expected delete blocked, got %+v", rep.Records[0])
@@ -192,9 +203,10 @@ func TestReviewRulesLevelGroups(t *testing.T) {
 
 // 端到端：warn 不影响通过，error 才判不通过。
 func TestCheckWarnDoesNotBlock(t *testing.T) {
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
 		Sql: "DELETE FROM orders",
-		Rule: &api.AuditRole{
+		RuleSet: &api.AuditRole{
 			DmlWhere:   true,
 			RuleLevels: map[string]string{"DMLWhere": "warn"},
 		},
@@ -207,9 +219,10 @@ func TestCheckWarnDoesNotBlock(t *testing.T) {
 		t.Fatal("warn 命中仍应给出提示文案")
 	}
 
-	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "DELETE FROM orders",
-		Rule: &api.AuditRole{DmlWhere: true},
+	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "DELETE FROM orders",
+		RuleSet: &api.AuditRole{DmlWhere: true},
 	})
 	if rep2.Records[0].Level != 1 {
 		t.Fatalf("未配置级别时仍应拦截（level=1），实际 %+v", rep2.Records[0])
@@ -221,19 +234,19 @@ func TestCheckWarnDoesNotBlock(t *testing.T) {
 func TestCheckDispatchesBySourceKind(t *testing.T) {
 	// mongodb：查询模式下只读命令通过、写命令被拒（说明没进 SQL 解析器）
 	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:    `{"find":"users"}`,
-		Mode:   "query",
-		Source: &api.DataSource{Kind: "mongodb"},
-		Rule:   &api.AuditRole{MongoRules: api.MongoRules{Version: 1}, RedisRules: api.RedisRules{Version: 1}},
+		Sql:     `{"find":"users"}`,
+		Mode:    "query",
+		Source:  &api.DataSource{Kind: "mongodb"},
+		RuleSet: &api.AuditRole{MongoRules: api.MongoRules{}, RedisRules: api.RedisRules{}},
 	})
 	if err != nil || !rep.Ok {
 		t.Fatalf("mongodb 只读命令应通过: err=%v rep=%+v", err, rep)
 	}
 	rep, err = testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:    `{"delete":"users","deletes":[{"q":{"a":1},"limit":0}]}`,
-		Mode:   "query",
-		Source: &api.DataSource{Kind: "mongodb"},
-		Rule:   &api.AuditRole{MongoRules: api.MongoRules{Version: 1}, RedisRules: api.RedisRules{Version: 1}},
+		Sql:     `{"delete":"users","deletes":[{"q":{"a":1},"limit":0}]}`,
+		Mode:    "query",
+		Source:  &api.DataSource{Kind: "mongodb"},
+		RuleSet: &api.AuditRole{MongoRules: api.MongoRules{}, RedisRules: api.RedisRules{}},
 	})
 	if err != nil || rep.Ok || !strings.Contains(rep.Error, "只读") {
 		t.Fatalf("mongodb 写命令在查询模式下应被拒: err=%v rep=%+v", err, rep)
@@ -241,10 +254,10 @@ func TestCheckDispatchesBySourceKind(t *testing.T) {
 
 	// redis：合法命令按命令审核，不应出现 SQL 语法错误
 	rep, err = testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:    "SET a b",
-		Schema: "db0",
-		Source: &api.DataSource{Kind: "redis"},
-		Rule:   &api.AuditRole{MongoRules: api.MongoRules{Version: 1}, RedisRules: api.RedisRules{Version: 1}},
+		Sql:     "SET a b",
+		Schema:  "db0",
+		Source:  &api.DataSource{Kind: "redis"},
+		RuleSet: &api.AuditRole{MongoRules: api.MongoRules{}, RedisRules: api.RedisRules{}},
 	})
 	if err != nil || !rep.Ok || len(rep.Records) != 1 {
 		t.Fatalf("redis 命令应走命令审核: err=%v rep=%+v", err, rep)
@@ -254,9 +267,10 @@ func TestCheckDispatchesBySourceKind(t *testing.T) {
 	}
 
 	// 未设置 source：仍按 MySQL（老调用方行为不变）
-	rep, err = testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "SELEC 1",
-		Rule: &api.AuditRole{MongoRules: api.MongoRules{Version: 1}, RedisRules: api.RedisRules{Version: 1}},
+	rep, err = testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "SELEC 1",
+		RuleSet: &api.AuditRole{MongoRules: api.MongoRules{}, RedisRules: api.RedisRules{}},
 	})
 	if err != nil || len(rep.Records) != 1 || !strings.Contains(rep.Records[0].Error, "语法错误") {
 		t.Fatalf("空 source 应仍按 MySQL 解析: err=%v rep=%+v", err, rep)
@@ -292,7 +306,8 @@ func TestFirstKeyword(t *testing.T) {
 func TestCheckMultiDDLRules(t *testing.T) {
 	multiDDL := "CREATE TABLE a(id int);\nCREATE TABLE b(id int);"
 
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Sql: multiDDL, Rule: &api.AuditRole{MongoRules: api.MongoRules{Version: 1}, RedisRules: api.RedisRules{Version: 1}}})
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: multiDDL, RuleSet: &api.AuditRole{MongoRules: api.MongoRules{}, RedisRules: api.RedisRules{}}})
 	if !rep.Ok {
 		t.Fatalf("ok=false: %s", rep.Error)
 	}
@@ -309,9 +324,10 @@ func TestCheckMultiDDLRules(t *testing.T) {
 		t.Fatalf("未开启 DDLMultiToCommit 时应追加整单校验错误记录, records=%+v", rep.Records)
 	}
 
-	rep, _ = testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  multiDDL,
-		Rule: &api.AuditRole{DdlMultiToCommit: true},
+	rep, _ = testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     multiDDL,
+		RuleSet: &api.AuditRole{DdlMultiToCommit: true},
 	})
 	for _, r := range rep.Records {
 		if r.Sql == "(整单校验)" {
@@ -320,9 +336,10 @@ func TestCheckMultiDDLRules(t *testing.T) {
 	}
 
 	// 单条 DDL + 若干 DML：不算多条 DDL，不应触发
-	rep, _ = testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  "CREATE TABLE a(id int);\nINSERT INTO a VALUES(1);",
-		Rule: &api.AuditRole{MongoRules: api.MongoRules{Version: 1}, RedisRules: api.RedisRules{Version: 1}},
+	rep, _ = testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     "CREATE TABLE a(id int);\nINSERT INTO a VALUES(1);",
+		RuleSet: &api.AuditRole{MongoRules: api.MongoRules{}, RedisRules: api.RedisRules{}},
 	})
 	for _, r := range rep.Records {
 		if r.Sql == "(整单校验)" {
@@ -334,10 +351,10 @@ func TestCheckMultiDDLRules(t *testing.T) {
 // TestCheckMultiDDLRulesPostgreSQL PostgreSQL 入口与 MySQL 行为一致。
 func TestCheckMultiDDLRulesPostgreSQL(t *testing.T) {
 	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:    "CREATE TABLE a(id int);\nDROP TABLE b;",
-		Schema: "public",
-		Source: &api.DataSource{Kind: "postgres"},
-		Rule:   &api.AuditRole{MongoRules: api.MongoRules{Version: 1}, RedisRules: api.RedisRules{Version: 1}},
+		Sql:     "CREATE TABLE a(id int);\nDROP TABLE b;",
+		Schema:  "public",
+		Source:  &api.DataSource{Kind: "postgres"},
+		RuleSet: &api.AuditRole{MongoRules: api.MongoRules{}, RedisRules: api.RedisRules{}},
 	})
 	found := false
 	for _, r := range rep.Records {
@@ -356,9 +373,10 @@ func TestCheckMultiDDLRulesPostgreSQL(t *testing.T) {
 // 正确语义:只校验注释必填,不限长度(MaxLength=-1)。
 func TestCheckTableCommentConvention(t *testing.T) {
 	with := "CREATE TABLE t (id INT) COMMENT '业务表'"
-	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  with,
-		Rule: &api.AuditRole{DdlCheckTableComment: true},
+	rep, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     with,
+		RuleSet: &api.AuditRole{DdlCheckTableComment: true},
 	})
 	for _, r := range rep.Records {
 		if strings.Contains(r.Error, "TABLE_COMMENT") {
@@ -367,9 +385,10 @@ func TestCheckTableCommentConvention(t *testing.T) {
 	}
 
 	without := "CREATE TABLE t (id INT)"
-	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  without,
-		Rule: &api.AuditRole{DdlCheckTableComment: true},
+	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     without,
+		RuleSet: &api.AuditRole{DdlCheckTableComment: true},
 	})
 	found := false
 	for _, r := range rep2.Records {

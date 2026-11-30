@@ -42,7 +42,7 @@ func ValidLevel(l Level) bool {
 type Mode string
 
 const (
-	// ModeWrite 变更命令审核（mode 为空时同此，保证旧调用方行为不变）
+	// ModeWrite 变更命令审核（mode 为空时同此）
 	ModeWrite Mode = "write"
 	// ModeQuery 只读命令审核（查询页）
 	ModeQuery Mode = "query"

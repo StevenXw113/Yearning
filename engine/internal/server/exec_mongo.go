@@ -27,23 +27,13 @@ func connectMongo(ctx context.Context, ds *api.DataSource) (*mongo.Client, error
 	return mongoconn.Open(ctx, mongoconn.Config{Address: c.Address, Port: c.Port, Username: ds.Username, Password: ds.Password, AuthDB: c.AuthDB, CA: ds.Ca, Cert: ds.Cert, Key: ds.Key})
 }
 
-// mongoExecDefinition resolves the effective v2 rule set. RuleSet wins; Rules is
-// converted through the compatibility layer for old callers. DBA approval rules
-// are always enforced, independent of what the submitted definition contains.
+// mongoExecDefinition 从请求的规则集构造生效的 MongoDB 规则集；DBA 硬底线规则
+// 始终强制启用，与提交的规则集内容无关。
 func mongoExecDefinition(req *api.ExecRequest) (ruleset.Definition, error) {
 	if req == nil || req.Order == nil {
 		return ruleset.Definition{}, fmt.Errorf("MongoDB 工单为空")
 	}
-	var def ruleset.Definition
-	if len(req.RuleSet) > 0 {
-		decoded, err := ruleset.Decode(req.RuleSet)
-		if err != nil {
-			return decoded, err
-		}
-		def = decoded
-	} else {
-		def = ruleset.MongoDefinitionFromAPI(req.Rules)
-	}
+	def := ruleset.MongoDefinitionFromAPI(req.RuleSet)
 	ruleset.EnforceMongoDBAApprovalRules(&def)
 	return def, ruleset.ValidateMongoDefinition(def)
 }
@@ -77,8 +67,8 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	defer func() { _ = mongoconn.Close(context.Background(), client) }()
 
 	maxAffectRows := def.Settings.MaxAffectRows
-	if maxAffectRows == 0 && req.Rules != nil {
-		maxAffectRows = int(req.Rules.MongoMaxAffectRows)
+	if maxAffectRows == 0 && req.RuleSet != nil {
+		maxAffectRows = int(req.RuleSet.MongoMaxAffectRows)
 	}
 	// 注意（回归点）：createIndexes 的实时构建进度此前由主程序写 osc_info，
 	// 引擎没有主程序的元数据库，这里不再挂 WatchIndexBuild 进度回传；
@@ -124,13 +114,12 @@ func mongoExecutionReply(command, database string, out mongodb.Outcome, err erro
 	if rep.Ok && len(out.Rollback) > 0 {
 		// Snapshot compensation has no isolation guarantee and requires independent review.
 		plan := struct {
-			Version  int      `json:"version"`
 			Kind     string   `json:"kind"`
 			Database string   `json:"database"`
 			Mode     string   `json:"mode"`
 			Commands []string `json:"commands"`
 			Warning  string   `json:"warning"`
-		}{1, "mongodb", database, "manual_review", out.Rollback, "快照与写入非事务；执行前必须核对当前数据并重新审批"}
+		}{"mongodb", database, "manual_review", out.Rollback, "快照与写入非事务；执行前必须核对当前数据并重新审批"}
 		encoded, _ := json.Marshal(plan)
 		rep.RecoveryPlan = string(encoded)
 	}

@@ -20,7 +20,7 @@
       <a-select
         v-model:value="dbForm.db_type"
         :loading="catalogLoading"
-        :disabled="catalogLoading || catalogFailed"
+        :disabled="catalogLoading || catalogFailed || dbCatalogEmpty"
         @change="onTypeChange"
       >
         <a-select-option
@@ -149,14 +149,14 @@
           type="dashed"
           :loading="loading"
           size="small"
-          :disabled="catalogLoading || catalogFailed"
+          :disabled="formBlocked"
           @click="checkConn"
           >{{ $t('db.test') }}
         </a-button>
         <a-button
           type="primary"
           size="small"
-          :disabled="catalogLoading || catalogFailed"
+          :disabled="formBlocked"
           @click="createSource"
           >{{ $t('common.create') }}</a-button
         >
@@ -199,9 +199,11 @@
 </template>
 
 <script lang="ts" setup>
-  import { ref, computed, reactive, onMounted } from 'vue';
+  import { ref, computed, reactive, onMounted, watch } from 'vue';
   import {
     DB_TYPES,
+    dbCatalogEmpty,
+    dbTypeDescriptor,
     dbTypeKind,
     dbTypePort,
     Source,
@@ -349,11 +351,14 @@
     return commonStore.flow;
   });
 
+  // 未选类型时的占位：目录加载后会替换成目录里的引擎。
+  const NO_ENGINE = -1;
+
   const dbForm = ref({
     idc: '',
     source: '',
     ip: '',
-    port: 3306,
+    port: 0,
     password: '',
     username: '',
     is_query: 2,
@@ -362,12 +367,42 @@
     ca_file: '',
     cert: '',
     key_file: '',
-    db_type: 0,
+    db_type: NO_ENGINE,
     redisMode: 'standalone',
     auth_database: '',
     rule_id: 0,
     environment_tag: '',
   } as SourceForm);
+
+  // 当前选中的引擎描述符：目录缺项时为 undefined（未知引擎，不对任何引擎写死特例）。
+  const engine = computed(() => dbTypeDescriptor(dbForm.value.db_type));
+
+  // 目录没加载、加载失败、目录为空，或当前类型不在目录里：都不能选型/提交。
+  const formBlocked = computed(
+    () =>
+      catalogLoading.value ||
+      catalogFailed.value ||
+      dbCatalogEmpty.value ||
+      !engine.value,
+  );
+
+  let filled = false;
+
+  // 引擎类型由公共目录决定：默认落在目录里的第一个引擎，服务端可以给任意 db_type，
+  // 前端不写死某个引擎的 id。已填入既有数据源时不覆盖。
+  watch(
+    DB_TYPES,
+    (list) => {
+      if (!list.length || filled) return;
+      if (!list.some((item) => item.value === dbForm.value.db_type)) {
+        dbForm.value.db_type = list[0].value;
+      }
+      if (!dbForm.value.port) {
+        dbForm.value.port = dbTypePort(dbForm.value.db_type, 0);
+      }
+    },
+    { immediate: true },
+  );
 
   const connection = computed(() =>
     connectionFields(
@@ -377,7 +412,7 @@
     ),
   );
 
-  // 切换类型时带出该类型的默认端口（MySQL 3306 / PG 5432 / Mongo 27017 / Redis 6379 / Doris 9030）
+  // 切换类型时带出该类型的默认端口（端口来自目录里的 kind）
   const onTypeChange = (v: number) => {
     dbForm.value.port = dbTypePort(v, dbForm.value.port);
     dbForm.value.redisMode = 'standalone';
@@ -405,6 +440,7 @@
   };
 
   const fill = async (vl: Source) => {
+    filled = true;
     await waitForCatalog();
     dbForm.value = sourceForm(vl, dbTypeKind(vl.db_type));
     connectionError.value = '';

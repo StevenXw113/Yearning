@@ -78,8 +78,8 @@ func autoTask(order *model.CoreSqlOrder, length int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	rep, err := client.Exec(ctx, &api.ExecRequest{
-		Order: calls.OrderToAPI(order),
-		Rules: engine.AuditRoleToAPI(rule),
+		Order:  calls.OrderToAPI(order),
+		RuleSet: engine.AuditRoleToAPI(rule),
 		Source: &api.DataSource{
 			SourceID:   source.SourceId,
 			Connection: source.Connection,

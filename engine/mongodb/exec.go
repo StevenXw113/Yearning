@@ -442,7 +442,7 @@ func capture(ctx context.Context, client *driver.Client, db string, cmd bson.D, 
 	return pre, nil
 }
 
-// updateRollback retains the legacy serializer shape for existing callers.
+// updateRollback keeps the rollback serializer shape stable for callers.
 // Execute uses restoreUpdates with upsert=false so missing targets stay missing.
 func updateRollback(coll string, before []bson.M) []string {
 	return restoreUpdates(coll, before, true)

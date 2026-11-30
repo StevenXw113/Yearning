@@ -19,12 +19,11 @@ type engineRegistry struct{ handlers map[string]engineHandler }
 func newEngineRegistry() *engineRegistry {
 	return &engineRegistry{handlers: make(map[string]engineHandler)}
 }
+
+// normalizeKind 只做大小写与空白归一化。空 kind 不再隐式映射为 mysql：
+// 数据源类型必须显式声明，否则按未支持类型拒绝，避免静默按 MySQL 审核。
 func normalizeKind(kind string) string {
-	kind = strings.ToLower(strings.TrimSpace(kind))
-	if kind == "" {
-		return "mysql"
-	}
-	return kind
+	return strings.ToLower(strings.TrimSpace(kind))
 }
 func (r *engineRegistry) register(h engineHandler) {
 	h.kind = strings.ToLower(strings.TrimSpace(h.kind))
@@ -45,6 +44,9 @@ func (e *Engine) handler(kind string) (engineHandler, error) {
 		r = builtinEngines
 	}
 	kind = normalizeKind(kind)
+	if kind == "" {
+		return engineHandler{}, fmt.Errorf("引擎暂不支持空数据源类型，请显式配置数据源类型（mysql / postgres / mongodb / redis / doris）")
+	}
 	h, ok := r.handlers[kind]
 	if !ok {
 		return engineHandler{}, fmt.Errorf("引擎暂不支持该数据源类型: %s，请检查数据源配置", kind)

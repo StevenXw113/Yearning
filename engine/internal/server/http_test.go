@@ -54,7 +54,8 @@ func TestEngineHTTPWire(t *testing.T) {
 	cli := &http.Client{Timeout: 10 * time.Second}
 
 	// Check 已实现,应返回 Ok=true 且对合法 SQL 拆分出记录。
-	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Sql: "SELECT 1; SELECT 2"})
+	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: "SELECT 1; SELECT 2", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusOK {
 		t.Fatalf("Check status=%d body=%s", rep.StatusCode, body)
 	}
@@ -77,7 +78,7 @@ func TestEngineHTTPWire(t *testing.T) {
 
 	// Exec:空工单/无数据源应返回 Ok=false 且不 panic(业务错误走 200+Ok=false)。
 	rep, body = postJSON(t, cli, base+"/v1/exec", "",
-		&api.ExecRequest{Order: &api.Order{Sql: "SELECT 1"}, Source: &api.DataSource{Ip: "", Port: 3306}})
+		&api.ExecRequest{Order: &api.Order{Sql: "SELECT 1"}, RuleSet: &api.AuditRole{}, Source: &api.DataSource{Kind: "mysql", Ip: "", Port: 3306}})
 	var ex api.ExecReply
 	_ = json.Unmarshal(body, &ex)
 	if rep.StatusCode != http.StatusOK || ex.Ok {
@@ -86,7 +87,8 @@ func TestEngineHTTPWire(t *testing.T) {
 
 	// Query:合法 SQL 拆出语句。
 	rep, body = postJSON(t, cli, base+"/v1/query", "",
-		&api.QueryRequest{Sql: "SELECT 1; SELECT 2", InsulateWordList: "phone,email"})
+		&api.QueryRequest{Kind: "mysql",
+			Sql: "SELECT 1; SELECT 2", InsulateWordList: "phone,email"})
 	var qr api.QueryReply
 	_ = json.Unmarshal(body, &qr)
 	if rep.StatusCode != http.StatusOK || !qr.Ok || len(qr.Records) != 2 {
@@ -113,17 +115,20 @@ func TestAuthHTTPEndToEnd(t *testing.T) {
 	cli := &http.Client{Timeout: 10 * time.Second}
 
 	// 无令牌 → 401
-	rep, _ := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Sql: "SELECT 1"})
+	rep, _ := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("无令牌应 401, got %d", rep.StatusCode)
 	}
 	// 错令牌 → 401
-	rep, _ = postJSON(t, cli, base+"/v1/check", "wrong", &api.CheckRequest{Sql: "SELECT 1"})
+	rep, _ = postJSON(t, cli, base+"/v1/check", "wrong", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("错令牌应 401, got %d", rep.StatusCode)
 	}
 	// 对令牌 → 到达业务逻辑(200,业务结果非认证错误)
-	rep, body := postJSON(t, cli, base+"/v1/check", "s3cret-token", &api.CheckRequest{Sql: "SELECT 1"})
+	rep, body := postJSON(t, cli, base+"/v1/check", "s3cret-token", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusOK {
 		t.Fatalf("对令牌应到达业务逻辑, got %d body=%s", rep.StatusCode, body)
 	}
@@ -143,7 +148,8 @@ func TestAuthHTTPDisabled(t *testing.T) {
 	base, stop := startHTTPTest(t, "")
 	defer stop()
 	cli := &http.Client{Timeout: 10 * time.Second}
-	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Sql: "SELECT 1"})
+	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusOK {
 		t.Fatalf("未启用认证时不应拒绝: %d body=%s", rep.StatusCode, body)
 	}
@@ -179,7 +185,8 @@ func TestBodySizeLimit(t *testing.T) {
 	defer stop()
 	cli := &http.Client{Timeout: 30 * time.Second}
 
-	huge := &api.CheckRequest{Sql: strings.Repeat("a", 65<<20)}
+	huge := &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: strings.Repeat("a", 65<<20), RuleSet: &api.AuditRole{}}
 	b, err := json.Marshal(huge)
 	if err != nil {
 		t.Fatal(err)

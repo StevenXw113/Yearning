@@ -278,7 +278,6 @@ return result
 // DB binds the Redis logical database; the caller must bind the data source identity.
 // Missing Post means EXEC/post-image acknowledgement was lost; it cannot be validated.
 type RecoveryPlan struct {
-	Version                int         `json:"version"`
 	Kind                   string      `json:"kind"` // redis
 	Mode                   string      `json:"mode"` // manual_review
 	DB                     int         `json:"db"`
@@ -302,7 +301,17 @@ func parseRecovery(encoded string) (RecoveryPlan, error) {
 	if err := json.Unmarshal([]byte(encoded), &plan); err != nil {
 		return plan, err
 	}
-	if plan.Version != 1 || plan.Kind != "redis" || plan.Mode != "manual_review" || plan.DB < 0 || !plan.RequiresManualApproval || len(plan.Keys) == 0 || len(plan.Keys) > MaxSnapshotKeys || len(plan.Keys) != len(plan.Pre) {
+	// 旧格式候选带版本号：恢复候选已无版本概念，直接拒绝，
+	// 免得跨格式的候选被当成本格式执行。字段名探测不用结构体，
+	// 避免在契约里重新引入版本字段。
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(encoded), &raw); err != nil {
+		return plan, err
+	}
+	if _, legacy := raw["version"]; legacy {
+		return plan, errors.New("legacy versioned recovery candidate is no longer accepted")
+	}
+	if plan.Kind != "redis" || plan.Mode != "manual_review" || plan.DB < 0 || !plan.RequiresManualApproval || len(plan.Keys) == 0 || len(plan.Keys) > MaxSnapshotKeys || len(plan.Keys) != len(plan.Pre) {
 		return plan, errors.New("invalid recovery candidate schema")
 	}
 	if err := validateRecoveryKeys(plan.Keys); err != nil {

@@ -19,3 +19,23 @@
 12. [x] src/engine 与 front/src/mixins/juno.ts：保留检测估算字段，明确预计键数，保持执行未知及 MySQL旧计数。
 13. [x] loopback 临时 Redis7.4：真实五类型、默认快照预算、TTL、候选RESTORE、DB选择、规则与完整引擎调用；两个Go模块、前端测试/构建通过。
 14. [x] 完成本轮独立复核、停止自有临时Redis并核对数据及临时文件清理；结果见 redis-live-fixes-2026-11-29.md。
+
+
+## 2026-11-29 单一契约与公共引擎接入实施清单（本轮，TDD）
+
+本轮遵循「先失败测试、再最小实现、最后重构」；每项 2–5 分钟，按文件区域并行。
+
+1. [ ] engine/api：删除 `ConnectionVersion` / `RulesVersion` / `ConnectionConfig.Version` / `MongoRules.Version` / `RedisRules.Version` / `EngineDescriptor` 两个版本字段；`engineDescriptors` 位置参数字面量同步改命名字段。先补「未知/重复字段仍拒绝、版本字段视为未知字段」的边界测试。
+2. [ ] engine/api：`CheckRequest.RuleSet *AuditRole`、`ExecRequest.RuleSet *AuditRole`；删 `Rule` / `Rules` 与 []byte Definition 通道。先改契约测试再改结构。
+3. [ ] engine/internal/server：`check_mongo.go` / `exec_mongo.go` 始终走 `MongoDefinitionFromAPI(RuleSet)`，删 `ruleset.Decode` 分支；保留 DBA 强制与校验；同步 `maxAffectRows` / `recheckMongoRules` 引用。断言 DBA 硬底线仍被强制、Definition 非法仍拒绝。
+4. [ ] engine/ruleset：删 `SchemaVersion` 常量、`Definition.SchemaVersion`、`Manifest.SchemaVersion`；`LegacyID` → `AuditRoleField`；同步 `mongo.go` 与全部相关测试。
+5. [ ] engine mongocheck / redischeck / server 测试：删除 Config 的 Version 字段与版本校验，用例改为校验字段、级别、限额和未知键。
+6. [ ] src/engine、src/lib/factory、src/handler/manage/roles：删 Version 字段、`UnmarshalLegacyRuleSet`、`ruleset_dialect` 旧平铺推断、history/export 版本信封；导入导出按结构判断（`definition` 或 `audit_role`）；保留 Definition 持久化与 Definition→AuditRole 转换。
+7. [ ] src/handler/*：所有 Check/Exec 请求只设 `RuleSet: engine.AuditRoleToAPI(rule)`，删 `ruleSetJSON`；`list_filter.go` 去掉 `$.version = 1` 条件。
+8. [ ] front/src：删 connection/rules 的 version、schema_version、export_version、connection_version、rules_version 与 `withRuleVersions`；`custom.vue` 结构化导入校验；`MongoDB v2` / `legacy/mixed` 文案改单一契约表述；保留 Redis 契约键标签与工单展开按钮。
+9. [ ] 文档：`README*`、`docs/USER_GUIDE.md`、`src/lib/dbengine/design.md`、`docs/engine-refactor/*` 去掉 `version=1` / `版本1` / v2 数据源表述（已完成）。
+10. [ ] 第二阶段：公共引擎接入收敛——删 `normalizeKind("")` 空 kind→mysql、`exec.go` 的 `h.kind != "mysql"` 结果分支、MySQL 旧字段回退；前端五种引擎统一按目录渲染。先补注册表/分派回归测试再改实现。
+11. [ ] 验证：两个 Go module 全量测试、前端测试/类型检查/构建、`go build ./...`；重建前端 embed、重启本地服务、浏览器复核；写 review.md 与 final_report.md。
+12. [ ] 收尾：确认工作区无版本/兼容残留，向用户报告并给出分支处理选项。
+
+分工：engine/ 由 engine-refactor、src/ 由 src-refactor、front/src 由 front-refactor；文档与最终验证由 lead 承担。第一阶段完成并全绿后再派发第 10 项。

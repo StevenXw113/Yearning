@@ -149,7 +149,7 @@ describe('execution results', () => {
       count: '未知',
     },
     {
-      name: 'MySQL legacy columns with new empty defaults',
+      name: 'MySQL historical columns with new empty defaults',
       dbType: 0,
       record: {
         execution_state: '',
@@ -171,6 +171,30 @@ describe('execution results', () => {
       },
       state: '执行成功',
       count: '8 行',
+    },
+    {
+      name: 'MySQL real execution state',
+      dbType: 0,
+      record: {
+        execution_state: 'failed',
+        affected: 0,
+        affected_known: false,
+        affect_unit: 'row',
+      },
+      state: '执行失败',
+      count: '未知',
+    },
+    {
+      name: 'MySQL unknown count after success',
+      dbType: 0,
+      record: {
+        execution_state: 'succeeded',
+        affected: 0,
+        affected_known: false,
+        affect_unit: 'row',
+      },
+      state: '执行成功',
+      count: '未知',
     },
   ])('displays $name', async ({ record, dbType, state, count }) => {
     const wrapper = await showResults(

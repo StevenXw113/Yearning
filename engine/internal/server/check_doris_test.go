@@ -11,9 +11,9 @@ import (
 // dorisReq 构造 Doris 审核请求。
 func dorisReq(sql string) *api.CheckRequest {
 	return &api.CheckRequest{
-		Sql:    sql,
-		Rule:   &api.AuditRole{},
-		Source: &api.DataSource{Kind: "doris"},
+		Sql:     sql,
+		RuleSet: &api.AuditRole{},
+		Source:  &api.DataSource{Kind: "doris"},
 	}
 }
 
@@ -72,9 +72,9 @@ func TestCheckDorisCreateWithoutDistribution(t *testing.T) {
 	}
 	// 规则开启：无 DISTRIBUTED BY 拦截
 	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:    "CREATE TABLE t1 (id INT)",
-		Rule:   &api.AuditRole{DorisRequireDistribution: true},
-		Source: &api.DataSource{Kind: "doris"},
+		Sql:     "CREATE TABLE t1 (id INT)",
+		RuleSet: &api.AuditRole{DorisRequireDistribution: true},
+		Source:  &api.DataSource{Kind: "doris"},
 	})
 	if len(rep2.Records) != 1 || rep2.Records[0].Level != 1 || !strings.Contains(rep2.Records[0].Error, "DISTRIBUTED") {
 		t.Fatalf("开启规则后无 DISTRIBUTED BY 应拦截: %+v", rep2.Records)

@@ -10,7 +10,7 @@
 
 写入全部限定在每轮新生成的 yearning_it_<随机24位ID> 数据库；权限测试只操作该随机库的临时用户及 read/readWrite 角色。使用已有凭据连接，不调整既有用户、角色或业务集合。真实测试入口：
 
-- engine/internal/server/mongo_live_test.go：经 version1 数据源与 Engine.Exec 执行，不只是直接调用驱动。
+- engine/internal/server/mongo_live_test.go：经当前契约数据源与 Engine.Exec 执行，不只是直接调用驱动。
 - src/model/mongo_live_test.go：验证主服务 CoreDataSource 加密口令解密、共用连接与元数据路径。
 
 测试库清理记录：

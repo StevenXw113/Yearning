@@ -19,7 +19,7 @@
 
 [英文](README.md) | 简体中文 | [日本語](README.ja-JP.md)
 
-非 MySQL 旧开发数据源必须重新配置。MongoDB / Redis 连接以版本 1 的 `connection` JSON 持久化，`kind` 与对应的 `mongodb` / `redis` 连接对象必须匹配，不回退读取旧 `ip` / `port` / `redis_mode` 字段。认证和 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，连接 URI 不允许内嵌凭据。MongoDB / Redis 规则也需重新配置，历史配置格式不提供兼容读取。Redis 必须在 `connection.redis.mode` 显式选择 `standalone`、`proxy` 或 `cluster`。`proxy` 当前仅保留连接测试、元数据和只读查询，引擎服务拒绝代理写入；写入仅支持原生 standalone，以及命令涉及的全部键位于同一槽的原生 cluster。未知执行结果后禁止自动重试写入。连接、规则、执行结果和恢复限制见[本地用户指南](docs/USER_GUIDE.md)。
+非 MySQL 旧开发数据源必须重新配置。MongoDB / Redis 连接以 `connection` JSON 持久化，`kind` 与对应的 `mongodb` / `redis` 连接对象必须匹配，不回退读取旧 `ip` / `port` / `redis_mode` 字段。认证和 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，连接 URI 不允许内嵌凭据。MongoDB / Redis 规则也需重新配置，旧配置格式不做兼容读取。Redis 必须在 `connection.redis.mode` 显式选择 `standalone`、`proxy` 或 `cluster`。`proxy` 当前仅保留连接测试、元数据和只读查询，引擎服务拒绝代理写入；写入仅支持原生 standalone，以及命令涉及的全部键位于同一槽的原生 cluster。未知执行结果后禁止自动重试写入。连接、规则、执行结果和恢复限制见[本地用户指南](docs/USER_GUIDE.md)。
 
 ## ✨ 功能
 

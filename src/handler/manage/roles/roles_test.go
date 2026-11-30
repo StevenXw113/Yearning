@@ -11,7 +11,6 @@ func TestShouldRejectEmptyRuleSet(t *testing.T) {
 	full := engine.AuditRole{DMLWhere: true, DMLMaxInsertRows: 10}
 	zero := engine.AuditRole{}
 	partial := engine.AuditRole{DMLMaxInsertRows: 10}
-	versionedZero := engine.AuditRole{MongoRules: engine.MongoRules{Version: 1}, RedisRules: engine.RedisRules{Version: 1}}
 
 	cases := []struct {
 		name    string
@@ -21,7 +20,6 @@ func TestShouldRejectEmptyRuleSet(t *testing.T) {
 		want    bool
 	}{
 		{"空载荷清空规则集应拒绝", &full, &zero, false, true},
-		{"仅版本的空载荷不能绕过确认", &full, &versionedZero, false, true},
 		{"空载荷但显式 confirm 应放行", &full, &zero, true, false},
 		{"普通改动应放行", &full, &partial, false, false},
 		{"本来就是空集应放行", &zero, &zero, false, false},

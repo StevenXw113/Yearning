@@ -128,6 +128,7 @@
       {
         title: t('common.action'),
         dataIndex: 'action',
+        width: 150,
       },
     ],
     data: [] as IQueryListResp[],

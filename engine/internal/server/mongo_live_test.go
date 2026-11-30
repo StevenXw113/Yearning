@@ -32,7 +32,7 @@ func TestMongoLiveIntegration(t *testing.T) {
 		SourceID: "mongo-live-test", Kind: "mongodb",
 		Username:   os.Getenv("YEARNING_MONGO_TEST_USERNAME"),
 		Password:   os.Getenv("YEARNING_MONGO_TEST_PASSWORD"),
-		Connection: &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: address, AuthDB: authDB}},
+		Connection: &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: address, AuthDB: authDB}},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -79,7 +79,7 @@ func TestMongoLiveIntegration(t *testing.T) {
 	})
 	e := NewEngine()
 	rules := func(limit int32) *api.AuditRole {
-		return &api.AuditRole{MongoRules: api.MongoRules{Version: 1, MongoMaxAffectRows: limit}}
+		return &api.AuditRole{MongoRules: api.MongoRules{MongoMaxAffectRows: limit}}
 	}
 	execute := func(t *testing.T, command bson.D, policy *api.AuditRole) *api.ExecReply {
 		t.Helper()
@@ -87,7 +87,7 @@ func TestMongoLiveIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, Rules: policy, Order: &api.Order{Sql: string(encoded), DataBase: database, SourceId: source.SourceID, WorkId: "mongo-live-test"}})
+		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, Order: &api.Order{Sql: string(encoded), DataBase: database, SourceId: source.SourceID, WorkId: "mongo-live-test"}})
 		if err != nil || reply == nil {
 			t.Fatalf("engine transport error: %v", err)
 		}

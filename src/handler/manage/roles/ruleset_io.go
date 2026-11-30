@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"Yearning-go/src/handler/common"
-	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 
 	"engine/ruleset"
@@ -16,15 +15,14 @@ import (
 	"gorm.io/gorm"
 )
 
-const ruleSetExportVersion = 1
-
-// SuperRulesManifest 返回 MongoDB v2 规则清单，供前端渲染和导入导出校验。
+// SuperRulesManifest 返回 MongoDB 规则清单，供前端渲染和导入导出校验。
 func SuperRulesManifest(c yee.Context) error {
 	return c.JSON(http.StatusOK, common.SuccessPayload(ruleset.MongoManifest()))
 }
 
+// 导入导出共用同一种无版本字段的结构：SQL 规则集带 audit_role，
+// MongoDB 规则集带 definition。
 type ruleSetExportPayload struct {
-	ExportVersion      int                 `json:"export_version"`
 	Dialect            string              `json:"dialect"`
 	CompatibleDialects []string            `json:"compatible_dialects,omitempty"`
 	Scope              string              `json:"scope"`
@@ -33,16 +31,18 @@ type ruleSetExportPayload struct {
 }
 
 type ruleSetImportPayload struct {
-	ExportVersion      int                 `json:"export_version"`
 	Dialect            string              `json:"dialect"`
 	CompatibleDialects []string            `json:"compatible_dialects"`
 	Scope              string              `json:"scope"`
 	AuditRole          model.JSON          `json:"audit_role"`
 	Definition         *ruleset.Definition `json:"definition"`
+	// 直接导入 ruleset.Definition 文件时，字段平铺在顶层。
+	Settings ruleset.Settings `json:"settings"`
+	Dialects []string         `json:"dialects"`
+	Rules    []ruleset.Rule   `json:"rules"`
 }
 
-// SuperRuleSetExport exports every data-source rule set. MongoDB keeps its v2 Definition;
-// legacy SQL/Redis/Doris rule sets export their AuditRole in a versioned envelope.
+// SuperRuleSetExport exports every data-source rule set. MongoDB keeps its Definition.
 func SuperRuleSetExport(c yee.Context) error {
 	id, err := strconv.Atoi(c.QueryParam("rule_id"))
 	if err != nil || id <= 0 {
@@ -68,41 +68,25 @@ func ruleSetExportFromRule(rule *model.CoreRules) (ruleSetExportPayload, error) 
 		return ruleSetExportPayload{}, errors.New("规则集不存在")
 	}
 	payload := ruleSetExportPayload{
-		ExportVersion: ruleSetExportVersion,
-		Scope:         rule.Scope,
-		AuditRole:     rule.AuditRole,
+		Scope:     rule.Scope,
+		AuditRole: rule.AuditRole,
 	}
 	if payload.Scope == "" {
 		payload.Scope = string(ruleset.ScopeDataSource)
 	}
 
 	if len(rule.Definition) > 0 && rule.Dialect != "" && rule.Dialect != string(ruleset.DialectMongoDB) {
-		return ruleSetExportPayload{}, fmt.Errorf("仅 MongoDB 支持 v2 规则集，当前 dialect=%q", rule.Dialect)
+		return ruleSetExportPayload{}, fmt.Errorf("仅 MongoDB 支持规则集定义，当前 dialect=%q", rule.Dialect)
 	}
 	if len(rule.Definition) > 0 || rule.Dialect == string(ruleset.DialectMongoDB) {
 		return mongoRuleSetExport(rule, payload)
 	}
 
-	dialect := rule.Dialect
-	if dialect == "" {
-		inferred, err := factory.InferLegacyRuleDialect(rule)
-		if err != nil {
-			return ruleSetExportPayload{}, err
-		}
-		if inferred == factory.LegacyRuleDialectMongo {
-			return mongoRuleSetExport(rule, payload)
-		}
-		switch inferred {
-		case factory.LegacyRuleDialectRedis:
-			dialect = string(ruleset.DialectRedis)
-		case factory.LegacyRuleDialectDoris:
-			dialect = string(ruleset.DialectDoris)
-		default:
-			dialect = "sql"
-			payload.CompatibleDialects = []string{string(ruleset.DialectMySQL), string(ruleset.DialectPostgres)}
-		}
+	payload.Dialect = rule.Dialect
+	if payload.Dialect == "" {
+		payload.Dialect = "sql"
+		payload.CompatibleDialects = []string{string(ruleset.DialectMySQL), string(ruleset.DialectPostgres)}
 	}
-	payload.Dialect = dialect
 	return payload, nil
 }
 
@@ -123,20 +107,28 @@ func mongoRuleSetExport(rule *model.CoreRules, payload ruleSetExportPayload) (ru
 	return payload, nil
 }
 
-// SuperRuleSetImport accepts the versioned all-dialect envelope and remains compatible with
-// the first MongoDB v2 raw Definition file format.
+// SuperRuleSetImport 按结构判断导入格式，不依赖任何版本号：
+// 带 definition 或平铺 rules 的走 Definition 导入，带 audit_role 的走 envelope 导入。
 func SuperRuleSetImport(c yee.Context) error {
 	var payload ruleSetImportPayload
 	if err := c.Bind(&payload); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("规则集 JSON 非法"))
 	}
 	switch {
-	case payload.ExportVersion == ruleSetExportVersion:
-		return importRuleSetEnvelope(c, payload)
 	case payload.Definition != nil:
 		return importMongoDefinition(c, *payload.Definition)
+	case len(payload.Rules) > 0:
+		return importMongoDefinition(c, ruleset.Definition{
+			Dialect:  ruleset.Dialect(payload.Dialect),
+			Dialects: payload.Dialects,
+			Scope:    ruleset.Scope(payload.Scope),
+			Settings: payload.Settings,
+			Rules:    payload.Rules,
+		})
+	case len(payload.AuditRole) > 0:
+		return importRuleSetEnvelope(c, payload)
 	default:
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("规则集 JSON 缺少 export_version 或 definition"))
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("规则集 JSON 缺少 definition/rules/audit_role"))
 	}
 }
 
@@ -157,7 +149,7 @@ func importMongoDefinition(c yee.Context, def ruleset.Definition) error {
 	if err := model.DB().Create(rule).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	writeRuleSetHistory(rule.ID, nil, rule, operatorName(c), "导入 MongoDB v2 规则集")
+	writeRuleSetHistory(rule.ID, nil, rule, operatorName(c), "导入 MongoDB 规则集")
 	return c.JSON(http.StatusOK, common.SuccessPayload(rule))
 }
 
@@ -200,17 +192,8 @@ func importRuleSetEnvelope(c yee.Context, payload ruleSetImportPayload) error {
 		if err := normalizeMongoRuleSet(rule); err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
-	} else {
-		if payload.Definition != nil {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅 MongoDB 支持 v2 Definition"))
-		}
-		inferred, err := factory.InferLegacyRuleDialect(rule)
-		if err != nil {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-		}
-		if !importDialectCompatible(dialect, inferred) {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("规则集内容与目标数据源方言不匹配"))
-		}
+	} else if payload.Definition != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅 MongoDB 支持规则集定义"))
 	}
 	if err := model.DB().Create(rule).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
@@ -225,20 +208,5 @@ func validateImportDialect(dialect string) error {
 		return nil
 	default:
 		return fmt.Errorf("不支持的数据源方言: %s", dialect)
-	}
-}
-
-func importDialectCompatible(target string, inferred factory.LegacyRuleDialect) bool {
-	switch ruleset.Dialect(target) {
-	case ruleset.DialectMySQL, ruleset.DialectPostgres:
-		return inferred == factory.LegacyRuleDialectSQL || inferred == ""
-	case ruleset.DialectMongoDB:
-		return inferred == factory.LegacyRuleDialectMongo
-	case ruleset.DialectRedis:
-		return inferred == factory.LegacyRuleDialectRedis
-	case ruleset.DialectDoris:
-		return inferred == factory.LegacyRuleDialectDoris
-	default:
-		return false
 	}
 }

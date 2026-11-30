@@ -15,7 +15,7 @@ func TestCheckRedisAffectRows(t *testing.T) {
 		"FLUSHALL":          0,
 	}
 	for sql, want := range cases {
-		rep := checkRedis(&api.CheckRequest{Sql: sql, Schema: "db0", Rule: &api.AuditRole{RedisRules: api.RedisRules{Version: 1}}, Source: &api.DataSource{Kind: "redis"}})
+		rep := checkRedis(&api.CheckRequest{Sql: sql, Schema: "db0", RuleSet: &api.AuditRole{RedisRules: api.RedisRules{}}, Source: &api.DataSource{Kind: "redis"}})
 		if len(rep.Records) != 1 {
 			t.Fatalf("%q: 期望 1 条记录, got %d", sql, len(rep.Records))
 		}

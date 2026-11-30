@@ -315,13 +315,13 @@ export default {
   ruleSetExport: 'Export rule set',
   ruleSetType: 'Rule set type',
   ruleSetTypeTips:
-    'Legacy/mixed keeps the old AuditRole; MongoDB v2 saves a Definition and stays isolated by data source type.',
-  ruleSetTypeLegacy: 'Legacy / Mixed',
+    'Rule sets use a single contract: general rule sets store AuditRole, MongoDB stores a Definition, isolated by data source type.',
+  ruleSetTypeGeneral: 'General rule set',
   ruleSetDialect: 'Dialect',
   ruleSetScope: 'Scope',
   ruleStableIds: 'Stable rule IDs',
   ruleStableId: 'Rule ID',
-  ruleLegacyId: 'Legacy field',
+  ruleAuditRoleField: 'AuditRole field',
   ruleParam: 'Parameter',
   ruleSetFile: 'Rule set file',
   ruleSetSelectFile: 'Select a JSON file',
@@ -332,5 +332,5 @@ export default {
   ruleSetImportDone: 'Rule set imported',
   ruleSetTargetDialect: 'Target data source type',
   ruleSetTargetDialectTips:
-    'Legacy SQL rule sets cannot distinguish MySQL from PostgreSQL; choose the target data source when importing.',
+    'SQL rule sets cannot distinguish MySQL from PostgreSQL; choose the target data source when importing.',
 };

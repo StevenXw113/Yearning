@@ -2,78 +2,206 @@ package dbengine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/model"
 
+	"engine/api"
+	"engine/ruleset"
 	"gorm.io/gorm"
 )
 
+// dbTypeMySQL MySQL 的数据源类型编号（0 是历史默认值）。
+const dbTypeMySQL = 0
+
 func init() {
-	register(0, sqlEngine{
+	register(dbTypeMySQL, sqlEngine{
 		kind:       "mysql",
+		dbType:     dbTypeMySQL,
+		dialect:    ruleset.DialectMySQL,
 		sysSchemas: []string{"information_schema", "mysql", "performance_schema", "sys"},
+		policy: Policy{
+			SupportsDDL:        true,
+			OnlineSchemaChange: true,
+			GlobalRowLimit:     true,
+			Retry:              RetryByRemainingSQL,
+			Query:              FlavorSQL,
+		},
 	})
 }
 
-// sqlEngine 是走 information_schema 的 MySQL 系方言引擎（MySQL / Doris），
-// 差异只有 kind 与系统库列表。
+// sqlEngine 是走 information_schema / SHOW 语句的 MySQL 系方言引擎（MySQL / Doris），
+// 差异只有 kind、db_type、规则集方言、系统库列表与行为策略。
 type sqlEngine struct {
 	kind       string
+	dbType     int
+	dialect    ruleset.Dialect
 	sysSchemas []string
+	policy     Policy
 }
 
 func (e sqlEngine) Kind() string { return e.kind }
 
-func (e sqlEngine) ListDatabases(_ context.Context, src *model.CoreDataSource) ([]string, error) {
-	db, err := sqlConnect(src)
+func (e sqlEngine) DBType() int { return e.dbType }
+
+func (e sqlEngine) Policy() Policy { return e.policy }
+
+// ValidateConnection SQL 系数据源不使用 connection 命名空间：地址只来自 ip/port。
+func (e sqlEngine) ValidateConnection(src *model.CoreDataSource) error {
+	if src == nil {
+		return errors.New("数据源为空")
+	}
+	if src.Connection != nil {
+		return errors.New("该数据源类型不支持 connection 配置")
+	}
+	return nil
+}
+
+// TestConnection 用明文口令探活连接（mysql / doris 走 mysql 协议）。
+func (e sqlEngine) TestConnection(_ context.Context, src *model.CoreDataSource, password string) error {
+	if src == nil {
+		return errors.New("数据源为空")
+	}
+	db, err := model.NewDBSub(model.DSN{
+		Username: src.Username,
+		Password: password,
+		Host:     src.IP,
+		Port:     src.Port,
+		CA:       src.CAFile,
+		Cert:     src.Cert,
+		Key:      src.KeyFile,
+		DBType:   e.dbType,
+	})
+	if err != nil {
+		return err
+	}
+	d, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return d.Close()
+}
+
+func (e sqlEngine) RuleDialect() ruleset.Dialect { return e.dialect }
+
+func (e sqlEngine) SupportsRuleDefinition() bool { return false }
+
+func (e sqlEngine) ValidateRuleDefinition(ruleset.Definition) error {
+	return errors.New("该数据源类型不支持规则集定义")
+}
+
+func (e sqlEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
+	return nil, errors.New("该数据源类型不支持规则集定义")
+}
+
+func (e sqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
+	return nil, errors.New("该数据源类型不支持规则集定义")
+}
+
+// ListDatabases 列出库：系统库始终剔除，用户配置的排除库列表按 hideExcluded 剔除。
+func (e sqlEngine) ListDatabases(_ context.Context, src *model.CoreDataSource, hideExcluded bool) ([]string, error) {
+	db, err := sqlConnect(src, e.dbType)
 	if err != nil {
 		return nil, err
 	}
 	defer model.Close(db)
-	// 排除系统库 + ExcludeDbList(与 mysql 内联路径、schemataQuery 同语义)
-	excl := append(append([]string{}, e.sysSchemas...), excludeDbList(src)...)
+	excluded := excludedSchemas(e.sysSchemas, src, hideExcluded)
 	return queryStrings(db, `SELECT SCHEMA_NAME FROM information_schema.schemata
-		WHERE SCHEMA_NAME NOT IN (`+placeholders(len(excl))+`)
-		ORDER BY SCHEMA_NAME`, toAny(excl)...)
+		WHERE SCHEMA_NAME NOT IN (`+placeholders(len(excluded))+`)
+		ORDER BY SCHEMA_NAME`, toAny(excluded)...)
 }
 
+// ListCollections 列出库下的表（SHOW TABLES 与 MySQL 行为一致，含视图）。
 func (e sqlEngine) ListCollections(_ context.Context, src *model.CoreDataSource, dbName string) ([]string, error) {
-	db, err := sqlConnect(src)
+	if !IsValidIdentifier(dbName) {
+		return nil, errors.New("invalid database name")
+	}
+	db, err := sqlConnect(src, e.dbType)
 	if err != nil {
 		return nil, err
 	}
 	defer model.Close(db)
-	return queryStrings(db, `SELECT table_name FROM information_schema.tables
-		WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY table_name`, dbName)
+	return queryStrings(db, fmt.Sprintf("SHOW TABLES FROM `%s`", EscapeIdentifier(dbName)))
 }
 
-func (e sqlEngine) DescribeTable(_ context.Context, src *model.CoreDataSource, dbName, table string) ([]Field, error) {
-	db, err := sqlConnect(src)
+// QueryTreeDatabases 查询页左树的「库」层节点。
+func (e sqlEngine) QueryTreeDatabases(ctx context.Context, src *model.CoreDataSource) ([]map[string]any, error) {
+	names, err := e.ListDatabases(ctx, src, true)
+	if err != nil {
+		return nil, err
+	}
+	return treeNodes(names, "Schema", false, e.dbType), nil
+}
+
+// QueryTreeCollections 查询页左树的「表」层节点：key 带库名前缀，
+// 前端据此生成 `select * from `db`.`table``（见 front/src/views/query/tree.vue）。
+func (e sqlEngine) QueryTreeCollections(ctx context.Context, src *model.CoreDataSource, dbName string) ([]map[string]any, error) {
+	names, err := e.ListCollections(ctx, src, dbName)
+	if err != nil {
+		return nil, err
+	}
+	return sqlTreeNodes(names, dbName, "Table", true, e.dbType), nil
+}
+
+// TableFields 列出表字段详情（前端「表结构」契约）。
+func (e sqlEngine) TableFields(_ context.Context, src *model.CoreDataSource, dbName, table string) ([]FieldInfo, error) {
+	if !IsValidIdentifier(dbName) || !IsValidIdentifier(table) {
+		return nil, errors.New("invalid database or table name")
+	}
+	db, err := sqlConnect(src, e.dbType)
 	if err != nil {
 		return nil, err
 	}
 	defer model.Close(db)
-	rows, err := db.Raw(`SELECT column_name, column_type FROM information_schema.columns
-		WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position`, dbName, table).Rows()
+	return scanRows[FieldInfo](db, fmt.Sprintf("SHOW FULL FIELDS FROM `%s`.`%s`",
+		EscapeIdentifier(dbName), EscapeIdentifier(table)))
+}
+
+// TableIndexes 列出索引行（前端「索引」契约，一个索引多行）。
+func (e sqlEngine) TableIndexes(_ context.Context, src *model.CoreDataSource, dbName, table string) ([]IndexInfo, error) {
+	if !IsValidIdentifier(dbName) || !IsValidIdentifier(table) {
+		return nil, errors.New("invalid database or table name")
+	}
+	db, err := sqlConnect(src, e.dbType)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []Field
-	for rows.Next() {
-		var f Field
-		if err := rows.Scan(&f.Name, &f.Type); err == nil {
-			out = append(out, f)
+	defer model.Close(db)
+	return scanRows[IndexInfo](db, fmt.Sprintf("SHOW INDEX FROM `%s`.`%s`",
+		EscapeIdentifier(dbName), EscapeIdentifier(table)))
+}
+
+// AdvisorTables 列出供 AI 审阅的表结构（SHOW CREATE TABLE），只取结构不取业务数据。
+func (e sqlEngine) AdvisorTables(_ context.Context, src *model.CoreDataSource, dbName string, tables []string) ([]string, error) {
+	if !IsValidIdentifier(dbName) {
+		return nil, errors.New("invalid database name")
+	}
+	db, err := sqlConnect(src, e.dbType)
+	if err != nil {
+		return nil, err
+	}
+	defer model.Close(db)
+	out := make([]string, 0, len(tables))
+	for _, table := range tables {
+		if !IsValidIdentifier(table) {
+			return nil, errors.New("invalid table name")
 		}
+		var result showCreateTable
+		query := fmt.Sprintf("SHOW CREATE TABLE `%s`.`%s`", EscapeIdentifier(dbName), EscapeIdentifier(table))
+		if err := db.Raw(query).Scan(&result).Error; err != nil {
+			return nil, fmt.Errorf("failed to execute query: %v", err)
+		}
+		out = append(out, result.CreateTable)
 	}
 	return out, nil
 }
 
 // Highlight SQL 补全：isField 时给当前库的表 + 字段，否则给库列表（排除 ExcludeDbList）。
 func (e sqlEngine) Highlight(src *model.CoreDataSource, isField bool, dbName string) []map[string]string {
-	db, err := sqlConnect(src)
+	db, err := sqlConnect(src, e.dbType)
 	if err != nil {
 		return nil
 	}
@@ -102,18 +230,43 @@ func (e sqlEngine) Highlight(src *model.CoreDataSource, isField bool, dbName str
 }
 
 // ValidateChange SQL 不做提交硬保底：解析与审核都由引擎完成。
-func (e sqlEngine) ValidateChange(_ *model.CoreDataSource, _ string) error { return nil }
+func (e sqlEngine) ValidateChange(*model.CoreDataSource, string) error { return nil }
 
-// sqlConnect 建一条元数据查询用的连接（mysql 驱动）。
-func sqlConnect(src *model.CoreDataSource) (*gorm.DB, error) {
+// RequiresDBAApproval SQL 系没有需要 DBA 特批的命令。
+func (e sqlEngine) RequiresDBAApproval(string) (bool, error) { return false, nil }
+
+// SchemaSwitchSQL 会话切库语句：`use `db``。
+func (e sqlEngine) SchemaSwitchSQL(schema string) (string, error) {
+	if !IsValidIdentifier(schema) {
+		return "", errors.New("invalid schema name")
+	}
+	return fmt.Sprintf("use `%s`", EscapeIdentifier(schema)), nil
+}
+
+// SQLDriver database/sql 下的驱动名。
+func (e sqlEngine) SQLDriver() string { return "mysql" }
+
+// sqlConnect 建一条元数据查询用的连接（mysql / doris 走 mysql 协议）。
+func sqlConnect(src *model.CoreDataSource, dbType int) (*gorm.DB, error) {
+	if src == nil {
+		return nil, errors.New("数据源为空")
+	}
+	password := ""
+	if src.Password != "" {
+		password = enc.Decrypt(model.C.General.SecretKey, src.Password)
+		if password == "" {
+			return nil, errors.New("连接失败,数据源口令解密失败！")
+		}
+	}
 	return model.NewDBSub(model.DSN{
 		Username: src.Username,
-		Password: enc.Decrypt(model.C.General.SecretKey, src.Password),
+		Password: password,
 		Host:     src.IP,
 		Port:     src.Port,
 		CA:       src.CAFile,
 		Cert:     src.Cert,
 		Key:      src.KeyFile,
+		DBType:   dbType,
 	})
 }
 
@@ -134,22 +287,20 @@ func queryStrings(db *gorm.DB, sql string, args ...interface{}) ([]string, error
 	return out, nil
 }
 
-// schemataQuery 构造库列表查询，拼进 ExcludeDbList 与系统库的 NOT IN。
-func schemataQuery(src *model.CoreDataSource, sys []string) (string, []interface{}) {
-	excl := append(append([]string{}, sys...), excludeDbList(src)...)
-	q := `SELECT SCHEMA_NAME FROM information_schema.schemata WHERE SCHEMA_NAME NOT IN (` + placeholders(len(excl)) + `) ORDER BY SCHEMA_NAME`
-	return q, toAny(excl)
+// scanRows 把一条只读查询的结果按 gorm 列名映射进结构体切片。
+func scanRows[T any](db *gorm.DB, sql string, args ...interface{}) ([]T, error) {
+	var out []T
+	if err := db.Raw(sql, args...).Scan(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// excludeDbList 解析数据源的排除库列表(逗号分隔,容忍空白)。
-func excludeDbList(src *model.CoreDataSource) []string {
-	out := make([]string, 0, 4)
-	for _, v := range strings.Split(src.ExcludeDbList, ",") {
-		if v = strings.TrimSpace(v); v != "" {
-			out = append(out, v)
-		}
-	}
-	return out
+// schemataQuery 构造库列表查询，拼进 ExcludeDbList 与系统库的 NOT IN。
+func schemataQuery(src *model.CoreDataSource, sys []string) (string, []interface{}) {
+	excluded := excludedSchemas(sys, src, true)
+	return `SELECT SCHEMA_NAME FROM information_schema.schemata WHERE SCHEMA_NAME NOT IN (` +
+		placeholders(len(excluded)) + `) ORDER BY SCHEMA_NAME`, toAny(excluded)
 }
 
 // placeholders 生成 n 个 `?`，用逗号连接（给 NOT IN 用）。
@@ -163,4 +314,9 @@ func toAny(ss []string) []interface{} {
 		out[i] = v
 	}
 	return out
+}
+
+// showCreateTable SHOW CREATE TABLE 的输出。
+type showCreateTable struct {
+	CreateTable string `gorm:"column:Create Table"`
 }

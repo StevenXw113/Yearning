@@ -8,14 +8,13 @@ import (
 	"engine/api"
 )
 
-// MongoDefinitionFromAPI converts the legacy wire AuditRole into a v2 MongoDB data-source rule set.
-// The result is intended to be persisted as CoreRules.Definition; old field names are not public IDs.
+// MongoDefinitionFromAPI converts an AuditRole into a MongoDB data-source rule set.
+// The result is intended to be persisted as CoreRules.Definition; AuditRole field names are not public IDs.
 func MongoDefinitionFromAPI(old *api.AuditRole) Definition {
 	out := Definition{
-		SchemaVersion: SchemaVersion,
-		Dialect:       DialectMongoDB,
-		Dialects:      []string{string(DialectMongoDB)},
-		Scope:         ScopeDataSource,
+		Dialect:  DialectMongoDB,
+		Dialects: []string{string(DialectMongoDB)},
+		Scope:    ScopeDataSource,
 	}
 	if old == nil {
 		return out
@@ -24,23 +23,21 @@ func MongoDefinitionFromAPI(old *api.AuditRole) Definition {
 
 	manifest := MongoManifest()
 	for _, meta := range manifest.Rules {
-		enabled, params, ok := legacyMongoValue(old, meta.LegacyID)
+		enabled, params, ok := auditRoleValue(old, meta.AuditRoleField)
 		if !ok || !enabled {
 			continue
 		}
-		rule := Rule{ID: meta.ID, Enabled: true, Level: legacyMongoLevel(old, meta), Params: params}
+		rule := Rule{ID: meta.ID, Enabled: true, Level: auditRoleLevel(old, meta), Params: params}
 		out.Rules = append(out.Rules, rule)
 	}
 	return out
 }
 
-// MongoDefinitionToAPI converts a v2 MongoDB data-source rule set back to the legacy wire contract.
+// MongoDefinitionToAPI converts a MongoDB data-source rule set back to the AuditRole contract.
 // Unknown rule IDs are ignored only after ValidateMongoDefinition has accepted the definition; callers
 // must validate imported definitions before using this conversion.
 func MongoDefinitionToAPI(def Definition) *api.AuditRole {
 	out := &api.AuditRole{RuleLevels: map[string]string{}}
-	// v2 定义转回旧线格式时带上引擎要求的规则版本，mongocheck.Check 据此校验。
-	out.MongoRules.Version = api.RulesVersion
 	out.MongoMaxAffectRows = int32(def.Settings.MaxAffectRows)
 
 	manifest := MongoManifest()
@@ -55,7 +52,7 @@ func MongoDefinitionToAPI(def Definition) *api.AuditRole {
 		}
 		applyMongoRule(out, meta, rule)
 		if rule.Level != "" {
-			out.RuleLevels[meta.LegacyID] = string(rule.Level)
+			out.RuleLevels[meta.AuditRoleField] = string(rule.Level)
 		}
 	}
 	return out
@@ -149,8 +146,8 @@ func validateMongoDBAApprovalRules(def Definition) error {
 	return nil
 }
 
-func legacyMongoValue(old *api.AuditRole, legacyID string) (bool, json.RawMessage, bool) {
-	switch legacyID {
+func auditRoleValue(old *api.AuditRole, auditRoleField string) (bool, json.RawMessage, bool) {
+	switch auditRoleField {
 	case "MongoForbidEmptyFilter":
 		return old.MongoForbidEmptyFilter, nil, true
 	case "MongoForbidDangerous":
@@ -215,11 +212,11 @@ func legacyMongoValue(old *api.AuditRole, legacyID string) (bool, json.RawMessag
 	}
 }
 
-func legacyMongoLevel(old *api.AuditRole, meta ManifestRule) Level {
-	// 旧调用方把 Mongo 级别放在顶层 RuleLevels，HEAD 的线契约放在 mongodb.RuleLevels；
+func auditRoleLevel(old *api.AuditRole, meta ManifestRule) Level {
+	// Mongo 级别可能位于顶层 RuleLevels 或 mongodb.RuleLevels；
 	// 两者都要认，否则执行前复检会把 warn 规则误判为 error 并阻断工单。
 	for _, levels := range []map[string]string{old.MongoRules.RuleLevels, old.RuleLevels} {
-		if value, ok := levels[meta.LegacyID]; ok {
+		if value, ok := levels[meta.AuditRoleField]; ok {
 			level := Level(strings.ToLower(strings.TrimSpace(value)))
 			if level != "" {
 				return level

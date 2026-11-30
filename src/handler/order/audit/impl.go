@@ -215,19 +215,12 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	// 所有数据源统一走引擎 Exec：MongoDB / Redis 由引擎的 execCommand 分支执行
 	// （硬保底 → 连接 → 前镜像 → 命令执行），SQL 由引擎的拆分执行路径处理；
 	// 落库（core_sql_records / core_rollbacks / 流程明细）由本函数按 Records/Rollback 统一写。
-	ruleSet, rule, err := factory.CheckDataSourceRuleSet(&source)
+	_, rule, err := factory.CheckDataSourceRuleSet(&source)
 	if err != nil {
 		return false, err
 	}
-	if ruleSet == nil && rule == nil {
+	if rule == nil {
 		return false, errors.New("工单数据源规则不存在")
-	}
-	var ruleSetJSON []byte
-	if ruleSet != nil {
-		ruleSetJSON, err = json.Marshal(ruleSet)
-		if err != nil {
-			return false, err
-		}
 	}
 	// 工单勾选了事务模式 → 覆写规则的 DMLTransaction（见 withTxMode 的拷贝说明）
 	rule = withTxMode(rule, order.TxMode)
@@ -278,8 +271,7 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}
 	rep, err := client.Exec(ctx, &api.ExecRequest{
 		Order:         calls.OrderToAPI(order),
-		Rules:         wireRules,
-		RuleSet:       ruleSetJSON,
+		RuleSet:       wireRules,
 		MaxAffectRows: maxAffectRows,
 		Source: &api.DataSource{
 			SourceID:   source.SourceId,
@@ -329,6 +321,10 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	return false, execErr
 }
 
+// boundRuleContract 记录派发时绑定的规则快照属于当前唯一契约。
+// CoreSqlRecord.RuleVersion 是工单执行记录字段，不是数据源契约版本。
+const boundRuleContract = 1
+
 // prepareExecution serializes even automatic callers on the order row. An unknown
 // marker must commit before dispatch, and survives any failure to store the reply.
 func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *api.AuditRole) (*model.CoreSqlRecord, error) {
@@ -339,9 +335,9 @@ func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *a
 	var namespace any
 	switch kind {
 	case model.DBTypeMongoDB:
-		marker.RuleVersion, namespace = rules.MongoRules.Version, rules.MongoRules
+		marker.RuleVersion, namespace = boundRuleContract, rules.MongoRules
 	case model.DBTypeRedis:
-		marker.RuleVersion, namespace = rules.RedisRules.Version, rules.RedisRules
+		marker.RuleVersion, namespace = boundRuleContract, rules.RedisRules
 	}
 	if namespace != nil {
 		snapshot, err := json.Marshal(namespace)

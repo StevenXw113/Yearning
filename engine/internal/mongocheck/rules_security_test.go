@@ -7,7 +7,7 @@ import (
 
 // securityCfg 只开本批次相关的开关
 func securityCfg() Config {
-	return Config{Version: RulesVersion,
+	return Config{
 		ForbidSystemCollection: true,
 		ForbidAdminCommand:     true,
 		ForbidImmutableID:      true,
@@ -44,7 +44,7 @@ func TestCheckSystemCollection(t *testing.T) {
 		}
 	}
 	// 开关关闭时不生效
-	if _, findings, _ := Check(deny[0], Config{Version: RulesVersion}); Blocked(findings) != nil {
+	if _, findings, _ := Check(deny[0], Config{}); Blocked(findings) != nil {
 		t.Error("开关关闭时不该命中")
 	}
 }
@@ -70,7 +70,7 @@ func TestCheckAdminCommand(t *testing.T) {
 		}
 	}
 	// 分类修正：开关关闭时也不该报「不是变更命令」，它是变更命令而不是查询
-	if _, _, err := Check(`{"createUser":"x"}`, Config{Version: RulesVersion}); err != nil {
+	if _, _, err := Check(`{"createUser":"x"}`, Config{}); err != nil {
 		t.Errorf("管理命令的分类应是变更命令, got %v", err)
 	}
 	// 普通变更命令不受影响
@@ -145,7 +145,7 @@ func TestCheckServerScriptFamily(t *testing.T) {
 
 // TestBulkWriteUnsupported bulkWrite 不在当前支持的变更范围内，应拒绝审核。
 func TestBulkWriteUnsupported(t *testing.T) {
-	_, _, err := Check(`{"bulkWrite":1}`, Config{Version: RulesVersion})
+	_, _, err := Check(`{"bulkWrite":1}`, Config{})
 	if err == nil || !strings.Contains(err.Error(), "不是变更命令") {
 		t.Errorf("bulkWrite 应报「不是变更命令」, got %v", err)
 	}

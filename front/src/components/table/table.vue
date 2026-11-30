@@ -145,6 +145,8 @@
             translate('common.count', { count: total }),
           position: ['bottomLeft'],
           showSizeChanger: true,
+          showQuickJumper: true,
+          pageSizeOptions: ['10', '20', '50', '100'],
           current: pNumber.value,
           defaultPageSize: props.tblRef.defaultPageSize,
         },

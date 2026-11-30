@@ -7,10 +7,9 @@ import (
 
 func TestMongoDBAApprovalRulesAreEnforced(t *testing.T) {
 	def := Definition{
-		SchemaVersion: SchemaVersion,
-		Dialect:       DialectMongoDB,
-		Dialects:      []string{string(DialectMongoDB)},
-		Scope:         ScopeDataSource,
+		Dialect:  DialectMongoDB,
+		Dialects: []string{string(DialectMongoDB)},
+		Scope:    ScopeDataSource,
 		Rules: []Rule{
 			{ID: "mongo.multi_write", Enabled: true, Level: LevelError},
 		},

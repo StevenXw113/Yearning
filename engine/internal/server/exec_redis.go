@@ -31,7 +31,7 @@ func (e *Engine) execRedis(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	if err != nil {
 		return &api.ExecReply{Error: err.Error()}, nil
 	}
-	_, findings, err := redischeck.CheckInDB(req.Order.Sql, req.Order.DataBase, redischeck.ConfigFromAPI(req.Rules, redischeck.ModeWrite))
+	_, findings, err := redischeck.CheckInDB(req.Order.Sql, req.Order.DataBase, redischeck.ConfigFromAPI(req.RuleSet, redischeck.ModeWrite))
 	if err != nil {
 		return &api.ExecReply{Error: err.Error()}, nil
 	}

@@ -5,9 +5,7 @@ import (
 	"engine/api"
 )
 
-const RulesVersion = api.RulesVersion
-
-// UnmarshalJSON validates MongoDB/Redis while preserving legacy SQL fields.
+// UnmarshalJSON validates MongoDB/Redis rule namespaces while preserving SQL fields.
 func (r *AuditRole) UnmarshalJSON(data []byte) error {
 	type plain AuditRole
 	var next plain

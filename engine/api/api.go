@@ -1,10 +1,6 @@
-// Package api 是主服务(Yearning)与审核引擎(engine)之间的线缆契约。
-//
-// 历史说明:契约此前以 proto3 定义、经 gRPC 传输;现已改为 HTTP+JSON 传输,
-// 本包即契约的唯一权威定义(手写 struct,字段名与原 proto 完全一致)。
-// 两条铁律:
-//  1. MySQL 规则与请求/响应字段保持兼容；MongoDB / Redis 规则采用各自命名空间;
-//  2. 两端必须同仓库同版本发布(跨版本协议不兼容,与 gRPC 时代语义一致)。
+// Package api 是主服务(Yearning)与审核引擎(engine)之间的线缆契约，
+// 本包即契约的唯一权威定义(手写 struct)。MySQL 规则保持顶层字段；
+// MongoDB / Redis 规则采用各自命名空间；规则统一由 RuleSet 承载。
 package api
 
 // DataSource 数据源连接信息。密码仅用于建立到目标库的连接,绝不落日志。
@@ -106,7 +102,6 @@ type AuditRole struct {
 
 // MongoRules contains MongoDB switches, execution limits and level overrides.
 type MongoRules struct {
-	Version int `json:"version"`
 	// ------- MongoDB 审核规则(internal/mongocheck,自研;上游 bytebase 无此方言)-------
 	// 语义与 SQL 侧一致:开关可关,级别走 RuleLevels(key=字段名)。
 	MongoForbidEmptyFilter    bool `json:"mongo_forbid_empty_filter"`
@@ -153,7 +148,6 @@ type MongoRules struct {
 
 // RedisRules contains Redis switches, limits and level overrides.
 type RedisRules struct {
-	Version int `json:"version"`
 	// ------- Redis 审核规则(internal/redischeck,自研;上游 bytebase 无此方言)-------
 	// 每个开关与一条规则一一对应(名称一致),由 archguard 核对。
 	// --- 基础校验与权限 ---
@@ -262,7 +256,7 @@ type Record struct {
 	InsulateWordList []string `json:"insulate_word_list"`
 	// Rollback 该语句的回滚语句(执行前抓取前镜像生成,可能为空)。
 	Rollback string `json:"rollback"`
-	// RuleID / RuleIDs 稳定规则 ID(v2)。RuleID 为单命中主 ID，RuleIDs 汇总全部命中。
+	// RuleID / RuleIDs 稳定规则 ID。RuleID 为单命中主 ID，RuleIDs 汇总全部命中。
 	RuleID              string   `json:"rule_id,omitempty"`
 	RuleIDs             []string `json:"rule_ids,omitempty"`
 	RequiresDBAApproval bool     `json:"requires_dba_approval,omitempty"`
@@ -281,17 +275,16 @@ type CheckRequest struct {
 	Schema string      `json:"schema"`
 	Source *DataSource `json:"source"`
 	Lang   string      `json:"lang"`
-	Rule   *AuditRole  `json:"rule"`
-	// RuleSet v2 规则集定义。非空时优先生效，Rule 仅作为旧调用方兼容字段。
-	RuleSet []byte `json:"rule_set,omitempty"`
+	// RuleSet 本次审核使用的规则集，是唯一的规则契约。
+	RuleSet *AuditRole `json:"rule_set,omitempty"`
 	// KeySnapshot 由调用方探测后传入的键状态；缺键 = 未探测，规则不得判「不存在」。
-	// 当前 Redis 引擎在连接前自行完成元数据探测，字段仅保留旧调用方兼容性。
+	// 当前 Redis 引擎在连接前自行完成元数据探测。
 	KeySnapshot map[string]KeyState `json:"key_snapshot,omitempty"`
 	// CommandCount 本次提交包含的命令数（单命令入口为 1），供事务上限规则判定。
 	CommandCount int `json:"command_count,omitempty"`
 	// Mode 审核模式:空 / "write" = 变更命令审核(申请页检测、工单执行前复检),
 	// "query" = 只读命令审核(查询页)。
-	// 空值按 write 处理,保证旧调用方行为不变;不靠命令名自动推断模式——
+	// 空值按 write 处理;不靠命令名自动推断模式——
 	// 申请页里填 find 必须报「不是变更命令」,而不是悄悄按查询规则放行。
 	Mode string `json:"mode"`
 }
@@ -321,10 +314,9 @@ type MergeAlterTablesReply struct {
 }
 
 type ExecRequest struct {
-	Order *Order     `json:"order"`
-	Rules *AuditRole `json:"rules"`
-	// RuleSet v2 规则集定义。非空时优先生效，Rules 仅作为旧调用方兼容字段。
-	RuleSet       []byte      `json:"rule_set,omitempty"`
+	Order *Order `json:"order"`
+	// RuleSet 本次执行使用的规则集，是唯一的规则契约。
+	RuleSet       *AuditRole  `json:"rule_set,omitempty"`
 	Source        *DataSource `json:"source"`
 	MaxAffectRows uint32      `json:"max_affect_rows"`
 	// DBAApproval MongoDB 高危命令特批。缺失或不完整时在连接前阻断。
@@ -349,7 +341,7 @@ type QueryRequest struct {
 	Limit            uint64 `json:"limit"`
 	InsulateWordList string `json:"insulate_word_list"`
 	// Kind 数据源方言(mysql / postgres / mongodb / redis)。查询预检据此选解析器;
-	// 空值按 mysql 处理,保证旧调用方行为不变。
+	// 空值按 mysql 处理。
 	Kind string `json:"kind"`
 }
 

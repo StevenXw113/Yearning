@@ -38,8 +38,6 @@ const catalog = [
   { db_type: 4, kind: 'doris', name: 'Doris' },
 ].map((engine) => ({
   ...engine,
-  connection_version: ['mongodb', 'redis'].includes(engine.kind) ? 1 : 0,
-  rules_version: ['mongodb', 'redis'].includes(engine.kind) ? 1 : 0,
   language: 'sql',
   resource: 'table',
   change_types: [0, 1],
@@ -125,10 +123,9 @@ describe('source engine forms', () => {
       (wrapper.vm as unknown as { fill: (source: object) => void }).fill({
         idc: 'test',
         source: 'cache',
-        ip: 'legacy-ignored',
+        ip: 'ignored-value',
         port: 1234,
         connection: {
-          version: 1,
           kind: 'redis',
           redis: { address, port: 6379, mode: 'standalone' },
         },
@@ -161,7 +158,6 @@ describe('source engine forms', () => {
           tp: 'create',
           db: expect.objectContaining({
             connection: {
-              version: 1,
               kind: 'redis',
               redis: { address, port: 6379, mode },
             },
@@ -180,10 +176,9 @@ describe('source engine forms', () => {
     (wrapper.vm as unknown as { fill: (source: object) => void }).fill({
       idc: 'test',
       source: 'mongo',
-      ip: 'legacy-ignored',
+      ip: 'ignored-value',
       port: 1234,
       connection: {
-        version: 1,
         kind: 'mongodb',
         mongodb: {
           address: 'mongodb+srv://cluster.example/app?authSource=admin',
@@ -226,7 +221,6 @@ describe('source engine forms', () => {
           username: 'user',
           password: 'private-secret',
           connection: {
-            version: 1,
             kind: 'mongodb',
             mongodb: {
               address: 'mongodb+srv://cluster.example/app?authSource=admin',
@@ -270,32 +264,6 @@ describe('source engine forms', () => {
     },
   );
 
-  it('blocks an unsupported catalog connection version', async () => {
-    catalogResponse = async () => ({
-      data: { code: 1200, payload: [{ ...catalog[3], connection_version: 2 }] },
-    });
-    const wrapper = await mountForm();
-    await selectType(wrapper, 3);
-    await field(wrapper, 'ip')
-      .findComponent({ name: 'AInput' })
-      .vm.$emit('update:value', 'r1:6379');
-    await wrapper
-      .findAllComponents({ name: 'AButton' })
-      .find(
-        (button) =>
-          button.text().replace(/\s/g, '') ===
-          i18n.global.t('db.test').replace(/\s/g, ''),
-      )!
-      .trigger('click');
-    await flushPromises();
-    expect(request.post).not.toHaveBeenCalled();
-    expect(
-      wrapper
-        .findAllComponents({ name: 'AAlert' })
-        .some((alert) => String(alert.props('message')).includes('版本')),
-    ).toBe(true);
-  });
-
   it.each([
     'user:secret@r1:6379',
     'redis://r1:6379?password=hidden',
@@ -338,17 +306,16 @@ describe('source engine forms', () => {
   });
 
   it.each(['standalone', 'cluster', 'proxy'])(
-    'edits Redis %s using only versioned configuration',
+    'edits Redis %s using the canonical connection configuration',
     async (mode) => {
       const original = {
         db_type: 3,
         source_id: 'redis-id',
         flow_id: 1,
-        ip: 'legacy-host',
+        ip: 'stale-host',
         port: 1234,
         redis_mode: 'proxy',
         connection: {
-          version: 1,
           kind: 'redis',
           redis: { address: 'r1:6379,r2:6380', port: 6379, mode },
         },
@@ -383,7 +350,6 @@ describe('source engine forms', () => {
           db: expect.objectContaining({
             source_id: 'redis-id',
             connection: {
-              version: 1,
               kind: 'redis',
               redis: {
                 address: 'r1:6379,r2:6380',
@@ -415,7 +381,6 @@ describe('source engine forms', () => {
       source: 'before',
       flow_id: 1,
       connection: {
-        version: 1,
         kind: 'redis',
         redis: { address: 'redis.internal', port: 6379, mode: 'standalone' },
       },
@@ -452,7 +417,6 @@ describe('source engine forms', () => {
       source_id: 'saved',
       flow_id: 1,
       connection: {
-        version: 1,
         kind: 'redis',
         redis: { address: 'redis.internal', port: 6379, mode: 'standalone' },
       },
@@ -477,7 +441,7 @@ describe('source engine forms', () => {
     expect(payload).not.toHaveProperty('ca_file');
   });
 
-  it('requires legacy Redis records to be reconfigured without reading old fields', async () => {
+  it('requires Redis records without connection config to be reconfigured without reading old fields', async () => {
     const wrapper = mount(DBModal, {
       props: { rules: [] },
       global: { plugins: [createPinia(), Antd, i18n] },
@@ -486,7 +450,7 @@ describe('source engine forms', () => {
       wrapper.vm as unknown as { fillInfo: (source: object) => Promise<void> }
     ).fillInfo({
       db_type: 3,
-      source_id: 'legacy',
+      source_id: 'stale',
       ip: 'do-not-use',
       port: 1234,
       redis_mode: 'cluster',
@@ -524,7 +488,6 @@ describe('source engine forms', () => {
       body: expect.objectContaining({
         db: expect.objectContaining({
           connection: {
-            version: 1,
             kind: 'redis',
             redis: { address: 'proxy:6379', port: 6379, mode: 'proxy' },
           },
@@ -542,11 +505,10 @@ describe('source engine forms', () => {
       wrapper.vm as unknown as { fillInfo: (source: object) => Promise<void> }
     ).fillInfo({
       db_type: 2,
-      ip: 'legacy-ignored',
+      ip: 'ignored-value',
       port: 1234,
-      auth_database: 'legacy-ignored',
+      auth_database: 'ignored-value',
       connection: {
-        version: 1,
         kind: 'mongodb',
         mongodb: {
           address: 'mongodb://m1:27017,m2:27017/?replicaSet=rs0',
@@ -580,7 +542,6 @@ describe('source engine forms', () => {
         tp: 'edit',
         db: expect.objectContaining({
           connection: {
-            version: 1,
             kind: 'mongodb',
             mongodb: {
               address: 'mongodb://m1:27017,m2:27017/?replicaSet=rs0',
@@ -664,7 +625,6 @@ describe('source engine forms', () => {
         tp: 'test',
         db: expect.objectContaining({
           connection: {
-            version: 1,
             kind: 'redis',
             redis: { address: 'r1:6379,r2:6380', port: 6379, mode: 'cluster' },
           },
@@ -690,10 +650,9 @@ describe('source engine forms', () => {
       wrapper.vm as unknown as { fillInfo: (source: object) => Promise<void> }
     ).fillInfo({
       db_type: 33,
-      ip: 'legacy-ignored',
+      ip: 'ignored-value',
       port: 1234,
       connection: {
-        version: 1,
         kind: 'redis',
         redis: { address: 'proxy:6379', port: 6379, mode: 'proxy' },
       },
@@ -715,7 +674,7 @@ describe('source engine forms', () => {
     ).toBe('proxy');
   });
 
-  it('requires legacy Mongo records to be configured without reading old auth database or address', async () => {
+  it('requires Mongo records without connection config to be configured without reading old auth database or address', async () => {
     const wrapper = mount(DBModal, {
       props: { rules: [] },
       global: { plugins: [createPinia(), Antd, i18n] },
@@ -724,9 +683,9 @@ describe('source engine forms', () => {
       wrapper.vm as unknown as { fillInfo: (source: object) => Promise<void> }
     ).fillInfo({
       db_type: 2,
-      ip: 'legacy-mongo',
+      ip: 'stale-mongo',
       port: 1234,
-      auth_database: 'legacy-admin',
+      auth_database: 'stale-admin',
       source_id: 'mongo-id',
       flow_id: 1,
     });
@@ -779,5 +738,63 @@ describe('source engine forms', () => {
     expect(
       wrapper.findComponent({ name: 'AModal' }).props('okButtonProps'),
     ).toEqual({ disabled: false });
+  });
+
+  it('defaults the datasource type to the first catalog engine', async () => {
+    catalogResponse = async () => ({
+      data: {
+        code: 1200,
+        payload: [{ ...catalog[0], db_type: 17, name: 'Managed SQL' }],
+      },
+    });
+    const wrapper = await mountForm();
+    const select = field(wrapper, 'db_type').findComponent({ name: 'ASelect' });
+    expect(select.props('value')).toBe(17);
+    expect(
+      field(wrapper, 'port')
+        .findComponent({ name: 'AInputNumber' })
+        .props('value'),
+    ).toBe(3306);
+  });
+
+  it('blocks creating a datasource when the engine catalog is empty', async () => {
+    catalogResponse = async () => ({ data: { code: 1200, payload: [] } });
+    const wrapper = await mountForm();
+    const create = wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (button) =>
+          button.text().replace(/\s/g, '') ===
+          i18n.global.t('common.create').replace(/\s/g, ''),
+      )!;
+    expect(create.props('disabled')).toBe(true);
+    await create.trigger('click');
+    await flushPromises();
+    expect(request.post).not.toHaveBeenCalled();
+  });
+
+  it('refuses to save a datasource whose engine is missing from the catalog', async () => {
+    const wrapper = mount(DBModal, {
+      props: { rules: [] },
+      global: { plugins: [createPinia(), Antd, i18n] },
+    });
+    await (
+      wrapper.vm as unknown as { fillInfo: (source: object) => Promise<void> }
+    ).fillInfo({
+      db_type: 33,
+      source_id: 'unknown-engine',
+      ip: 'host',
+      port: 3306,
+      flow_id: 1,
+      exclude_db_list: '',
+      insulate_word_list: '',
+    });
+    await flushPromises();
+    expect(
+      wrapper.findComponent({ name: 'AModal' }).props('okButtonProps'),
+    ).toEqual({ disabled: true });
+    await wrapper.findComponent({ name: 'AModal' }).vm.$emit('ok');
+    await flushPromises();
+    expect(request.post).not.toHaveBeenCalled();
   });
 });

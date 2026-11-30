@@ -21,7 +21,6 @@ const cases = [
     name: 'Mongo URI',
     db_type: 2,
     connection: {
-      version: 1,
       kind: 'mongodb',
       mongodb: {
         address: 'mongodb://m1:27017,m2:27017/?replicaSet=rs0',
@@ -35,7 +34,6 @@ const cases = [
     name: 'Mongo seeds',
     db_type: 2,
     connection: {
-      version: 1,
       kind: 'mongodb',
       mongodb: { address: 'm1:27017,m2:27018', port: 0, auth_db: '' },
     },
@@ -45,7 +43,6 @@ const cases = [
     name: 'Redis seeds',
     db_type: 3,
     connection: {
-      version: 1,
       kind: 'redis',
       redis: { address: 'r1:6379,r2:6380', port: 0, mode: 'cluster' },
     },
@@ -55,31 +52,19 @@ const cases = [
     name: 'Redis standalone',
     db_type: 3,
     connection: {
-      version: 1,
       kind: 'redis',
       redis: { address: 'redis.internal', port: 6379, mode: 'standalone' },
     },
     expected: 'redis.internal',
   },
-  { name: 'legacy Mongo', db_type: 2, connection: null, expected: '—' },
-  { name: 'legacy Redis', db_type: 3, connection: null, expected: '—' },
+  { name: 'Mongo without connection', db_type: 2, connection: null, expected: '—' },
+  { name: 'Redis without connection', db_type: 3, connection: null, expected: '—' },
   {
     name: 'Mongo wrong kind',
     db_type: 2,
     connection: {
-      version: 1,
       kind: 'redis',
       redis: { address: 'wrong.internal', port: 6379, mode: 'standalone' },
-    },
-    expected: '—',
-  },
-  {
-    name: 'Redis unsupported version',
-    db_type: 3,
-    connection: {
-      version: 2,
-      kind: 'redis',
-      redis: { address: 'future.internal', port: 6379, mode: 'standalone' },
     },
     expected: '—',
   },
@@ -111,8 +96,8 @@ beforeEach(async () => {
       payload: [
         { db_type: 0, kind: 'mysql', name: 'MySQL' },
         { db_type: 1, kind: 'postgres', name: 'PostgreSQL' },
-        { db_type: 2, kind: 'mongodb', name: 'MongoDB', connection_version: 1 },
-        { db_type: 3, kind: 'redis', name: 'Redis', connection_version: 1 },
+        { db_type: 2, kind: 'mongodb', name: 'MongoDB' },
+        { db_type: 3, kind: 'redis', name: 'Redis' },
         { db_type: 4, kind: 'doris', name: 'Doris' },
       ],
     },
@@ -128,7 +113,7 @@ beforeEach(async () => {
           source_id: String(index),
           ip: entry.expected.startsWith('old-')
             ? entry.expected
-            : 'stale-legacy.internal',
+            : 'stale-address.internal',
           is_query: 2,
         })),
       },
@@ -149,7 +134,7 @@ async function showTable() {
 }
 
 describe('datasource list addresses', () => {
-  it('shows typed Mongo/Redis addresses without legacy fallback and keeps SQL IPs', async () => {
+  it('shows typed Mongo/Redis addresses without fallback and keeps SQL IPs', async () => {
     const wrapper = await showTable();
     const rows = wrapper.findAll('tbody tr.ant-table-row');
     expect(rows).toHaveLength(cases.length);

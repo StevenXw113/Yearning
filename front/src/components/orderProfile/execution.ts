@@ -15,22 +15,20 @@ export function executionStateText(record: ExecutionRecord): string {
     : record.state;
 }
 
-export function affectedText(record: ExecutionRecord, dbType?: number): string {
-  if (
-    record.execution_state ||
-    record.affect_unit ||
-    record.affected_known === true ||
-    dbType === 2 ||
-    dbType === 3
-  ) {
-    if (record.affected_known !== true || record.affected === undefined)
-      return '未知';
-    const unit = record.affect_unit && units[record.affect_unit];
-    return unit
-      ? record.affected + ' ' + unit
-      : record.affected + '（单位未知）';
-  }
-  return String(record.affect_row ?? 0);
+export function affectedText(record: ExecutionRecord): string {
+  // 引擎统一按引擎类型填充执行状态与影响数量（行/文档/键）。字段为空的历史记录
+  // 回退到旧的 affect_row 显示；数量未知一律显示「未知」。
+  const hasContract =
+    Boolean(record.execution_state) ||
+    Boolean(record.affect_unit) ||
+    record.affected_known === true;
+  if (!hasContract) return String(record.affect_row ?? 0);
+  if (record.affected_known !== true || record.affected === undefined)
+    return '未知';
+  const unit = record.affect_unit && units[record.affect_unit];
+  return unit
+    ? record.affected + ' ' + unit
+    : record.affected + '（单位未知）';
 }
 
 export function executionStateColor(record: ExecutionRecord): string {

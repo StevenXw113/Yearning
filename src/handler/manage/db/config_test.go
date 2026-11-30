@@ -204,10 +204,10 @@ func sourceRequestWithConnector(t *testing.T, method, body string, connect func(
 }
 
 func redisConfig(mode string) *api.ConnectionConfig {
-	return &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "r1:6379", Port: 6379, Mode: mode}}
+	return &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "r1:6379", Port: 6379, Mode: mode}}
 }
 func mongoConfig(authDB string) *api.ConnectionConfig {
-	return &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongodb://m1:27017,m2:27017/?replicaSet=rs0", Port: 0, AuthDB: authDB}}
+	return &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongodb://m1:27017,m2:27017/?replicaSet=rs0", Port: 0, AuthDB: authDB}}
 }
 func responseCode(t *testing.T, response *httptest.ResponseRecorder) int {
 	t.Helper()
@@ -227,7 +227,7 @@ func sourceBody(t *testing.T, action string, source model.CoreDataSource) string
 	}
 	return string(b)
 }
-func TestSaveVersionedConnection(t *testing.T) {
+func TestSaveConnection(t *testing.T) {
 	for _, action := range []string{"create", "edit"} {
 		for _, tc := range []struct {
 			name   string
@@ -277,12 +277,12 @@ func TestFetchSourceReturnsConnectionWithoutSecrets(t *testing.T) {
 func TestRejectInvalidConnectionBeforeWritesOrDial(t *testing.T) {
 	for _, action := range []string{"create", "edit", "test"} {
 		for _, config := range []string{
-			"null", `{"version":2,"kind":"redis","redis":{"address":"r1","port":6379,"mode":"standalone"}}`,
-			`{"version":1,"kind":"mongodb","mongodb":{"address":"m1","port":27017,"auth_db":"admin"}}`,
-			`{"version":1,"kind":"redis","redis":{"address":"r1","port":6379,"mode":""}}`,
-			`{"version":1,"kind":"redis","redis":{"address":"r1","port":-1,"mode":"standalone"}}`,
-			`{"version":1,"kind":"redis","redis":{"address":"r1","port":6379,"mode":"standalone"},"mongodb":{"address":"m1","port":27017}}`,
-			`{"version":1,"kind":"redis","redis":{"address":"redis://user:private-secret@r1:6379","port":0,"mode":"standalone"}}`,
+			"null", `{"kind":"redis","timeout":2,"redis":{"address":"r1","port":6379,"mode":"standalone"}}`,
+			`{"kind":"mongodb","mongodb":{"address":"m1","port":27017,"auth_db":"admin"}}`,
+			`{"kind":"redis","redis":{"address":"r1","port":6379,"mode":""}}`,
+			`{"kind":"redis","redis":{"address":"r1","port":-1,"mode":"standalone"}}`,
+			`{"kind":"redis","redis":{"address":"r1","port":6379,"mode":"standalone"},"mongodb":{"address":"m1","port":27017}}`,
+			`{"kind":"redis","redis":{"address":"redis://user:private-secret@r1:6379","port":0,"mode":"standalone"}}`,
 		} {
 			t.Run(action+"/"+config, func(t *testing.T) {
 				store := sourceHarness(t, model.CoreDataSource{})
@@ -301,9 +301,9 @@ func TestRejectInvalidConnectionBeforeWritesOrDial(t *testing.T) {
 func TestRejectUnknownConnectionFields(t *testing.T) {
 	for _, action := range []string{"create", "edit", "test"} {
 		for _, config := range []string{
-			`{"version":1,"kind":"redis","timeout":2,"redis":{"address":"r1","port":6379,"mode":"standalone"}}`,
-			`{"version":1,"kind":"redis","redis":{"address":"r1","port":6379,"mode":"standalone","password":"hidden-secret"}}`,
-			`{"version":1,"kind":"mongodb","mongodb":{"address":"m1","port":27017,"auth_db":"admin","option":{"nested":true}}}`,
+			`{"kind":"redis","timeout":2,"redis":{"address":"r1","port":6379,"mode":"standalone"}}`,
+			`{"kind":"redis","redis":{"address":"r1","port":6379,"mode":"standalone","password":"hidden-secret"}}`,
+			`{"kind":"mongodb","mongodb":{"address":"m1","port":27017,"auth_db":"admin","option":{"nested":true}}}`,
 		} {
 			t.Run(action+config, func(t *testing.T) {
 				store := sourceHarness(t, model.CoreDataSource{})
@@ -323,7 +323,7 @@ func TestRejectUnknownConnectionFields(t *testing.T) {
 		}
 	}
 }
-func TestConnectTestReceivesVersionedRedisMode(t *testing.T) {
+func TestConnectTestReceivesRedisMode(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
 		{"standalone", "standalone and proxy modes require one endpoint"}, {"proxy", "standalone and proxy modes require one endpoint"}, {"cluster", "invalid Redis CA PEM"},
 	} {

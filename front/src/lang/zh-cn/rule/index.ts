@@ -260,13 +260,13 @@ export default {
   ruleSetExport: '导出规则集',
   ruleSetType: '规则集类型',
   ruleSetTypeTips:
-    'legacy/mixed 继续使用旧 AuditRole；MongoDB v2 会保存 Definition，并按数据源类型隔离。',
-  ruleSetTypeLegacy: 'Legacy / Mixed',
+    '规则集采用统一契约：通用规则集保存 AuditRole，MongoDB 保存 Definition，并按数据源类型隔离。',
+  ruleSetTypeGeneral: '通用规则集',
   ruleSetDialect: '规则方言',
   ruleSetScope: '作用范围',
   ruleStableIds: '稳定规则 ID',
   ruleStableId: '规则 ID',
-  ruleLegacyId: '旧字段',
+  ruleAuditRoleField: 'AuditRole 字段',
   ruleParam: '参数',
   ruleSetFile: '规则集文件',
   ruleSetSelectFile: '选择 JSON 文件',
@@ -277,5 +277,5 @@ export default {
   ruleSetImportDone: '规则集导入成功',
   ruleSetTargetDialect: '目标数据源类型',
   ruleSetTargetDialectTips:
-    '旧 SQL 规则集无法区分 MySQL / PostgreSQL，导入时请选择目标数据源。',
+    'SQL 规则集无法区分 MySQL / PostgreSQL，导入时请选择目标数据源。',
 };

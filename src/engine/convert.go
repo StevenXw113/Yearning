@@ -76,7 +76,6 @@ func AuditRoleToAPI(r *AuditRole) *api.AuditRole {
 // MongoRulesToAPI converts persisted MongoDB values to the wire contract.
 func MongoRulesToAPI(r MongoRules) api.MongoRules {
 	return api.MongoRules{
-		Version:                     r.Version,
 		MongoForbidEmptyFilter:      r.MongoForbidEmptyFilter,
 		MongoForbidDangerous:        r.MongoForbidDangerous,
 		MongoForbidWhere:            r.MongoForbidWhere,
@@ -107,7 +106,6 @@ func MongoRulesToAPI(r MongoRules) api.MongoRules {
 // RedisRulesToAPI converts persisted Redis values to the wire contract.
 func RedisRulesToAPI(r RedisRules) api.RedisRules {
 	return api.RedisRules{
-		Version:                      r.Version,
 		RedisCommandSyntax:           r.RedisCommandSyntax,
 		RedisUnknownCommand:          r.RedisUnknownCommand,
 		RedisKeyExtraction:           r.RedisKeyExtraction,

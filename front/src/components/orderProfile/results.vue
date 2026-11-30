@@ -109,7 +109,7 @@
       {
         title: '影响数量',
         dataIndex: 'affected',
-        customRender: ({ record }) => affectedText(record, dbType.value),
+        customRender: ({ record }) => affectedText(record),
       },
       {
         title: t('common.table.time'),

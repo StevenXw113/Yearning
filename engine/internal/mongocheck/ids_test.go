@@ -65,7 +65,7 @@ func TestDBAApprovalRequirement(t *testing.T) {
 }
 
 func TestDBAApprovalIsSafetyBaseline(t *testing.T) {
-	_, findings, err := Check(`{"drop":"orders"}`, Config{Version: RulesVersion, Mode: ModeWrite})
+	_, findings, err := Check(`{"drop":"orders"}`, Config{Mode: ModeWrite})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,9 +29,6 @@ import (
 // 返回变更类型与命中的规则；第三个返回值非 nil 表示命令本身不可用：
 // 不是合法 JSON、不是变更命令（变更审核下），或是查询审核下出现的写命令。
 func Check(cmdJSON string, cfg Config) (int, []Finding, error) {
-	if cfg.Version != RulesVersion {
-		return KindQuery, nil, fmt.Errorf("MongoDB rules version %d required", RulesVersion)
-	}
 	for name := range cfg.Levels {
 		if _, ok := names[name]; !ok {
 			return KindQuery, nil, fmt.Errorf("unknown rule level key %q", name)
@@ -85,7 +82,7 @@ func Check(cmdJSON string, cfg Config) (int, []Finding, error) {
 	return cmd.Kind, out, nil
 }
 
-// dbaLegacyRule 返回硬底线对应的旧规则名，便于存量前端按 Rule 字段分组展示。
+// dbaLegacyRule 返回硬底线对应的规则名，供前端按 Rule 字段分组展示。
 func dbaLegacyRule(command string) string {
 	if _, ok := adminCommands[command]; ok {
 		return RuleAdminCommand

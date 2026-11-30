@@ -6,13 +6,11 @@ export type RedisMode = 'standalone' | 'cluster' | 'proxy';
 
 export type ConnectionConfig =
   | {
-      version: 1;
       kind: 'mongodb';
       mongodb: { address: string; port: number; auth_db: string };
       redis?: never;
     }
   | {
-      version: 1;
       kind: 'redis';
       redis: { address: string; port: number; mode: RedisMode };
       mongodb?: never;
@@ -73,45 +71,25 @@ export async function loadDBTypes() {
   engines.value = data.payload;
 }
 
+// 目录描述符：所有引擎相关的判断都走这里。目录缺项（未加载或服务端没发布该引擎）
+// 时返回 undefined，调用方按「未知引擎」处理，不假设任何一种引擎。
+export const dbTypeDescriptor = (value: number): EngineDescriptor | undefined =>
+  engines.value.find((engine) => engine.db_type === Number(value));
+
 export const dbTypeLabel = (value: number) =>
-  engines.value.find((engine) => engine.db_type === Number(value))?.name ??
-  String(value);
+  dbTypeDescriptor(value)?.name ?? String(value);
 
-export const dbTypeKind = (value: number) =>
-  engines.value.find((engine) => engine.db_type === Number(value))?.kind;
+export const dbTypeKind = (value: number) => dbTypeDescriptor(value)?.kind;
 
-export const dbConnectionVersion = (value: number) =>
-  engines.value.find((engine) => engine.db_type === Number(value))
-    ?.connection_version;
-
-// 数据源类型取值（与后端 db_type 对齐）：模板与规则集映射里不要再写魔法数。
-// 展示名称仍来自动态目录，未列出的类型不能靠这里的常量伪造。
-export const DBType = {
-  MySQL: 0,
-  PostgreSQL: 1,
-  MongoDB: 2,
-  Redis: 3,
-  Doris: 4,
-} as const;
+// 规则集 dialect 直接取目录里的 kind：五种引擎同一套映射，目录缺项时返回空串，
+// 由调用方按「未知引擎」拒绝绑定，不再默认 MySQL。
+export const dbTypeDialect = (value: number): string => dbTypeKind(value) ?? '';
 
 export const dbTypePort = (value: number, fallback: number) =>
   defaultPorts[dbTypeKind(value) ?? ''] ?? fallback;
 
-// 规则集 dialect 与数据源类型的稳定映射，用于绑定前预过滤。
-export const dbTypeDialect = (value: number): string => {
-  switch (Number(value)) {
-    case DBType.PostgreSQL:
-      return 'postgres';
-    case DBType.MongoDB:
-      return 'mongodb';
-    case DBType.Redis:
-      return 'redis';
-    case DBType.Doris:
-      return 'doris';
-    default:
-      return 'mysql';
-  }
-};
+// 目录为空：表单没有可选引擎，不能选型也不能提交。
+export const dbCatalogEmpty = computed(() => engines.value.length === 0);
 
 export interface DBParams {
   page: number;

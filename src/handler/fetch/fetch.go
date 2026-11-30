@@ -36,7 +36,6 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"strings"
 	"time"
 )
 
@@ -189,34 +188,14 @@ func FetchBase(c yee.Context) (err error) {
 
 	model.DB().Where("source_id =?", unescape).First(&s)
 
-	// 非 MySQL 方言（PostgreSQL / mongo / redis）的「库」列表已收敛到 dbengine；
-	// MySQL 的 SHOW DATABASES + ExcludeDbList（Hide）语义保留在下面的内联路径。
-	if s.DBType != 0 {
-		names, e := dbengine.For(s.DBType).ListDatabases(context.Background(), &s)
-		if e != nil {
-			c.Logger().Error(e.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(e))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(names))
+	// 「库」列表统一走 dbengine：五种引擎按各自方言实现，
+	// 系统库始终剔除，用户配置的排除库列表按 u.Hide 过滤。
+	names, e := dbengine.For(s.DBType).ListDatabases(context.Background(), &s, u.Hide)
+	if e != nil {
+		c.Logger().Error(e.Error())
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(e))
 	}
-
-	result, err := common.ScanDataRows(s, "", "SHOW DATABASES;", "Schema", false, false)
-	if err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
-	if u.Hide {
-		var _t []string
-		mp := factory.MapOn(strings.Split(s.ExcludeDbList, ","))
-		for _, i := range result.Results {
-			if _, ok := mp[i]; !ok {
-				_t = append(_t, i)
-			}
-		}
-		model.DefaultLogger.Debugf("hide db list: %v ", _t)
-		result.Results = _t
-	}
-	return c.JSON(http.StatusOK, common.SuccessPayload(result.Results))
+	return c.JSON(http.StatusOK, common.SuccessPayload(names))
 }
 
 func FetchTable(c yee.Context) (err error) {
@@ -232,23 +211,13 @@ func FetchTable(c yee.Context) (err error) {
 	var s model.CoreDataSource
 	model.DB().Where("source_id =?", unescape).First(&s)
 
-	// 非 MySQL 方言（PostgreSQL / mongo / redis）的「表/集合/键」列表已收敛到 dbengine。
-	if s.DBType != 0 {
-		names, e := dbengine.For(s.DBType).ListCollections(context.Background(), &s, u.DataBase)
-		if e != nil {
-			c.Logger().Error(e.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(e))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(names))
+	// 「表/集合/键」列表统一走 dbengine：五种引擎按各自方言实现。
+	names, e := dbengine.For(s.DBType).ListCollections(context.Background(), &s, u.DataBase)
+	if e != nil {
+		c.Logger().Error(e.Error())
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(e))
 	}
-
-	result, err := common.ScanDataRows(s, u.DataBase, "SHOW TABLES;", "Table", false, false)
-
-	if err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
-	return c.JSON(http.StatusOK, common.SuccessPayload(result.Results))
+	return c.JSON(http.StatusOK, common.SuccessPayload(names))
 }
 
 func FetchTableInfo(c yee.Context) (err error) {
@@ -288,19 +257,12 @@ func FetchSQLTest(c yee.Context) (err error) {
 	if err := model.DB().Where("source_id =?", u.SourceId).First(&s).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("无法读取数据源")))
 	}
-	ruleSet, rule, err := factory.CheckDataSourceRuleSet(&s)
+	_, rule, err := factory.CheckDataSourceRuleSet(&s)
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	if ruleSet == nil && rule == nil {
+	if rule == nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("数据源规则不存在")))
-	}
-	var ruleSetJSON []byte
-	if ruleSet != nil {
-		ruleSetJSON, err = json.Marshal(ruleSet)
-		if err != nil {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-		}
 	}
 	// Decrypt 无错误信号:空密文(数据源未设口令)解密出的空串是合法明文,
 	// 只有「存储了密文却解不出」才算秘钥失败。
@@ -334,8 +296,7 @@ func FetchSQLTest(c yee.Context) (err error) {
 			AuthDb:     s.AuthDatabase,
 		},
 		Lang:    model.C.General.Lang,
-		Rule:    engine.AuditRoleToAPI(rule),
-		RuleSet: ruleSetJSON,
+		RuleSet: engine.AuditRoleToAPI(rule),
 		// 申请页检测：显式声明按变更命令审核，Mongo 数据源填 find 会报「不是变更命令」
 		Mode: engine.CheckModeWrite,
 	})

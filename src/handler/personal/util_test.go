@@ -81,9 +81,9 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 	}
 	switch kind {
 	case model.DBTypeMongoDB:
-		s.source.Connection = &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
+		s.source.Connection = &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
 	case model.DBTypeRedis:
-		s.source.Connection = &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "standalone"}}
+		s.source.Connection = &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "standalone"}}
 	}
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: s, SkipInitializeWithVersion: true}), &gorm.Config{
 		DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent),
@@ -209,7 +209,7 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 	oldGeneral, oldRules, oldLogger := model.C.General, model.GloRole.Load(), model.DefaultLogger
 	model.C.General.SecretKey = "offline-auto-task-test"
 	model.DefaultLogger = yeelogger.DefaultLogger
-	model.GloRole.Store(&engine.AuditRole{MongoRules: engine.MongoRules{Version: 1}, RedisRules: engine.RedisRules{Version: 1}})
+	model.GloRole.Store(&engine.AuditRole{MongoRules: engine.MongoRules{}, RedisRules: engine.RedisRules{}})
 	t.Cleanup(func() { model.C.General = oldGeneral; model.GloRole.Store(oldRules); model.DefaultLogger = oldLogger })
 	model.C.General.RpcAddr = autoTaskEngineURL
 	model.C.General.RpcTLSCA, model.C.General.RpcTLSCert, model.C.General.RpcTLSKey = "", "", ""
@@ -296,8 +296,8 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 						if got.request.MaxAffectRows != uint32(limit.task) {
 							t.Errorf("automatic task limit lost: got %d want %d", got.request.MaxAffectRows, limit.task)
 						}
-						if got.request.Rules.MaxAffectRows != uint32(limit.want) {
-							t.Errorf("effective SQL limit: got %d want %d", got.request.Rules.MaxAffectRows, limit.want)
+						if got.request.RuleSet.MaxAffectRows != uint32(limit.want) {
+							t.Errorf("effective SQL limit: got %d want %d", got.request.RuleSet.MaxAffectRows, limit.want)
 						}
 						if model.GloRole.Load().MaxAffectRows != limit.rule {
 							t.Error("automatic limit mutated shared rules")
@@ -331,7 +331,7 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 			t.Run(fmt.Sprintf("kind_%d", kind), func(t *testing.T) {
 				s := newAutoTaskStore(t, kind)
 				s.source.Password = ""
-				model.GloRole.Store(&engine.AuditRole{MaxAffectRows: 30, MongoRules: engine.MongoRules{Version: 1, MongoMaxAffectRows: 4}, RedisRules: engine.RedisRules{Version: 1}})
+				model.GloRole.Store(&engine.AuditRole{MaxAffectRows: 30, MongoRules: engine.MongoRules{MongoMaxAffectRows: 4}, RedisRules: engine.RedisRules{}})
 				activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true, ExecutionState: "succeeded"}})
 				autoTask(&s.order, 3)
 				select {
@@ -339,7 +339,7 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 					if !got.guarded || got.request.Source.Password != "" {
 						t.Error("passwordless execution lost unified guard or empty password")
 					}
-					if got.request.MaxAffectRows != 7 || got.request.Rules.MongoMaxAffectRows != 4 || got.request.Rules.MaxAffectRows != 30 {
+					if got.request.MaxAffectRows != 7 || got.request.RuleSet.MongoMaxAffectRows != 4 || got.request.RuleSet.MaxAffectRows != 30 {
 						t.Error("automatic limit changed engine namespace rules")
 					}
 				default:

@@ -31,7 +31,7 @@ func execSQLStatements(
 	capture func(ctx context.Context) ([]string, string),
 ) (*api.ExecReply, error) {
 	tx, dmlTx := (*sql.Tx)(nil), false
-	if req.Rules != nil && req.Rules.DmlTransaction && orderType(req.Order.Type) == "dml" {
+	if req.RuleSet != nil && req.RuleSet.DmlTransaction && orderType(req.Order.Type) == "dml" {
 		txNew, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return &api.ExecReply{Ok: false, Error: "开启事务失败: " + err.Error()}, nil
@@ -105,7 +105,7 @@ func execSQLStatements(
 			rec.AffectRows = uint32(n)
 		}
 		// 规则集影响行数上限：超限即中止（已执行的不可撤回，但不再放行后续语句）
-		if over, limit := affectRowOverLimit(req.Rules, orderType(req.Order.Type), rec.AffectRows); over {
+		if over, limit := affectRowOverLimit(req.RuleSet, orderType(req.Order.Type), rec.AffectRows); over {
 			rec.Error = fmt.Sprintf("影响行数 %d 超过规则集上限 %d，已中止执行", rec.AffectRows, limit)
 			rec.Status, rec.Level = "执行失败", 1
 			recs = append(recs, rec)

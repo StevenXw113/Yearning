@@ -25,7 +25,7 @@ func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckRe
 	if err != nil {
 		return &api.CheckReply{Ok: false, Error: err.Error()}, nil
 	}
-	if err := api.ValidateRules(h.kind, req.Rule); err != nil {
+	if err := api.ValidateRules(h.kind, req.RuleSet); err != nil {
 		return &api.CheckReply{Error: err.Error()}, nil
 	}
 	return h.check(ctx, req)

@@ -35,9 +35,10 @@ func TestAffectRowOverLimit(t *testing.T) {
 // （VALUES 元组数，无需连库）超过 MaxAffectRows 时判「审核不通过」。
 func TestCheckAffectRowLimitOnEstimate(t *testing.T) {
 	sql := "INSERT INTO t (id, name) VALUES (1,'a'),(2,'b'),(3,'c')"
-	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  sql,
-		Rule: &api.AuditRole{MaxAffectRows: 2},
+	rep, err := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     sql,
+		RuleSet: &api.AuditRole{MaxAffectRows: 2},
 	})
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -51,9 +52,10 @@ func TestCheckAffectRowLimitOnEstimate(t *testing.T) {
 	}
 
 	// 未配置上限：估算行数照记，但不拦截
-	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{
-		Sql:  sql,
-		Rule: &api.AuditRole{},
+	rep2, _ := testEngine().Check(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+
+		Sql:     sql,
+		RuleSet: &api.AuditRole{},
 	})
 	if r2 := rep2.Records[0]; r2.AffectRows != 3 || r2.Level != 0 || r2.Error != "" {
 		t.Fatalf("未配置上限应通过且保留估算行数: %+v", r2)

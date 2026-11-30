@@ -13,7 +13,7 @@ func TestProductionQuerySafety(t *testing.T) {
 		`{"find":"orders","find":"other"}`,
 		`{"find":"orders"} {"find":"other"}`,
 	} {
-		if _, _, err := Check(text, Config{Version: RulesVersion, Mode: ModeQuery}); err == nil {
+		if _, _, err := Check(text, Config{Mode: ModeQuery}); err == nil {
 			t.Errorf("查询硬校验应拒绝 %s", text)
 		}
 	}
@@ -21,14 +21,14 @@ func TestProductionQuerySafety(t *testing.T) {
 		`{"find":"orders","filter":{"_id":{"$oid":"507f1f77bcf86cd799439011"}}}`,
 		`{"explain":{"find":"orders","filter":{"_id":1}}}`,
 	} {
-		if _, _, err := Check(text, Config{Version: RulesVersion, Mode: ModeQuery}); err != nil {
+		if _, _, err := Check(text, Config{Mode: ModeQuery}); err != nil {
 			t.Errorf("查询硬校验拒绝了 %s: %v", text, err)
 		}
 	}
 }
 
 func TestProductionQueryHints(t *testing.T) {
-	cfg := Config{Version: RulesVersion, Mode: ModeQuery, QueryForbidNoFilter: true, QueryForbidNoLimit: true}
+	cfg := Config{Mode: ModeQuery, QueryForbidNoFilter: true, QueryForbidNoLimit: true}
 	for _, tc := range []struct {
 		text, rule string
 		want       bool
@@ -61,7 +61,7 @@ func TestProductionWriteRules(t *testing.T) {
 		{`{"delete":"orders","deletes":[{"q":{"a":1},"limit":0.0}]}`, "MongoForbidMultiWrite", true},
 		{`{"delete":"orders","deletes":[{"q":{"_id":1},"limit":1},{"q":{"_id":2},"limit":1}]}`, "MongoForbidMultiWrite", false},
 	} {
-		cfg := Config{Version: RulesVersion, Levels: map[string]string{tc.rule: "warn"}}
+		cfg := Config{Levels: map[string]string{tc.rule: "warn"}}
 		if tc.rule == "MongoForbidUpsert" {
 			cfg.ForbidUpsert = true
 		} else {
@@ -76,7 +76,7 @@ func TestProductionWriteRules(t *testing.T) {
 		if err != nil || hasRule(hits, tc.rule) != tc.want || Blocked(hits) != nil {
 			t.Errorf("Check(%s) = %+v, %v; want %s hit=%v at warn", tc.text, hits, err, tc.rule, tc.want)
 		}
-		if _, hits, err := Check(tc.text, Config{Version: RulesVersion}); err != nil || len(hits) > 0 {
+		if _, hits, err := Check(tc.text, Config{}); err != nil || len(hits) > 0 {
 			t.Errorf("默认关闭时 Check(%s) = %+v, %v", tc.text, hits, err)
 		}
 	}

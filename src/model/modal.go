@@ -275,7 +275,7 @@ type CoreRules struct {
 	ID        uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
 	Desc      string `gorm:"type:longtext;not null" json:"desc"`
 	AuditRole JSON   `gorm:"type:json;" json:"audit_role"`
-	// Definition 是 v2 规则集。当前仅 MongoDB 使用；AuditRole 继续作为旧调用方兼容层。
+	// Definition 是 MongoDB 数据源规则集；AuditRole 是其扁平映射，供引擎请求使用。
 	Definition JSON   `gorm:"type:json;" json:"definition"`
 	Dialect    string `gorm:"type:varchar(32);not null;default ''" json:"dialect"`
 	Scope      string `gorm:"type:varchar(32);not null;default ''" json:"scope"`

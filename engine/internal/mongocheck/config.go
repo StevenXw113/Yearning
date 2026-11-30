@@ -13,10 +13,7 @@ import (
 // IDE 里也能跳转。需要靠反射消灭的不是这些字段，而是「AuditRole 字段 → Config 字段」
 // 那一层手工映射（mongoRulesFrom 里一行一个）——规则一多必漏，漏了不报错，
 // 只是页面勾了不生效。ConfigFromAPI 用名字对应关系自动填，由 archguard 护栏核对。
-const RulesVersion = api.RulesVersion
-
 type Config struct {
-	Version int
 	// ---- 规则开关与参数：字段名与 AuditRole 的 mongo_* 字段一一对应 ----
 	ForbidEmptyFilter      bool
 	ForbidDangerous        bool
@@ -63,9 +60,8 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 	if r == nil {
 		return cfg
 	}
-	cfg.Version = r.MongoRules.Version
-	// 旧线调用方把级别放在顶层 RuleLevels，v2 规则集回转换到 mongodb.RuleLevels；
-	// 两者合并，Mongo 命名空间优先，避免把 warn/observe 误判为默认 error。
+	// 级别可能位于顶层 RuleLevels 或 mongodb.RuleLevels；两者合并，
+	// Mongo 命名空间优先，避免把 warn/observe 误判为默认 error。
 	cfg.Levels = make(map[string]string, len(r.RuleLevels)+len(r.MongoRules.RuleLevels))
 	for name, level := range r.RuleLevels {
 		cfg.Levels[name] = level

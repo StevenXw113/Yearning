@@ -8,7 +8,7 @@ import (
 
 func TestConfigFromAPIRedisNamespace(t *testing.T) {
 	var role api.AuditRole
-	if err := json.Unmarshal([]byte(`{"rule_levels":{"RedisForbidDangerous":"error"},"redis":{"version":1,"redis_forbid_dangerous":true,"redis_max_write_keys":12,"redis_require_ttl":true,"redis_key_prefix":"app:","rule_levels":{"RedisForbidDangerous":"observe"}}}`), &role); err != nil {
+	if err := json.Unmarshal([]byte(`{"rule_levels":{"RedisForbidDangerous":"error"},"redis":{"redis_forbid_dangerous":true,"redis_max_write_keys":12,"redis_require_ttl":true,"redis_key_prefix":"app:","rule_levels":{"RedisForbidDangerous":"observe"}}}`), &role); err != nil {
 		t.Fatal(err)
 	}
 	cfg := ConfigFromAPI(&role, ModeQuery)

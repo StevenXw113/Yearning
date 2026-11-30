@@ -1,54 +1,8 @@
 package engine
 
 import (
-	"encoding/json"
-	"reflect"
-
 	"engine/api"
 )
-
-// UnmarshalLegacyRuleSet 读取 v2 之前把 Mongo/Redis/Doris 开关平铺在顶层的规则集 JSON，
-// 按 Go 字段名映射进当前的分命名空间结构。新格式仍走标准 JSON 反序列化，
-// 这里只补齐平铺键，避免旧数据加载后被当成空规则。
-func UnmarshalLegacyRuleSet(data []byte, out *AuditRole) error {
-	if out == nil {
-		return nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return err
-	}
-	var flat map[string]json.RawMessage
-	if err := json.Unmarshal(data, &flat); err != nil {
-		return err
-	}
-	value := reflect.ValueOf(out).Elem()
-	for name, raw := range flat {
-		// RuleLevel / 版本与顶层字段已由标准反序列化处理， nested 命名空间不能被覆盖。
-		if name == "RuleLevel" || name == "version" || name == "mongodb" || name == "redis" {
-			continue
-		}
-		overlayLegacyField(value, name, raw)
-	}
-	return nil
-}
-
-func overlayLegacyField(value reflect.Value, name string, raw json.RawMessage) bool {
-	for i := 0; i < value.NumField(); i++ {
-		field := value.Field(i)
-		meta := value.Type().Field(i)
-		if meta.Anonymous && field.Kind() == reflect.Struct {
-			if overlayLegacyField(field, name, raw) {
-				return true
-			}
-			continue
-		}
-		if meta.Name != name || !field.CanAddr() {
-			continue
-		}
-		return json.Unmarshal(raw, field.Addr().Interface()) == nil
-	}
-	return false
-}
 
 // AuditRoleFromAPI 将引擎线缆 AuditRole 转回主程序 AuditRole。
 // 与 AuditRoleToAPI 保持显式字段映射，避免 snake_case / PascalCase JSON 往返丢字段。
@@ -123,7 +77,6 @@ func AuditRoleFromAPI(p *api.AuditRole) *AuditRole {
 // MongoRulesFromAPI converts the wire MongoDB namespace back to persisted values.
 func MongoRulesFromAPI(p api.MongoRules) MongoRules {
 	return MongoRules{
-		Version:                     p.Version,
 		MongoForbidEmptyFilter:      p.MongoForbidEmptyFilter,
 		MongoForbidDangerous:        p.MongoForbidDangerous,
 		MongoForbidWhere:            p.MongoForbidWhere,
@@ -154,7 +107,6 @@ func MongoRulesFromAPI(p api.MongoRules) MongoRules {
 // RedisRulesFromAPI converts the wire Redis namespace back to persisted values.
 func RedisRulesFromAPI(p api.RedisRules) RedisRules {
 	return RedisRules{
-		Version:                      p.Version,
 		RedisCommandSyntax:           p.RedisCommandSyntax,
 		RedisUnknownCommand:          p.RedisUnknownCommand,
 		RedisKeyExtraction:           p.RedisKeyExtraction,

@@ -145,13 +145,13 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 	}{
 		{
 			name: "mongodb typed connection", sourceID: "mongo-source", schema: "inventory", command: `db.items.insertOne({name:"book"})`,
-			stored: model.CoreDataSource{SourceId: "mongo-source", DBType: 2, IP: "legacy-mongo.invalid", Port: 1, Username: "mongo-user", AuthDatabase: "legacy-auth", Connection: &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongo-a.invalid,mongo-b.invalid", Port: 27018, AuthDB: "typed-auth"}}},
-			want:   api.DataSource{SourceID: "mongo-source", Kind: "mongodb", Ip: "legacy-mongo.invalid", Port: 1, Username: "mongo-user", Password: "offline-password", AuthDb: "legacy-auth", Connection: &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongo-a.invalid,mongo-b.invalid", Port: 27018, AuthDB: "typed-auth"}}},
+			stored: model.CoreDataSource{SourceId: "mongo-source", DBType: 2, IP: "legacy-mongo.invalid", Port: 1, Username: "mongo-user", AuthDatabase: "legacy-auth", Connection: &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongo-a.invalid,mongo-b.invalid", Port: 27018, AuthDB: "typed-auth"}}},
+			want:   api.DataSource{SourceID: "mongo-source", Kind: "mongodb", Ip: "legacy-mongo.invalid", Port: 1, Username: "mongo-user", Password: "offline-password", AuthDb: "legacy-auth", Connection: &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongo-a.invalid,mongo-b.invalid", Port: 27018, AuthDB: "typed-auth"}}},
 		},
 		{
 			name: "redis typed cluster connection", sourceID: "redis-source", schema: "db0", command: "MSET item book other pen",
-			stored: model.CoreDataSource{SourceId: "redis-source", DBType: 3, IP: "legacy-redis.invalid", Port: 2, Username: "redis-user", Connection: &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "redis-a.invalid,redis-b.invalid", Port: 6380, Mode: "cluster"}}},
-			want:   api.DataSource{SourceID: "redis-source", Kind: "redis", Ip: "legacy-redis.invalid", Port: 2, Username: "redis-user", Password: "offline-password", Connection: &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "redis-a.invalid,redis-b.invalid", Port: 6380, Mode: "cluster"}}},
+			stored: model.CoreDataSource{SourceId: "redis-source", DBType: 3, IP: "legacy-redis.invalid", Port: 2, Username: "redis-user", Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "redis-a.invalid,redis-b.invalid", Port: 6380, Mode: "cluster"}}},
+			want:   api.DataSource{SourceID: "redis-source", Kind: "redis", Ip: "legacy-redis.invalid", Port: 2, Username: "redis-user", Password: "offline-password", Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "redis-a.invalid,redis-b.invalid", Port: 6380, Mode: "cluster"}}},
 		},
 		{
 			name: "mysql legacy ip and TLS", sourceID: "mysql-source", schema: "inventory", command: "UPDATE items SET price=2 WHERE id=1",
@@ -176,7 +176,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 			}
 			beforeCalls, beforeReads := engineCalls.Load(), sourceReads
 			// Client-supplied connection fields must never override the stored source.
-			body, err := json.Marshal(map[string]any{"source_id": tc.sourceID, "data_base": tc.schema, "sql": tc.command, "source": map[string]any{"ip": "attacker.invalid"}, "connection": map[string]any{"version": 999}})
+			body, err := json.Marshal(map[string]any{"source_id": tc.sourceID, "data_base": tc.schema, "sql": tc.command, "source": map[string]any{"ip": "attacker.invalid"}, "connection": map[string]any{"kind": "attacker.invalid"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -234,8 +234,8 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 				if got.Sql != tc.command || got.Schema != tc.schema || got.Mode != "write" || got.Lang != "en" {
 					t.Errorf("Check command/schema/mode/language changed: %+v", got)
 				}
-				if got.Rule == nil || got.Rule.MaxAffectRows != 37 {
-					t.Errorf("audit rule not forwarded: %+v", got.Rule)
+				if got.RuleSet == nil || got.RuleSet.MaxAffectRows != 37 {
+					t.Errorf("audit rule not forwarded: %+v", got.RuleSet)
 				}
 			default:
 				t.Fatal("handler did not send a decodable Check request")

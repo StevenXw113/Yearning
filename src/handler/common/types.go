@@ -1,7 +1,6 @@
 package common
 
-type PageList[T any] struct {
-	Current  int    ` json:"current"`
+type PageList[T any] struct {	Current  int    ` json:"current"`
 	PageSize int    `json:"pageSize"`
 	Expr     Search `json:"expr"`
 	Page     int64  `json:"page"`

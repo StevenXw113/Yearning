@@ -13,21 +13,18 @@ func TestPersistedRuleNamespaceBoundary(t *testing.T) {
 	}{
 		{`{"DMLWhere":true,"legacy_mysql":true,"RuleLevel":{"old":"warn"}}`, true},
 		{`{"mongodb":{},"redis":null}`, true},
-		{`{"mongodb":{"version":0,"MongoForbidWhere":false,"RuleLevel":{}}}`, true},
-		{`{"mongodb":{"version":1,"MongoForbidImmutableId":true,"RuleLevel":{"MongoForbidImmutableId":"warn"}}}`, true},
-		{`{"redis":{"version":1,"RedisRequireTtl":true,"RuleLevel":{"RedisRequireTtl":"warn"}}}`, true},
-		{`{"mongodb":{"MongoForbidWhere":true}}`, false},
-		{`{"redis":{"RedisRequireTtl":true}}`, false},
-		{`{"mongodb":{"version":2}}`, false},
-		{`{"redis":{"version":-1}}`, false},
-		{`{"mongodb":{"version":1,"typo":true}}`, false},
-		{`{"redis":{"version":1,"redis_require_ttl":true}}`, false},
-		{`{"mongodb":{"version":1,"RuleLevel":{"MongoMaxAffectRows":"warn"}}}`, false},
-		{`{"redis":{"version":1,"RuleLevel":{"RedisRequireTTL":"warn"}}}`, false},
-		{`{"mongodb":{"version":1,"rule_levels":{}}}`, false},
-		{`{"mongodb":{"version":1,"MongoForbidWhere":false,"mongoforbidwhere":true}}`, false},
-		{`{"mongodb":{"version":1,"version":0}}`, false},
-		{`{"mongodb":{},"MongoDB":{"version":1}}`, false},
+		{`{"mongodb":{"MongoForbidWhere":false,"RuleLevel":{}}}`, true},
+		{`{"mongodb":{"MongoForbidImmutableId":true,"RuleLevel":{"MongoForbidImmutableId":"warn"}}}`, true},
+		{`{"redis":{"RedisRequireTtl":true,"RuleLevel":{"RedisRequireTtl":"warn"}}}`, true},
+		{`{"mongodb":{"typo":true}}`, false},
+		{`{"redis":{"redis_require_ttl":true}}`, false},
+		{`{"mongodb":{"RuleLevel":{"MongoMaxAffectRows":"warn"}}}`, false},
+		{`{"redis":{"RuleLevel":{"RedisRequireTTL":"warn"}}}`, false},
+		{`{"mongodb":{"rule_levels":{}}}`, false},
+		{`{"mongodb":{"MongoForbidWhere":false,"mongoforbidwhere":true}}`, false},
+		{`{"mongodb":{"MongoForbidWhere":true,"MongoForbidWhere":false}}`, false},
+		{`{"mongodb":{},"MongoDB":{}}`, false},
+		{`{"mongodb":{"RuleLevel":{"UnknownRule":"warn"}}}`, false},
 	} {
 		t.Run(tc.data, func(t *testing.T) {
 			var r AuditRole
@@ -42,14 +39,14 @@ func TestPersistedRuleNamespaceBoundary(t *testing.T) {
 func TestPersistedRuleLimits(t *testing.T) {
 	for _, kind := range []string{"mongodb", "redis"} {
 		for _, value := range []int64{-1, 0, 1} {
-			r := AuditRole{MongoRules: MongoRules{Version: RulesVersion}, RedisRules: RedisRules{Version: RulesVersion}}
+			r := AuditRole{}
 			namespace := reflect.ValueOf(&r.MongoRules).Elem()
 			if kind == "redis" {
 				namespace = reflect.ValueOf(&r.RedisRules).Elem()
 			}
 			for i := 0; i < namespace.NumField(); i++ {
 				field := namespace.Field(i)
-				if namespace.Type().Field(i).Name == "Version" || field.Kind() != reflect.Int {
+				if field.Kind() != reflect.Int {
 					continue
 				}
 				field.SetInt(value)

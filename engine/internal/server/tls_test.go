@@ -114,7 +114,8 @@ func TestMTLSEndToEnd(t *testing.T) {
 
 	clientPool := x509.NewCertPool()
 	clientPool.AppendCertsFromPEM(mustRead(t, caPath))
-	body, _ := json.Marshal(&api.CheckRequest{Sql: "SELECT 1"})
+	body, _ := json.Marshal(&api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: "SELECT 1"})
 
 	// 带客户端证书：可用
 	cert, err := tls.LoadX509KeyPair(clientCert, clientKey)
@@ -147,7 +148,8 @@ func TestMTLSEndToEnd(t *testing.T) {
 func TestPlainStillWorks(t *testing.T) {
 	srv := httptest.NewServer(NewHandler(NewEngine(), ""))
 	defer srv.Close()
-	body, _ := json.Marshal(&api.CheckRequest{Sql: "SELECT 1"})
+	body, _ := json.Marshal(&api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+		Sql: "SELECT 1"})
 	rep, err := http.Post(srv.URL+"/v1/check", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("明文模式不应受影响: %v", err)

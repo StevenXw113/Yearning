@@ -11,13 +11,14 @@
     <a-form-item>
       <a-input
         v-model:value="mfaForm.code"
+        class="login-input login-code"
         :placeholder="$t('user.mfa.code')"
-        style="border-radius: 10px; letter-spacing: 4px"
+        :aria-label="$t('user.mfa.code')"
         :maxlength="6"
         @press-enter="() => mfaConfirm()"
       />
     </a-form-item>
-    <a-button type="dashed" block ghost @click="mfaConfirm">{{
+    <a-button type="primary" block @click="mfaConfirm">{{
       $t('common.signin')
     }}</a-button>
     <a-button type="text" block style="margin-top: 10px" @click="backToLogin">
@@ -29,28 +30,30 @@
     <a-form-item>
       <a-input
         v-model:value="loginForm.username"
+        class="login-input"
         :placeholder="$t('user.username')"
-        style="border-radius: 10px"
+        :aria-label="$t('user.username')"
       />
     </a-form-item>
     <a-form-item>
       <a-input
         v-model:value="loginForm.password"
+        class="login-input"
         :placeholder="$t('user.password')"
-        style="border-radius: 10px"
+        :aria-label="$t('user.password')"
         type="password"
         @press-enter="() => userSignIn()"
       />
     </a-form-item>
-    <a-button type="dashed" block ghost @click="userSignIn">{{
+    <a-button type="primary" block @click="userSignIn">{{
       $t('common.signin')
     }}</a-button>
     <a-button
       v-if="oidcEnabled"
+      class="login-secondary"
       type="dashed"
       block
       ghost
-      style="margin-top: 10px"
       @click="oidcSignIn"
       >OIDC {{ $t('common.signin') }}
     </a-button>
@@ -155,30 +158,38 @@
 </script>
 
 <style lang="less" scoped>
-  .ant-input {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    font-variant: tabular-nums;
-    list-style: none;
-    font-feature-settings: 'tnum';
-    position: relative;
-    display: inline-block;
-    width: 100%;
-    min-width: 0;
-    padding: 4px 11px;
-    color: rgba(255, 255, 255, 0.85);
+  /* 登录页在照片背景上：输入表面与描边都要足够可见，文字对比 >= 4.5:1。 */
+  :deep(.login-input.ant-input) {
+    height: 40px;
+    padding: 8px 12px;
+    color: #ffffff;
     font-size: 14px;
-    line-height: 1.5715;
-    background-color: rgba(255, 255, 255, 0);
-    background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 2px;
-    transition: all 0.3s;
+    background-color: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    border-radius: var(--ui-radius);
+    transition: border-color 150ms ease, box-shadow 150ms ease,
+      background-color 150ms ease;
+
+    &::placeholder {
+      color: rgba(255, 255, 255, 0.68);
+    }
+
+    &:hover,
+    &:focus {
+      background-color: rgba(15, 23, 42, 0.72);
+      border-color: #6ea8d8;
+      box-shadow: 0 0 0 2px rgba(110, 168, 216, 0.28);
+    }
   }
 
-  .ant-btn.ant-btn-background-ghost {
-    color: rgba(255, 255, 255, 0.85);
-    border-color: rgba(255, 255, 255, 0.25);
+  :deep(.login-code.ant-input) {
+    letter-spacing: 4px;
+    text-align: center;
+  }
+
+  :deep(.login-secondary.ant-btn-background-ghost) {
+    margin-top: var(--ui-space-2);
+    color: rgba(255, 255, 255, 0.92);
+    border-color: rgba(255, 255, 255, 0.4);
   }
 </style>

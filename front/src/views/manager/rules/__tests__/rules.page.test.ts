@@ -68,7 +68,7 @@ describe('rules.vue 分类页签', () => {
 });
 
 describe('rules.vue engine namespaces', () => {
-  it('creates rules with version 1 MongoDB and Redis defaults even on the MySQL tab', async () => {
+  it('creates rules without version fields even on the MySQL tab', async () => {
     const wrapper = mount(rules, {
       props: { desc: 'new rules', isAdd: true, engine: 'mysql' },
       global: { plugins: [Antd, i18n] },
@@ -83,12 +83,12 @@ describe('rules.vue engine namespaces', () => {
       .trigger('click');
     expect(vi.mocked(addRules).mock.lastCall?.[0]).toMatchObject({
       desc: 'new rules',
-      audit_role: { mongodb: { version: 1 }, redis: { version: 1 } },
     });
+    expect(vi.mocked(addRules).mock.lastCall?.[0].audit_role).toEqual({});
     wrapper.unmount();
   });
 
-  it('saves global SQL rules with both engine namespace versions', async () => {
+  it('saves global SQL rules without version metadata', async () => {
     const wrapper = mount(rules, {
       props: { desc: '', global: true, engine: 'mysql' },
       global: { plugins: [Antd, i18n] },
@@ -105,20 +105,18 @@ describe('rules.vue engine namespaces', () => {
     expect(vi.mocked(updateGlobalRules).mock.lastCall?.[0]).toEqual({
       DMLWhere: true,
       RuleLevel: { DMLWhere: 'warn' },
-      mongodb: { version: 1 },
-      redis: { version: 1 },
     });
     wrapper.unmount();
   });
 
-  it('preserves unknown namespace versions for server rejection', async () => {
+  it('preserves canonical namespace configuration without version fields', async () => {
     const wrapper = mount(rules, {
       props: { desc: 'unsupported', engine: 'mysql' },
       global: { plugins: [Antd, i18n] },
     });
     const audit = {
-      mongodb: { version: 2, MongoForbidEmptyFilter: true },
-      redis: { version: 3, RedisCommandSyntax: true },
+      mongodb: { MongoForbidEmptyFilter: true },
+      redis: { RedisCommandSyntax: true },
     };
     (
       wrapper.vm as unknown as {
@@ -133,7 +131,10 @@ describe('rules.vue engine namespaces', () => {
           i18n.global.t('common.save').replace(/\s/g, ''),
       )!
       .trigger('click');
-    expect(vi.mocked(updateRules).mock.lastCall?.[0].audit_role).toEqual(audit);
+    const saved = vi.mocked(updateRules).mock.lastCall?.[0].audit_role;
+    expect(saved).toEqual(audit);
+    expect(saved?.mongodb).not.toHaveProperty('version');
+    expect(saved?.redis).not.toHaveProperty('version');
     wrapper.unmount();
   });
 
@@ -161,11 +162,10 @@ describe('rules.vue engine namespaces', () => {
         DMLWhere: true,
         RuleLevel: { DMLWhere: 'warn' },
         [namespace]: {
-          version: 1,
           [name]: true,
           RuleLevel: { [name]: 'observe' },
         },
-        [other]: { version: 0 },
+        [other]: {},
       };
       (
         wrapper.vm as unknown as {
@@ -201,13 +201,13 @@ describe('rules.vue engine namespaces', () => {
         DMLWhere: true,
         RuleLevel: { DMLWhere: 'warn' },
         [namespace]: {
-          version: 1,
           [name]: false,
           RuleLevel: { [name]: 'warn' },
         },
-        [other]: { version: 1 },
+        [other]: {},
       });
       expect(payload).not.toHaveProperty(name);
+      expect(payload[namespace]).not.toHaveProperty('version');
       expect(payload.RuleLevel).not.toHaveProperty(name);
       await row!.findComponent({ name: 'ASelect' }).vm.$emit('change', '');
       await wrapper

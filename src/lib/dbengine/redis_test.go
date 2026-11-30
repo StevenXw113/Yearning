@@ -27,7 +27,7 @@ func TestRedisChangeUsesSharedCommandValidation(t *testing.T) {
 func TestRedisListsRespectCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := (redisEngine{}).ListDatabases(ctx, nil); err != context.Canceled {
+	if _, err := (redisEngine{}).ListDatabases(ctx, nil, false); err != context.Canceled {
 		t.Fatalf("databases cancellation: %v", err)
 	}
 	if _, err := (redisEngine{}).ListCollections(ctx, nil, "db0"); err != context.Canceled {

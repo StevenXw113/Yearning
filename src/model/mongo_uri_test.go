@@ -58,5 +58,5 @@ func TestMongoURIInvalidReturnsEmpty(t *testing.T) {
 }
 
 func mongoTestConnection(address string, port int, authDB string) *api.ConnectionConfig {
-	return &api.ConnectionConfig{Version: 1, Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: address, Port: port, AuthDB: authDB}}
+	return &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: address, Port: port, AuthDB: authDB}}
 }

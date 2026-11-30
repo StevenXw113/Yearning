@@ -19,7 +19,7 @@ func TestKeyspaceDatabases(t *testing.T) {
 }
 
 func TestRedisSharedConfig(t *testing.T) {
-	s := &CoreDataSource{Connection: &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "proxy"}}, Username: "app"}
+	s := &CoreDataSource{Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "proxy"}}, Username: "app"}
 	cfg, err := s.redisConfig("secret", 2)
 	if err != nil {
 		t.Fatal(err)

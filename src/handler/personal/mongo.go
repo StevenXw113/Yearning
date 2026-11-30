@@ -2,7 +2,6 @@ package personal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -18,7 +17,6 @@ import (
 	"engine/mongodb"
 
 	"engine/api"
-	"engine/ruleset"
 
 	"github.com/cookieY/yee"
 	"github.com/vmihailenco/msgpack/v5"
@@ -115,24 +113,20 @@ func socketMongoResults(c yee.Context, ws *websocket.Conn, u model.CoreDataSourc
 const querySideCheckTimeout = 30 * time.Second
 
 // checkQuerySide 在执行查询前完成规则审核；规则加载和引擎错误均阻断取数。
-// v2 规则集按数据源隔离：命中生产强制审核标签时规则集不可用直接阻断，
+// 规则集按数据源隔离：命中生产强制审核标签时规则集不可用直接阻断，
 // 非生产环境按存量宽松语义在审计记录里留痕。
 func checkQuerySide(source *model.CoreDataSource, schema, command string) (string, error) {
 	if source == nil {
 		return "", errors.New("数据源为空")
 	}
 	required := model.ProductionAuditRequired(source)
-	ruleSet, rule, rerr := factory.CheckDataSourceRuleSet(source)
+	_, rule, rerr := factory.CheckDataSourceRuleSet(source)
 	if rerr != nil {
 		return queryAuditUnavailable(required, "规则集加载失败", rerr)
 	}
-	ruleSetJSON, err := mongoRuleSetJSON(ruleSet)
-	if err != nil {
-		return queryAuditUnavailable(required, "规则集序列化失败", err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), querySideCheckTimeout)
 	defer cancel()
-	return checkQueryPolicyWithRuleSet(ctx, source, schema, command, ruleSetJSON,
+	return checkQueryPolicy(ctx, source, schema, command,
 		func(int) (*engine.AuditRole, error) { return rule, nil },
 		func(ctx context.Context, req *api.CheckRequest) (*api.CheckReply, error) {
 			client, err := calls.Client()
@@ -145,11 +139,6 @@ func checkQuerySide(source *model.CoreDataSource, schema, command string) (strin
 
 func checkQueryPolicy(ctx context.Context, source *model.CoreDataSource, schema, command string,
 	load func(int) (*engine.AuditRole, error), check func(context.Context, *api.CheckRequest) (*api.CheckReply, error)) (string, error) {
-	return checkQueryPolicyWithRuleSet(ctx, source, schema, command, nil, load, check)
-}
-
-func checkQueryPolicyWithRuleSet(ctx context.Context, source *model.CoreDataSource, schema, command string, ruleSetJSON []byte,
-	load func(int) (*engine.AuditRole, error), check func(context.Context, *api.CheckRequest) (*api.CheckReply, error)) (string, error) {
 	if source == nil {
 		return "", errors.New("数据源为空")
 	}
@@ -157,12 +146,12 @@ func checkQueryPolicyWithRuleSet(ctx context.Context, source *model.CoreDataSour
 	if err != nil {
 		return "", fmt.Errorf("查询规则加载失败: %w", err)
 	}
-	if rule == nil && len(ruleSetJSON) == 0 {
+	if rule == nil {
 		return "", errors.New("查询规则为空")
 	}
 	rep, err := check(ctx, &api.CheckRequest{
 		Sql: command, Schema: schema, Source: &api.DataSource{Kind: calls.DataSourceKind(source.DBType)},
-		Lang: model.C.General.Lang, Rule: engine.AuditRoleToAPI(rule), RuleSet: ruleSetJSON, Mode: engine.CheckModeQuery,
+		Lang: model.C.General.Lang, RuleSet: engine.AuditRoleToAPI(rule), Mode: engine.CheckModeQuery,
 	})
 	if err != nil {
 		return "", fmt.Errorf("查询规则审核不可用: %w", err)
@@ -322,13 +311,6 @@ func mongoDisplay(v interface{}) interface{} {
 		}
 		return string(b)
 	}
-}
-
-func mongoRuleSetJSON(def *ruleset.Definition) ([]byte, error) {
-	if def == nil {
-		return nil, nil
-	}
-	return json.Marshal(def)
 }
 
 func queryAuditUnavailable(required bool, stage string, err error) (string, error) {

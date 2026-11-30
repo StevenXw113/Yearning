@@ -18,16 +18,16 @@ func TestRedisOutcomeRetainsPartialAndUnknown(t *testing.T) {
 	}
 }
 func TestRedisExecutionRechecksPolicyBeforeConnect(t *testing.T) {
-	rules := &api.AuditRole{RedisRules: api.RedisRules{Version: 1}}
+	rules := &api.AuditRole{RedisRules: api.RedisRules{}}
 	rules.RedisKeyPrefix = "app:"
-	rep, err := NewEngine().Exec(context.Background(), &api.ExecRequest{Source: &api.DataSource{Kind: "redis"}, Order: &api.Order{Sql: "SET other:k v EX 60", DataBase: "db0"}, Rules: rules})
+	rep, err := NewEngine().Exec(context.Background(), &api.ExecRequest{Source: &api.DataSource{Kind: "redis"}, Order: &api.Order{Sql: "SET other:k v EX 60", DataBase: "db0"}, RuleSet: rules})
 	if err != nil || rep.Ok || !strings.Contains(rep.Error, "app:") || rep.ExecutionState != "not_started" {
 		t.Fatalf("expected policy refusal: %+v, %v", rep, err)
 	}
 }
 
 func TestRedisProxyWriteRefusedBeforeConnection(t *testing.T) {
-	rep, err := NewEngine().Exec(context.Background(), &api.ExecRequest{Source: &api.DataSource{Kind: "redis", Connection: &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "unreachable.invalid", Mode: "proxy"}}}, Order: &api.Order{Sql: "SET app:k v EX 60", DataBase: "db0"}, Rules: &api.AuditRole{RedisRules: api.RedisRules{Version: 1}}})
+	rep, err := NewEngine().Exec(context.Background(), &api.ExecRequest{Source: &api.DataSource{Kind: "redis", Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "unreachable.invalid", Mode: "proxy"}}}, Order: &api.Order{Sql: "SET app:k v EX 60", DataBase: "db0"}, RuleSet: &api.AuditRole{RedisRules: api.RedisRules{}}})
 	if err != nil || rep.Ok || !strings.Contains(rep.Error, "proxy") || rep.ExecutionState != "not_started" {
 		t.Fatalf("proxy write accepted: %+v %v", rep, err)
 	}

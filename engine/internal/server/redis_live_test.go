@@ -74,7 +74,7 @@ func TestRedisLiveIntegration(t *testing.T) {
 	prefix := "yearning:redis-engine-test:" + id + ":"
 	source := &api.DataSource{
 		SourceID: "redis-live-" + id, Kind: "redis",
-		Connection: &api.ConnectionConfig{Version: 1, Kind: "redis", Redis: &api.RedisConnectionConfig{Address: addr, Mode: "standalone"}},
+		Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: addr, Mode: "standalone"}},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -134,11 +134,11 @@ func TestRedisLiveIntegration(t *testing.T) {
 
 	e := NewEngine()
 	rules := func(limit int32) *api.AuditRole {
-		return &api.AuditRole{RedisRules: api.RedisRules{Version: 1, RedisKeyPrefix: prefix, RedisMaxWriteKeys: limit}}
+		return &api.AuditRole{RedisRules: api.RedisRules{RedisKeyPrefix: prefix, RedisMaxWriteKeys: limit}}
 	}
 	check := func(t *testing.T, command string, db int, policy *api.AuditRole) *api.Record {
 		t.Helper()
-		reply, err := e.Check(ctx, &api.CheckRequest{Source: source, Sql: command, Schema: "db" + strconv.Itoa(db), Mode: "write", Rule: policy})
+		reply, err := e.Check(ctx, &api.CheckRequest{Source: source, Sql: command, Schema: "db" + strconv.Itoa(db), Mode: "write", RuleSet: policy})
 		if err != nil || reply == nil || !reply.Ok || reply.Error != "" || len(reply.Records) != 1 || reply.Records[0] == nil {
 			t.Fatalf("Engine.Check: reply=%+v err=%v", reply, err)
 		}
@@ -146,7 +146,7 @@ func TestRedisLiveIntegration(t *testing.T) {
 	}
 	execute := func(t *testing.T, command string, db int, workID string, policy *api.AuditRole) *api.ExecReply {
 		t.Helper()
-		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, Rules: policy, Order: &api.Order{
+		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, Order: &api.Order{
 			Sql: command, DataBase: "db" + strconv.Itoa(db), SourceId: source.SourceID, WorkId: workID,
 		}})
 		if err != nil || reply == nil {
@@ -176,7 +176,7 @@ func TestRedisLiveIntegration(t *testing.T) {
 		if err := json.Unmarshal([]byte(reply.RecoveryPlan), &plan); err != nil {
 			t.Fatalf("decode bound recovery candidate: %v", err)
 		}
-		if plan.Version != 1 || plan.Kind != "redis" || plan.Mode != "manual_review" || !plan.RequiresManualApproval || plan.DB != db || plan.Database != "db"+strconv.Itoa(db) || plan.SourceID != source.SourceID || plan.WorkID != workID || len(plan.SourceFingerprint) != 64 || !slices.Equal(plan.Keys, wantKeys) || len(plan.Pre) != len(wantKeys) || len(plan.Post) != len(wantKeys) {
+		if plan.Kind != "redis" || plan.Mode != "manual_review" || !plan.RequiresManualApproval || plan.DB != db || plan.Database != "db"+strconv.Itoa(db) || plan.SourceID != source.SourceID || plan.WorkID != workID || len(plan.SourceFingerprint) != 64 || !slices.Equal(plan.Keys, wantKeys) || len(plan.Pre) != len(wantKeys) || len(plan.Post) != len(wantKeys) {
 			t.Fatalf("invalid bound manual recovery candidate: %+v", plan)
 		}
 		for i, k := range wantKeys {

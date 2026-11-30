@@ -14,10 +14,9 @@ import (
 
 func TestNormalizeMongoRuleSetFromDefinition(t *testing.T) {
 	def := ruleset.Definition{
-		SchemaVersion: ruleset.SchemaVersion,
-		Dialect:       ruleset.DialectMongoDB,
-		Scope:         ruleset.ScopeDataSource,
-		Settings:      ruleset.Settings{MaxAffectRows: 100},
+		Dialect:  ruleset.DialectMongoDB,
+		Scope:    ruleset.ScopeDataSource,
+		Settings: ruleset.Settings{MaxAffectRows: 100},
 		Rules: []ruleset.Rule{
 			{ID: "mongo.multi_write", Enabled: true, Level: ruleset.LevelError},
 			{ID: "mongo.large_in_list", Enabled: true, Level: ruleset.LevelWarn, Params: json.RawMessage(`{"max_items":50}`)},
@@ -33,74 +32,36 @@ func TestNormalizeMongoRuleSetFromDefinition(t *testing.T) {
 	}
 	var old engine.AuditRole
 	if err := rule.AuditRole.UnmarshalToJSON(&old); err != nil {
-		t.Fatalf("兼容层 JSON 非法: %v", err)
+		t.Fatalf("Definition 转换出的 AuditRole 非法: %v", err)
 	}
 	if !old.MongoForbidMultiWrite || old.MongoLargeInList != 50 || old.MongoMaxAffectRows != 100 {
-		t.Fatalf("v2 -> 兼容层转换错误: %#v", old)
+		t.Fatalf("Definition -> AuditRole 转换错误: %#v", old)
 	}
 	if rule.Dialect != string(ruleset.DialectMongoDB) || rule.Scope != string(ruleset.ScopeDataSource) {
 		t.Fatalf("规则集元数据错误: dialect=%q scope=%q", rule.Dialect, rule.Scope)
 	}
 }
 
-func TestNormalizeMongoRuleSetFromLegacy(t *testing.T) {
-	rule := &model.CoreRules{AuditRole: model.JSON(`{
-		"MongoForbidMultiWrite": true,
-		"MongoForbidAdminCommand": true,
-		"MongoLargeInList": 50,
-		"MongoMaxAffectRows": 100
-	}`)}
-	if err := normalizeMongoRuleSet(rule); err != nil {
-		t.Fatalf("normalizeMongoRuleSet() error = %v", err)
-	}
-	def, err := ruleset.Decode(rule.Definition)
-	if err != nil {
-		t.Fatalf("规则集 Definition 非法: %v", err)
-	}
-	for _, id := range []string{"mongo.multi_write", "mongo.collection.drop", "mongo.collection.rename", "mongo.account.privilege", "mongo.large_in_list"} {
-		rule, ok := def.Rule(id)
-		if !ok || !rule.Enabled {
-			t.Fatalf("旧规则转换后缺少 %s: %#v", id, def.Rules)
-		}
+func TestNormalizeMongoRuleSetRequiresDefinition(t *testing.T) {
+	rule := &model.CoreRules{Dialect: string(ruleset.DialectMongoDB), AuditRole: model.JSON(`{"MongoForbidMultiWrite":true}`)}
+	if err := normalizeMongoRuleSet(rule); err == nil || !strings.Contains(err.Error(), "不能为空") {
+		t.Fatalf("expected empty-definition rejection, got %v", err)
 	}
 }
 
-func TestNormalizeMongoRuleSetRejectsMixedDialects(t *testing.T) {
-	rule := &model.CoreRules{AuditRole: model.JSON(`{
-		"MongoForbidMultiWrite": true,
-		"RedisDeleteKey": true,
-		"RuleLevel": {"DDLForbidTruncate":"error"}
-	}`)}
-	if err := normalizeMongoRuleSet(rule); err == nil || !strings.Contains(err.Error(), "非 MongoDB") {
-		t.Fatalf("expected mixed-dialect rejection, got %v", err)
+func TestNormalizeMongoRuleSetRejectsNonMongoDefinition(t *testing.T) {
+	rule := &model.CoreRules{Dialect: string(ruleset.DialectMySQL), Definition: model.JSON(`{"dialect":"mysql"}`)}
+	if err := normalizeMongoRuleSet(rule); err == nil || !strings.Contains(err.Error(), "仅 MongoDB") {
+		t.Fatalf("expected non-Mongo definition rejection, got %v", err)
 	}
 }
 
-func TestRestoreMongoRuleSetFromHistory(t *testing.T) {
-	current := &model.CoreRules{Dialect: "mongodb", Definition: []byte(`{"schema_version":2}`)}
-	restored, err := restoreRuleSetFromHistory(current, model.JSON(`{"MongoForbidMultiWrite":true}`))
-	if err != nil {
-		t.Fatalf("restoreRuleSetFromHistory() error = %v", err)
-	}
-	if restored.Dialect != "mongodb" || restored.Scope != "data_source" || len(restored.Definition) == 0 {
-		t.Fatalf("MongoDB rollback did not rebuild v2 fields: %#v", restored)
-	}
-	def, err := ruleset.Decode(restored.Definition)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rule, ok := def.Rule("mongo.multi_write"); !ok || !rule.Enabled {
-		t.Fatalf("MongoDB rollback lost stable rule ID: %#v", def.Rules)
-	}
-}
-
-func TestRuleSetHistorySnapshotRoundTrip(t *testing.T) {
+func TestDecodeRuleSetHistorySnapshotRoundTrip(t *testing.T) {
 	rule := &model.CoreRules{
 		ID:        42,
 		Desc:      "imported",
 		AuditRole: model.JSON(`{"MongoForbidMultiWrite":true}`),
 		Definition: model.JSON(`{
-			"schema_version": 2,
 			"dialect": "mongodb",
 			"scope": "data_source",
 			"settings": {"max_affect_rows": 100},
@@ -112,15 +73,15 @@ func TestRuleSetHistorySnapshotRoundTrip(t *testing.T) {
 		Dialect: string(ruleset.DialectMongoDB),
 		Scope:   string(ruleset.ScopeDataSource),
 	}
-	data, err := json.Marshal(ruleSetHistorySnapshotFromRule(rule))
+	raw, err := json.Marshal(rule)
 	if err != nil {
-		t.Fatalf("marshal snapshot failed: %v", err)
+		t.Fatalf("marshal CoreRules failed: %v", err)
 	}
-	decoded, err := decodeRuleSetHistorySnapshot(data)
+	decoded, err := decodeRuleSetHistorySnapshot(raw)
 	if err != nil {
 		t.Fatalf("decodeRuleSetHistorySnapshot() error = %v", err)
 	}
-	restored, err := restoreRuleSetFromHistory(nil, decoded)
+	restored, err := restoreRuleSetFromHistory(decoded)
 	if err != nil {
 		t.Fatalf("restoreRuleSetFromHistory() error = %v", err)
 	}
@@ -146,22 +107,22 @@ func TestRuleSetHistorySnapshotRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRuleSetHistorySnapshotRejectsCreationBeforeState(t *testing.T) {
-	data, err := json.Marshal(ruleSetHistorySnapshotFromRule(nil))
+func TestDecodeRuleSetHistorySnapshotRejectsCreationBeforeState(t *testing.T) {
+	// 新增规则集时 before 为 nil，序列化成 null，回滚必须被拒绝。
+	raw, err := json.Marshal((*model.CoreRules)(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeRuleSetHistorySnapshot(data); err == nil || !strings.Contains(err.Error(), "无法回滚") {
+	if _, err := decodeRuleSetHistorySnapshot(raw); err == nil || !strings.Contains(err.Error(), "无法回滚") {
 		t.Fatalf("decodeRuleSetHistorySnapshot() error = %v, want empty snapshot rollback rejection", err)
 	}
 }
 
 func TestNormalizeMongoRuleSetEnforcesDBAApprovalRules(t *testing.T) {
 	def := ruleset.Definition{
-		SchemaVersion: ruleset.SchemaVersion,
-		Dialect:       ruleset.DialectMongoDB,
-		Dialects:      []string{string(ruleset.DialectMongoDB)},
-		Scope:         ruleset.ScopeDataSource,
+		Dialect:  ruleset.DialectMongoDB,
+		Dialects: []string{string(ruleset.DialectMongoDB)},
+		Scope:    ruleset.ScopeDataSource,
 		Rules: []ruleset.Rule{
 			{ID: "mongo.multi_write", Enabled: true, Level: ruleset.LevelError},
 			{ID: "mongo.collection.drop", Enabled: false, Level: ruleset.LevelError},

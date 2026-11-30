@@ -16,10 +16,7 @@ import (
 //
 // 多参数规则统一压在一个字段里（例如 DbScope 写成 "0-15"），
 // 因为 AuditRole 的 Redis* 开关与规则必须一一对应，一条规则只给一个开关。
-const RulesVersion = api.RulesVersion
-
 type Config struct {
-	Version int
 	// ---- 基础校验与权限 ----
 	// CommandSyntax 校验命令、子命令、参数数量与选项组合
 	CommandSyntax bool
@@ -132,7 +129,6 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 	if r == nil {
 		return cfg
 	}
-	cfg.Version = r.RedisRules.Version
 	cfg.Levels = r.RedisRules.RuleLevels
 
 	src := reflect.ValueOf(r.RedisRules)

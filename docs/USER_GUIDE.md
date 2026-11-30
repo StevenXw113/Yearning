@@ -1,15 +1,14 @@
 # MongoDB / Redis 配置与执行结果
 
-本文说明当前 MongoDB / Redis 数据源、规则、查询和结果契约。升级前请备份平台配置与业务数据，并在测试环境重新验证数据源和规则。非 MySQL 旧开发数据源必须重新配置；MongoDB / Redis 历史连接配置、扁平规则及旧执行结果格式不提供兼容读取或自动迁移。MySQL 既有扁平规则和旧结果列继续保留。
+本文说明当前 MongoDB / Redis 数据源、规则、查询和结果契约。升级前请备份平台配置与业务数据，并在测试环境重新验证数据源和规则。所有数据源统一使用当前单一契约；MongoDB / Redis 旧连接配置、扁平规则及旧执行结果格式不读取、不自动迁移。MySQL 既有扁平规则继续沿用。
 
 ## 数据源连接
 
-MongoDB / Redis 数据源使用 `api.ConnectionConfig` 版本 1 契约，由 `CoreDataSource.Connection` 作为 JSON 持久化，对外字段名为 `connection`。`version` 必须为 `1`，`kind` 必须与数据源引擎一致；MongoDB 使用 `mongodb`，Redis 使用 `redis`，且只填写对应引擎的连接对象。以下为连接部分示例，认证和 TLS 使用公共字段，密码加密存储，TLS PEM 使用独立字段，不放入 `connection`：
+MongoDB / Redis 数据源使用 `api.ConnectionConfig` 当前契约，由 `CoreDataSource.Connection` 作为 JSON 持久化，对外字段名为 `connection`。`kind` 必须与数据源引擎一致；MongoDB 使用 `mongodb`，Redis 使用 `redis`，且只填写对应引擎的连接对象。以下为连接部分示例，认证和 TLS 使用公共字段，密码加密存储，TLS PEM 使用独立字段，不放入 `connection`：
 
 ```json
 {
   "connection": {
-    "version": 1,
     "kind": "mongodb",
     "mongodb": {
       "address": "mongodb://mongo-a.example:27017,mongo-b.example:27017/?replicaSet=rs0&tls=true",
@@ -23,7 +22,6 @@ MongoDB / Redis 数据源使用 `api.ConnectionConfig` 版本 1 契约，由 `Co
 ```json
 {
   "connection": {
-    "version": 1,
     "kind": "redis",
     "redis": {
       "address": "redis.example",
@@ -34,7 +32,7 @@ MongoDB / Redis 数据源使用 `api.ConnectionConfig` 版本 1 契约，由 `Co
 }
 ```
 
-MongoDB 的地址、端口和认证库分别使用 `connection.mongodb.address`、`connection.mongodb.port`、`connection.mongodb.auth_db`；Redis 使用 `connection.redis.address`、`connection.redis.port`、`connection.redis.mode`。连接对象缺失、版本不支持或引擎不匹配时必须修正配置，不从旧 `IP` / `Port`（JSON 中为 `ip` / `port`）、`redis_mode` 或 MongoDB 旧 `auth_database` 字段回退补值。非 MySQL 旧开发数据源不能直接沿用旧字段，升级后请在数据源管理页重新配置并测试连接。
+MongoDB 的地址、端口和认证库分别使用 `connection.mongodb.address`、`connection.mongodb.port`、`connection.mongodb.auth_db`；Redis 使用 `connection.redis.address`、`connection.redis.port`、`connection.redis.mode`。连接对象缺失或引擎不匹配时必须修正配置，不从旧 `IP` / `Port`（JSON 中为 `ip` / `port`）、`redis_mode` 或 MongoDB 旧 `auth_database` 字段回退补值。非 MySQL 旧开发数据源不能直接沿用旧字段，升级后请在数据源管理页重新配置并测试连接。
 
 MongoDB 地址支持主机名/IP、逗号分隔的 seed 列表、完整 `mongodb://` 或 `mongodb+srv://` URI。裸主机默认端口为 27017；URI 自带端口及连接选项。完整 URI 示例：
 
@@ -62,18 +60,16 @@ MongoDB 和 Redis 的 CA、客户端证书、私钥字段填写 PEM 内容；客
 
 在规则管理页分别检查并保存 MongoDB 和 Redis 配置，包括开关、阈值与级别。MySQL 的规则字段和 `RuleLevel` 保持顶层结构；PostgreSQL 目前复用 SQL 规则，Doris 保持现有字段结构。
 
-规则管理 API / 平台持久化 JSON 将 MongoDB 和 Redis 配置分别放在 `mongodb`、`redis` 下，每个引擎拥有自己的 `RuleLevel` 和 `version`。非空命名空间必须使用 `version: 1`，未知版本会被拒绝；空命名空间可以按 `version: 0` 保存，但不能用于该引擎执行。规则页默认对象及保存 payload 为 MongoDB / Redis 补齐 `version: 1`。下面仅展示结构片段，请勿用它覆盖完整规则集：
+规则管理 API / 平台持久化 JSON 将 MongoDB 和 Redis 配置分别放在 `mongodb`、`redis` 下，每个引擎拥有自己的 `RuleLevel`。规则页保存 payload 直接使用这一命名空间结构，不写入版本字段。下面仅展示结构片段，请勿用它覆盖完整规则集：
 
 ```json
 {
   "RuleLevel": {},
   "mongodb": {
-    "version": 1,
     "MongoForbidEmptyFilter": true,
     "RuleLevel": { "MongoForbidEmptyFilter": "error" }
   },
   "redis": {
-    "version": 1,
     "RedisForbidDangerous": true,
     "RuleLevel": { "RedisForbidDangerous": "error" }
   }
@@ -82,7 +78,7 @@ MongoDB 和 Redis 的 CA、客户端证书、私钥字段填写 PEM 内容；客
 
 主程序到引擎的规则 API 同样使用 `mongodb` / `redis` 命名空间，叶子字段转成 `mongo_forbid_empty_filter` 等 snake_case 名称，级别容器为 `rule_levels`。不要将内部引擎 API 的字段名直接粘贴到规则管理 JSON。
 
-旧顶层 MongoDB / Redis 字段及级别不会再作为兼容来源读取。请重新核对规则，避免误以为升级前的扁平设置仍然生效。
+规则只从 `mongodb` / `redis` 命名空间读取。请重新核对规则，避免误以为升级前的扁平设置仍然生效。
 
 ## MongoDB 查询限额
 
