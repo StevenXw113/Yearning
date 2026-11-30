@@ -9,11 +9,24 @@ export type ConnectionConfig =
       kind: 'mongodb';
       mongodb: { address: string; port: number; auth_db: string };
       redis?: never;
+      postgres?: never;
     }
   | {
       kind: 'redis';
       redis: { address: string; port: number; mode: RedisMode };
       mongodb?: never;
+      postgres?: never;
+    }
+  | {
+      kind: 'postgres';
+      postgres: {
+        address: string;
+        port: number;
+        database: string;
+        ssl_mode: 'disable' | 'require' | 'verify-full';
+      };
+      mongodb?: never;
+      redis?: never;
     };
 
 export interface Source {

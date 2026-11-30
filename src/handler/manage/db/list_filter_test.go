@@ -51,13 +51,14 @@ func TestFetchSourceFiltersTypedAddresses(t *testing.T) {
 				for _, fragment := range []string{
 					"CASE db_type WHEN ? THEN CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'mongodb' THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.mongodb.address')) END",
 					"WHEN ? THEN CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'redis' THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.redis.address')) END",
+					"WHEN ? THEN CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'postgres' THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.postgres.address')) END",
 					"ELSE ip END LIKE ?",
 				} {
 					if !strings.Contains(q.sql, fragment) {
 						t.Errorf("address filter missing %q: %s", fragment, q.sql)
 					}
 				}
-				want := []interface{}{model.DBTypeMongoDB, model.DBTypeRedis, "%" + needle + "%"}
+				want := []interface{}{model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypePostgreSQL, "%" + needle + "%"}
 				if len(q.args) < len(want) || !reflect.DeepEqual(q.args[:len(want)], want) {
 					t.Errorf("address must be bound for count and find: got %#v, want prefix %#v", q.args, want)
 				}

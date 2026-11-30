@@ -57,8 +57,18 @@ const cases = [
     },
     expected: 'redis.internal',
   },
-  { name: 'Mongo without connection', db_type: 2, connection: null, expected: '—' },
-  { name: 'Redis without connection', db_type: 3, connection: null, expected: '—' },
+  {
+    name: 'Mongo without connection',
+    db_type: 2,
+    connection: null,
+    expected: '—',
+  },
+  {
+    name: 'Redis without connection',
+    db_type: 3,
+    connection: null,
+    expected: '—',
+  },
   {
     name: 'Mongo wrong kind',
     db_type: 2,
@@ -78,7 +88,7 @@ const cases = [
     name: 'PostgreSQL',
     db_type: 1,
     connection: null,
-    expected: 'old-postgres.internal',
+    expected: '—',
   },
   {
     name: 'Doris',

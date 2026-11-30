@@ -22,6 +22,7 @@ import (
 	"Yearning-go/src/lib/pusher"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
+	"context"
 	"engine/rediscommand"
 	"errors"
 	"github.com/cookieY/sqlx"
@@ -154,6 +155,9 @@ func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 
 	// PostgreSQL 没有 SHOW DATABASES，「库」映射为 schema
 	if u.DBType == model.DBTypePostgreSQL {
+		if !redisMetadataPermitted(c, u.SourceId) {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 PostgreSQL 数据源"))
+		}
 		list, postgresqlErr := FetchPostgreSQLSchemaInfo(&u)
 		if postgresqlErr != nil {
 			c.Logger().Error(postgresqlErr.Error())
@@ -239,6 +243,9 @@ func FetchQueryTableInfo(c yee.Context) (err error) {
 
 	// PostgreSQL 的「表」是 schema 下的表
 	if u.DBType == model.DBTypePostgreSQL {
+		if !redisMetadataPermitted(c, u.SourceId) {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 PostgreSQL 数据源"))
+		}
 		list, postgresqlErr := FetchPostgreSQLTableInfo(&u, t)
 		if postgresqlErr != nil {
 			c.Logger().Error(postgresqlErr.Error())
@@ -308,30 +315,35 @@ func SocketQueryResults(c yee.Context) (err error) {
 				socketRedisResults(c, ws, u, user)
 				return
 			}
-			dsn, err := model.InitDSN(model.DSN{
-				Username: u.Username,
-				Password: enc.Decrypt(model.C.General.SecretKey, u.Password),
-				Host:     u.IP,
-				Port:     u.Port,
-				CA:       u.CAFile,
-				Cert:     u.Cert,
-				Key:      u.KeyFile,
-				DBType:   u.DBType,
-			})
-			if err != nil {
-				c.Logger().Error(err)
-				_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
-				return
-			}
-			driverName := "mysql"
 			if u.DBType == model.DBTypePostgreSQL {
-				driverName = "pgx"
-			}
-			core.db, err = sqlx.Connect(driverName, dsn)
-			if err != nil {
-				c.Logger().Error(err)
-				_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
-				return
+				pool, pgErr := u.ConnectPostgreSQL(context.Background(), "")
+				if pgErr != nil {
+					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: pgErr.Error()}))
+					return
+				}
+				core.db = sqlx.NewDb(pool, "pgx")
+			} else {
+				dsn, err := model.InitDSN(model.DSN{
+					Username: u.Username,
+					Password: enc.Decrypt(model.C.General.SecretKey, u.Password),
+					Host:     u.IP,
+					Port:     u.Port,
+					CA:       u.CAFile,
+					Cert:     u.Cert,
+					Key:      u.KeyFile,
+					DBType:   u.DBType,
+				})
+				if err != nil {
+					c.Logger().Error(err)
+					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
+					return
+				}
+				core.db, err = sqlx.Connect("mysql", dsn)
+				if err != nil {
+					c.Logger().Error(err)
+					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
+					return
+				}
 			}
 			core.insulateWordList = u.InsulateWordList
 			core.source = u.Source

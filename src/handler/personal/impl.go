@@ -9,6 +9,7 @@ import (
 	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/model"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"engine/api"
 	"errors"
@@ -63,7 +64,7 @@ func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSour
 		// 方言：PostgreSQL 走 PostgreSQL 解析器，mysql/mongo/redis 由引擎按 kind 分流（此处主要修正 PostgreSQL 预检）
 		Kind:   calls.DataSourceKind(source.DBType),
 		Schema: q.Ref.Schema,
-		Source: &api.DataSource{SourceID: source.SourceId, Kind: calls.DataSourceKind(source.DBType), Ip: source.IP, Port: int32(source.Port), Username: source.Username, Password: enc.Decrypt(model.C.General.SecretKey, source.Password), Ca: source.CAFile, Cert: source.Cert, Key: source.KeyFile},
+		Source: &api.DataSource{SourceID: source.SourceId, Connection: source.Connection, Kind: calls.DataSourceKind(source.DBType), Ip: source.IP, Port: int32(source.Port), Username: source.Username, Password: enc.Decrypt(model.C.General.SecretKey, source.Password), Ca: source.CAFile, Cert: source.Cert, Key: source.KeyFile},
 	})
 	if rep == nil || !rep.Ok {
 		return calls.CombineReplyErr(rep, err)
@@ -91,13 +92,21 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, er
 	// 两者都是会话状态，必须与查询落在同一条连接上：database/sql 池上直接 Exec
 	// 只影响当时那条连接，断线重连/换连接后会话状态丢失，查询会落到错误的库。
 	// 这里用事务把「切库 + 查询」钉在同一条连接上，查询结束随 Rollback 释放。
-	tx, err := db.Beginx()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var tx *sqlx.Tx
+	var err error
+	if dbType == model.DBTypePostgreSQL {
+		tx, err = db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true})
+	} else {
+		tx, err = db.BeginTxx(ctx, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if dbType == model.DBTypePostgreSQL {
-		_, err = tx.Exec(fmt.Sprintf(`SET search_path TO "%s"`, factory.EscapePostgreSQLIdentifier(schema)))
+		_, err = tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL search_path TO "%s"`, factory.EscapePostgreSQLIdentifier(schema)))
 	} else {
 		_, err = tx.Exec(fmt.Sprintf("use `%s`", factory.EscapeIdentifier(schema)))
 	}
@@ -106,7 +115,7 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, er
 		logger.LogCreator().Error(err)
 		return nil, err
 	}
-	rows, err := tx.Queryx(m.SQL)
+	rows, err := tx.QueryxContext(ctx, m.SQL)
 
 	if err != nil {
 		return nil, err
@@ -129,7 +138,9 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, er
 			break
 		}
 		results := make(map[string]interface{})
-		_ = rows.MapScan(results)
+		if err := rows.MapScan(results); err != nil {
+			return nil, err
+		}
 		for key := range results {
 			// 脱敏优先于类型处理：命中脱敏字段就直接替换，不再看它是什么类型。
 			// 逐个类型分支判断会漏掉 float / 时间 / 布尔 / NULL 等类型（原实现只覆盖了
@@ -161,6 +172,9 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, er
 		query.Data = append(query.Data, results)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	ele := removeDuplicateElement(cols)
 
 	for cv := range ele {

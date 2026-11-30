@@ -88,6 +88,122 @@ beforeEach(() => {
 });
 
 describe('source engine forms', () => {
+  it('creates PostgreSQL with an explicit database, TLS mode and separate credentials', async () => {
+    const wrapper = await mountForm();
+    (wrapper.vm as unknown as { fill: (source: object) => void }).fill({
+      idc: 'test',
+      source: 'postgres-business',
+      db_type: 1,
+      ip: 'stale-host',
+      port: 1234,
+      username: 'business_reader',
+      password: "p a'ss\\word",
+      is_query: 2,
+      flow_id: 1,
+      principal: 'admin',
+      connection: {
+        kind: 'postgres',
+        postgres: {
+          address: 'pg.internal',
+          port: 5432,
+          database: 'business',
+          ssl_mode: 'verify-full',
+        },
+      },
+    });
+    await flushPromises();
+    expect(field(wrapper, 'pgDatabase').text()).toContain('schema');
+    expect(
+      field(wrapper, 'pgDatabase')
+        .findComponent({ name: 'AInput' })
+        .props('value'),
+    ).toBe('business');
+    expect(
+      field(wrapper, 'pgSSLMode')
+        .findComponent({ name: 'ASelect' })
+        .props('value'),
+    ).toBe('verify-full');
+    expect(field(wrapper, 'redisMode')).toBeUndefined();
+    await wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (button) =>
+          button.text().replace(/\s/g, '') ===
+          i18n.global.t('common.create').replace(/\s/g, ''),
+      )!
+      .trigger('click');
+    await vi.waitFor(() => expect(request.post).toHaveBeenCalled());
+    const payload = (submitted[0].body as { db: Record<string, unknown> }).db;
+    expect(payload).toMatchObject({
+      username: 'business_reader',
+      password: "p a'ss\\word",
+      connection: {
+        kind: 'postgres',
+        postgres: {
+          address: 'pg.internal',
+          port: 5432,
+          database: 'business',
+          ssl_mode: 'verify-full',
+        },
+      },
+    });
+    for (const key of ['ip', 'port', 'pgDatabase', 'pgSSLMode'])
+      expect(payload).not.toHaveProperty(key);
+  });
+
+  it('requires PostgreSQL reconfiguration and saves the edited database and TLS mode', async () => {
+    const wrapper = mount(DBModal, {
+      props: { rules: [] },
+      global: { plugins: [createPinia(), Antd, i18n] },
+    });
+    await (
+      wrapper.vm as unknown as { fillInfo: (source: object) => Promise<void> }
+    ).fillInfo({
+      db_type: 1,
+      source_id: 'postgres-old',
+      ip: 'stale-host',
+      port: 1234,
+      flow_id: 1,
+      password: '',
+      ca_file: '',
+    });
+    await flushPromises();
+    expect(
+      field(wrapper, 'ip').findComponent({ name: 'AInput' }).props('value'),
+    ).toBe('');
+    await wrapper.findComponent({ name: 'AModal' }).vm.$emit('ok');
+    await flushPromises();
+    expect(request.post).not.toHaveBeenCalled();
+    await field(wrapper, 'ip')
+      .findComponent({ name: 'AInput' })
+      .vm.$emit('update:value', 'new-pg.internal');
+    await field(wrapper, 'pgDatabase')
+      .findComponent({ name: 'AInput' })
+      .vm.$emit('update:value', 'business');
+    await field(wrapper, 'pgSSLMode')
+      .findComponent({ name: 'ASelect' })
+      .vm.$emit('update:value', 'require');
+    await wrapper.findComponent({ name: 'AModal' }).vm.$emit('ok');
+    await flushPromises();
+    const payload = (submitted[0].body as { db: Record<string, unknown> }).db;
+    expect(payload).toMatchObject({
+      source_id: 'postgres-old',
+      password: '',
+      connection: {
+        kind: 'postgres',
+        postgres: {
+          address: 'new-pg.internal',
+          port: 5432,
+          database: 'business',
+          ssl_mode: 'require',
+        },
+      },
+    });
+    expect(payload).not.toHaveProperty('ca_file');
+    expect(payload).not.toHaveProperty('ip');
+    expect(payload).not.toHaveProperty('port');
+  });
+
   it('loads the public catalog and offers explicit Redis modes with seeds help', async () => {
     const wrapper = await mountForm();
     expect(request.get).toHaveBeenCalledWith('/api/v2/fetch/engines');
@@ -577,7 +693,9 @@ describe('source engine forms', () => {
     expect(
       vi
         .mocked(request.get)
-        .mock.calls.filter((args) => String(args[0]).includes('/fetch/engines')),
+        .mock.calls.filter((args) =>
+          String(args[0]).includes('/fetch/engines'),
+        ),
     ).toHaveLength(2);
     expect(wrapper.findComponent({ name: 'AAlert' }).exists()).toBe(false);
     expect(create.props('disabled')).toBe(false);

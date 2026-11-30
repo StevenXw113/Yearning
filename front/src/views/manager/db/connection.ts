@@ -12,14 +12,17 @@ export type SourceForm = Source & {
   port: number;
   auth_database: string;
   redisMode?: RedisMode;
+  pgDatabase?: string;
+  pgSSLMode?: 'disable' | 'require' | 'verify-full';
 };
 
-// Lists and forms use the same engine namespace; old Mongo/Redis IPs are stale.
+// Lists and forms use the engine namespace; legacy addresses are not a fallback.
 export function sourceAddress(source: Source): string {
   const kind = dbTypeKind(source.db_type);
-  if (kind === 'mongodb' || kind === 'redis') {
+  if (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') {
     const config = source.connection;
     if (!config || config.kind !== kind) return '';
+    if (config.kind === 'postgres') return config.postgres.address;
     return config.kind === 'mongodb'
       ? (config.mongodb?.address ?? '')
       : (config.redis?.address ?? '');
@@ -37,15 +40,17 @@ export function sourceForm(
     port: source.port ?? 0,
     auth_database: '',
     redisMode: undefined,
+    pgDatabase: '',
+    pgSSLMode: 'disable',
   };
   // Safe list rows contain empty placeholders, not stored TLS values. Leave
   // untouched inputs absent; a later explicit empty input clears that field.
   for (const key of ['ca_file', 'cert', 'key_file'] as const) {
     if (form[key] === '') delete (form as Partial<Source>)[key];
   }
-  // 连接配置只属于目录里声明了连接形态的引擎（MongoDB / Redis）；
+  // 连接配置只属于目录里声明了连接形态的引擎（MongoDB / Redis / PostgreSQL）；
   // 其它引擎用地址/端口字段，目录缺项时保持原样，由调用方按未知引擎拒绝提交。
-  if (kind === 'mongodb' || kind === 'redis') {
+  if (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') {
     form.ip = '';
     form.port = dbTypePort(source.db_type, 0);
     const config = source.connection;
@@ -58,6 +63,11 @@ export function sourceForm(
         form.ip = config.redis.address;
         form.port = config.redis.port;
         form.redisMode = config.redis.mode;
+      } else if (config.kind === 'postgres' && config.postgres) {
+        form.ip = config.postgres.address;
+        form.port = config.postgres.port;
+        form.pgDatabase = config.postgres.database;
+        form.pgSSLMode = config.postgres.ssl_mode;
       }
     }
   }
@@ -70,6 +80,8 @@ export function sourcePayload(
 ): Source {
   const {
     redisMode,
+    pgDatabase,
+    pgSSLMode,
     auth_database,
     ip,
     port,
@@ -77,6 +89,20 @@ export function sourcePayload(
     redis_mode: _deprecatedRedisMode,
     ...common
   } = form as SourceForm & { redis_mode?: unknown };
+  if (kind === 'postgres') {
+    return {
+      ...common,
+      connection: {
+        kind,
+        postgres: {
+          address: ip,
+          port: port || 0,
+          database: pgDatabase ?? '',
+          ssl_mode: pgSSLMode ?? 'disable',
+        },
+      },
+    };
+  }
   if (kind === 'mongodb') {
     return {
       ...common,
@@ -106,7 +132,26 @@ export function connectionProblem(
 ): string {
   const english = locale === 'en_US';
   if (!kind) return english ? 'Unknown datasource engine.' : '未知数据源引擎。';
-  if (kind !== 'mongodb' && kind !== 'redis') return '';
+  if (kind !== 'mongodb' && kind !== 'redis' && kind !== 'postgres') return '';
+  if (
+    kind === 'postgres' &&
+    (!form.ip.trim() ||
+      !form.pgDatabase?.trim() ||
+      !form.port ||
+      !['disable', 'require', 'verify-full'].includes(form.pgSSLMode ?? ''))
+  ) {
+    return english
+      ? 'Configure the PostgreSQL host, port, database and TLS mode.'
+      : '请配置 PostgreSQL 地址、端口、连接数据库和 TLS 模式。';
+  }
+  if (
+    kind === 'postgres' &&
+    (/[\s/@?=#\\]/.test(form.ip) || form.ip.includes('://'))
+  ) {
+    return english
+      ? 'Enter a PostgreSQL hostname or IP; use the separate database and credentials fields.'
+      : 'PostgreSQL 地址请填写主机名或 IP，数据库和凭据使用独立字段。';
+  }
   if (
     !form.ip.trim() ||
     (kind === 'redis' &&
@@ -148,8 +193,28 @@ export function connectionFields(
   const english = locale === 'en_US';
   const isMongo = kind === 'mongodb';
   const isRedis = kind === 'redis';
+  const isPostgres = kind === 'postgres';
   return {
     isMongo,
+    isPostgres,
+    databaseLabel: english ? 'Connection database' : '连接数据库',
+    databaseHint: english
+      ? 'The actual PostgreSQL database. The schema is selected in queries and work orders.'
+      : '填写实际 PostgreSQL database；查询和工单中再选择 schema。',
+    sslModeLabel: english ? 'TLS mode' : 'TLS 模式',
+    sslModes: [
+      { value: 'disable', label: english ? 'Disabled' : '不启用' },
+      {
+        value: 'require',
+        label: english
+          ? 'Required (encryption only)'
+          : '加密连接（不校验证书）',
+      },
+      {
+        value: 'verify-full',
+        label: english ? 'Verify certificate and hostname' : '校验证书和主机名',
+      },
+    ],
     usesURI: isMongo && /^mongodb(?:\+srv)?:\/\//i.test(address.trim()),
     isRedis,
     catalogError: english

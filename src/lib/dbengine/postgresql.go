@@ -33,40 +33,24 @@ func (postgresqlEngine) Policy() Policy {
 	}
 }
 
-// ValidateConnection SQL 系数据源不使用 connection 命名空间：地址只来自 ip/port。
+// ValidateConnection PostgreSQL 只接受独立的连接配置。
 func (postgresqlEngine) ValidateConnection(src *model.CoreDataSource) error {
 	if src == nil {
 		return errors.New("数据源为空")
 	}
-	if src.Connection != nil {
-		return errors.New("该数据源类型不支持 connection 配置")
-	}
-	return nil
+	return src.Connection.Validate("postgres")
 }
 
 // TestConnection 用明文口令探活连接（PostgreSQL 走 pgx 驱动）。
-func (postgresqlEngine) TestConnection(_ context.Context, src *model.CoreDataSource, password string) error {
+func (postgresqlEngine) TestConnection(ctx context.Context, src *model.CoreDataSource, password string) error {
 	if src == nil {
 		return errors.New("数据源为空")
 	}
-	db, err := model.NewDBSub(model.DSN{
-		Username: src.Username,
-		Password: password,
-		Host:     src.IP,
-		Port:     src.Port,
-		CA:       src.CAFile,
-		Cert:     src.Cert,
-		Key:      src.KeyFile,
-		DBType:   model.DBTypePostgreSQL,
-	})
+	db, err := src.ConnectPostgreSQLWith(ctx, password, "")
 	if err != nil {
 		return err
 	}
-	d, err := db.DB()
-	if err != nil {
-		return err
-	}
-	return d.Close()
+	return db.Close()
 }
 
 func (postgresqlEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectPostgres }
@@ -87,8 +71,8 @@ func (postgresqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, e
 
 // ListDatabases 列出 schema（PostgreSQL 的「库」）：系统 schema 始终剔除，
 // 用户配置的排除库列表按 hideExcluded 剔除。
-func (e postgresqlEngine) ListDatabases(_ context.Context, src *model.CoreDataSource, hideExcluded bool) ([]string, error) {
-	db, err := sqlConnect(src, model.DBTypePostgreSQL)
+func (e postgresqlEngine) ListDatabases(ctx context.Context, src *model.CoreDataSource, hideExcluded bool) ([]string, error) {
+	db, err := src.PostgreSQLGorm(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -108,11 +92,11 @@ func (e postgresqlEngine) ListDatabases(_ context.Context, src *model.CoreDataSo
 }
 
 // ListCollections 列出 schema 下的表。
-func (e postgresqlEngine) ListCollections(_ context.Context, src *model.CoreDataSource, schema string) ([]string, error) {
+func (e postgresqlEngine) ListCollections(ctx context.Context, src *model.CoreDataSource, schema string) ([]string, error) {
 	if !IsValidIdentifier(schema) {
 		return nil, errors.New("invalid database name")
 	}
-	db, err := sqlConnect(src, model.DBTypePostgreSQL)
+	db, err := src.PostgreSQLGorm(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -140,77 +124,53 @@ func (e postgresqlEngine) QueryTreeCollections(ctx context.Context, src *model.C
 	return treeNodes(names, "Table", true, e.DBType()), nil
 }
 
-// TableFields 列出表字段详情：information_schema.columns + 主键判定。
-func (e postgresqlEngine) TableFields(_ context.Context, src *model.CoreDataSource, schema, table string) ([]FieldInfo, error) {
+// TableFields 从 pg_catalog 读取字段类型、默认值、注释和主键。
+func (e postgresqlEngine) TableFields(ctx context.Context, src *model.CoreDataSource, schema, table string) ([]FieldInfo, error) {
 	if !IsValidIdentifier(schema) || !IsValidIdentifier(table) {
 		return nil, errors.New("invalid database or table name")
 	}
-	db, err := sqlConnect(src, model.DBTypePostgreSQL)
+	db, err := src.PostgreSQLGorm(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	defer model.Close(db)
 	var rows []FieldInfo
-	if err := db.Raw(`SELECT column_name AS "Field", data_type AS "Type", is_nullable AS "Null", COALESCE(column_default, '') AS "Default"
-		FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position`,
-		schema, table).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	// 主键列集合：MySQL 的 Field.Key 里标 PRI，这里同样标出主键
-	pk := map[string]bool{}
-	if pkRows, err := db.Raw(`SELECT kcu.column_name FROM information_schema.key_column_usage kcu
-		JOIN information_schema.table_constraints tc ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-		WHERE tc.constraint_type = 'PRIMARY KEY' AND kcu.table_schema = ? AND kcu.table_name = ?`,
-		schema, table).Rows(); err == nil {
-		defer pkRows.Close()
-		for pkRows.Next() {
-			var c string
-			if pkRows.Scan(&c) == nil {
-				pk[c] = true
-			}
-		}
-	}
-	for i := range rows {
-		if pk[rows[i].Field] {
-			rows[i].Key = "PRI"
-		}
-	}
-	return rows, nil
+	err = db.Raw(`SELECT a.attname AS "Field", format_type(a.atttypid,a.atttypmod) AS "Type",
+ CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS "Null",
+ pg_get_expr(d.adbin,d.adrelid) AS "Default", COALESCE(col_description(t.oid,a.attnum),'') AS "Comment",
+ CASE WHEN EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=t.oid AND i.indisprimary AND a.attnum=ANY(i.indkey)) THEN 'PRI' ELSE '' END AS "Key"
+ FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_attribute a ON a.attrelid=t.oid
+ LEFT JOIN pg_attrdef d ON d.adrelid=t.oid AND d.adnum=a.attnum
+ WHERE n.nspname=? AND t.relname=? AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`, schema, table).Scan(&rows).Error
+	return rows, err
 }
 
-// TableIndexes 列出索引行：pg_indexes 的索引名逐条摊平。
-func (e postgresqlEngine) TableIndexes(_ context.Context, src *model.CoreDataSource, schema, table string) ([]IndexInfo, error) {
+// TableIndexes 按索引键顺序读取列或表达式、唯一性和索引类型。
+func (e postgresqlEngine) TableIndexes(ctx context.Context, src *model.CoreDataSource, schema, table string) ([]IndexInfo, error) {
 	if !IsValidIdentifier(schema) || !IsValidIdentifier(table) {
 		return nil, errors.New("invalid database or table name")
 	}
-	db, err := sqlConnect(src, model.DBTypePostgreSQL)
+	db, err := src.PostgreSQLGorm(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	defer model.Close(db)
-	var names []string
-	if err := db.Raw(`SELECT indexname FROM pg_indexes WHERE schemaname = ? AND tablename = ? ORDER BY indexname`,
-		schema, table).Scan(&names).Error; err != nil {
-		return nil, err
-	}
-	out := make([]IndexInfo, 0, len(names))
-	for i, name := range names {
-		out = append(out, IndexInfo{
-			Table:     table,
-			IndexName: name,
-			Seq:       i + 1,
-			IndexType: "PostgreSQL",
-		})
-	}
-	return out, nil
+	var indexes []IndexInfo
+	err = db.Raw(`SELECT t.relname AS "Table", CASE WHEN i.indisunique THEN 0 ELSE 1 END AS "Non_unique",
+ ix.relname AS "Key_name", k.seq AS "Seq_in_index", pg_get_indexdef(i.indexrelid,k.seq,true) AS "Column_name", am.amname AS "Index_type"
+ FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+ JOIN pg_class ix ON ix.oid=i.indexrelid JOIN pg_am am ON am.oid=ix.relam
+ CROSS JOIN LATERAL generate_series(1,i.indnkeyatts) AS k(seq)
+ WHERE n.nspname=? AND t.relname=? ORDER BY ix.relname,k.seq`, schema, table).Scan(&indexes).Error
+	return indexes, err
 }
 
 // AdvisorTables 列出供 AI 审阅的表结构摘要（只取字段名不取字段值）。
-func (e postgresqlEngine) AdvisorTables(_ context.Context, src *model.CoreDataSource, schema string, tables []string) ([]string, error) {
+func (e postgresqlEngine) AdvisorTables(ctx context.Context, src *model.CoreDataSource, schema string, tables []string) ([]string, error) {
 	if !IsValidIdentifier(schema) {
 		return nil, errors.New("invalid database name")
 	}
-	db, err := sqlConnect(src, model.DBTypePostgreSQL)
+	db, err := src.PostgreSQLGorm(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -231,15 +191,40 @@ func (e postgresqlEngine) AdvisorTables(_ context.Context, src *model.CoreDataSo
 		cols, err := queryStrings(db, `SELECT column_name FROM information_schema.columns
 			WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position`, schema, table)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		out = append(out, fmt.Sprintf("%s(%s)", table, joinComma(cols)))
 	}
 	return out, nil
 }
 
-// Highlight PostgreSQL 暂不补全（information_schema 的 MySQL 写法不适用于 PostgreSQL）。
-func (postgresqlEngine) Highlight(*model.CoreDataSource, bool, string) []map[string]string { return nil }
+// Highlight provides quoted identifiers from PostgreSQL's own catalog.
+func (e postgresqlEngine) Highlight(src *model.CoreDataSource, isField bool, schema string) []map[string]string {
+	ctx, cancel := context.WithTimeout(context.Background(), model.PostgreSQLTimeout)
+	defer cancel()
+	db, err := src.PostgreSQLGorm(ctx, "")
+	if err != nil {
+		return nil
+	}
+	defer model.Close(db)
+	query := `SELECT table_name FROM information_schema.tables WHERE table_schema=? ORDER BY table_name`
+	if isField {
+		query = `SELECT DISTINCT column_name FROM information_schema.columns WHERE table_schema=? ORDER BY column_name`
+	}
+	names, err := queryStrings(db, query, schema)
+	if err != nil {
+		return nil
+	}
+	out := make([]map[string]string, 0, len(names))
+	meta := "Table"
+	if isField {
+		meta = "Fields"
+	}
+	for _, name := range names {
+		out = append(out, map[string]string{"vl": `"` + EscapePostgreSQLIdentifier(name) + `"`, "meta": meta})
+	}
+	return out
+}
 
 // ValidateChange SQL 不做提交硬保底：解析与审核都由引擎完成。
 func (postgresqlEngine) ValidateChange(*model.CoreDataSource, string) error { return nil }

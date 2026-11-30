@@ -12,9 +12,16 @@ import (
 
 // ConnectionConfig isolates engine settings. Credentials use the encrypted common fields.
 type ConnectionConfig struct {
-	Kind    string                 `json:"kind"`
-	MongoDB *MongoConnectionConfig `json:"mongodb,omitempty"`
-	Redis   *RedisConnectionConfig `json:"redis,omitempty"`
+	Kind     string                    `json:"kind"`
+	MongoDB  *MongoConnectionConfig    `json:"mongodb,omitempty"`
+	Redis    *RedisConnectionConfig    `json:"redis,omitempty"`
+	Postgres *PostgresConnectionConfig `json:"postgres,omitempty"`
+}
+type PostgresConnectionConfig struct {
+	Address  string `json:"address"`
+	Port     int    `json:"port"`
+	Database string `json:"database"`
+	SSLMode  string `json:"ssl_mode"`
 }
 type MongoConnectionConfig struct {
 	Address string `json:"address"`
@@ -35,12 +42,12 @@ func (c *ConnectionConfig) Validate(kind string) error {
 	var port int
 	switch kind {
 	case "mongodb":
-		if c.MongoDB == nil || c.Redis != nil {
+		if c.MongoDB == nil || c.Redis != nil || c.Postgres != nil {
 			return fmt.Errorf("invalid MongoDB connection namespace")
 		}
 		address, port = c.MongoDB.Address, c.MongoDB.Port
 	case "redis":
-		if c.Redis == nil || c.MongoDB != nil {
+		if c.Redis == nil || c.MongoDB != nil || c.Postgres != nil {
 			return fmt.Errorf("invalid Redis connection namespace")
 		}
 		address, port = c.Redis.Address, c.Redis.Port
@@ -48,6 +55,20 @@ func (c *ConnectionConfig) Validate(kind string) error {
 		case "standalone", "cluster", "proxy":
 		default:
 			return fmt.Errorf("explicit Redis mode required")
+		}
+	case "postgres":
+		if c.Postgres == nil || c.MongoDB != nil || c.Redis != nil {
+			return fmt.Errorf("invalid PostgreSQL connection namespace")
+		}
+		p := c.Postgres
+		address, port = p.Address, p.Port
+		if strings.TrimSpace(p.Database) == "" || strings.ContainsRune(p.Database, 0) || port < 1 || strings.ContainsAny(address, " /\\@?=#\t\r\n") || strings.Contains(address, "://") {
+			return fmt.Errorf("PostgreSQL requires a host, port and explicit database")
+		}
+		switch p.SSLMode {
+		case "disable", "require", "verify-full":
+		default:
+			return fmt.Errorf("explicit PostgreSQL ssl_mode required (disable, require, verify-full)")
 		}
 	default:
 		return fmt.Errorf("unsupported connection kind %q", kind)
@@ -80,7 +101,7 @@ func (c *ConnectionConfig) Validate(kind string) error {
 // UnmarshalJSON enforces the namespace at every JSON boundary, including
 // engine HTTP requests and persisted sources. It never echoes secret input.
 func (c *ConnectionConfig) UnmarshalJSON(data []byte) error {
-	if err := checkConnectionObject(data, map[string]bool{"kind": true, "mongodb": true, "redis": true}, true); err != nil {
+	if err := checkConnectionObject(data, map[string]bool{"kind": true, "mongodb": true, "redis": true, "postgres": true}, true); err != nil {
 		return err
 	}
 	type plain ConnectionConfig
@@ -122,6 +143,8 @@ func checkConnectionObject(data []byte, allowed map[string]bool, root bool) erro
 				fields = map[string]bool{"address": true, "port": true, "auth_db": true}
 			case "redis":
 				fields = map[string]bool{"address": true, "port": true, "mode": true}
+			case "postgres":
+				fields = map[string]bool{"address": true, "port": true, "database": true, "ssl_mode": true}
 			}
 			if fields != nil {
 				if err := checkConnectionObject(raw, fields, false); err != nil {

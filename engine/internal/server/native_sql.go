@@ -22,7 +22,7 @@ type nativeSQLSession struct {
 func openNativeSQL(ctx context.Context, src *api.DataSource, schema string, d sqltext.Dialect) (*nativeSQLSession, error) {
 	var db *sql.DB
 	var err error
-	if src == nil || src.Ip == "" {
+	if src == nil || (d != sqltext.Postgres && src.Ip == "") {
 		return nil, fmt.Errorf("原生 SQL 审核需要可连接的数据源")
 	}
 	if d == sqltext.Postgres {

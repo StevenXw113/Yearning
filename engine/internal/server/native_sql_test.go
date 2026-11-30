@@ -41,7 +41,8 @@ func nativeTestSource(t *testing.T, kind string) *api.DataSource {
 		if err != nil {
 			t.Fatal("invalid native PostgreSQL test config")
 		}
-		s.Ip, s.Port, s.Username, s.Password = c.Host, int32(c.Port), c.User, c.Password
+		s.Username, s.Password = c.User, c.Password
+		s.Connection = &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: c.Host, Port: int(c.Port), Database: c.Database, SSLMode: "disable"}}
 	}
 	return s
 }

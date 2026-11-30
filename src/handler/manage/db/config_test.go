@@ -236,6 +236,7 @@ func TestSaveConnection(t *testing.T) {
 		}{
 			{"standalone", model.DBTypeRedis, redisConfig("standalone")}, {"cluster", model.DBTypeRedis, redisConfig("cluster")}, {"proxy", model.DBTypeRedis, redisConfig("proxy")},
 			{"mongo-auth", model.DBTypeMongoDB, mongoConfig("accounts")}, {"mongo-clear-auth", model.DBTypeMongoDB, mongoConfig("")},
+			{"postgres", model.DBTypePostgreSQL, &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "pg.internal", Port: 5432, Database: "business", SSLMode: "verify-full"}}},
 		} {
 			t.Run(action+"/"+tc.name, func(t *testing.T) {
 				store := sourceHarness(t, model.CoreDataSource{SourceId: "source", Connection: mongoConfig("old")})

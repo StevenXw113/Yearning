@@ -28,7 +28,6 @@ import (
 	mmsql "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib" // 注册 database/sql 的 postgres 驱动（查询链路 sqlx 用）
 	drive "gorm.io/driver/mysql"
-	pgdrive "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"os"
 	"strings"
@@ -173,15 +172,11 @@ func NewDBSub(dsn DSN) (*gorm.DB, error) {
 		return nil, err
 	}
 	var db *gorm.DB
-	if dsn.DBType == DBTypePostgreSQL {
-		db, err = gorm.Open(pgdrive.Open(d), &gorm.Config{})
-	} else {
-		db, err = gorm.Open(drive.New(drive.Config{
-			DSN:                       d,
-			DefaultStringSize:         256,   // string 类型字段的默认长度
-			SkipInitializeWithVersion: false, // 根据当前 MySQL 版本自动配置
-		}), &gorm.Config{})
-	}
+	db, err = gorm.Open(drive.New(drive.Config{
+		DSN:                       d,
+		DefaultStringSize:         256,   // string 类型字段的默认长度
+		SkipInitializeWithVersion: false, // 根据当前 MySQL 版本自动配置
+	}), &gorm.Config{})
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +201,7 @@ func Close(db *gorm.DB) error {
 
 func InitDSN(dsn DSN) (string, error) {
 	if dsn.DBType == DBTypePostgreSQL {
-		return initPostgreSQLDSN(dsn), nil
+		return "", errors.New("PostgreSQL requires connection.postgres; use ConnectPostgreSQL")
 	}
 	var tlsName string
 	if dsn.CA != "" && dsn.Cert != "" && dsn.Key != "" {
@@ -244,18 +239,4 @@ func InitDSN(dsn DSN) (string, error) {
 		cfg.TLSConfig = tlsName
 	}
 	return cfg.FormatDSN(), nil
-}
-
-// initPostgreSQLDSN 生成 PostgreSQL 的 libpq 连接串（key=value 格式）。
-// ponytail: 先固定 sslmode=disable（测试库无需 TLS）；生产要 TLS 时再按 CA/Cert/Key 扩展。
-func initPostgreSQLDSN(dsn DSN) string {
-	parts := []string{
-		fmt.Sprintf("host=%s port=%d user=%s password=%s",
-			dsn.Host, dsn.Port, dsn.Username, dsn.Password),
-	}
-	// 空 dbname 不能输出:pgx 的 keyword=value 解析会把它后面的 sslmode 吞进库名
-	if dsn.DBName != "" {
-		parts = append(parts, "dbname="+dsn.DBName)
-	}
-	return strings.Join(append(parts, "sslmode=disable"), " ")
 }

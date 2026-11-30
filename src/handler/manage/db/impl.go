@@ -59,7 +59,7 @@ func validateConnection(source *model.CoreDataSource) error {
 	if !ok {
 		return errors.New("unsupported datasource engine")
 	}
-	if descriptor.Kind == "mongodb" || descriptor.Kind == "redis" {
+	if descriptor.Kind == "mongodb" || descriptor.Kind == "redis" || descriptor.Kind == "postgres" {
 		return source.Connection.Validate(descriptor.Kind)
 	}
 	if source.Connection != nil {
@@ -71,6 +71,13 @@ func validateConnection(source *model.CoreDataSource) error {
 func ConnTest(u *model.CoreDataSource) error {
 	if err := validateConnection(u); err != nil {
 		return err
+	}
+	if u.DBType == model.DBTypePostgreSQL {
+		db, err := u.ConnectPostgreSQLWith(context.Background(), u.Password, "")
+		if err != nil {
+			return err
+		}
+		return db.Close()
 	}
 	// MongoDB 数据源用 mongo 驱动探活，不经过 gorm / mysql 方言。
 	// 口令在这里已经是明文（调用方解过密文），别再走会解密的 ConnectMongo
@@ -89,8 +96,7 @@ func ConnTest(u *model.CoreDataSource) error {
 		}
 		return client.Close()
 	}
-	// NewDBSub 按 DBType 选驱动:ConnTest 曾把 pg 的 libpq 串喂给 mysql 驱动,
-	// PostgreSQL 数据源永远报 "invalid connection"。
+	// 其余 SQL 引擎使用 MySQL 协议。
 	db, err := model.NewDBSub(model.DSN{
 		Username: u.Username,
 		Password: u.Password,

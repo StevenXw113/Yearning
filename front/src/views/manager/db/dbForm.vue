@@ -75,6 +75,21 @@
         :disabled="connection.usesURI"
       ></a-input-number>
     </a-form-item>
+    <template v-if="connection.isPostgres">
+      <a-form-item
+        :label="connection.databaseLabel"
+        name="pgDatabase"
+        :extra="connection.databaseHint"
+      >
+        <a-input v-model:value="dbForm.pgDatabase" placeholder="postgres" />
+      </a-form-item>
+      <a-form-item :label="connection.sslModeLabel" name="pgSSLMode">
+        <a-select
+          v-model:value="dbForm.pgSSLMode"
+          :options="connection.sslModes"
+        />
+      </a-form-item>
+    </template>
     <a-form-item :label="$t('db.kind')">
       <a-switch
         v-model:checked="checked"
@@ -326,8 +341,17 @@
       { required: true, message: t('db.check.principal'), trigger: 'change' },
     ],
     redisMode: [{ required: connection.value.isRedis, trigger: 'change' }],
+    pgDatabase: [
+      {
+        required: connection.value.isPostgres,
+        message: connection.value.databaseLabel,
+        trigger: 'blur',
+      },
+    ],
     password:
-      connection.value.isRedis || connection.value.isMongo
+      connection.value.isRedis ||
+      connection.value.isMongo ||
+      connection.value.isPostgres
         ? []
         : [
             {
@@ -369,6 +393,8 @@
     key_file: '',
     db_type: NO_ENGINE,
     redisMode: 'standalone',
+    pgDatabase: '',
+    pgSSLMode: 'disable',
     auth_database: '',
     rule_id: 0,
     environment_tag: '',
@@ -416,6 +442,8 @@
   const onTypeChange = (v: number) => {
     dbForm.value.port = dbTypePort(v, dbForm.value.port);
     dbForm.value.redisMode = 'standalone';
+    dbForm.value.pgDatabase = '';
+    dbForm.value.pgSSLMode = 'disable';
     dbForm.value.connection = undefined;
     connectionError.value = '';
     // 类型切换后旧规则集可能不再兼容，先回到全局规则，避免提交后才被后端拒绝。

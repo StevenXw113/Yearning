@@ -95,6 +95,24 @@
               :placeholder="$t('db.authDatabaseTips')"
             />
           </a-form-item>
+          <template v-if="connection.isPostgres">
+            <a-form-item
+              :label="connection.databaseLabel"
+              name="pgDatabase"
+              :extra="connection.databaseHint"
+            >
+              <a-input
+                v-model:value="dbForm.pgDatabase"
+                placeholder="postgres"
+              />
+            </a-form-item>
+            <a-form-item :label="connection.sslModeLabel" name="pgSSLMode">
+              <a-select
+                v-model:value="dbForm.pgSSLMode"
+                :options="connection.sslModes"
+              />
+            </a-form-item>
+          </template>
           <a-form-item :label="$t('db.kind')">
             <a-switch
               v-model:checked="checked"
@@ -180,10 +198,7 @@
             </a-select>
           </a-form-item>
           <!-- Redis：诊断命令默认不放行，避免查询页读到实例配置或其它业务执行信息 -->
-          <a-form-item
-            v-if="connection.isRedis"
-            :label="$t('db.allow.diag')"
-          >
+          <a-form-item v-if="connection.isRedis" :label="$t('db.allow.diag')">
             <a-switch v-model:checked="dbForm.allow_diag_commands" />
             <div style="color: #8c8c8c; font-size: 12px; margin-top: 4px">
               {{ $t('db.allow.diag.tips') }}
@@ -314,6 +329,8 @@
     insulate_word_list: '',
     rule_id: 0,
     redisMode: 'standalone',
+    pgDatabase: '',
+    pgSSLMode: 'disable',
     environment_tag: '',
     allow_diag_commands: false,
     is_production: false,
@@ -381,9 +398,8 @@
       const kind = dbTypeKind(pendingSource.db_type);
       dbForm.value = sourceForm(pendingSource, kind);
       needsConfiguration.value =
-        (kind === 'mongodb' || kind === 'redis') &&
-        (!pendingSource.connection ||
-          pendingSource.connection.kind !== kind);
+        (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') &&
+        (!pendingSource.connection || pendingSource.connection.kind !== kind);
       // 目录里仍没有这个引擎：按未知引擎提示，保存按钮保持禁用。
       connectionError.value = kind
         ? ''
@@ -397,9 +413,8 @@
     const kind = dbTypeKind(vl.db_type);
     dbForm.value = sourceForm(vl, kind);
     needsConfiguration.value =
-      (kind === 'mongodb' || kind === 'redis') &&
-      (!vl.connection ||
-        vl.connection.kind !== kind);
+      (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') &&
+      (!vl.connection || vl.connection.kind !== kind);
     // 目录里没有这个引擎：不猜类型，按未知引擎拒绝保存。
     connectionError.value = kind
       ? ''
