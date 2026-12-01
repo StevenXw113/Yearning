@@ -1,4 +1,9 @@
 export default {
+  ruleDBAApprovalPolicyDesc:
+    '删库删表、清空数据、删除字段、账号权限、实例配置等高危操作，不能通过关闭规则或调整级别豁免。命名、注释、索引规范等普通规则继续按审核级别处理；不支持的命令仍会拒绝，特批不会扩大命令支持范围。',
+  ruleDBAApprovalPolicy: '各引擎高危操作固定要求 DBA 特批',
+  ruleDBAApprovalLevel: 'DBA 特批',
+  ruleDBAApprovalRequired: '需 DBA 特批，强制开启',
   DMLTransaction: 'DML语句采用事务机制执行',
   DDLCheckTableComment: '强制表必须拥有表注释',
   DDlCheckColumnComment: '强制表字段必须拥有列注释',
@@ -12,9 +17,9 @@ export default {
   DDLIndexNameSpec: '开启索引名称规范(索引名必须以idx_为开头)',
   CheckIdentifier: '开启mysql关键词检查',
   DDLEnableAcrossDBRename: '允许跨库表迁移',
-  DDLEnableDropTable: '允许删除表',
-  DDLEnableDropDatabase: '允许删除数据库',
-  DDLForbidTruncate: '禁止 TRUNCATE 语句（自研规则示例）',
+  DDLEnableDropTable: '删除表必须经 DBA 特批',
+  DDLEnableDropDatabase: '删除数据库或 Schema 必须经 DBA 特批',
+  DDLForbidTruncate: 'TRUNCATE 清空数据必须经 DBA 特批',
   DMLInsertMustExplicitly: '检查 insert 语句必须显式声明字段',
   DDLEnableForeignKey: '允许外键',
   DDLTablePrefix: '表名前缀（如 app_）',
@@ -84,7 +89,7 @@ export default {
   ruleHelpAdd:
     '新增：在 engine/internal/customrules/ 下照抄 forbid_truncate.go（实现 Name/Check + init 里 Register），要开关键则按该目录 README 的「四处接线」补齐——漏掉 convert.go 的映射会出现"勾了没反应"。',
   ruleHelpEnable:
-    '启用：勾上开关保存即可；建议先把级别设成「观察」或「提示」跑一段时间，确认误报可控再改为「拦截」。',
+    '普通规则：勾上开关保存即可；可先设为「观察」或「提示」，确认效果后再改为「拦截」。高危操作固定要求 DBA 特批，不能关闭或降级。',
   ruleHelpDelete:
     '删除：只想停用就取消勾选（或设为「观察」）；要彻底移除需删掉规则文件并清掉对应开关的前端/proto/主程序接线。规则集本身可在「自定义规则」标签页删除，被数据源引用时会被拒绝。',
   ruleHelpDoc:
@@ -105,9 +110,9 @@ export default {
   MongoForbidEmptyFilter: 'MongoDB：禁止空 filter 的 update / delete',
   MongoForbidDangerous: 'MongoDB：禁止 dropDatabase / eval / mapReduce',
   MongoForbidWhere: 'MongoDB：禁止 $where（服务端执行脚本）',
-  MongoForbidDropCollection: 'MongoDB：禁止 drop / renameCollection 集合',
+  MongoForbidDropCollection: '删除或重命名集合必须经 DBA 特批',
   MongoForbidSystemCollection: 'MongoDB：禁止变更 system.* 集合',
-  MongoForbidAdminCommand: 'MongoDB：禁止账号/权限管理命令（createUser 等）',
+  MongoForbidAdminCommand: 'MongoDB 账号与权限变更必须经 DBA 特批',
   MongoForbidImmutableId: 'MongoDB：禁止修改 _id（不可变字段）',
   MongoForbidUpsert: 'MongoDB：禁止 upsert（更新未命中时插入文档）',
   MongoForbidMultiWrite: 'MongoDB：禁止单个子句更新或删除多条文档',
@@ -142,20 +147,22 @@ export default {
   RedisForbidConnectionControl:
     '禁止提交 AUTH、HELLO 等认证或连接状态控制命令，连接状态由审核入口统一管理',
   RedisForbidDangerous:
-    '禁止 FLUSHALL、FLUSHDB、SHUTDOWN、SWAPDB 等清库、关闭实例或交换数据库的命令',
+    'FLUSHALL、FLUSHDB、SHUTDOWN、SWAPDB 等实例级高危操作需 DBA 特批；当前执行器不支持这些命令，仍会拒绝',
   RedisForbidAdmin:
-    '禁止修改实例配置或连接状态的子命令（CONFIG SET/REWRITE/RESETSTAT、CLIENT KILL/PAUSE），只读子命令放行',
+    'CONFIG、CLIENT 中修改实例配置或连接状态的子命令需 DBA 特批；不支持的命令仍会拒绝，只读子命令按普通规则审核',
   RedisForbidDebug: '禁止 DEBUG 命令',
   RedisForbidMonitor: '禁止 MONITOR，避免持续监听带来的性能及数据暴露风险',
   RedisForbidAclChange:
-    '禁止修改用户及权限的 ACL 子命令，如 SETUSER、DELUSER、LOAD',
-  RedisForbidModuleChange: '禁止 MODULE LOAD、LOADEX、UNLOAD 等模块变更命令',
-  RedisForbidReplica: '禁止 REPLICAOF、SLAVEOF，避免改变复制关系',
+    'ACL SETUSER、DELUSER、LOAD 等用户与权限变更需 DBA 特批；当前执行器不支持这些命令，仍会拒绝',
+  RedisForbidModuleChange:
+    'MODULE LOAD、LOADEX、UNLOAD 等模块变更需 DBA 特批；当前执行器不支持这些命令，仍会拒绝',
+  RedisForbidReplica: 'REPLICAOF、SLAVEOF 等复制关系变更需 DBA 特批；当前执行器不支持这些命令，仍会拒绝',
   RedisForbidClusterChange:
-    '禁止修改集群拓扑和 Slot 状态的 CLUSTER 子命令；只读查询子命令放行',
+    'CLUSTER 拓扑或 Slot 变更需 DBA 特批；不支持的命令仍会拒绝，只读子命令按普通规则审核',
   RedisForbidPersistence:
     '禁止普通业务入口执行 SAVE、BGSAVE、BGREWRITEAOF 等持久化管理命令',
-  RedisForbidMigration: '禁止 MIGRATE、RESTORE 等迁移或恢复操作，转专项审核',
+  RedisForbidMigration:
+    'MIGRATE、RESTORE 等迁移或恢复操作需 DBA 特批；当前执行器不支持这些命令，仍会拒绝',
   RedisForbidMove:
     '禁止 MOVE，避免跨 DB 迁移数据；SELECT 另按 DB 权限及部署模式检查',
   RedisForbidKeysCommand: '禁止 KEYS，包括带业务前缀的 KEYS；建议改用受限 SCAN',
@@ -176,8 +183,8 @@ export default {
   RedisMaxWriteElements: '单条命令新增或修改的字段、成员、列表元素数上限，0 表示不限制',
   RedisNonIdempotentWrite: 'INCR、DECR、计数增量、列表弹出等重复执行会改变结果的操作，提示重复执行风险',
   RedisLargeOffsetWrite: 'SETRANGE、SETBIT 等按偏移写入的预计对象大小上限（字节），0 表示不限制',
-  RedisForbidRename: '禁止 RENAME、RENAMENX；RENAME 可能覆盖目标键，RENAMENX 仍会改变键名与业务归属',
-  RedisCopyOverwrite: 'COPY 使用 REPLACE 等覆盖行为时提示，并检查源键、目标键及目标 DB 权限',
+  RedisForbidRename: 'RENAME、RENAMENX 等键名变更必须经 DBA 特批，并检查源键与目标键权限',
+  RedisCopyOverwrite: 'COPY 使用 REPLACE 覆盖目标键时必须经 DBA 特批，并检查源键、目标键与目标 DB 权限',
   RedisStoreOperation: '集合计算或排序结果写入目标键时，检查输入规模、目标覆盖及所有源键和目标键权限',
   RedisRequireTtl: '缓存类键新建后必须有过期时间；明确登记为永久数据的业务键可豁免',
   RedisTtlLossOnOverwrite: '覆盖写入可能清除原 TTL，且未明确指定过期策略或保留 TTL 时提示',
@@ -192,8 +199,9 @@ export default {
   RedisMaxDeleteKeys: '单条删除命令键数上限，0 表示不限制；超过上限转批量删除审核',
   RedisProtectedKeyDelete: '禁止删除匹配保护规则的锁、幂等键、核心状态及其他关键业务键；多个规则用逗号分隔',
   RedisLargeRangeDelete: '集合范围删除、列表裁剪及 Stream 裁剪等操作，影响元素数量未知或超过阈值时提示',
-  RedisForbidScript: '禁止未登记的 EVAL、EVALSHA、EVAL_RO、EVALSHA_RO、FCALL、FCALL_RO 等脚本或函数执行命令',
-  RedisForbidScriptManagement: '禁止 SCRIPT 及 FUNCTION 中修改、加载、清理脚本或函数状态的子命令；只读子命令放行',
+  RedisForbidScript: '脚本或函数执行需 DBA 特批；当前执行器不支持 EVAL、EVALSHA、FCALL 等命令，仍会拒绝',
+  RedisForbidScriptManagement:
+    'SCRIPT、FUNCTION 状态变更需 DBA 特批；不支持的命令仍会拒绝，只读子命令按普通规则审核',
   RedisForbidWatch: '普通命令入口禁止 WATCH、UNWATCH；仅在明确支持完整会话语义时开放',
   RedisForbidBlockingCommand: '普通命令入口禁止列表阻塞、Stream 阻塞等等待型操作；专项场景另行配置',
   RedisForbidSubscription: '禁止 SUBSCRIBE、PSUBSCRIBE、SSUBSCRIBE 等持续订阅操作',

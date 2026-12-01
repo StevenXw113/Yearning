@@ -50,7 +50,7 @@ export interface OrderTableData {
   source_id?: string;
   // 工单级事务模式（1=开启）：执行时强制 DML 走事务
   tx_mode?: number;
-  // MongoDB 高危命令的 DBA 特批流（drop/rename/账号权限）
+  // 各引擎高危操作的 DBA 特批记录。
   requires_dba_approval?: boolean;
   dba_approval_status?: 'none' | 'pending' | 'approved' | 'rejected';
   dba_approver?: string;
@@ -78,7 +78,7 @@ export interface OrderItem {
   backup: number;
   // 工单级事务模式（1=开启）：仅对 SQL 类数据源的 DML 生效，执行时强制走事务
   tx_mode?: number;
-  // MongoDB 高危命令的 DBA 特批流（drop/rename/账号权限）
+  // 各引擎高危操作的 DBA 特批记录。
   requires_dba_approval?: boolean;
   dba_approval_status?: 'none' | 'pending' | 'approved' | 'rejected';
   dba_approver?: string;
@@ -91,6 +91,7 @@ export interface OrderItem {
 }
 
 export interface SQLTesting {
+  requires_dba_approval?: boolean;
   status: number;
   level: number;
   error: string;

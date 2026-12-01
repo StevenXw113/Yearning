@@ -33,8 +33,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"engine/mongo"
 )
 
 func Post(c yee.Context) (err error) {
@@ -69,7 +67,7 @@ func sqlOrderPost(c yee.Context) (err error) {
 		if err := dbengine.For(src.DBType).ValidateChange(&src, order.SQL); err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
-		if err := markMongoDBAApproval(order, src.DBType); err != nil {
+		if err := markDBAApproval(order, src.DBType); err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
 	}
@@ -209,13 +207,19 @@ func decodeRelation(sourceId string) []string {
 	return relevant
 }
 
-func markMongoDBAApproval(order *model.CoreSqlOrder, dbType int) error {
-	if order == nil || dbType != model.DBTypeMongoDB {
+func markDBAApproval(order *model.CoreSqlOrder, dbType int) error {
+	if order == nil {
 		return nil
 	}
-	required, _, _, err := mongo.RequiresDBAApproval(order.SQL)
+	// Submission never accepts approval evidence supplied by the client.
+	order.RequiresDBAApproval = false
+	order.DBAApprovalStatus = ""
+	order.DBAApprover = ""
+	order.DBAApprovalReason = ""
+	order.DBAApprovalTime = ""
+	required, err := dbengine.For(dbType).RequiresDBAApproval(order.SQL)
 	if err != nil {
-		return fmt.Errorf("MongoDB DBA 特批预检失败: %w", err)
+		return fmt.Errorf("DBA 特批预检失败: %w", err)
 	}
 	if required {
 		order.RequiresDBAApproval = true

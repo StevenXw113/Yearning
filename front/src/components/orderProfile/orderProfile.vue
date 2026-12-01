@@ -289,6 +289,7 @@
   import FetchMixins from '@/mixins/fetch';
   import {
     canReviewDBAApproval,
+    isBlockingAuditRecord,
     dbaStatusMeta,
     type DBAApprovalStatus,
   } from '@/lib/dba';
@@ -381,8 +382,7 @@
     let counter = 0;
     tblRef.data = data.payload;
     tblRef.data.forEach((item: SQLTesting) => {
-      // 只有 level===1（错误级规则）才拦；警告(2)/观察(3) 仅供参考，不影响提交。
-      if (item.level === 1) {
+      if (isBlockingAuditRecord(item)) {
         counter++;
       }
     });

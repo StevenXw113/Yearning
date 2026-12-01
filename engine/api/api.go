@@ -289,8 +289,8 @@ type CheckRequest struct {
 	Mode string `json:"mode"`
 }
 
-// DBAApproval MongoDB 高危命令特批凭据。Approved、Approver、Reason 缺一不可；
-// 引擎在连接 MongoDB 前校验，失败即阻断。
+// DBAApproval 各引擎高危操作特批凭据。Approved、Approver、Reason 缺一不可；
+// 引擎在连接数据源前校验，失败即阻断。
 type DBAApproval struct {
 	Approved bool   `json:"approved"`
 	Approver string `json:"approver"`
@@ -319,7 +319,7 @@ type ExecRequest struct {
 	RuleSet       *AuditRole  `json:"rule_set,omitempty"`
 	Source        *DataSource `json:"source"`
 	MaxAffectRows uint32      `json:"max_affect_rows"`
-	// DBAApproval MongoDB 高危命令特批。缺失或不完整时在连接前阻断。
+	// DBAApproval 高危操作特批。缺失或不完整时在连接前阻断。
 	DBAApproval *DBAApproval `json:"dba_approval,omitempty"`
 }
 

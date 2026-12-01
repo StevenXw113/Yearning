@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"engine/api"
+	"engine/dba"
 	"engine/internal/customrules"
 	"engine/internal/sqlcheck"
 	"engine/internal/sqltext"
@@ -21,7 +22,22 @@ func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckRe
 	if err := api.ValidateRules(h.kind, req.RuleSet); err != nil {
 		return &api.CheckReply{Error: err.Error()}, nil
 	}
-	return h.check(ctx, req)
+	if !hasDBAPolicy(h.kind) || req.GetMode() == "query" {
+		return h.check(ctx, req)
+	}
+	requirement, err := dba.Check(h.kind, req.Sql)
+	if err != nil {
+		return &api.CheckReply{Error: "高危操作识别失败: " + err.Error()}, nil
+	}
+	copy := *req
+	if requirement.Required && req.GetMode() != "query" {
+		copy.RuleSet = dbaAuditRules(h.kind, req.RuleSet)
+	}
+	reply, err := h.check(ctx, &copy)
+	if req.GetMode() != "query" {
+		appendDBARecords(reply, h.kind, req.Sql, req.Schema)
+	}
+	return reply, err
 }
 
 // customStatus 把自研规则的级别渲染成审核状态文案。

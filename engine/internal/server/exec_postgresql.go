@@ -54,9 +54,13 @@ func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api
 		return &api.ExecReply{Error: "连接原生数据源失败: " + err.Error()}, nil
 	}
 	stmts, err := sqltext.Split(req.Order.Sql, scanSession.options)
+	scanOptions := scanSession.options
 	scanSession.conn.Close()
 	if err != nil || len(stmts) == 0 {
 		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
+	}
+	if err := validateNativeDBA(stmts, scanOptions, req.DBAApproval); err != nil {
+		return rejectedDBAExecution(err.Error()), nil
 	}
 
 	db, err := connectPostgreSQL(ctx, req.Source, req.Order.DataBase)

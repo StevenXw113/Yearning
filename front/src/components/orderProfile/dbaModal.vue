@@ -49,7 +49,7 @@
   const reason = ref('');
   const confirmLoading = ref(false);
 
-  // 高危 MongoDB 命令不能匿名通过：必须留下 DBA、动作和理由。
+  // 高危操作必须留下特批人、动作和理由。
   const postDBAApproval = async () => {
     if (!reason.value.trim()) {
       message.warning(t('order.dba.reason.required'));

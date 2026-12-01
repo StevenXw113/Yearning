@@ -10,7 +10,7 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
-	"engine/mongo"
+	"engine/dba"
 	"engine/mongodb"
 	"engine/ruleset"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -29,10 +29,10 @@ func (mongoEngine) DBType() int { return model.DBTypeMongoDB }
 
 func (mongoEngine) Policy() Policy {
 	return Policy{
-		SupportsDDL:  true,
+		SupportsDDL:   true,
 		DocumentModel: true,
-		Retry:        RetryByEvidence,
-		Query:        FlavorMongo,
+		Retry:         RetryByEvidence,
+		Query:         FlavorMongo,
 	}
 }
 
@@ -271,11 +271,8 @@ func (mongoEngine) ValidateChange(_ *model.CoreDataSource, sql string) error {
 
 // RequiresDBAApproval MongoDB 的高危命令需要 DBA 特批。
 func (mongoEngine) RequiresDBAApproval(command string) (bool, error) {
-	required, _, _, err := mongo.RequiresDBAApproval(command)
-	if err != nil {
-		return false, err
-	}
-	return required, nil
+	requirement, err := dba.Check("mongodb", command)
+	return requirement.Required, err
 }
 
 // SchemaSwitchSQL MongoDB 的「库」是命令参数，不存在切库语句。

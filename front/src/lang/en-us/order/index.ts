@@ -148,7 +148,7 @@ export default {
     'MongoDB change: put the command JSON (db.runCommand arguments) in the editor, e.g. update / delete / insert / createIndexes',
   'order.apply.redis.tips':
     'Write one Redis command (e.g. SET k v EX 60 / DEL k). The key values and TTL are snapshotted before execution so the change can be rolled back',
-  'order.dba.title': 'MongoDB DBA approval',
+  'order.dba.title': 'DBA approval for high-risk operations',
   'order.dba.status': 'DBA approval',
   'order.dba.approver': 'Approver',
   'order.dba.reason': 'Reason',
@@ -162,5 +162,5 @@ export default {
   'order.dba.reject': 'Reject',
   'order.dba.reason.required': 'Enter the DBA approval reason',
   'order.dba.tips':
-    'dropCollection / renameCollection / account privilege changes are hard safety baselines and require DBA approval before execution.',
+    'This order contains high-risk operations and requires DBA approval with a reason before execution. Normal order approvals, review rules and command support checks still apply.',
 };

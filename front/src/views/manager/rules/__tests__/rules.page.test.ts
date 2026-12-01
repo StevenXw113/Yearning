@@ -68,6 +68,40 @@ describe('rules.vue 分类页签', () => {
 });
 
 describe('rules.vue engine namespaces', () => {
+  it.each([
+    { engine: 'mysql' as const, audit: { DDLEnableDropTable: false } },
+    { engine: 'postgres' as const, audit: { DDLEnableDropTable: false } },
+    { engine: 'doris' as const, audit: { DDLEnableDropTable: false } },
+    {
+      engine: 'redis' as const,
+      audit: { redis: { RedisForbidDangerous: false } },
+    },
+  ])('$engine 展示强制特批时不改写旧开关配置', async ({ engine, audit }) => {
+    const wrapper = mount(rules, {
+      props: { desc: 'fixed approval', engine },
+      global: { plugins: [Antd, i18n] },
+    });
+    const expected = JSON.parse(JSON.stringify(audit));
+    (
+      wrapper.vm as unknown as {
+        onRules: (r: typeof audit, id: number) => void;
+      }
+    ).onRules(audit, 9);
+    await nextTick();
+    await wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (button) =>
+          button.text().replace(/\s/g, '') ===
+          i18n.global.t('common.save').replace(/\s/g, ''),
+      )!
+      .trigger('click');
+    expect(vi.mocked(updateRules).mock.lastCall?.[0].audit_role).toEqual(
+      expected,
+    );
+    wrapper.unmount();
+  });
+
   it('creates rules without version fields even on the MySQL tab', async () => {
     const wrapper = mount(rules, {
       props: { desc: 'new rules', isAdd: true, engine: 'mysql' },

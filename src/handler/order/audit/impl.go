@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"engine/api"
+	"engine/dba"
 	"errors"
 	"fmt"
 	"github.com/cookieY/yee/logger"
@@ -67,12 +68,12 @@ func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
 	if order == nil || order.WorkId == "" || len(from) == 0 {
 		return false
 	}
-	if !dbaApprovalSatisfied(order) {
+	if err := ensureOrderDBARequirement(order); err != nil || !dbaApprovalSatisfied(order) {
 		return false
 	}
 	// DBA 特批条件同时写进 UPDATE 谓词，避免内存快照过期导致审批与执行竞态。
 	res := workOrderDB().Model(&model.CoreSqlOrder{}).
-		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR dba_approval_status = 'approved')", order.WorkId, from).
+		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", order.WorkId, from).
 		Updates(map[string]interface{}{
 			"status":       model.OrderStatusExecuting,
 			"execute_time": time.Now().Format("2006-01-02 15:04"),
@@ -87,9 +88,13 @@ func ClaimExecution(order *model.CoreSqlOrder, from ...int) bool {
 }
 
 // dbaApprovalSatisfied keeps the DBA approval invariant in one place. A required approval
-// is only satisfied by the explicit approved status.
+// is only satisfied by an approved status with the approver and reason recorded.
 func dbaApprovalSatisfied(order *model.CoreSqlOrder) bool {
-	return order == nil || !order.RequiresDBAApproval || order.DBAApprovalStatus == "approved"
+	return order == nil || !order.RequiresDBAApproval || dba.Valid(&api.DBAApproval{
+		Approved: order.DBAApprovalStatus == "approved",
+		Approver: order.DBAApprover,
+		Reason:   order.DBAApprovalReason,
+	})
 }
 
 // FinalizeExecution 执行收尾：已抢占（status=3）的工单按结果置 1（完成）或 4（失败）。
@@ -110,8 +115,11 @@ func FinalizeExecution(workId string, execErr error) {
 // 返回 oscAsync=true 表示 gh-ost 已在后台启动（此时 err 必为 nil），调用方不得再动
 // 工单状态（收尾由 OSC 的后台 goroutine 完成），应向用户返回「已启动」类文案。
 func executeClaimedOrder(order *model.CoreSqlOrder, actor string, from ...int) (oscAsync bool, err error) {
+	if err := ensureOrderDBARequirement(order); err != nil {
+		return false, err
+	}
 	if order != nil && !dbaApprovalSatisfied(order) {
-		return false, errors.New("MongoDB 高危命令尚未完成 DBA 特批")
+		return false, errors.New("高危操作尚未完成 DBA 特批")
 	}
 	if !claimExecution(order, from...) {
 		return false, errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_EXECUTING_CONFLICT))
@@ -208,9 +216,12 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	if err := workOrderDB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
 		return false, fmt.Errorf("读取工单数据源失败: %w", err)
 	}
-	// MongoDB 高危命令必须在任何规则集解析、引擎连接、命令执行前完成 DBA 特批。
-	if order.RequiresDBAApproval && order.DBAApprovalStatus != "approved" {
-		return false, errors.New("MongoDB 高危命令尚未完成 DBA 特批")
+	// Recheck the actual content before gh-ost, engine connections or dispatch.
+	if err := syncDBARequirement(order, &source); err != nil {
+		return false, err
+	}
+	if !dbaApprovalSatisfied(order) {
+		return false, errors.New("高危操作尚未完成 DBA 特批")
 	}
 	// 所有数据源统一走引擎 Exec：MongoDB / Redis 由引擎的 execCommand 分支执行
 	// （硬保底 → 连接 → 前镜像 → 命令执行），SQL 由引擎的拆分执行路径处理；
@@ -591,6 +602,12 @@ func SkipAndContinue(u *Confirm, user string) common.Resp {
 	if order.Status != model.OrderStatusFailed {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RETRYABLE))
 	}
+	if err := ensureOrderDBARequirement(&order); err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
+	if !dbaApprovalSatisfied(&order) {
+		return common.ERR_COMMON_TEXT_MESSAGE("高危操作尚未完成 DBA 特批")
+	}
 	remain, err := retryExecutionSQL(workOrderDB(), &order, true)
 	if err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
@@ -625,6 +642,12 @@ func RetryOrder(u *Confirm, user string) common.Resp {
 	}
 	if order.Status != model.OrderStatusFailed {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RETRYABLE))
+	}
+	if err := ensureOrderDBARequirement(&order); err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
+	if !dbaApprovalSatisfied(&order) {
+		return common.ERR_COMMON_TEXT_MESSAGE("高危操作尚未完成 DBA 特批")
 	}
 	remain, err := retryExecutionSQL(workOrderDB(), &order, false)
 	if err != nil {
@@ -661,13 +684,15 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 	}
 	var od model.CoreSqlOrder
 	model.DB().Model(model.CoreSqlOrder{}).
-		Select("work_id, status, assigned, requires_dba_approval, dba_approval_status").
 		Where("work_id =?", u.WorkId).First(&od)
 	if od.WorkId == "" {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
+	if err := ensureOrderDBARequirement(&od); err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
 	if !dbaApprovalSatisfied(&od) {
-		return common.ERR_COMMON_TEXT_MESSAGE("MongoDB 高危命令尚未完成 DBA 特批")
+		return common.ERR_COMMON_TEXT_MESSAGE("高危操作尚未完成 DBA 特批")
 	}
 	if !permission.IsSuperUser(user) && !isAuditor(strings.Split(od.Assigned, ","), user) {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_MARK_PERMISSION))
@@ -679,7 +704,7 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 	}
 	// 状态迁移带原状态守卫，与撤销/执行等并发操作互斥
 	res := model.DB().Model(model.CoreSqlOrder{}).
-		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR dba_approval_status = 'approved')", u.WorkId, []int{model.OrderStatusAuditing, model.OrderStatusFailed, model.OrderStatusWaiting}).
+		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", u.WorkId, []int{model.OrderStatusAuditing, model.OrderStatusFailed, model.OrderStatusWaiting}).
 		Updates(map[string]interface{}{"status": model.OrderStatusFinished, "execute_time": time.Now().Format("2006-01-02 15:04")})
 	if res.Error != nil || res.RowsAffected != 1 {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_MARKABLE))

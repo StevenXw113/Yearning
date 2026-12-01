@@ -144,7 +144,7 @@ type CoreSqlOrder struct {
 	//（引擎按规则集 DmlTransaction 开事务，此处按工单覆写，优先级高于规则集）。
 	// MySQL 的 DDL 语句隐式提交、无法纳入事务，引擎仅对 DML 工单开事务。
 	TxMode uint `gorm:"type:tinyint(2);not null;default 0" json:"tx_mode"`
-	// MongoDB 高危命令（dropCollection / renameCollection / 账号权限）的 DBA 特批闭环。
+	// 各引擎高危操作的 DBA 特批闭环。
 	RequiresDBAApproval bool   `gorm:"type:tinyint(2);not null;default 0" json:"requires_dba_approval"`
 	DBAApprovalStatus   string `gorm:"type:varchar(20);not null;default 'none'" json:"dba_approval_status"`
 	DBAApprover         string `gorm:"type:varchar(50);not null;default ''" json:"dba_approver"`

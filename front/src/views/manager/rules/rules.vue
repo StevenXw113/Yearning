@@ -20,7 +20,13 @@
       }}</a-button>
     </a-col>
   </a-row>
-  <br />
+  <a-alert
+    style="margin: 12px 0"
+    type="info"
+    show-icon
+    :message="$t('ruleDBAApprovalPolicy')"
+    :description="$t('ruleDBAApprovalPolicyDesc')"
+  />
   <a-segmented v-model:value="activeCat" :options="catOptions" />
   <br />
   <a-table
@@ -35,19 +41,14 @@
   >
     <template #bodyCell="{ column, record }">
       <template v-if="column.dataIndex === 'name'">
-        <div>{{ record.name }}</div>
-        <a-space v-if="record.ids || record.settingKey" wrap size="small">
-          <a-tag v-for="id in record.ids || []" :key="id" color="blue">
-            {{ id }}
-          </a-tag>
-          <a-tag v-if="record.settingKey" :key="record.settingKey" color="cyan">
-            {{ record.settingKey }}
-          </a-tag>
-          <a-tag v-if="record.dbaApproval" :key="'dba'" color="red">DBA</a-tag>
-        </a-space>
+        {{ record.name }}
       </template>
       <template v-if="column.dataIndex === 'level'">
+        <span v-if="isDBAApprovalRule(record)">{{
+          $t('ruleDBAApprovalLevel')
+        }}</span>
         <a-select
+          v-else
           size="small"
           style="width: 100%"
           :value="
@@ -58,16 +59,20 @@
         />
       </template>
       <template v-if="column.dataIndex === 'action'">
-        <a-switch
-          v-if="record.tp === 0"
-          :checked="
-            isDBAApprovalRule(record)
-              ? true
-              : Boolean(ruleConfig(engine, record.name)[record.name])
-          "
-          :disabled="isDBAApprovalRule(record)"
-          @update:checked="(v: boolean) => setEngineValue(record, v)"
-        ></a-switch>
+        <a-space v-if="record.tp === 0" wrap>
+          <a-switch
+            :checked="
+              isDBAApprovalRule(record)
+                ? true
+                : Boolean(ruleConfig(engine, record.name)[record.name])
+            "
+            :disabled="isDBAApprovalRule(record)"
+            @update:checked="(v: boolean) => setEngineValue(record, v)"
+          ></a-switch>
+          <span v-if="record.dbaApproval">{{
+            $t('ruleDBAApprovalRequired')
+          }}</span>
+        </a-space>
         <a-input-number
           v-if="record.tp === 1"
           v-model:value="ruleConfig(engine, record.name)[record.name]"
@@ -229,7 +234,7 @@
     { value: 'observe', label: t('ruleLevelObserve') },
   ];
 
-  // 规则开关仍按引擎命名空间存放（MongoDB/Redis 的新架构），DBA 硬底线只在 UI 上锁死。
+  // 开关仍按引擎命名空间存放；DBA 策略由后端强制，页面只展示固定状态。
   const engine = ref<Rules>({});
   const currentDefinition = ref<RuleSetDefinition | null>(null);
 
@@ -294,6 +299,7 @@
   // （安全类 error、结构与性能类 warn）。这里必须把键删掉而不是写空串，
   // 否则页面会把「没人配过」显示成「配了某个值」。
   const setLevel = (name: string, v: string) => {
+    if (rule.find((item) => item.name === name)?.dbaApproval) return;
     const levels = (ruleConfig(engine.value, name).RuleLevel ??= {});
     if (v === '') {
       delete levels[name];

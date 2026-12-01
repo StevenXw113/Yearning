@@ -121,6 +121,28 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('batch work orders', () => {
+  it.each([
+    {
+      name: '特批记录',
+      records: [{ level: 1, requires_dba_approval: true }],
+      blocked: false,
+    },
+    {
+      name: '混合普通错误',
+      records: [{ level: 1, requires_dba_approval: true }, { level: 1 }],
+      blocked: true,
+    },
+  ])('$name 不改变普通错误的提交限制', async ({ records, blocked }) => {
+    vi.mocked(checkSQLS).mockResolvedValue(reply(records));
+    const w = render();
+    await flushPromises();
+    await fill(w, 'DROP TABLE test;');
+    expect(checkSQLS).toHaveBeenCalled();
+    await flushPromises();
+    expect(button(w, '提交项目工单').attributes('disabled') !== undefined).toBe(
+      blocked,
+    );
+  });
   it('requires a source and target database', async () => {
     const w = render();
     await flushPromises();

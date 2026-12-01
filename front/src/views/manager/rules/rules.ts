@@ -14,16 +14,25 @@ interface Rule {
   // level 规则自带的默认级别（引擎缺少配置时用的那一档），只用于把级别下拉显示成
   // 「默认(拦截/提示/观察)」。必须与引擎的 DefaultLevel 一致，由 archguard 护栏核对。
   level?: 'error' | 'warn' | 'observe';
-  // 规则页名称下方展示的稳定契约键：MongoDB 为 mongo.* ID，
-  // Redis 为 redis 命名空间的 JSON 键。
-  ids?: string[];
-  // dropCollection / renameCollection / 账号权限必须走 DBA 特批，前端不允许关闭。
+  // 高危操作必须走 DBA 特批，不受普通规则开关与级别影响。
   dbaApproval?: boolean;
-  // 非规则字段（如 settings.max_affect_rows）在 UI 上用稳定路径展示。
-  settingKey?: string;
 }
 
 const { t } = i18n.global;
+
+const REDIS_DBA_APPROVAL_RULES = [
+  'RedisForbidDangerous',
+  'RedisForbidAdmin',
+  'RedisForbidAclChange',
+  'RedisForbidModuleChange',
+  'RedisForbidReplica',
+  'RedisForbidClusterChange',
+  'RedisForbidMigration',
+  'RedisForbidRename',
+  'RedisCopyOverwrite',
+  'RedisForbidScript',
+  'RedisForbidScriptManagement',
+];
 
 // Redis 规则条目较多，用工厂函数声明，避免几十份重复的对象字面量
 const redisRule = (
@@ -38,6 +47,7 @@ const redisRule = (
   type: 'Redis',
   tp,
   level,
+  dbaApproval: REDIS_DBA_APPROVAL_RULES.includes(name),
 });
 
 const rule: Rule[] = [
@@ -147,6 +157,7 @@ const rule: Rule[] = [
   },
   {
     name: 'DDLEnableDropTable',
+    dbaApproval: true,
     category: 'table',
 
     desc: t('DDLEnableDropTable'),
@@ -155,6 +166,7 @@ const rule: Rule[] = [
   },
   {
     name: 'DDLEnableDropDatabase',
+    dbaApproval: true,
     category: 'table',
 
     desc: t('DDLEnableDropDatabase'),
@@ -162,8 +174,8 @@ const rule: Rule[] = [
     tp: 0,
   },
   {
-    // 自研规则（engine/internal/customrules）的开关，作为新增自定义规则的接线示例
     name: 'DDLForbidTruncate',
+    dbaApproval: true,
     category: 'table',
 
     desc: t('DDLForbidTruncate'),
@@ -475,6 +487,7 @@ const rule: Rule[] = [
   },
   {
     name: 'MongoForbidDropCollection',
+    dbaApproval: true,
     category: 'table',
 
     desc: t('MongoForbidDropCollection'),
@@ -493,6 +506,7 @@ const rule: Rule[] = [
   },
   {
     name: 'MongoForbidAdminCommand',
+    dbaApproval: true,
     category: 'statement',
 
     desc: t('MongoForbidAdminCommand'),
@@ -738,61 +752,6 @@ const rule: Rule[] = [
     tp: 0,
   },
 ];
-
-const MONGO_RULE_ID_MAP: Record<string, string[]> = {
-  MongoForbidEmptyFilter: ['mongo.empty_filter'],
-  MongoForbidDangerous: ['mongo.dangerous_command'],
-  MongoForbidWhere: ['mongo.where'],
-  MongoForbidDropCollection: [
-    'mongo.collection.drop',
-    'mongo.collection.rename',
-  ],
-  MongoForbidSystemCollection: ['mongo.system_collection'],
-  MongoForbidAdminCommand: ['mongo.account.privilege'],
-  MongoForbidImmutableId: ['mongo.immutable_id'],
-  MongoForbidUpsert: ['mongo.upsert'],
-  MongoForbidMultiWrite: ['mongo.multi_write'],
-  MongoForbidCappedConvert: ['mongo.capped_convert'],
-  MongoForbidCollMod: ['mongo.coll_mod'],
-  MongoIndexKeyLimit: ['mongo.index_key_limit'],
-  MongoIndexNameSpec: ['mongo.index_name_spec'],
-  MongoCollectionPrefix: ['mongo.collection_prefix'],
-  MongoMaxCollectionNameLen: ['mongo.max_collection_name_len'],
-  MongoRegexUnanchored: ['mongo.regex_unanchored'],
-  MongoNegationOperator: ['mongo.negation_operator'],
-  MongoOrClause: ['mongo.or_clause'],
-  MongoLargeInList: ['mongo.large_in_list'],
-  MongoQueryForbidNoFilter: ['mongo.query.no_filter'],
-  MongoQueryForbidLookup: ['mongo.query.no_lookup'],
-  MongoQueryForbidNoLimit: ['mongo.query.no_limit'],
-};
-
-const MONGO_DBA_APPROVAL_IDS = [
-  'mongo.collection.drop',
-  'mongo.collection.rename',
-  'mongo.account.privilege',
-];
-
-// Redis 规则使用固定 JSON 契约键（engine/api.RedisRules 的 json tag）作为稳定标识，
-// 例如 RedisForbidDangerous -> redis_forbid_dangerous。与规则名严格同构，
-// archguard 已保证前后端开关名一一对应，这里只做命名风格转换。
-const redisContractId = (name: string) =>
-  name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-
-for (const item of rule) {
-  const mongoIds = MONGO_RULE_ID_MAP[item.name];
-  if (mongoIds) {
-    item.ids = mongoIds;
-    item.dbaApproval = mongoIds.some((id) =>
-      MONGO_DBA_APPROVAL_IDS.includes(id),
-    );
-  } else if (item.type === 'Redis') {
-    item.ids = [redisContractId(item.name)];
-  }
-  if (item.name === 'MongoMaxAffectRows') {
-    item.settingKey = 'settings.max_affect_rows';
-  }
-}
 
 export { rule, Rule };
 // 七类页签:顺序即页签顺序,计数由 categoryCounts 运行时算出(设计见 .zcode/superpowers/design.md)。

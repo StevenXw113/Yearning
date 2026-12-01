@@ -8,6 +8,7 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
+	"engine/dba"
 	"engine/ruleset"
 )
 
@@ -229,8 +230,10 @@ func (e postgresqlEngine) Highlight(src *model.CoreDataSource, isField bool, sch
 // ValidateChange SQL 不做提交硬保底：解析与审核都由引擎完成。
 func (postgresqlEngine) ValidateChange(*model.CoreDataSource, string) error { return nil }
 
-// RequiresDBAApproval SQL 系没有需要 DBA 特批的命令。
-func (postgresqlEngine) RequiresDBAApproval(string) (bool, error) { return false, nil }
+func (postgresqlEngine) RequiresDBAApproval(command string) (bool, error) {
+	requirement, err := dba.Check("postgres", command)
+	return requirement.Required, err
+}
 
 // SchemaSwitchSQL 会话切库语句：PostgreSQL 的「库」是 schema。
 func (postgresqlEngine) SchemaSwitchSQL(schema string) (string, error) {

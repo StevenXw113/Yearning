@@ -51,11 +51,34 @@ describe('规则分类契约', () => {
     }
   });
 
-  it('稳定契约键:MongoDB 用 mongo.*,Redis 用 redis_* JSON 键', () => {
-    const mongo = rules.find((r) => r.name === 'MongoForbidMultiWrite');
-    expect(mongo?.ids).toEqual(['mongo.multi_write']);
-    const redis = rules.find((r) => r.name === 'RedisForbidDangerous');
-    expect(redis?.ids).toEqual(['redis_forbid_dangerous']);
+  it('各引擎高危规则固定特批，普通命名注释索引规范保留审核级别', () => {
+    expect(rules.filter((r) => r.dbaApproval).map((r) => r.name)).toEqual([
+      'DDLEnableDropTable',
+      'DDLEnableDropDatabase',
+      'DDLForbidTruncate',
+      'MongoForbidDropCollection',
+      'MongoForbidAdminCommand',
+      'RedisForbidDangerous',
+      'RedisForbidAdmin',
+      'RedisForbidAclChange',
+      'RedisForbidModuleChange',
+      'RedisForbidReplica',
+      'RedisForbidClusterChange',
+      'RedisForbidMigration',
+      'RedisForbidRename',
+      'RedisCopyOverwrite',
+      'RedisForbidScript',
+      'RedisForbidScriptManagement',
+    ]);
+    for (const name of [
+      'DDLCheckTableComment',
+      'DDLIndexNameSpec',
+      'MongoCollectionPrefix',
+      'RedisKeyPrefix',
+      'DorisKeyModel',
+    ]) {
+      expect(rules.find((r) => r.name === name)?.dbaApproval, name).toBeFalsy();
+    }
   });
 
   it('filterRules:all 返回全量,分类只含该类', () => {

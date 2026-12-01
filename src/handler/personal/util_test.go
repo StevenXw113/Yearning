@@ -81,6 +81,7 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 	}
 	switch kind {
 	case model.DBTypeMongoDB:
+		s.order.SQL = `{"insert":"fixture","documents":[{"value":1}]}`
 		s.source.Connection = &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
 	case model.DBTypeRedis:
 		s.source.Connection = &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "standalone"}}
@@ -280,6 +281,32 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 			})
 		}
 	}
+	t.Run("high risk orders cannot use automatic task approval shortcuts", func(t *testing.T) {
+		for _, tc := range []struct {
+			kind int
+			sql  string
+		}{
+			{0, "DROP TABLE fixture"},
+			{model.DBTypePostgreSQL, "TRUNCATE TABLE fixture"},
+			{model.DBTypeDoris, "ALTER TABLE fixture DROP COLUMN payload"},
+			{model.DBTypeMongoDB, `{"drop":"fixture"}`},
+			{model.DBTypeRedis, "RENAME fixture target"},
+		} {
+			t.Run(fmt.Sprint(tc.kind), func(t *testing.T) {
+				s := newAutoTaskStore(t, tc.kind)
+				s.order.SQL = tc.sql
+				activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true, ExecutionState: "succeeded"}})
+				autoTask(&s.order, 3)
+				if len(autoTaskDispatches) > 0 {
+					<-autoTaskDispatches
+					t.Fatal("high risk order reached automatic engine execution")
+				}
+				if s.order.Status != model.OrderStatusAuditing {
+					t.Fatal("high risk order bypassed ordinary approval")
+				}
+			})
+		}
+	})
 	t.Run("SQL automatic affect limits", func(t *testing.T) {
 		for _, kind := range []int{model.DBTypePostgreSQL, model.DBTypeDoris} {
 			for _, limit := range []struct{ task, rule, want uint }{

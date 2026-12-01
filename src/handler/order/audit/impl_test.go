@@ -189,7 +189,6 @@ func TestRemainingSQLAfter(t *testing.T) {
 	}
 }
 
-
 func TestDBAApprovalSatisfied(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -200,7 +199,10 @@ func TestDBAApprovalSatisfied(t *testing.T) {
 		{"dba not required", model.CoreSqlOrder{RequiresDBAApproval: false, DBAApprovalStatus: "pending"}, true},
 		{"dba pending", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "pending"}, false},
 		{"dba rejected", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "rejected"}, false},
-		{"dba approved", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved"}, true},
+		{"dba incomplete", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved"}, false},
+		{"dba blank approver", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: " ", DBAApprovalReason: "reason"}, false},
+		{"dba blank reason", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: "dba", DBAApprovalReason: " "}, false},
+		{"dba approved", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: "dba", DBAApprovalReason: "reason"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

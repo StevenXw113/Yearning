@@ -84,7 +84,7 @@ func BatchOrderPost(c yee.Context) (err error) {
 		}
 
 		if req.Type == vars.DML || req.Type == vars.DDL {
-			if err := markMongoDBAApproval(order, src.DBType); err != nil {
+			if err := markDBAApproval(order, src.DBType); err != nil {
 				return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("第 %d 条明细: %v", i+1, err)))
 			}
 		}

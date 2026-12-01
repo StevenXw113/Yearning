@@ -145,7 +145,7 @@ export default {
     'MongoDB 变更：请在编辑器里填写命令 JSON（db.runCommand 的参数），例如 update / delete / insert / createIndexes',
   'order.apply.redis.tips':
     'Redis 变更请填写一条命令（如 SET k v EX 60 / DEL k）。命令会经审核后执行，执行前会记录键的原值与 TTL 以便回滚',
-  'order.dba.title': 'MongoDB DBA 特批',
+  'order.dba.title': '高危操作 DBA 特批',
   'order.dba.status': 'DBA 特批',
   'order.dba.approver': '特批人',
   'order.dba.reason': '特批理由',
@@ -158,6 +158,5 @@ export default {
   'order.dba.approve': '通过',
   'order.dba.reject': '驳回',
   'order.dba.reason.required': '请填写 DBA 特批理由',
-  'order.dba.tips':
-    'dropCollection / renameCollection / 账号权限属于硬安全底线，必须由 DBA 特批后才能执行。',
+  'order.dba.tips': '该工单包含高危操作，执行前必须完成 DBA 特批并填写理由；特批通过仍需满足普通工单审批、审核规则及命令支持要求。',
 };

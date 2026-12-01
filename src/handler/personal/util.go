@@ -5,6 +5,7 @@ import (
 	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
@@ -47,6 +48,15 @@ func autoTask(order *model.CoreSqlOrder, length int) {
 		logger.DefaultLogger.Error(err)
 		return
 	}
+	required, err := dbengine.For(source.DBType).RequiresDBAApproval(order.SQL)
+	if err != nil {
+		logger.DefaultLogger.Error(err)
+		return
+	}
+	// High-risk orders retain the normal approval chain plus explicit DBA approval.
+	if required || order.RequiresDBAApproval {
+		return
+	}
 
 	// 非 MySQL 必须复用统一执行链路，先持久化 guard，再执行并保存 outcome。
 	if source.DBType != 0 {
@@ -78,7 +88,7 @@ func autoTask(order *model.CoreSqlOrder, length int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	rep, err := client.Exec(ctx, &api.ExecRequest{
-		Order:  calls.OrderToAPI(order),
+		Order:   calls.OrderToAPI(order),
 		RuleSet: engine.AuditRoleToAPI(rule),
 		Source: &api.DataSource{
 			SourceID:   source.SourceId,

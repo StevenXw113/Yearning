@@ -232,6 +232,7 @@
   import { tableRef } from '@/components/table';
   import { useRoute, onBeforeRouteLeave } from 'vue-router';
   import { SQLTesting } from '@/types';
+  import { isBlockingAuditRecord } from '@/lib/dba';
   import FetchMixins from '@/mixins/fetch';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import {
@@ -504,8 +505,7 @@
     let counter = 0;
     fillTable(sqlRef, data.payload || []);
     sqlRef.data.forEach((item: SQLTesting) => {
-      // 只有 level===1（错误级规则）才拦；警告(2)/观察(3) 仅供参考，不影响提交。
-      if (item.level === 1) {
+      if (isBlockingAuditRecord(item)) {
         counter++;
       }
     });

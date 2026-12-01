@@ -26,6 +26,7 @@ import (
 type executionStore struct {
 	source                                                          model.CoreDataSource
 	order                                                           model.CoreSqlOrder
+	snapshotOrder                                                   model.CoreSqlOrder
 	records                                                         []model.CoreSqlRecord
 	rollbacks                                                       []model.CoreRollback
 	snapshotRecords                                                 []model.CoreSqlRecord
@@ -48,6 +49,7 @@ func (*executionStore) QueryRowContext(context.Context, string, ...any) *sql.Row
 	panic("unexpected SQL")
 }
 func (s *executionStore) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, error) {
+	s.snapshotOrder = s.order
 	s.snapshotRecords = append([]model.CoreSqlRecord(nil), s.records...)
 	s.snapshotRollbacks = append([]model.CoreRollback(nil), s.rollbacks...)
 	return &executionTx{s}, nil
@@ -57,6 +59,7 @@ type executionTx struct{ *executionStore }
 
 func (*executionTx) Commit() error { return nil }
 func (s *executionTx) Rollback() error {
+	s.order = s.snapshotOrder
 	s.records = s.snapshotRecords
 	s.rollbacks = s.snapshotRollbacks
 	return nil
@@ -74,6 +77,7 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 	}
 	switch kind {
 	case model.DBTypeMongoDB:
+		s.order.SQL = `{"insert":"fixture","documents":[{"value":1}]}`
 		s.source.Connection = &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
 	case model.DBTypeRedis:
 		s.source.Connection = &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "standalone"}}
@@ -167,6 +171,21 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 			if status, ok := values["status"].(int); ok {
 				s.order.Status = uint(status)
 			}
+			if required, ok := values["requires_dba_approval"].(bool); ok {
+				s.order.RequiresDBAApproval = required
+			}
+			if status, ok := values["dba_approval_status"].(string); ok {
+				s.order.DBAApprovalStatus = status
+			}
+			if value, ok := values["dba_approver"].(string); ok {
+				s.order.DBAApprover = value
+			}
+			if value, ok := values["dba_approval_reason"].(string); ok {
+				s.order.DBAApprovalReason = value
+			}
+			if value, ok := values["dba_approval_time"].(string); ok {
+				s.order.DBAApprovalTime = value
+			}
 			tx.RowsAffected = 1
 			return
 		}
@@ -258,7 +277,7 @@ func TestRetryAndSkipNonMySQLPolicy(t *testing.T) {
 				calls := 0
 				store := executionHarness(t, model.DBTypeMongoDB, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
 					calls++
-					if req.Order.Sql != "command one; command two;" {
+					if req.Order.Sql != `{"insert":"fixture","documents":[{"value":1}]}` {
 						t.Fatalf("non-MySQL command was sliced: %q", req.Order.Sql)
 					}
 					return nil, errors.New("connection lost")

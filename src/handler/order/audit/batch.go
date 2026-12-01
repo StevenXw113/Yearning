@@ -62,10 +62,17 @@ func BatchExecute(c yee.Context) (err error) {
 			results = append(results, r)
 			continue
 		}
-		if !dbaApprovalSatisfied(o) {
-			r.Msg = "已跳过（MongoDB 高危命令尚未完成 DBA 特批）"
+		if err := ensureOrderDBARequirement(o); err != nil {
+			r.Ok = false
+			r.Msg = err.Error()
 			results = append(results, r)
-			continue
+			break
+		}
+		if !dbaApprovalSatisfied(o) {
+			r.Ok = false
+			r.Msg = "批次已停止：高危操作尚未完成 DBA 特批"
+			results = append(results, r)
+			break
 		}
 		// 抢占失败时停止，不能在前序工单结果未知时执行后续依赖。
 		if !claimExecution(o, model.OrderStatusWaiting) {

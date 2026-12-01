@@ -7,6 +7,7 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
+	"engine/dba"
 	"engine/rediscommand"
 	"engine/ruleset"
 )
@@ -131,8 +132,10 @@ func (redisEngine) ValidateChange(_ *model.CoreDataSource, sql string) error {
 	return nil
 }
 
-// RequiresDBAApproval Redis 没有需要 DBA 特批的命令。
-func (redisEngine) RequiresDBAApproval(string) (bool, error) { return false, nil }
+func (redisEngine) RequiresDBAApproval(command string) (bool, error) {
+	requirement, err := dba.Check("redis", command)
+	return requirement.Required, err
+}
 
 // SchemaSwitchSQL Redis 通过 SELECT 切换逻辑库，不存在切库语句。
 func (redisEngine) SchemaSwitchSQL(string) (string, error) {

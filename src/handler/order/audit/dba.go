@@ -41,7 +41,6 @@ func DBAApprovalOrder(c yee.Context) error {
 
 	var order model.CoreSqlOrder
 	err = model.DB().Model(model.CoreSqlOrder{}).
-		Select("work_id, `status`, requires_dba_approval, dba_approval_status").
 		Where("work_id =?", strings.TrimSpace(req.WorkId)).First(&order).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("工单不存在"))
@@ -49,38 +48,46 @@ func DBAApprovalOrder(c yee.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
+	if order.Status != model.OrderStatusAuditing && order.Status != model.OrderStatusWaiting && order.Status != model.OrderStatusFailed {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅审核中、待执行或失败工单可进行 DBA 特批"))
+	}
+	if err := ensureOrderDBARequirement(&order); err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	if !order.RequiresDBAApproval {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该工单不需要 DBA 特批"))
-	}
-	if order.Status != model.OrderStatusAuditing && order.Status != model.OrderStatusWaiting {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅审核中或待执行工单可进行 DBA 特批"))
 	}
 	if order.DBAApprovalStatus == "approved" || order.DBAApprovalStatus == "rejected" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该工单 DBA 特批已完成，不能重复操作"))
 	}
 
 	now := time.Now().Format("2006-01-02 15:04:05")
-	updates := dbaApprovalUpdates(action, user, strings.TrimSpace(req.Reason), now)
-	res := model.DB().Model(model.CoreSqlOrder{}).
-		Where("work_id =? AND requires_dba_approval =? AND dba_approval_status IN ?", order.WorkId, true, []string{"none", "pending"}).
-		Updates(updates)
-	if res.Error != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(res.Error))
+	err = saveDBAApproval(model.DB(), &order, action, user, strings.TrimSpace(req.Reason), now)
+	if err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	if res.RowsAffected != 1 {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("DBA 特批状态已变化，请刷新后重试"))
-	}
-
-	model.DB().Create(&model.CoreWorkflowDetail{
-		WorkId:   order.WorkId,
-		Username: user,
-		Time:     now,
-		Action:   fmt.Sprintf("MongoDB 高危命令 DBA %s：%s", action, strings.TrimSpace(req.Reason)),
-	})
 	if action == "approve" {
-		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("MongoDB 高危命令 DBA 特批已通过"))
+		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("高危操作 DBA 特批已通过"))
 	}
-	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("MongoDB 高危命令 DBA 特批已驳回"))
+	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("高危操作 DBA 特批已驳回"))
+}
+
+func saveDBAApproval(db *gorm.DB, order *model.CoreSqlOrder, action, user, reason, now string) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(model.CoreSqlOrder{}).
+			Where("work_id =? AND source_id =? AND `sql` =? AND `status` =? AND requires_dba_approval =? AND dba_approval_status IN ?", order.WorkId, order.SourceId, order.SQL, order.Status, true, []string{"none", "pending"}).
+			Updates(dbaApprovalUpdates(action, user, reason, now))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errors.New("DBA 特批状态已变化，请刷新后重试")
+		}
+		return tx.Create(&model.CoreWorkflowDetail{
+			WorkId: order.WorkId, Username: user, Time: now,
+			Action: fmt.Sprintf("高危操作 DBA %s：%s", action, reason),
+		}).Error
+	})
 }
 
 func canApproveDBA(user string) bool {

@@ -1,4 +1,10 @@
 export default {
+  ruleDBAApprovalPolicyDesc:
+    'Destructive database/table changes, data clearing, column deletion, privilege changes and instance configuration require DBA approval regardless of rule switches or levels. Naming, comments and index conventions follow their review levels. Unsupported commands remain unavailable after approval.',
+  ruleDBAApprovalPolicy:
+    'High-risk operations require DBA approval across all engines',
+  ruleDBAApprovalLevel: 'DBA approval',
+  ruleDBAApprovalRequired: 'DBA approval required; always enabled',
   DMLTransaction: 'DML statements are executed using a transaction',
   DDLCheckTableComment: 'Tables must have table comment',
   DDlCheckColumnComment: 'Table fields must have column comments',
@@ -15,9 +21,9 @@ export default {
     'Index name specification (index names must begin with idx_)',
   CheckIdentifier: 'Enable Mysql keyword Check',
   DDLEnableAcrossDBRename: 'Allow migration across tables',
-  DDLEnableDropTable: 'Table deletion is allowed',
-  DDLEnableDropDatabase: 'Allow database deletion',
-  DDLForbidTruncate: 'Forbid TRUNCATE statement (custom rule example)',
+  DDLEnableDropTable: 'Table deletion requires DBA approval',
+  DDLEnableDropDatabase: 'Database or schema deletion requires DBA approval',
+  DDLForbidTruncate: 'TRUNCATE requires DBA approval',
   DMLInsertMustExplicitly: 'Require explicit column list in INSERT',
   DDLEnableForeignKey: 'Allow foreign keys',
   DDLTablePrefix: 'Table name prefix (e.g. app_)',
@@ -94,7 +100,7 @@ export default {
   ruleHelpAdd:
     'Add: copy engine/internal/customrules/forbid_truncate.go inside engine/internal/customrules/ (implement Name/Check + Register in init). If it needs a switch, follow the four-place wiring in that directory README — missing the convert.go mapping makes the switch silently ineffective.',
   ruleHelpEnable:
-    'Enable: tick the switch and save. Set the level to "observe" or "notify" first and watch for false positives before promoting it to "block".',
+    'Normal rules: enable the switch and save. Start with "observe" or "notify" before promoting to "block". High-risk operations always require DBA approval and cannot be disabled or downgraded.',
   ruleHelpDelete:
     'Delete: to merely disable it, untick the switch (or set the level to observe). To remove it for good, delete the rule file and its switch wiring (API / app / frontend). Rule sets themselves can be deleted in the Custom rules tab; deletion is refused while a data source uses it.',
   ruleHelpDoc:
@@ -116,11 +122,12 @@ export default {
   MongoForbidEmptyFilter: 'MongoDB: forbid update / delete without filter',
   MongoForbidDangerous: 'MongoDB: forbid dropDatabase / eval / mapReduce',
   MongoForbidWhere: 'MongoDB: forbid $where (server-side script)',
-  MongoForbidDropCollection: 'MongoDB: forbid drop / renameCollection',
+  MongoForbidDropCollection:
+    'Dropping or renaming collections requires DBA approval',
   MongoForbidSystemCollection:
     'MongoDB: forbid changes on system.* collections',
   MongoForbidAdminCommand:
-    'MongoDB: forbid user/role management commands (createUser, ...)',
+    'MongoDB account and privilege changes require DBA approval',
   MongoForbidImmutableId: 'MongoDB: forbid modifying _id (immutable field)',
   MongoForbidUpsert: 'MongoDB: forbid upsert (insert when no document matches)',
   MongoForbidMultiWrite:
@@ -166,21 +173,23 @@ export default {
   RedisForbidConnectionControl:
     'Forbid AUTH / HELLO and other connection-state commands; the entry point manages connections',
   RedisForbidDangerous:
-    'Forbid FLUSHALL / FLUSHDB / SHUTDOWN / SWAPDB (instance-wide operations)',
+    'FLUSHALL / FLUSHDB / SHUTDOWN / SWAPDB require DBA approval; the current executor does not support these commands and still rejects them',
   RedisForbidAdmin:
-    'Forbid CONFIG SET/REWRITE/RESETSTAT and CLIENT KILL/PAUSE; read-only subcommands are allowed',
+    'CONFIG / CLIENT state-changing subcommands require DBA approval; unsupported forms remain rejected and read-only forms follow normal rules',
   RedisForbidDebug: 'Forbid DEBUG',
   RedisForbidMonitor: 'Forbid MONITOR (performance impact and data exposure)',
   RedisForbidAclChange:
-    'Forbid ACL change subcommands such as SETUSER / DELUSER / LOAD',
-  RedisForbidModuleChange: 'Forbid MODULE LOAD / LOADEX / UNLOAD',
+    'ACL SETUSER / DELUSER / LOAD require DBA approval; the current executor still rejects these unsupported commands',
+  RedisForbidModuleChange:
+    'MODULE LOAD / LOADEX / UNLOAD require DBA approval; the current executor still rejects these unsupported commands',
   RedisForbidReplica:
-    'Forbid REPLICAOF / SLAVEOF (changes replication topology)',
+    'REPLICAOF / SLAVEOF require DBA approval; the current executor still rejects these unsupported commands',
   RedisForbidClusterChange:
-    'Forbid CLUSTER subcommands that change topology or slots; read-only ones are allowed',
+    'CLUSTER topology or slot changes require DBA approval; unsupported forms remain rejected and read-only forms follow normal rules',
   RedisForbidPersistence:
     'Forbid SAVE / BGSAVE / BGREWRITEAOF from the business entry point',
-  RedisForbidMigration: 'Forbid MIGRATE / RESTORE; require a dedicated review',
+  RedisForbidMigration:
+    'MIGRATE / RESTORE require DBA approval; the current executor still rejects these unsupported commands',
   RedisForbidMove: 'Forbid MOVE; SELECT is checked by the DB scope rule',
   RedisForbidKeysCommand: 'Forbid KEYS, use a bounded SCAN instead',
   RedisForbidRandomKey:
@@ -208,9 +217,9 @@ export default {
   RedisLargeOffsetWrite:
     'Max projected object size for offset writes (SETRANGE / SETBIT), 0 = unlimited',
   RedisForbidRename:
-    'Forbid RENAME / RENAMENX; both change key ownership, RENAME may overwrite',
+    'RENAME / RENAMENX require DBA approval and source/target key permission checks',
   RedisCopyOverwrite:
-    'Warn on COPY ... REPLACE and check source, target and target DB permissions',
+    'COPY with REPLACE requires DBA approval and source, target and DB permission checks',
   RedisStoreOperation:
     'Check input size, target overwrite and key permissions for store operations',
   RedisRequireTtl:
@@ -230,9 +239,9 @@ export default {
   RedisLargeRangeDelete:
     'Warn on range deletes, list trims and stream trims when the affected count is unknown',
   RedisForbidScript:
-    'Forbid unregistered EVAL / EVALSHA / EVAL_RO / EVALSHA_RO / FCALL / FCALL_RO',
+    'Script or function execution requires DBA approval; EVAL / EVALSHA / FCALL and other unsupported commands remain rejected',
   RedisForbidScriptManagement:
-    'Forbid SCRIPT / FUNCTION subcommands that change script or function state; read-only ones allowed',
+    'SCRIPT / FUNCTION state changes require DBA approval; unsupported forms remain rejected and read-only forms follow normal rules',
   RedisForbidWatch:
     'Forbid WATCH / UNWATCH unless full session semantics are supported',
   RedisForbidBlockingCommand:

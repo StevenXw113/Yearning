@@ -30,11 +30,25 @@ func checkMongo(req *api.CheckRequest) *api.CheckReply {
 	if decision.Error != nil {
 		return &api.CheckReply{Ok: false, Error: decision.Error.Error()}
 	}
-	blocked := mongoe.Blocked(decision.Findings) != nil
+	var baseline, ordinary []mongoe.Finding
+	for _, finding := range decision.Findings {
+		if finding.RequiresDBAApproval {
+			baseline = append(baseline, finding)
+		} else {
+			ordinary = append(ordinary, finding)
+		}
+	}
+	decision.Findings = ordinary
+	decision.RequiresDBAApproval = false
+	blocked := mongoe.Blocked(ordinary) != nil
 	rec := findingsRecord(strings.TrimSpace(req.Sql), req.Schema,
-		mongoe.Messages(decision.Findings), mongoe.Severity(decision.Findings), blocked)
+		mongoe.Messages(ordinary), mongoe.Severity(ordinary), blocked)
 	applyMongoFindingMeta(rec, decision)
-	return &api.CheckReply{Ok: true, Records: []*api.Record{rec}}
+	records := []*api.Record{rec}
+	for _, finding := range baseline {
+		records = append(records, &api.Record{Sql: req.Sql, Schema: req.Schema, Status: "需 DBA 特批", Level: 1, Error: finding.Message, RuleID: finding.RuleID, RuleIDs: []string{finding.RuleID}, RequiresDBAApproval: true})
+	}
+	return &api.CheckReply{Ok: true, Records: records}
 }
 
 func applyMongoFindingMeta(rec *api.Record, decision mongoe.Decision) {

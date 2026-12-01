@@ -248,6 +248,7 @@
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import { querySourceList, querySchemaList } from '@/apis/source';
   import { readSQLFile } from '@/lib';
+  import { isBlockingAuditRecord } from '@/lib/dba';
   import {
     userPostBatchOrder,
     getBatchOrders,
@@ -421,7 +422,7 @@
       kind: type.value,
       sql: sql,
     });
-    b.errCount = (data.payload || []).filter((x: any) => x.level === 1).length;
+    b.errCount = (data.payload || []).filter(isBlockingAuditRecord).length;
   };
 
   // 换目标库后对已有 SQL 重新检测：审核/影响行数估算是按库算的，

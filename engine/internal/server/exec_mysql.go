@@ -49,6 +49,9 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 	if err != nil || len(stmts) == 0 {
 		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
 	}
+	if err := validateNativeDBA(stmts, scanOptions, req.DBAApproval); err != nil {
+		return rejectedDBAExecution(err.Error()), nil
+	}
 
 	dsn, err := mysqlDSN(req.Source, req.Order.DataBase)
 	if err != nil {

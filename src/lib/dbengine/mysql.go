@@ -10,6 +10,7 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
+	"engine/dba"
 	"engine/ruleset"
 	"gorm.io/gorm"
 )
@@ -232,8 +233,10 @@ func (e sqlEngine) Highlight(src *model.CoreDataSource, isField bool, dbName str
 // ValidateChange SQL 不做提交硬保底：解析与审核都由引擎完成。
 func (e sqlEngine) ValidateChange(*model.CoreDataSource, string) error { return nil }
 
-// RequiresDBAApproval SQL 系没有需要 DBA 特批的命令。
-func (e sqlEngine) RequiresDBAApproval(string) (bool, error) { return false, nil }
+func (e sqlEngine) RequiresDBAApproval(command string) (bool, error) {
+	requirement, err := dba.Check(e.Kind(), command)
+	return requirement.Required, err
+}
 
 // SchemaSwitchSQL 会话切库语句：`use `db``。
 func (e sqlEngine) SchemaSwitchSQL(schema string) (string, error) {
