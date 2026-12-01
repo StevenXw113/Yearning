@@ -17,9 +17,16 @@
 [![下载次数](https://img.shields.io/github/downloads/cookieY/Yearning/total?labelColor=black&logo=download&logoColor=white&style=flat-square)](https://github.com/cookieY/Yearning/releases/latest)
 
 
-[英文](README.md) | 简体中文 | [日本語](README.ja-JP.md)
+[英文](README.md) | 简体中文
 
-非 MySQL 旧开发数据源必须重新配置。MongoDB / Redis 连接以 `connection` JSON 持久化，`kind` 与对应的 `mongodb` / `redis` 连接对象必须匹配，不回退读取旧 `ip` / `port` / `redis_mode` 字段。认证和 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，连接 URI 不允许内嵌凭据。MongoDB / Redis 规则也需重新配置，旧配置格式不做兼容读取。Redis 必须在 `connection.redis.mode` 显式选择 `standalone`、`proxy` 或 `cluster`。`proxy` 当前仅保留连接测试、元数据和只读查询，引擎服务拒绝代理写入；写入仅支持原生 standalone，以及命令涉及的全部键位于同一槽的原生 cluster。未知执行结果后禁止自动重试写入。连接、规则、执行结果和恢复限制见[本地用户指南](docs/USER_GUIDE.md)。
+## 文档入口
+
+- [文档导航与维护规范](docs/README.md)：使用、开发、部署、规则和历史验收的统一入口。
+- [用户指南](docs/USER_GUIDE.md) / [DBA 特批](docs/engine-refactor/dba-approval.md)：连接配置、普通审核级别与高危操作审批。
+- [本地开发](docs/DEVELOPMENT.md) / [Docker 部署](docs/DEPLOY_DOCKER.md) / [Linux 部署](docs/DEPLOY_LINUX.md) / [Kubernetes 部署](docs/DEPLOY_K8S.md)。
+
+
+非 MySQL 旧连接配置需要重新填写。PostgreSQL 的连接 database 与工单 schema 分开配置；MongoDB / Redis 使用各自连接与规则命名空间。详细字段、升级要求及恢复边界见[用户指南](docs/USER_GUIDE.md)。
 
 ## ✨ 功能
 
@@ -37,40 +44,16 @@
 
 - **RBAC（基于角色的访问控制）**：创建和管理具有特定权限的角色，根据用户角色限制对查询工单、审计功能和其他敏感操作的访问。
 
-> \[!TIP]
-> 有关更详细的信息，请访问我们的 [Yearning 文档](https://next.yearning.io)。
-
 ## ⚙️ 安装
 
-下载 [最新发布](https://github.com/cookieY/Yearning/releases/latest) 并解压。在继续之前，请确保已配置 `./config.toml`。
+本仓库版本由主应用、独立审核引擎和前端组成，使用仓库源码构建并按同一版本部署。`conf.toml` 从 `conf.toml.template` 复制，填写元数据库、随机主密钥，并将 `RpcAddr` 与引擎监听地址对齐。
 
-### 手动安装
+- [Docker 部署](docs/DEPLOY_DOCKER.md)：通过 Compose 构建并启动前端、主应用、引擎和元数据库。
+- [Linux 二进制部署](docs/DEPLOY_LINUX.md)：构建前端及两个 Go 程序，使用 systemd 管理。
+- [本地开发](docs/DEVELOPMENT.md)：Windows / Linux 开发配置、构建和测试。
 
-```bash
-## 初始化数据库
-./Yearning install
+仅首次安装时执行数据库初始化。升级前备份元数据库和密钥，按部署指南替换程序并核对健康状态；公开发行镜像不保证包含本仓库当前改动。
 
-## 启动 Yearning
-./Yearning run
-
-## 帮助
-./Yearning --help
-```
-
-### 🚀 使用 Docker 部署
-[![][docker-release-shield]][docker-release-link]
-[![][docker-size-shield]][docker-size-link]
-[![][docker-pulls-shield]][docker-pulls-link]
-```bash
-## 初始化数据库
-docker run --rm -it -p8000:8000 -e SECRET_KEY=$SECRET_KEY -e MYSQL_USER=$MYSQL_USER -e MYSQL_ADDR=$MYSQL_ADDR -e MYSQL_PASSWORD=$MYSQL_PASSWORD -e MYSQL_DB=$Yearning_DB -e Y_LANG=zh_CN yeelabs/yearning "/opt/Yearning install"
-
-## 启动 Yearning
-docker run -d -it -p8000:8000 -e SECRET_KEY=$SECRET_KEY -e MYSQL_USER=$MYSQL_USER -e MYSQL_ADDR=$MYSQL_ADDR -e MYSQL_PASSWORD=$MYSQL_PASSWORD -e MYSQL_DB=$Yearning_DB -e Y_LANG=zh_CN yeelabs/yearning
-```
-> \[!TIP]
-> **国内网络加速与生产安全**：完整的 Docker 部署、`SECRET_KEY` 安全要求、以及**国内 Docker 镜像拉取加速**（registry-mirrors / 镜像加速前缀）与源码构建依赖源（Go GOPROXY、前端 `.npmrc`）说明，详见 [`docker/README.md`](docker/README.md)。自源码构建/二次开发见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。
-> 其中 `SECRET_KEY` 为 JWT 签名与数据源口令加密主密钥，**必须替换为随机串（≥ 32 字符）**，示例中的 `$SECRET_KEY` 仅示意。
 ## 🤖 AI 助手
 
 我们的AI助手利用大型语言模型提供SQL优化建议和文本到SQL的转换。无论是使用默认还是自定义提示词，AI助手都能通过优化语句和将自然语言输入转换为SQL查询来提升SQL性能。
@@ -116,12 +99,6 @@ Yearning 采用 AGPL 许可证。详情请参阅 [LICENSE](LICENSE)。
 通过 Yearning，体验流畅、安全且高效的SQL审计和优化方法。
 
 
-[docker-pulls-link]: https://hub.docker.com/r/yeelabs/yearning
-[docker-pulls-shield]: https://img.shields.io/docker/pulls/yeelabs/yearning?color=45cc11&labelColor=black&style=flat-square
-[docker-release-link]: https://hub.docker.com/r/yeelabs/yearning
-[docker-release-shield]: https://img.shields.io/docker/v/yeelabs/yearning?color=369eff&label=docker&labelColor=black&logo=docker&logoColor=white&style=flat-square
-[docker-size-link]: https://hub.docker.com/r/yeelabs/yearning
-[docker-size-shield]: https://img.shields.io/docker/image-size/yeelabs/yearning?color=369eff&labelColor=black&style=flat-square
 [github-forks-shield]: https://img.shields.io/github/forks/cookieY/Yearning?color=8ae8ff&labelColor=black&style=flat-square
 [github-forks-link]: https://github.com/cookieY/Yearning/network/members
 [github-stars-link]: https://github.com/cookieY/Yearning/network/stargazers

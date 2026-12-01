@@ -1,8 +1,41 @@
-# MongoDB / Redis 配置与执行结果
+# 数据源配置、审核与执行结果
 
-本文说明当前 MongoDB / Redis 数据源、规则、查询和结果契约。升级前请备份平台配置与业务数据，并在测试环境重新验证数据源和规则。所有数据源统一使用当前单一契约；MongoDB / Redis 旧连接配置、扁平规则及旧执行结果格式不读取、不自动迁移。MySQL 既有扁平规则继续沿用。
+状态：现行用户指南。[文档导航](README.md) / [引擎技术说明](../engine/README.md)。
 
-## 数据源连接
+本文说明 PostgreSQL、MongoDB、Redis 的连接配置，以及审核、查询和执行结果约定。MySQL / Doris 的接入能力见引擎说明。升级前备份平台配置与业务数据，并在测试环境重新验证数据源和规则。PostgreSQL、MongoDB、Redis 的旧连接配置不自动迁移；MongoDB / Redis 的旧扁平规则及旧执行结果格式不读取。MySQL 既有规则字段继续沿用。
+
+## 审核与 DBA 特批
+
+MySQL / PostgreSQL 审核需要连接真实数据源，使用数据库原生语法校验和不带 ANALYZE 的执行计划，审核过程不执行待审变更。连接失败、语法或不支持的语句不能通过降级规则绕过。
+
+各引擎高危操作必须通过普通工单流程和 DBA 特批。特批由超级管理员或 DBA 部门账号填写理由，保存审批人、时间和流水；拒绝或凭据不完整时不能执行。单笔、批量、重试和旧工单执行前均检查特批。
+
+命名、注释、索引等普通规则继续按 error / warn / observe 处理。普通 error 在特批后仍阻断；高危项固定展示“DBA 特批”，特批不启用执行器尚未支持的语法或命令。范围和实现边界统一见 [DBA 特批策略](engine-refactor/dba-approval.md)。
+
+## PostgreSQL 连接
+
+PostgreSQL 使用 `connection.kind=postgres` 与独立的 `connection.postgres` 对象：
+
+```json
+{
+  "connection": {
+    "kind": "postgres",
+    "postgres": {
+      "address": "pg.example.internal",
+      "port": 5432,
+      "database": "business",
+      "ssl_mode": "verify-full"
+    }
+  }
+}
+```
+
+- `database` 是实际连接的 PostgreSQL database，必须显式填写；工单和查询页的“库”选择表示该 database 内的 schema。
+- `address` 只填写主机名或 IP；端口、用户名、密码、CA 和客户端证书分别填写。连接对象不能混入其他引擎命名空间，不读取旧 `ip` / `port` 兜底。
+- `ssl_mode` 显式选择 `disable`、`require` 或 `verify-full`；`require` 只加密，`verify-full` 还校验证书与主机名。客户端证书和私钥成对配置。
+- 编辑旧数据源后先测试连接，再验证 schema、表和查询权限。真实验证与保留环境见 [PostgreSQL 验收报告](engine-refactor/postgresql-functional-2026-11-30.md)。
+
+## MongoDB / Redis 连接
 
 MongoDB / Redis 数据源使用 `api.ConnectionConfig` 当前契约，由 `CoreDataSource.Connection` 作为 JSON 持久化，对外字段名为 `connection`。`kind` 必须与数据源引擎一致；MongoDB 使用 `mongodb`，Redis 使用 `redis`，且只填写对应引擎的连接对象。以下为连接部分示例，认证和 TLS 使用公共字段，密码加密存储，TLS PEM 使用独立字段，不放入 `connection`：
 
@@ -58,7 +91,7 @@ MongoDB 和 Redis 的 CA、客户端证书、私钥字段填写 PEM 内容；客
 
 ## 规则命名空间与升级重配
 
-在规则管理页分别检查并保存 MongoDB 和 Redis 配置，包括开关、阈值与级别。MySQL 的规则字段和 `RuleLevel` 保持顶层结构；PostgreSQL 目前复用 SQL 规则，Doris 保持现有字段结构。
+在规则管理页分别检查并保存 MongoDB 和 Redis 配置，包括普通规则开关、阈值与级别；高危项按 DBA 特批策略固定处理。MySQL 的规则字段和 `RuleLevel` 保持顶层结构；PostgreSQL 目前复用 SQL 规则，Doris 保持现有字段结构。
 
 规则管理 API / 平台持久化 JSON 将 MongoDB 和 Redis 配置分别放在 `mongodb`、`redis` 下，每个引擎拥有自己的 `RuleLevel`。规则页保存 payload 直接使用这一命名空间结构，不写入版本字段。下面仅展示结构片段，请勿用它覆盖完整规则集：
 
@@ -70,8 +103,8 @@ MongoDB 和 Redis 的 CA、客户端证书、私钥字段填写 PEM 内容；客
     "RuleLevel": { "MongoForbidEmptyFilter": "error" }
   },
   "redis": {
-    "RedisForbidDangerous": true,
-    "RuleLevel": { "RedisForbidDangerous": "error" }
+    "RedisDeleteKey": true,
+    "RuleLevel": { "RedisDeleteKey": "warn" }
   }
 }
 ```

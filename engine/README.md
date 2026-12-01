@@ -1,12 +1,14 @@
 # Yearning 数据引擎
 
+状态：现行引擎说明。[文档导航](../docs/README.md) / [主程序引擎边界](../src/lib/dbengine/design.md)。
+
 MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议负责语法校验，项目自身维护审核规则；审核不执行待审变更。
 
 ## SQL 审核链路
 
 1. 按数据源连接目标数据库，并从固定连接读取会话词法设置（MySQL `sql_mode`；PostgreSQL `standard_conforming_strings`）。
 2. `internal/sqltext` 只负责语句边界、标识符和规则需要的词法信息，不判断完整 SQL 语法。
-3. `internal/sqlcheck` 执行项目审核规则，`internal/customrules` 执行删除表、删除库、TRUNCATE 策略。现有 `AuditRole` 开关及 error/warn/observe 级别继续生效。
+3. `internal/sqlcheck` 执行普通审核规则，命名、注释、索引等继续使用 `AuditRole` 开关及 error/warn/observe 级别；`dba` 包独立识别高危操作并要求特批。与特批重叠的历史删除表、删除库、TRUNCATE 开关由服务入口归一化处理，不改变普通规则。
 4. MySQL 驱动发送 `COM_STMT_PREPARE`，PostgreSQL 驱动发送 Parse/Describe；随后释放预处理语句。不会执行待审 SQL，也不会通过临时执行 DDL 或回滚 DDL 来检查语法。
 5. DML/SELECT 使用不含 ANALYZE 的原生 JSON EXPLAIN。INSERT VALUES 按元组计数；其他语句读取执行计划估算行数，执行时再次核对真实影响行数。
 
@@ -24,6 +26,8 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 ## 接口
 
 引擎通过 HTTP 提供 `Check`、`Query`、`Exec`、`MergeAlterTables`，按 mysql / postgres / mongodb / redis / doris 分派，未知类型拒绝。
+
+高危操作必须提供完整 DBA 特批凭据，应用和引擎均在执行前校验；普通错误与特批记录分开，特批不豁免普通 error，也不扩大已支持语法或命令范围。详见 [DBA 特批策略](../docs/engine-refactor/dba-approval.md)。
 
 `Exec` 使用原生预处理后执行，固定连接贯穿逐条执行；DML 事务开启时，失败或真实影响行数超限回滚事务。未开启事务的已生效语句仍可能保留变更。
 

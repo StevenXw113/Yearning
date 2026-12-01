@@ -1,5 +1,7 @@
 # Yearning Docker 部署（Linux 服务器）
 
+状态：现行Docker 部署指南。[文档导航](README.md) / [文档维护规范](DOCUMENTATION.md)。
+
 四容器：`frontend`（Nginx 静态 + 同源反代）、`yearning`（仅 API）、`engine`（HTTP 审核引擎）、`mysql`。
 前后端分离、引擎独立；**所有镜像由本仓库源码构建**，不用官方预构建镜像。
 
@@ -22,7 +24,7 @@
 |---|---|
 | 前端 | `yearning-frontend`，容器内 `:80`，宿主机 `0.0.0.0:8000` |
 | 后端 | `yearning`，容器内 `:8000`，不映射宿主机 |
-| 引擎 | `yearning-engine`，`:13307`，不映射宿主机（无鉴权） |
+| 引擎 | `yearning-engine`，`:13307`，不映射宿主机；可用 `RPC_TOKEN` 启用共享令牌认证 |
 | 跨域 | 前后端同源（Nginx 反代），无 CORS |
 | 镜像 | `docker/frontend.Dockerfile` / `docker/Dockerfile` / `engine/Dockerfile`，均源码构建 |
 
@@ -89,8 +91,8 @@ docker build -f engine/Dockerfile          -t yearning-engine:1.0.0 ./engine   #
 ```
 
 - 前端：`node:24-alpine` 用 pnpm 构建（`pnpm-lock.yaml`，Vite 8 要求 Node ≥20.19/22.12）→ `nginx:1.27-alpine` 托管，`EXPOSE 80`。
-- 后端：`golang:1.26` 编译 → `alpine:3.20`；`go:embed` 目录只放占位页，页面由前端镜像提供；镜像内附带 `gh-ost`（OSC 用）。
-- 引擎：`golang:1.26` 编译 → distroless，`EXPOSE 13307`，**无 shell，只能看日志**。
+- 后端：`golang:1.27` 编译 → `alpine:3.20`；`go:embed` 目录只放占位页，页面由前端镜像提供；镜像内附带 `gh-ost`（OSC 用）。
+- 引擎：`golang:1.27` 编译 → distroless，`EXPOSE 13307`，**无 shell，只能看日志**。
 - 构建加速：`--build-arg NPM_REGISTRY=https://registry.npmmirror.com`、`--build-arg GOPROXY_URL=https://goproxy.cn,direct`（默认已开启）。
 - ARM64：三个镜像都加 `--platform linux/arm64`（用 `docker buildx build`）。
 - 离线：`docker save yearning-frontend:1.0.0 yearning:1.0.0 yearning-engine:1.0.0 | gzip > app.tgz`，目标机 `gunzip -c app.tgz | docker load`。
@@ -109,6 +111,8 @@ docker compose ps && docker compose logs -f yearning frontend
 ```
 
 访问 `http://<服务器IP>:8000`，初始账号 `admin` / `Yearning_admin`（**登录后立即改**）。
+
+通过前端入口请求 `GET /health`，确认 `status: ok` 和 `engine.ok: true`；再核对登录、静态资源及一条隔离测试工单。容器运行状态不能代替应用与引擎健康检查。
 
 - 不要把 `install` 写进常驻 `command`，否则每次重启重复初始化。
 - 部署目录若不在仓库内，`build.context` 要改成源码绝对路径（或删掉 `build:` 只用已构建镜像）。

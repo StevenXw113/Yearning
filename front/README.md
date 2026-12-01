@@ -1,113 +1,43 @@
-<p align="center">
-<img  src="img/logo.jpeg">
-</p>
+# Yearning 前端
 
-# Yearning SQL 审核平台
+状态：现行开发说明。[文档导航](../docs/README.md) / [完整开发指南](../docs/DEVELOPMENT.md)。
 
-![LICENSE](https://img.shields.io/badge/license-AGPL%20-blue.svg)
-![](https://img.shields.io/github/languages/top/cookieY/Yearning)
-![](https://img.shields.io/badge/build-prerelease-brightgreen.svg)
-![](https://img.shields.io/badge/version-v3.0.0-brightgreen.svg)
+## 技术与依赖
 
-##### Gemini-next - Yearning front-end project。
+Vue 3、TypeScript、Vite、Pinia、ant-design-vue 和 monaco-editor。具体版本由 [package.json](package.json) 与 [pnpm-lock.yaml](pnpm-lock.yaml) 维护；使用 `packageManager` 声明的 pnpm 版本，Node 要求以安装依赖的 engines 为准。构建镜像使用的 Node 版本见 [frontend.Dockerfile](../docker/frontend.Dockerfile)。
 
-## US_EN
+## 常用命令
 
-[US_EN guide](README_EN.md)
+以下命令在 `front/` 目录执行：
 
-## Depend on 依赖项
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm test
+pnpm build
+```
 
-[Gemini](https://github.com/cookieY/Yearning) backed
+`pnpm build` 先执行 `vue-tsc --noEmit`，再构建 release 产物至 `front/dist/`。只做类型检查可运行 `pnpm exec vue-tsc --noEmit`。资源紧张时可使用 `pnpm test --maxWorkers=2` 限制测试并发。
 
-- Vue 3.5 + TypeScript 5（`vue-tsc` 全量类型检查）
-- Vite 8 构建（dev / release 双模式；G2/xlsx/vditor 按需动态加载，monaco 独立 chunk）
-- 状态管理 Pinia（会话持久化见 `src/store/persist.ts`）
-- ant-design-vue 4（CSS-in-JS 主题，运行时暗/亮切换，见 `src/style/theme.ts`）
-- monaco-editor（SQL 高亮 / 补全）
+## 联调与发布
 
-## Website 官网
+[vite.config.ts](vite.config.ts) 的资源前缀为 `/front/`，开发请求代理到 `http://127.0.0.1:8000`，`/api` 启用 WebSocket 代理。联调前启动主应用与审核引擎，并配置真实测试数据源。
 
-[next.yearning.io](https://next.yearning.io)
+- 二进制部署：将构建结果复制到 `src/service/dist/` 后重新编译主应用，步骤见[开发指南](../docs/DEVELOPMENT.md)。
+- Docker 部署：前端由 Nginx 单独托管，见[部署指南](../docs/DEPLOY_DOCKER.md)。
+- 主应用、引擎和前端的连接、规则与工单契约保持一致，契约修改应一起验证和发布。
 
-## Community 社区
+## 主要代码入口
 
-[Gitter](https://gitter.im/talk-to-yearning/community?utm_source=share-link&utm_medium=link&utm_campaign=share-link)
+| 路径 | 用途 |
+| --- | --- |
+| [src/router.ts](src/router.ts) | 页面路由 |
+| [src/views/](src/views/) | 页面与功能入口 |
+| [src/components/](src/components/) | 共享组件 |
+| [src/lib/dba.ts](src/lib/dba.ts) | DBA 特批状态与普通阻断记录判定 |
+| [src/lang/](src/lang/) | 中英文文案 |
+| [src/types/](src/types/) | 前端类型及工单状态 |
 
-Yearning 使用交流QQ群 1群: 747364310(已满) 2群:363323798
+高危项展示 DBA 特批；命名、注释、索引等普通规则保留审核级别。普通 error 不能因工单已特批而隐藏，具体策略见[DBA 特批说明](../docs/engine-refactor/dba-approval.md)。
 
-
-## Feature 功能
-
--   SQL 查询
-    -   查询工单
-    -   导出
-    -   自动补全，智能提示
-    -   查询语句审计
-    -   查询结果脱敏
--   SQL 审核
-    -   流程化工单
-    -   SQL语句语法检测
-    -   根据规则检测SQL语句合规性
-    -   自动生成DDL/DML回滚语句
-    -   历史审核记录
--   推送
-    -   E-mail 工单推送
-    -   钉钉 webhook 机器人工单推送
--   用户权限及管理
-    -   角色划分
-    -   基于用户的细粒度权限
-    -   注册
--   其他
-    -   todoList
-    -   LDAP 登录
-    -   动态审核规则配置
-    -   自定义审核层级
--   AutoTask 自动执行
-
-## Install 安装及使用日志
-
-[使用及安装文档](http://guide.yearning.io) 解决 95%的疑问,不做十万个为什么!
-
-## Develop 二次开发
-
-[二次开发注意事项](https://guide.yearning.io/developer.html)
-
-## About 联系方式
-
-E-mail: henry@yearning.io
-
-## Recommend 推荐
-
-[Spug - 开源轻量自动化运维平台](https://github.com/openspug/spug)
-
-## Snapshot 效果展示
-
--   Login
-
-![login](img/login.png)
-
--   Dashboard
-
-![](img/dash.png)
-
--   审核
-
-![](img/audit.png)
-
--   查询(SQL 语法高亮及自动补全)
-
-![](img/query.png)
-
--   审计(工单审计)
-
-![](img/record.png)
-
-
-## License
-
--   AGPL v3
-
-任何二次开发及二次开源项目请严格遵守相应开源许可
-
-2021 © Henry Yee
-``
+许可沿用 [AGPL v3](../LICENSE)。2021 © Henry Yee。

@@ -1,6 +1,8 @@
 # SQL 审核规则
 
-由项目维护，数据库负责原生语法与执行计划校验。字段名保持现有规则集语义，级别支持 error/warn/observe。
+状态：现行 SQL 普通规则映射。由项目维护，数据库负责原生语法与执行计划校验。字段名保持现有规则集语义，级别支持 error/warn/observe。
+
+高危操作独立执行 [DBA 特批策略](../docs/engine-refactor/dba-approval.md)；本表中的普通 error 在特批后仍阻断。完整模块与历史证据见[文档导航](../docs/README.md)。
 
 | 规则 | 开关 |
 | --- | --- |

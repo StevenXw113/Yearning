@@ -16,7 +16,14 @@
 [![][github-stars-shield]][github-stars-link]
 [![Downloads](https://img.shields.io/github/downloads/cookieY/Yearning/total?labelColor=black&logo=download&logoColor=white&style=flat-square)](https://github.com/cookieY/Yearning/releases/latest)
 
-English | [简体中文](README.zh-CN.md) | [日本語](README.ja-JP.md)
+English | [简体中文](README.zh-CN.md)
+
+## Documentation
+
+- [Documentation index and maintenance conventions](docs/README.md): local guides, module contracts and historical acceptance reports (Chinese).
+- [User guide](docs/USER_GUIDE.md) / [DBA approval policy](docs/engine-refactor/dba-approval.md): connection setup, ordinary rule levels and mandatory approval for high-risk operations.
+- [Development](docs/DEVELOPMENT.md) / [Docker deployment](docs/DEPLOY_DOCKER.md) / [Linux deployment](docs/DEPLOY_LINUX.md) / [Kubernetes deployment](docs/DEPLOY_K8S.md).
+
 
 ## ✨ Features
 
@@ -34,40 +41,18 @@ English | [简体中文](README.zh-CN.md) | [日本語](README.ja-JP.md)
 
 - **RBAC (Role-Based Access Control)**: Create and manage roles with specific permissions, restricting access to query work orders, auditing functions, and other sensitive operations based on user roles.
 
-> \[!TIP]
-> For MongoDB/Redis setup, rule reconfiguration, execution states and recovery limitations, read the [local user guide](docs/USER_GUIDE.md). Non-MySQL development data sources created with the old contract must be reconfigured. MongoDB/Redis connections are persisted as `connection` JSON with a matching `kind` and a `mongodb` or `redis` object; legacy `ip`/`port`/`redis_mode` fields are not used as fallbacks. Authentication and TLS use the common fields; passwords retain encrypted storage and TLS PEM material uses separate fields; connection URIs must not contain credentials. Historical MongoDB/Redis configuration formats are not supported. Redis requires an explicit `connection.redis.mode` of `standalone`, `proxy` or `cluster`. The `proxy` mode currently supports connection tests, metadata and read-only queries; the engine server rejects proxy writes. Writes are supported only for native standalone instances and native clusters when all command keys share one slot. Writes must not be automatically retried after an uncertain outcome.
->
-> For more detailed information, visit our [Yearning Guide](https://next.yearning.io)
-
-
 ## ⚙️ Installation
 
-Download the [latest release](https://github.com/cookieY/Yearning/releases/latest) and extract it. Ensure you have configured `./config.toml` before proceeding.
+This repository contains the application, a separate audit engine and the frontend. Build and deploy matching versions from this source tree. Copy `conf.toml.template` to `conf.toml`, configure the metadata database and a random secret key, and align `RpcAddr` with the engine listener.
 
-### Manual Installation
+- [Docker deployment](docs/DEPLOY_DOCKER.md): build the frontend, application, engine and metadata database with Compose.
+- [Linux binary deployment](docs/DEPLOY_LINUX.md): build the frontend and both Go programs, then manage the services with systemd.
+- [Local development](docs/DEVELOPMENT.md): configuration, build and tests for Windows and Linux.
 
-```bash
-## Initialize the database
-./Yearning install
+Initialize the database only on first installation. Back up metadata and secret keys before upgrades and verify service health after replacing programs. Public release images may not include the changes in this repository.
 
-## Start Yearning
-./Yearning run
+For PostgreSQL database/schema configuration, MongoDB/Redis connection namespaces and recovery limitations, see the [user guide](docs/USER_GUIDE.md).
 
-## Help
-./Yearning --help
-```
-
-### 🚀 Deploying with Docker
-[![][docker-release-shield]][docker-release-link]
-[![][docker-size-shield]][docker-size-link]
-[![][docker-pulls-shield]][docker-pulls-link]
-```bash
-## Initialize the database
-docker run --rm -it -p8000:8000 -e SECRET_KEY=$SECRET_KEY -e MYSQL_USER=$MYSQL_USER -e MYSQL_ADDR=$MYSQL_ADDR -e MYSQL_PASSWORD=$MYSQL_PASSWORD -e MYSQL_DB=$Yearning_DB -e Y_LANG=zh_CN yeelabs/yearning "/opt/Yearning install"
-
-## Start Yearning
-docker run -d -it -p8000:8000 -e SECRET_KEY=$SECRET_KEY -e MYSQL_USER=$MYSQL_USER -e MYSQL_ADDR=$MYSQL_ADDR -e MYSQL_PASSWORD=$MYSQL_PASSWORD -e MYSQL_DB=$Yearning_DB -e Y_LANG=zh_CN yeelabs/yearning
-```
 ## 🤖 AI Assistance
 
 Our AI Assistant leverages a large language model to provide SQL optimization suggestions and text-to-SQL conversion. Whether using default or custom prompts, the AI Assistant enhances SQL performance by optimizing statements and converting natural language inputs into SQL queries.
@@ -113,12 +98,6 @@ Yearning is licensed under the AGPL license. See [LICENSE](LICENSE) for details.
 With Yearning, experience a streamlined, secure, and efficient approach to SQL auditing and optimization.
 
 
-[docker-pulls-link]: https://hub.docker.com/r/yeelabs/yearning
-[docker-pulls-shield]: https://img.shields.io/docker/pulls/yeelabs/yearning?color=45cc11&labelColor=black&style=flat-square
-[docker-release-link]: https://hub.docker.com/r/yeelabs/yearning
-[docker-release-shield]: https://img.shields.io/docker/v/yeelabs/yearning?color=369eff&label=docker&labelColor=black&logo=docker&logoColor=white&style=flat-square
-[docker-size-link]: https://hub.docker.com/r/yeelabs/yearning
-[docker-size-shield]: https://img.shields.io/docker/image-size/yeelabs/yearning?color=369eff&labelColor=black&style=flat-square
 [github-forks-shield]: https://img.shields.io/github/forks/cookieY/Yearning?color=8ae8ff&labelColor=black&style=flat-square
 [github-forks-link]: https://github.com/cookieY/Yearning/network/members
 [github-stars-link]: https://github.com/cookieY/Yearning/network/stargazers

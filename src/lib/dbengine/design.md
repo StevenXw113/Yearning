@@ -1,10 +1,10 @@
 # 主程序数据引擎边界与结果契约
 
-本文记录当前接口职责和 MongoDB / Redis 的配置、结果及恢复约束。具体部署与升级操作见 [用户指南](../../../docs/USER_GUIDE.md)。历史迁移批次中的本地执行分支、自动探测和统一回滚保证不再作为现行接口约定。
+状态：现行接口说明。本文记录主程序引擎职责、连接、规则、结果及恢复约束。使用与升级操作见[用户指南](../../../docs/USER_GUIDE.md)，部署和历史验收见[文档导航](../../../docs/README.md)。
 
 ## 职责与调用路径
 
-`src/lib/dbengine.Engine` 提供 `Kind`、`ListDatabases`、`ListCollections`、`DescribeTable`、`Highlight`、`ValidateChange`。它处理主程序侧元数据、补全和提交硬保底；接口不包含 `Execute`。实现不得导入 handler 包，以免形成循环依赖。
+[`Engine`](engine.go) 提供连接校验与探活、规则集转换、元数据、补全、提交校验、`RequiresDBAApproval` 和执行策略。接口不包含 `Execute`。实现不得导入 handler 包，以免形成循环依赖。
 
 规则审核由引擎 HTTP 通道按 kind 分派。工单执行经主程序调用引擎 Exec，执行状态与恢复信息由上层保存。元数据、提交校验和查询的权限/脱敏/审计仍由对应主程序路径负责，不能从 Exec 的统一调用方式推断其他路径拥有相同职责。
 
@@ -19,12 +19,15 @@
 
 使用类型映射转换每个引擎配置，不恢复逐字段扁平兼容映射。MongoDB / Redis 旧配置需重配，不做双格式读取。PostgreSQL 目前复用 SQL 规则，Doris 保持现有字段，不在此扩展独立命名空间。Go 字段访问可使用 promoted member；composite literal 必须显式写 `MongoRules: …` / `RedisRules: …`。
 
+高危分类统一调用 `engine/dba.Check`，提交时清除客户端审批凭据，执行前重新识别存量工单；缺失或不完整特批在连接执行数据源前阻断。普通规则级别独立保留，执行前复检不能豁免普通 error。完整约定见 [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)。
+
 ## 连接契约
 
 `api.ConnectionConfig` 是统一连接契约，`CoreDataSource.Connection` 以 JSON 持久化，对外为 `connection`。`kind` 必须匹配数据源引擎，并且仅携带对应分支：
 
 | kind | 引擎连接字段 |
 | --- | --- |
+| `postgres` | `postgres.address`、`postgres.port`、`postgres.database`、`postgres.ssl_mode` |
 | `mongodb` | `mongodb.address`、`mongodb.port`、`mongodb.auth_db` |
 | `redis` | `redis.address`、`redis.port`、`redis.mode` |
 
@@ -34,7 +37,9 @@ MongoDB 连接由共享 `engine/mongoconn` 配置构造，支持裸地址、seed
 
 Redis 连接由共享 `engine/redisconn` 配置构造。`connection.redis.mode` 必填，只接受 `standalone`、`proxy`、`cluster`；不运行 `CLUSTER INFO` 自动选择模式。standalone/proxy 使用一个端点，cluster 支持 seed 列表且仅允许 db0。proxy 当前仅支持连接测试、元数据与只读查询，引擎服务拒绝 proxy 写入；写入只支持原生 standalone 及命令全部键同槽的原生 cluster，不支持跨槽写入。配置必须反映实际连接类型，不能通过将代理标记为 standalone 绕过限制。Redis URI 的认证和数据库信息使用独立配置字段。
 
-CA、客户端证书及私钥使用 PEM 内容，证书与私钥必须成对。数据库 TLS 校验证书链与主机名，不支持跳过校验；数据库 TLS 与主程序/引擎 HTTP 链路 TLS 分别配置。MongoDB 写重试和 Redis 命令自动重试/重定向重放均关闭。超时或网络错误可能发生在写入之后，上层也不得自动重放写入。
+PostgreSQL 连接由共享 `engine/postgresconn` 构造，显式指定实际 database，工单中的库名表示 schema；不回退到默认库或同名用户库。`ssl_mode` 必填，只接受 `disable`、`require`、`verify-full`；`require` 仅加密，`verify-full` 校验证书及主机名。
+
+CA、客户端证书及私钥使用 PEM 内容，证书与私钥必须成对。MongoDB / Redis 的数据库 TLS 校验证书链与主机名，不支持跳过校验；数据库 TLS 与主程序/引擎 HTTP 链路 TLS 分别配置。MongoDB 写重试和 Redis 命令自动重试/重定向重放均关闭。超时或网络错误可能发生在写入之后，上层也不得自动重放写入。
 
 ## MongoDB 查询预算边界
 

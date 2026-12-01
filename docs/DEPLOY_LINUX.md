@@ -1,5 +1,7 @@
 # Yearning Linux 部署（二进制 + systemd）
 
+状态：现行Linux 部署指南。[文档导航](README.md) / [文档维护规范](DOCUMENTATION.md)。
+
 CentOS / Rocky / Ubuntu，x86_64 或 ARM64。主程序 `Yearning` + 独立审核引擎 `engine`（HTTP）+ MySQL 元数据库，前端已 `go:embed` 进主程序。
 
 > Docker 四容器部署见 [`DEPLOY_DOCKER.md`](./DEPLOY_DOCKER.md)；本地开发见 [`DEVELOPMENT.md`](./DEVELOPMENT.md)。
@@ -166,7 +168,7 @@ journalctl -u yearning -f          # 期望：Yearning is running on port:  8000
 journalctl -u yearning-engine -f   # 期望：engine ... listening on 127.0.0.1:13307
 ```
 
-冒烟：`curl -I http://127.0.0.1:8000/` 返回 200；`ss -lntp | grep -E '8000|13307'` 确认 13307 只监听 127.0.0.1。应用没有专用健康接口，探活用 `GET /`。
+冒烟：`curl -fsS http://127.0.0.1:8000/health` 应返回 `status: ok` 且 `engine.ok: true`；`curl -fsS http://127.0.0.1:13307/healthz` 应返回 `ok`。访问首页并核对静态资源，使用 `ss -lntp` 确认 13307 只监听 127.0.0.1。
 
 ## 7. Nginx + HTTPS
 

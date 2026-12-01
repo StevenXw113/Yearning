@@ -50,8 +50,7 @@ type selfRule struct {
 // TestSelfRulesManifest 核对 engine/SELF_RULES.md 与代码里真实存在的自研规则是否一致。
 //
 // 目的是让「自研规则」也有清单可查：新增/删除/改名一条规则而不更新清单，测试会失败。
-// 与上游清单的区别在于数据来源——这里直接读注册表（customrules.All / mongocheck.All），
-// 不是扫源码正则，所以规则只要真的注册了就一定会出现在清单里。
+// 数据直接来自各规则注册表，所以注册的规则一定出现在对应分组中。
 //
 // 更新：UPDATE_SELF_RULES_MANIFEST=1 go test ./internal/archguard -run TestSelfRule
 func TestSelfRulesManifest(t *testing.T) {
@@ -521,16 +520,18 @@ func renderSelfRulesManifest(rules []selfRule) string {
 	var b strings.Builder
 	b.WriteString("# 自研审核规则清单（自动生成，勿手改）\n\n")
 	b.WriteString("本文件由 `internal/archguard/self_rules_manifest_test.go` 生成并核对：\n\n")
-	b.WriteString("- 更新：`UPDATE_SELF_RULES_MANIFEST=1 go test ./internal/archguard -run TestSelfRule`\n")
+	b.WriteString("- 在 `engine/` 目录更新（POSIX shell）：`UPDATE_SELF_RULES_MANIFEST=1 go test ./internal/archguard -run TestSelfRule`\n")
 	b.WriteString("- 核对：`go test ./internal/archguard -run TestSelfRule`（CI 每次都会跑）\n\n")
+	b.WriteString("Windows 更新命令及维护要求见[文档维护规范](../docs/DOCUMENTATION.md)。\n\n")
 	b.WriteString("本清单登记项目维护的通用 SQL、MongoDB、Redis 与 Doris 规则：\n\n")
-	b.WriteString("- `internal/customrules`：SQL 侧（上游虽有 SQL 规则，但这几条静态规则上游没有实现）\n")
-	b.WriteString("- `internal/mongocheck`：MongoDB 侧（上游完全没有 Mongo 审核能力，\n")
-	b.WriteString("  `common.EngineSupportSQLReview(MONGODB)` 为 false，advisor 目录里也没有 mongodb 方言）\n\n")
+	b.WriteString("- `internal/customrules`：SQL 通用策略。\n")
+	b.WriteString("- `internal/mongocheck`、`internal/redischeck`、`internal/dorischeck`：各引擎注册规则。\n\n")
+	b.WriteString("高危操作由 `dba` 包独立分类并要求特批；下方历史开关与描述不代表可以关闭特批。\n")
+	b.WriteString("普通规则继续按审核级别处理，特批不豁免普通 error。范围见[DBA 特批策略](../docs/engine-refactor/dba-approval.md)。\n\n")
 	b.WriteString("每条规则的开关都必须在 `api.AuditRole` 里存在：否则规则页配不出来、\n")
 	b.WriteString("`rule_levels` 里的级别也取不到（引擎按字段名查 map）。这条由\n")
 	b.WriteString("`TestSelfRuleSwitchesExistInAuditRole` 核对，反方向由 `TestMongoSwitchesAreImplemented` 兜住。\n\n")
-	b.WriteString("SQL 方言策略清单见同目录的 `RULES.md`。\n")
+	b.WriteString("SQL 方言策略清单见 [RULES.md](RULES.md)。\n")
 
 	for _, g := range selfRuleGroups {
 		var items []selfRule

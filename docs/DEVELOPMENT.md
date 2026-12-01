@@ -1,6 +1,8 @@
 # 本地开发指南（Yearning Go 后端）
 
-本文说明在 **dev 分支** 上进行本地开发的完整流程。仓库结构为：
+状态：现行开发指南。相关入口见[文档导航](README.md)，文档更新遵循[维护规范](DOCUMENTATION.md)。
+
+本文说明在当前仓库进行本地开发的流程。仓库结构为：
 
 - `front/` —— 前端（Vue3 + Vite）源码，前端构建产物由此目录编译产出（见第 3 节）。
 - `src/` —— Go 后端主程序，通过 `go:embed` 把前端构建产物打进可执行文件。
@@ -18,7 +20,7 @@
 
 | 依赖 | 版本 | 用途 |
 |---|---|---|
-| Go | >= 1.27（`go.mod` 已声明 `go 1.27.0`） | 编译后端 |
+| Go | >= 1.27（根目录和 `engine/go.mod` 均声明 `go 1.27`） | 编译后端 |
 | MySQL | 5.7+ / 8.0，字符集 **utf8mb4** | 元数据存储（工单、用户、权限等） |
 | Node.js + pnpm | Node >= 22.12（Vite 8 要求），pnpm 12 | 前端依赖安装与构建 |
 | 审核引擎 | 见第 8 节（源码在 `engine/`） | SQL 检测 / 执行 / 查询预检（RPC） |
@@ -36,11 +38,8 @@ go version   # 期望 >= go1.27
 ### 1.2 启动 MySQL（无本地库时的最快方式）
 
 ```powershell
-docker run -d --name yearning-mysql ^
-  -e MYSQL_ROOT_PASSWORD=root ^
-  -e MYSQL_DATABASE=Yearning_go ^
-  -p 3306:3306 ^
-  mysql:8.0 --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --default-authentication-plugin=mysql_native_password
+# 先在当前会话设置 MYSQL_ROOT_PASSWORD，再运行（示例仅用于本地开发）
+docker run -d --name yearning-mysql -e MYSQL_ROOT_PASSWORD=$env:MYSQL_ROOT_PASSWORD -e MYSQL_DATABASE=Yearning_go -p 127.0.0.1:3306:3306 mysql:8.0 --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --default-authentication-plugin=mysql_native_password
 ```
 
 若用系统 MySQL，请自行确认库与字符集。
@@ -66,7 +65,7 @@ Copy-Item conf.toml.template conf.toml
     ```
   - 或用 Python：`python -c "import secrets;print(secrets.token_hex(32))"`
   - 也可通过环境变量 `SECRET_KEY` 注入（优先级高于配置文件）。
-- `[General].RpcAddr`：审核引擎地址，默认 `127.0.0.1:50001`。
+- `[General].RpcAddr`：审核引擎地址，模板当前为 `127.0.0.1:50001`，本地联调请显式改为 `127.0.0.1:13307`。
 
 其他常用 `[General]` 配置（详见 `conf.toml.template` 注释）：
 
@@ -125,8 +124,7 @@ New-Item -ItemType Directory -Force -Path src/service/dist | Out-Null
 > ./scripts/prepare-embed.sh
 > ```
 >
-> 干净 clone 后 `go build ./...` 报 `pattern dist/*: no matching files found` 或
-> `pattern chat/*: no matching files found`，就是缺这一步。
+> 干净 clone 后 `go build ./...` 报 `pattern dist/*: no matching files found`，就是缺这一步。
 
 ---
 
@@ -155,7 +153,7 @@ go mod tidy
 
 ```powershell
 cd front
-pnpm install     # 或 npm install
+pnpm install --frozen-lockfile   # 与 packageManager 和 pnpm-lock.yaml 保持一致
 ```
 
 > 如需临时切回官方源，可删除 `front/.npmrc` 或执行 `npm config set registry https://registry.npmjs.org`。
@@ -174,7 +172,7 @@ go vet ./...       # 静态检查（可选；有两个升级前已存在的存�
 ### 5.1 单元测试
 
 ```bash
-go test ./src/...   # 主程序（含 archguard 契约测试：前后端工单状态枚举对齐）
+go test ./...   # 在仓库根运行，覆盖主程序及工具；含 archguard 契约测试
 cd engine && go test ./...   # 引擎是独立 Go module，必须单独跑（在根目录 ./engine/... 会报 pattern 错误）
 ```
 
@@ -223,15 +221,14 @@ Yearning is running on port:  8000
 
 ## 8. 审核引擎（可选但功能必需）
 
-SQL 解析 / 审核 / 执行引擎**源码在本仓库 `engine/`**（独立 Go module，`go.mod` 通过 `replace engine => ./engine` 引用，线缆契约见 `engine/api/api.go` 手写 struct）。它是**独立进程**，单独编译部署后，后端经 `[General].RpcAddr` 指明的地址（默认 `127.0.0.1:50001`）以 HTTP+JSON 调用其端点：
+SQL 解析 / 审核 / 执行引擎**源码在本仓库 `engine/`**（独立 Go module，`go.mod` 通过 `replace engine => ./engine` 引用，线缆契约见 `engine/api/api.go` 手写 struct）。它是**独立进程**，单独编译部署后，后端经 `[General].RpcAddr` 以 HTTP+JSON 调用其端点。本地联调将地址显式设为 `127.0.0.1:13307`，与下方启动参数对齐；模板中的 `50001` 不能直接匹配引擎默认监听端口。
 
 | 端点（POST，JSON） | 用途 |
 |---|---|
 | `/v1/check` | 提交前 SQL 语法 / 规则检查 |
-| `/v1/query` | 查询语句预检、拆条、LIMIT 注入、敏感列识别 |
+| `/v1/query` | SQL 查询预检、拆条、LIMIT 注入、敏感列识别；MongoDB / Redis 查询先走 Check，再由主程序驱动取数 |
 | `/v1/exec` | 工单执行 |
 | `/v1/merge-alter-tables` | 合并多条 ALTER |
-| `/v1/stop-delay` | 停止定时执行 |
 
 ### 8.1 编译并启动引擎
 
@@ -251,6 +248,8 @@ go build -o ../bin/engine ./cmd/engine   # 产出引擎可执行文件
 | `-metrics-addr :13308` | 独立 Prometheus /metrics HTTP 口（空 = 关闭） |
 
 > `engine/.gitignore` 已忽略引擎自身的编译产物（`/bin/`、`*.exe`、`*.test`）。
+
+MySQL / PostgreSQL 审核需要真实数据源：数据库负责语法与执行计划校验，项目负责审核策略，审核不执行待审变更。高危操作还需 [DBA 特批](engine-refactor/dba-approval.md)，普通规则继续按审核级别处理。
 
 缺引擎时：登录、用户、数据源 CRUD、设置、权限等不依赖引擎的接口可正常自测；凡发起 `Engine.*` 的调用（SQL 检测、执行、查询）会报连接错误，且主程序会在健康状态翻转时经钉钉 WebHook 告警一次。若需完整联调，请先在 `RpcAddr` 指定的地址部署引擎进程。
 
@@ -272,7 +271,7 @@ Yearning --help         # 帮助
 
 | 现象 | 原因与解决 |
 |---|---|
-| `go build` 报 `chat/*: no matching files found` | 前端 embed 产物缺失，见第 3 节在 `src/service/dist/` 放入产物或使用最小占位 |
+| `go build` 报 `dist/*: no matching files found` | 前端 embed 产物缺失，见第 3 节在 `src/service/dist/` 放入产物或使用最小占位 |
 | 进程秒退，日志含 `SecretKey 强度不足或仍是模板示例值` | `conf.toml` 的 SecretKey 仍是占位值，替换为随机串（第 2 节） |
 | 秒退，日志含 `单实例互斥: 另一 Yearning 实例正在运行` | 同一元数据库已有实例持有 GET_LOCK；确认是否重复启动，确需多实例再评估 `DisableInstanceLock` |
 | SQL 检测/执行报 `Unauthenticated` 或连接拒绝 | 引擎启用了 `-auth-token` 而主程序 `RpcToken` 未配同值（或反之）；两端对齐后重启主程序 |
@@ -334,16 +333,17 @@ go run ./tools/shorten-source-id -meta-dsn '...' -apply
 
 ---
 
-## 13. 提交与分支约定（本次安全修复分支）
+## 13. 提交约定
 
 ```powershell
-git checkout dev
-git add -A
+git status --short
+git diff --check
+git add -- <本次改动的文件>
 git commit -m "scope: 简述改动"
-git push origin dev
+git push origin <当前分支>
 ```
 
-- `dev` 分支承载开发/安全修复，`main`/`next` 为稳定线。
+- 先核对当前分支和远端，不把某次工作分支或会话中的发布决定作为全仓固定规则。
 - 合入稳定线前请在正常 Go 环境跑一次 `go build ./...` 与 `go test ./...`。
 - `SecretKey`、数据库口令等敏感信息**严禁**进入提交。
 

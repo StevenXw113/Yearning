@@ -1,5 +1,7 @@
 # 多引擎重构实施报告
 
+> 状态：历史设计 / 阶段记录。当前行为与后续证据见[专题索引](README.md)；本文中的待办、进程和部署状态保留当时语义。
+
 日期：2026-11-28。分支：feat/redis-rules。起始提交：e322a214177ec494b173a225df5e8914ebf6915d。
 
 ## 实施结果
@@ -77,6 +79,7 @@
 提交：`fe1434a`（已推送 `origin/dev`）。范围：engine/、src/、front/src、docs。
 
 ### 实施结果
+
 - 契约收口：连接、规则、规则集、引擎能力目录不再有 version 字段与版本校验；不保留旧格式兼容层、双读与自动转换。`CheckRequest` / `ExecRequest` 只剩 `RuleSet *AuditRole`，原 `Rule` / `Rules` 与 `[]byte` Definition 并行通道已删除。
 - 能力保留：MongoDB「按数据源绑定规则集 + DBA 硬底线」仍在。引擎侧由 `RuleSet` 现场构造 Definition 后执行 `EnforceMongoDBAApprovalRules` 与 `ValidateMongoDefinition`；`ruleset` 包与 `CoreRules.Definition` 持久化保留。
 - 公共接入：引擎侧删除空 kind 兜底与 MySQL 结果特例；主程序 `dbengine` 能力化（`FieldInfo` / `IndexInfo`、`Flavor` / `RetryMode` / `Policy`、`AdvisorTables`），五种引擎统一经 `dbengine.For(dbType)` 接入；fetch 的库/表列表统一走 dbengine，删除 MySQL 内联路径；前端五种引擎按 `/fetch/engines` 目录渲染。
@@ -84,6 +87,7 @@
 - 界面：规则名下方展示 `mongo.*` / `redis_*` 稳定契约键标签；工单项目行动作改为与「详情」同宽的「展开 / 收起」；全站统一双主题 token、紧凑表格、可见焦点、减少动效与登录页对比度。
 
 ### 验证
+
 | 范围 | 命令 | 结果 |
 | --- | --- | --- |
 | engine | `go test ./... -count=1` | 14 个有测试的包全部 ok |
@@ -96,6 +100,7 @@
 本轮未连接真实数据库验证；MongoDB / Redis 的真实行为证据仍以 2026-11-29 的真实环境报告为准。
 
 ### 限制与上线提示
+
 1. **存量数据源必须显式配置 kind**：空 kind 兜底已删除，kind 为空的数据源将无法派发审核或执行。用户已明确不考虑旧版本兼容，部署前需核对 `core_data_sources` 的类型映射。
 2. **旧恢复候选不再被接受**：`parseRecovery` 显式拒绝仍带 `version` 键的候选，存量 `core_rollbacks.recovery_plan` 需重新生成。
 3. **历史工单记录**：新列 `execution_state` / `affected` / `affected_known` / `affect_unit` 为空时，前端回退旧的 `state` / `affect_row` 显示，历史详情不会空白。

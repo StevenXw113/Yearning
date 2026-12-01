@@ -2,11 +2,13 @@
 
 MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 MongoDB 驱动。
 
+状态：现行模块说明。配置与执行边界见[用户指南](../../../docs/USER_GUIDE.md)，高危操作见 [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)。
+
 ## 设计目标
 
 让 MongoDB 成为与 MySQL 对等的「数据引擎」：同一份规则集（`core_rules.audit_role`）、
 同一套级别（error / warn / observe）、同一个规则页，规则可注册、可分级、可配参。
-差别只在于**审核输入**：MySQL 是语法树，Mongo 是一段 extended JSON 命令。
+审核输入按引擎分别处理：MySQL / PostgreSQL 使用词法规则与真实数据库原生校验，MongoDB 使用 Extended JSON 命令。高危操作的 DBA 特批独立于普通级别。
 
 ## 审核分层
 
@@ -14,7 +16,7 @@ MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 Mo
 | --- | --- | --- | --- |
 | 静态规则 | `engine/internal/mongocheck` | 是 | 查询、申请页检测和工单执行前复检。开关和级别由规则集控制。 |
 | 硬校验 | `engine/mongoguard`、主程序及引擎的 `mongodb.Validate` | 否 | 单条 Extended JSON 命令；查询只读白名单；改删必须带非空文档条件；禁止删库和服务端脚本。 |
-| 执行期限制 | `engine/internal/mongodb/exec.go` | 是（仅上限） | 写入前抓前镜像，并对快照文档数执行上限检查。 |
+| 执行期限制 | `engine/mongodb/exec.go` | 是（仅上限） | 写入前抓前镜像，并对快照文档数执行上限检查。 |
 
 应用和引擎共用 `mongoguard.Parse`，保留 BSON 字段顺序和类型，拒绝重复文档字段和尾随内容。
 查询审核和查询执行共用 `mongoguard.ValidateQuery`。变更执行的硬校验仍独立于可配级别。

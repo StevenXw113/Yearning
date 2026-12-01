@@ -1,6 +1,6 @@
-> 历史设计记录：SQL 审核实现已于 2026-11-30 改为数据库原生校验与项目规则，当前说明见 engine/README.md。
-
 # 多引擎重构审查记录
+
+> 状态：历史设计 / 阶段记录。当前行为与后续证据见[专题索引](README.md)；本文中的待办、进程和部署状态保留当时语义。
 
 日期：2026-11-28。分支：feat/redis-rules。基线：e322a214177ec494b173a225df5e8914ebf6915d。
 
@@ -56,6 +56,7 @@
 本轮复核对象：提交 `fe1434a`（159 文件，+2899 / -2062），覆盖 engine/、src/、front/src 与文档。复核以独立执行的测试与浏览器验证为准，不采信实现方自报。
 
 ### Critical（已修）
+
 | 问题 | 处置 |
 | --- | --- |
 | `src/handler/fetch/fetch.go` 的库/表列表仍走 `s.DBType != 0` 分支 + MySQL 内联 `SHOW DATABASES` / `SHOW TABLES`，五种引擎存在两条元数据路径 | 改为统一 `dbengine.For(s.DBType).ListDatabases/ListCollections`；`sqlEngine` 已实现等价语义（系统库剔除 + `ExcludeDbList` + `SHOW TABLES FROM`） |
@@ -63,6 +64,7 @@
 | 引擎 `normalizeKind` 把空 kind 隐式映射为 mysql，未配置类型的数据源按 MySQL 审核 | 删除兜底，空 kind 明确拒绝并提示显式配置 |
 
 ### Major（已修）
+
 | 问题 | 处置 |
 | --- | --- |
 | `engine/internal/server/exec.go` 的 `h.kind != "mysql"` 分支使 MySQL 拿不到 `ExecutionState` / `AffectedKnown` / `AffectUnit`，三种 SQL 引擎结果语义不一致 | 去掉特例，mysql / postgres / doris 统一填充执行结果语义与逐条 Record 同名字段 |
@@ -70,17 +72,20 @@
 | 前端存在 5 处 MySQL 专用分支（`dbTypeDialect` 的 `default→'mysql'`、`DBType` 数字常量、`dbForm` 写死 `db_type:0/port:3306`、未知引擎 Redis 端口兜底、`execution.ts` 的 `dbType===2||===3`） | 全部改为按 `/fetch/engines` 目录描述符渲染；目录缺项时拒绝创建/保存并提示未知引擎 |
 
 ### Minor
+
 | 问题 | 处置 |
 | --- | --- |
 | `front/src/views/manager/rules/rules.vue:240` 的 `vue/no-dupe-keys`（`engine` prop 与 `engine` ref 同名） | 既存问题，非本轮引入，未擅自扩大改动 |
 | 申请/查询链路的 SQL 回滚入口仍按数字 `db_type` 分支 | 本轮范围外，建议后续改走目录 kind；注意 `results.vue` 改走目录时需在目录加载失败时保留回滚入口，否则会丢功能 |
 
 ### 保留项复核（确认未误删）
+
 - `CoreSqlRecord.RuleVersion`：工单执行记录的规则快照标记，非数据源版本，保留。
 - 历史工单记录 `execution_state` 等新列为空时回退 `state` / `affect_row`：空值防御，不是旧版本兼容层，保留。
 - `/api/v2` 接口路径前缀、应用版本字符串、AGPL 文案、GORM `SkipInitializeWithVersion`、bytebase 生成代码：均非数据源契约版本，保留。
 
 ### 独立验证证据
+
 - `cd engine && go test ./... -count=1`：14 个有测试的包全部 ok（含 `api` / `ruleset` / `internal/server` / `mongocheck` / `redischeck` / `rediscmd` / `mongo` / `mongodb` / `rediscommand` / `redisconn` / `mongoconn` / `dorischeck` / `archguard` / `customrules`）。
 - 仓库根 `go test ./...`：全绿；`go build ./...`：通过。
 - 前端 `pnpm test`：15 个文件 / 101 项全通过；`pnpm exec vue-tsc --noEmit`：exit 0；`vite build`：成功。

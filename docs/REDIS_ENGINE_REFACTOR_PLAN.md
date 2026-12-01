@@ -1,5 +1,7 @@
 # 多数据引擎接入与 Redis 重构落地方案
 
+> 状态：历史方案，目标不代表全部已实现。当前行为与验收证据见[专题索引](engine-refactor/README.md)。
+
 日期：2026-11-28。状态：已按本方案实施公共接入、MongoDB 和 Redis 主链路；最终验收结果、范围调整与未实现项见 docs/engine-refactor/final_report.md。
 
 ## 1. 基线与目标

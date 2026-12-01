@@ -1,5 +1,7 @@
 # 实施与验证清单
 
+> 状态：历史设计 / 阶段记录。当前行为与后续证据见[专题索引](README.md)；本文中的待办、进程和部署状态保留当时语义。
+
 1. [x] engine/api/engines.go、engine/internal/server/registry.go：注册与描述目录；先测未知类型、重复注册、可选查询和测试适配器调度，再替换三个入口 switch。
 2. [x] src/lib/calls/convert.go、src/lib/dbengine：复用描述目录，保持 MySQL kind/DBType 与空类型兼容。
 3. [x] engine/mongoconn、src/model/mongo.go、engine/internal/server/exec_mongo.go：连接共享，认证、URI、TLS、取消和配置错误离线测试。
