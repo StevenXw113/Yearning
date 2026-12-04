@@ -35,6 +35,10 @@ export default {
   'order.apply.table.info': 'Table structure',
   'order.apply.table.empty': 'No table structure or index returned',
   'order.apply.upload': 'Upload SQL file',
+  'order.apply.upload.hint':
+    'Drop one .sql / .txt file into the editor window (max 10MB)',
+  'order.apply.upload.drop': 'Release to load the SQL file',
+  'order.apply.upload.single': 'Drop one SQL file at a time',
   'order.apply.upload.failed': 'Failed to read the file',
   'order.apply.upload.tooLarge': 'SQL file too large (max 10MB)',
   'order.apply.upload.type': 'Only .sql / .txt files are allowed',

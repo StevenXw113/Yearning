@@ -98,67 +98,80 @@
              不需要横向标签列），省下的宽度都给编辑器；下拉宽度跟着左栏一起收窄。
              左栏内容竖向拉伸、上传按钮贴底，跟右侧编辑器+操作条的高度对齐，不在下方留空洞。
              xl 以下两栏各自占满整行（退化回上下排） -->
-        <a-row :gutter="16">
-          <a-col :xs="24" :xl="5" class="block-side">
-            <a-form layout="vertical">
-              <a-form-item :label="$t('common.table.source')" :required="true">
-                <a-select
-                  v-model:value="b.source_id"
-                  class="block-select"
-                  show-search
-                  :options="sourceOptions"
-                  placeholder="选择数据源"
-                  @change="() => onSourceChange(b)"
-                ></a-select>
-              </a-form-item>
-              <a-form-item :label="$t('common.table.schema')" :required="true">
-                <a-select
-                  v-model:value="b.data_base"
-                  class="block-select"
-                  show-search
-                  placeholder="选择目标库"
-                  @change="() => recheckBlock(b)"
+        <SQLFileDropZone @file="(file) => loadBlockFile(file, b.uid)">
+          <a-row :gutter="16">
+            <a-col :xs="24" :xl="5" class="block-side">
+              <a-form layout="vertical">
+                <a-form-item
+                  :label="$t('common.table.source')"
+                  :required="true"
                 >
-                  <a-select-option v-for="d in b.dbList" :key="d">{{
-                    d
-                  }}</a-select-option>
-                </a-select>
-              </a-form-item>
-            </a-form>
-            <a-space wrap class="block-upload">
-              <a-upload
-                :before-upload="(f: File) => loadBlockFile(f, b.uid)"
-                :show-upload-list="false"
-                accept=".sql,.txt"
-              >
-                <a-button size="small">上传SQL文件</a-button>
-              </a-upload>
-              <span v-if="b.file" style="color: #888; word-break: break-all">{{
-                b.file
-              }}</span>
-            </a-space>
-          </a-col>
-          <a-col :xs="24" :xl="19">
-            <a-alert
-              v-if="isMongoBlock(b)"
-              type="info"
-              show-icon
-              :message="$t('order.apply.mongo.tips')"
-              style="margin-bottom: 8px"
-            />
-            <Editor
-              :ref="(el) => setEditorRef(el, b.uid)"
-              :container-id="`batch-editor-${b.uid}`"
-              @get-values="(sql) => checkBlock(b.uid, sql as string)"
-            ></Editor>
-            <a-alert
-              v-if="b.errCount > 0"
-              type="error"
-              :message="`存在 ${b.errCount} 条错误级规则未通过，请修正后再提交`"
-              style="margin-top: 8px"
-            />
-          </a-col>
-        </a-row>
+                  <a-select
+                    v-model:value="b.source_id"
+                    class="block-select"
+                    show-search
+                    :options="sourceOptions"
+                    placeholder="选择数据源"
+                    @change="() => onSourceChange(b)"
+                  ></a-select>
+                </a-form-item>
+                <a-form-item
+                  :label="$t('common.table.schema')"
+                  :required="true"
+                >
+                  <a-select
+                    v-model:value="b.data_base"
+                    class="block-select"
+                    show-search
+                    placeholder="选择目标库"
+                    @change="() => recheckBlock(b)"
+                  >
+                    <a-select-option v-for="d in b.dbList" :key="d">{{
+                      d
+                    }}</a-select-option>
+                  </a-select>
+                </a-form-item>
+              </a-form>
+              <a-space wrap class="block-upload">
+                <a-upload
+                  :before-upload="(f: File) => loadBlockFile(f, b.uid)"
+                  :show-upload-list="false"
+                  accept=".sql,.txt"
+                >
+                  <a-button size="small">上传SQL文件</a-button>
+                </a-upload>
+                <a-typography-text type="secondary">
+                  {{ $t('order.apply.upload.hint') }}
+                </a-typography-text>
+                <span
+                  v-if="b.file"
+                  style="color: #888; word-break: break-all"
+                  >{{ b.file }}</span
+                >
+              </a-space>
+            </a-col>
+            <a-col :xs="24" :xl="19">
+              <a-alert
+                v-if="isMongoBlock(b)"
+                type="info"
+                show-icon
+                :message="$t('order.apply.mongo.tips')"
+                style="margin-bottom: 8px"
+              />
+              <Editor
+                :ref="(el) => setEditorRef(el, b.uid)"
+                :container-id="`batch-editor-${b.uid}`"
+                @get-values="(sql) => checkBlock(b.uid, sql as string)"
+              ></Editor>
+              <a-alert
+                v-if="b.errCount > 0"
+                type="error"
+                :message="`存在 ${b.errCount} 条错误级规则未通过，请修正后再提交`"
+                style="margin-top: 8px"
+              />
+            </a-col>
+          </a-row>
+        </SQLFileDropZone>
       </a-card>
 
       <!-- 页面级动作条：加明细在左、提交在右，明细增删时位置固定好找 -->
@@ -245,6 +258,7 @@
   const { message } = App.useApp();
   import dayjs, { Dayjs } from 'dayjs';
   import Editor from '@/components/editor/editor.vue';
+  import SQLFileDropZone from '@/components/sqlFileDropZone/sqlFileDropZone.vue';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import { querySourceList, querySchemaList } from '@/apis/source';
   import { readSQLFile } from '@/lib';

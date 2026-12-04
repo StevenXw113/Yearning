@@ -3,230 +3,244 @@
     :title="$t('order.apply.commit.title')"
     :sub-title="$t('order.apply.commit.desc')"
   ></PageHeader>
-  <a-row :gutter="24" type="flex" justify="center">
-    <a-col :md="24" :xl="6">
-      <a-card>
-        <!-- 左栏保持 6/24：试过收到 5/24 给编辑器让宽（1600 下编辑器 1015→1075px），
+  <SQLFileDropZone @file="loadSQLFile">
+    <a-row :gutter="24" type="flex" justify="center">
+      <a-col :md="24" :xl="6">
+        <a-card>
+          <!-- 左栏保持 6/24：试过收到 5/24 给编辑器让宽（1600 下编辑器 1015→1075px），
              但两条路都不行——横排标签在 ≤1440 窗口下标签列只剩 ~50px，
              「执行方式」「是否回滚」必被裁；竖排标签不裁字却把左卡从 507px 撑到 747px，
              1366×768 这类屏幕下「获取表结构/上传SQL文件/提交」会掉出首屏。
              标签余量靠 style 里收窄冒号间距补，见 .ant-form-item-label::after -->
-        <a-form
-          v-bind="layout"
-          ref="formRef"
-          :model="orderItems"
-          :rules="rules"
-        >
-          <a-form-item :label="$t('common.table.type')">
-            <span>{{ orderItems.type === 0 ? 'DDL' : 'DML' }}</span>
-          </a-form-item>
-          <a-form-item :label="$t('common.table.env')">
-            <span>{{ orderItems.idc }}</span>
-          </a-form-item>
-          <a-form-item :label="$t('common.table.source')">
-            <span>{{ orderItems.source }}</span>
-          </a-form-item>
-          <a-form-item :label="$t('common.table.schema')" name="data_base">
-            <a-select
-              v-model:value="orderItems.data_base"
-              :dropdown-match-select-width="false"
-              show-search
-              @change="fetchTable"
-            >
-              <a-select-option v-for="i in orderProfileArch.db" :key="i"
-                >{{ i }}
-              </a-select-option>
-            </a-select>
-          </a-form-item>
-          <!-- Redis 没有表概念，目标库下面直接就是键 -->
-          <a-form-item v-if="dbType !== 3" :label="$t('common.table.table')">
-            <a-select
-              v-model:value="orderItems.table"
-              :dropdown-match-select-width="false"
-              show-search
-            >
-              <a-select-option v-for="i in orderProfileArch.table" :key="i"
-                >{{ i }}
-              </a-select-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item :label="$t('common.table.remark')" name="text">
-            <a-textarea
-              v-model:value="orderItems.text"
-              :rows="3"
-              show-count
-              allow-clear
-            >
-            </a-textarea>
-          </a-form-item>
-          <a-form-item :label="$t('order.profile.exec')">
-            <a-radio-group v-model:value="execMode" name="execMode">
-              <a-radio value="now">{{ $t('order.exec.now') }}</a-radio>
-              <a-radio value="schedule">{{
-                $t('order.exec.schedule')
-              }}</a-radio>
-              <a-tooltip :title="$t('order.exec.manual.tips')" placement="top">
-                <a-radio value="manual">{{ $t('order.exec.manual') }}</a-radio>
-              </a-tooltip>
-            </a-radio-group>
-            <a-date-picker
-              v-if="execMode === 'schedule'"
-              show-time
-              style="margin-left: 12px"
-              :disabled-date="disabledDate"
-              :disabled-time="disabledTime"
-              @ok="delayTime"
-            />
-          </a-form-item>
-          <a-form-item :label="$t('order.profile.roll')">
-            <a-radio-group v-model:value="orderItems.backup" name="radioGroup">
-              <a-radio :value="1">{{ $t('common.yes') }}</a-radio>
-              <a-radio :value="0">{{ $t('common.no') }}</a-radio>
-            </a-radio-group>
-          </a-form-item>
-          <!-- 工单级事务模式：开启后本工单 DML 强制走事务（整体提交/回滚），
-               优先级高于规则集配置。仅 SQL 类数据源的 DML 工单可选 -->
-          <a-form-item
-            v-if="orderItems.type === 1 && (dbType === 0 || dbType === 1)"
-            :label="$t('order.tx')"
+          <a-form
+            v-bind="layout"
+            ref="formRef"
+            :model="orderItems"
+            :rules="rules"
           >
-            <a-tooltip :title="$t('order.tx.tips')" placement="right">
-              <a-radio-group v-model:value="txMode" name="txMode">
+            <a-form-item :label="$t('common.table.type')">
+              <span>{{ orderItems.type === 0 ? 'DDL' : 'DML' }}</span>
+            </a-form-item>
+            <a-form-item :label="$t('common.table.env')">
+              <span>{{ orderItems.idc }}</span>
+            </a-form-item>
+            <a-form-item :label="$t('common.table.source')">
+              <span>{{ orderItems.source }}</span>
+            </a-form-item>
+            <a-form-item :label="$t('common.table.schema')" name="data_base">
+              <a-select
+                v-model:value="orderItems.data_base"
+                :dropdown-match-select-width="false"
+                show-search
+                @change="fetchTable"
+              >
+                <a-select-option v-for="i in orderProfileArch.db" :key="i"
+                  >{{ i }}
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+            <!-- Redis 没有表概念，目标库下面直接就是键 -->
+            <a-form-item v-if="dbType !== 3" :label="$t('common.table.table')">
+              <a-select
+                v-model:value="orderItems.table"
+                :dropdown-match-select-width="false"
+                show-search
+              >
+                <a-select-option v-for="i in orderProfileArch.table" :key="i"
+                  >{{ i }}
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+            <a-form-item :label="$t('common.table.remark')" name="text">
+              <a-textarea
+                v-model:value="orderItems.text"
+                :rows="3"
+                show-count
+                allow-clear
+              >
+              </a-textarea>
+            </a-form-item>
+            <a-form-item :label="$t('order.profile.exec')">
+              <a-radio-group v-model:value="execMode" name="execMode">
+                <a-radio value="now">{{ $t('order.exec.now') }}</a-radio>
+                <a-radio value="schedule">{{
+                  $t('order.exec.schedule')
+                }}</a-radio>
+                <a-tooltip
+                  :title="$t('order.exec.manual.tips')"
+                  placement="top"
+                >
+                  <a-radio value="manual">{{
+                    $t('order.exec.manual')
+                  }}</a-radio>
+                </a-tooltip>
+              </a-radio-group>
+              <a-date-picker
+                v-if="execMode === 'schedule'"
+                show-time
+                style="margin-left: 12px"
+                :disabled-date="disabledDate"
+                :disabled-time="disabledTime"
+                @ok="delayTime"
+              />
+            </a-form-item>
+            <a-form-item :label="$t('order.profile.roll')">
+              <a-radio-group
+                v-model:value="orderItems.backup"
+                name="radioGroup"
+              >
                 <a-radio :value="1">{{ $t('common.yes') }}</a-radio>
                 <a-radio :value="0">{{ $t('common.no') }}</a-radio>
               </a-radio-group>
-            </a-tooltip>
-          </a-form-item>
-        </a-form>
-        <!-- 动作区：左栏卡片只有 ~260px，三个按钮同排会挤出卡片，
-             这里改成整宽动作栏——次要操作一排（放不下自动换行）、文件名一行、主操作整宽 -->
-        <a-space direction="vertical" :size="8" style="width: 100%">
-          <a-space wrap :size="8">
-            <a-button
-              v-if="dbType !== 3"
-              size="small"
-              :loading="loadingTblBtn"
-              @click="fetchTableArch"
-              >{{ $t('order.apply.table.info') }}</a-button
+            </a-form-item>
+            <!-- 工单级事务模式：开启后本工单 DML 强制走事务（整体提交/回滚），
+               优先级高于规则集配置。仅 SQL 类数据源的 DML 工单可选 -->
+            <a-form-item
+              v-if="orderItems.type === 1 && (dbType === 0 || dbType === 1)"
+              :label="$t('order.tx')"
             >
-            <a-upload
-              :before-upload="loadSQLFile"
-              :show-upload-list="false"
-              accept=".sql,.txt"
-            >
-              <a-button size="small">{{ $t('order.apply.upload') }}</a-button>
-            </a-upload>
-          </a-space>
-          <a-typography-text
-            v-if="orderItems.file"
-            type="secondary"
-            :title="orderItems.file"
-            style="
-              display: block;
-              width: 100%;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              white-space: nowrap;
-            "
-          >
-            {{ orderItems.file }}
-          </a-typography-text>
-          <a-button
-            type="primary"
-            block
-            :loading="loadingPostBtn"
-            :disabled="enabled"
-            @click="postOrder"
-            >{{ $t('common.commit') }}</a-button
-          >
-        </a-space>
-      </a-card>
-    </a-col>
-    <a-col :sm="24" :md="24" :xl="18">
-      <a-card>
-        <a-tabs v-model:activeKey="activeKey">
-          <a-tab-pane :key="1" :tab="$t('order.apply.tab.sql')" force-render>
-            <a-spin :spinning="spin" :delay="100">
-              <a-alert
-                v-if="dbType === 2"
-                type="info"
-                show-icon
-                style="margin-bottom: 8px"
-                :message="$t('order.apply.mongo.tips')"
-              ></a-alert>
-              <a-alert
-                v-else-if="dbType === 3"
-                type="info"
-                show-icon
-                style="margin-bottom: 8px"
-                :message="$t('order.apply.redis.tips')"
-              ></a-alert>
-              <div class="editor_border">
-                <Editor
-                  ref="editor"
-                  container-id="apply"
-                  @get-values="testResults"
-                  @change-content="() => (!enabled ? (enabled = true) : null)"
-                >
-                </Editor>
-              </div>
-              <br />
-              <c-table :tbl-ref="sqlRef" row-key="sql"></c-table>
-            </a-spin>
-          </a-tab-pane>
-          <!-- Redis 没有字段/索引：这两个页签只在 SQL / MongoDB / Doris 下出现 -->
-          <a-tab-pane
-            v-if="dbType !== 3"
-            :key="2"
-            :tab="$t('order.apply.tab.table')"
-            force-render
-          >
-            <!-- 列宽有上限：内容超长截断显示（悬停看全文），列多则整体左右滚动 -->
-            <c-table :tbl-ref="archRef" row-key="field"></c-table>
-          </a-tab-pane>
-          <a-tab-pane
-            v-if="dbType !== 3"
-            :key="3"
-            :tab="$t('order.apply.tab.index')"
-          >
-            <c-table :tbl-ref="idxRef" row-key="IndexName">
-              <template #bodyCell="{ column, text }">
-                <template v-if="column.dataIndex === 'NonUnique'">{{
-                  text === 0 ? $t('common.yes') : $t('common.no')
-                }}</template>
-              </template>
-            </c-table>
-          </a-tab-pane>
-        </a-tabs>
-        <br />
-        <a-steps size="small" progress-dot>
-          <a-step
-            v-for="i in orderProfileArch.timeline"
-            :key="i.desc"
-            :title="i.desc"
-            status="process"
-          >
-            <template #subTitle>
-              <a-tooltip placement="top">
-                <template #title>
-                  <span
-                    >{{ $t('common.relevant') }}:
-                    {{ i.auditor.join(' ') }}</span
-                  >
-                </template>
-                {{ checkStepState(i.type) }}
+              <a-tooltip :title="$t('order.tx.tips')" placement="right">
+                <a-radio-group v-model:value="txMode" name="txMode">
+                  <a-radio :value="1">{{ $t('common.yes') }}</a-radio>
+                  <a-radio :value="0">{{ $t('common.no') }}</a-radio>
+                </a-radio-group>
               </a-tooltip>
-            </template>
-            <!-- <template v-slot:description>{{ $t('common.relevant') }}: {{ i.auditor.join(' ') }}</template> -->
-          </a-step>
-        </a-steps>
-      </a-card>
-    </a-col>
-  </a-row>
+            </a-form-item>
+          </a-form>
+          <!-- 动作区：左栏卡片只有 ~260px，三个按钮同排会挤出卡片，
+             这里改成整宽动作栏——次要操作一排（放不下自动换行）、文件名一行、主操作整宽 -->
+          <a-space direction="vertical" :size="8" style="width: 100%">
+            <a-space wrap :size="8">
+              <a-button
+                v-if="dbType !== 3"
+                size="small"
+                :loading="loadingTblBtn"
+                @click="fetchTableArch"
+                >{{ $t('order.apply.table.info') }}</a-button
+              >
+              <a-upload
+                :before-upload="loadSQLFile"
+                :show-upload-list="false"
+                accept=".sql,.txt"
+              >
+                <a-button size="small">{{ $t('order.apply.upload') }}</a-button>
+              </a-upload>
+            </a-space>
+            <a-typography-text type="secondary">
+              {{ $t('order.apply.upload.hint') }}
+            </a-typography-text>
+            <a-typography-text
+              v-if="orderItems.file"
+              type="secondary"
+              :title="orderItems.file"
+              style="
+                display: block;
+                width: 100%;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+              "
+            >
+              {{ orderItems.file }}
+            </a-typography-text>
+            <a-button
+              type="primary"
+              block
+              :loading="loadingPostBtn"
+              :disabled="enabled"
+              @click="postOrder"
+              >{{ $t('common.commit') }}</a-button
+            >
+          </a-space>
+        </a-card>
+      </a-col>
+      <a-col :sm="24" :md="24" :xl="18">
+        <a-card>
+          <a-tabs v-model:activeKey="activeKey">
+            <a-tab-pane :key="1" :tab="$t('order.apply.tab.sql')" force-render>
+              <a-spin :spinning="spin" :delay="100">
+                <a-alert
+                  v-if="dbType === 2"
+                  type="info"
+                  show-icon
+                  style="margin-bottom: 8px"
+                  :message="$t('order.apply.mongo.tips')"
+                ></a-alert>
+                <a-alert
+                  v-else-if="dbType === 3"
+                  type="info"
+                  show-icon
+                  style="margin-bottom: 8px"
+                  :message="$t('order.apply.redis.tips')"
+                ></a-alert>
+                <div class="editor_border">
+                  <Editor
+                    ref="editor"
+                    container-id="apply"
+                    @get-values="testResults"
+                    @change-content="() => (!enabled ? (enabled = true) : null)"
+                  >
+                  </Editor>
+                </div>
+                <br />
+                <c-table :tbl-ref="sqlRef" row-key="sql"></c-table>
+              </a-spin>
+            </a-tab-pane>
+            <!-- Redis 没有字段/索引：这两个页签只在 SQL / MongoDB / Doris 下出现 -->
+            <a-tab-pane
+              v-if="dbType !== 3"
+              :key="2"
+              :tab="$t('order.apply.tab.table')"
+              force-render
+            >
+              <!-- 列宽有上限：内容超长截断显示（悬停看全文），列多则整体左右滚动 -->
+              <c-table :tbl-ref="archRef" row-key="field"></c-table>
+            </a-tab-pane>
+            <a-tab-pane
+              v-if="dbType !== 3"
+              :key="3"
+              :tab="$t('order.apply.tab.index')"
+            >
+              <c-table :tbl-ref="idxRef" row-key="IndexName">
+                <template #bodyCell="{ column, text }">
+                  <template v-if="column.dataIndex === 'NonUnique'">{{
+                    text === 0 ? $t('common.yes') : $t('common.no')
+                  }}</template>
+                </template>
+              </c-table>
+            </a-tab-pane>
+          </a-tabs>
+          <br />
+          <a-steps size="small" progress-dot>
+            <a-step
+              v-for="i in orderProfileArch.timeline"
+              :key="i.desc"
+              :title="i.desc"
+              status="process"
+            >
+              <template #subTitle>
+                <a-tooltip placement="top">
+                  <template #title>
+                    <span
+                      >{{ $t('common.relevant') }}:
+                      {{ i.auditor.join(' ') }}</span
+                    >
+                  </template>
+                  {{ checkStepState(i.type) }}
+                </a-tooltip>
+              </template>
+              <!-- <template v-slot:description>{{ $t('common.relevant') }}: {{ i.auditor.join(' ') }}</template> -->
+            </a-step>
+          </a-steps>
+        </a-card>
+      </a-col>
+    </a-row>
+  </SQLFileDropZone>
 </template>
 
 <script lang="ts" setup>
   import Editor from '@/components/editor/editor.vue';
+  import SQLFileDropZone from '@/components/sqlFileDropZone/sqlFileDropZone.vue';
   import JunoMixin from '@/mixins/juno';
   import { onMounted, reactive, ref, onUnmounted, watch } from 'vue';
   import { tableRef } from '@/components/table';

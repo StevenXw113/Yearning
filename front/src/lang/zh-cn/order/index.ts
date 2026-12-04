@@ -34,6 +34,10 @@ export default {
   'order.apply.table.info': '获取表结构',
   'order.apply.table.empty': '未获取到表结构或索引',
   'order.apply.upload': '上传SQL文件',
+  'order.apply.upload.hint':
+    '可将 .sql / .txt 文件拖入编辑窗口（每次一个，最大 10MB）',
+  'order.apply.upload.drop': '松开以载入 SQL 文件',
+  'order.apply.upload.single': '每次只能拖入一个 SQL 文件',
   'order.apply.upload.failed': '文件读取失败',
   'order.apply.upload.tooLarge': 'SQL 文件过大（上限 10MB）',
   'order.apply.upload.type': '只允许上传 .sql / .txt 文件',
@@ -158,5 +162,6 @@ export default {
   'order.dba.approve': '通过',
   'order.dba.reject': '驳回',
   'order.dba.reason.required': '请填写 DBA 特批理由',
-  'order.dba.tips': '该工单包含高危操作，执行前必须完成 DBA 特批并填写理由；特批通过仍需满足普通工单审批、审核规则及命令支持要求。',
+  'order.dba.tips':
+    '该工单包含高危操作，执行前必须完成 DBA 特批并填写理由；特批通过仍需满足普通工单审批、审核规则及命令支持要求。',
 };
