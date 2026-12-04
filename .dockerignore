@@ -9,6 +9,7 @@
 # 前端依赖与本地产物
 front/node_modules
 front/dist
+front/.npm-cache
 src/service/dist
 src/service/chat
 node_modules

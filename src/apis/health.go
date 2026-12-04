@@ -10,11 +10,11 @@ import (
 	"github.com/cookieY/yee"
 )
 
-// RegisterProbeRoutes 探针与指标端点。挂在 JWT 中间件之外（/api/v2 组外）：
+// RegisterProbeRoutes 探针与指标端点。挂在 JWT 中间件之外：
 // 容器探针与 Prometheus 不会携带用户令牌。两个端点都只暴露状态与聚合计数，
 // 不含任何工单内容/数据源凭据；建议仅在内网可达范围监听。
 //
-// 用具体路径而非 /:tp 参数路由：yee 的路由树不允许根层参数段与 /login 等
+// 用具体路径而非 /:tp 参数路由：yee 的路由树不允许根层参数段与
 // 静态单段路由共存（注册即 panic）。
 func RegisterProbeRoutes(e *yee.Core) {
 	e.GET("/health", func(c yee.Context) error {

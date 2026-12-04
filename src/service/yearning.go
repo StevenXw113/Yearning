@@ -79,8 +79,7 @@ func StartYearning(port string) {
 		os.Exit(1)
 		return
 	}
-	// 单实例互斥（默认开启）：cron 统计、OSC 中止、执行自愈等均假设单实例。
-	// 抢不到锁说明另一实例在跑，直接拒绝启动，由运维排查。
+	// 同一元数据库默认只启动一个主实例，避免重复初始化及并行版本运行。
 	if !model.C.General.DisableInstanceLock {
 		if err := AcquireInstanceLock(context.Background()); err != nil {
 			logger.DefaultLogger.Errorf("单实例互斥: %v", err)
@@ -89,15 +88,11 @@ func StartYearning(port string) {
 		}
 		logger.DefaultLogger.Info("已获取单实例锁（MySQL GET_LOCK）")
 	}
-	go cronTabMaskQuery()
-	go cronTabTotalTickets()
-	go cronTabDelayOrder()
-	// 僵尸工单自愈：依赖单实例互斥（上方 AcquireInstanceLock 已先行完成），
-	// 多实例场景该 cron 会误杀其他实例正在执行的工单
-	go cronTabSelfHeal()
-	// 历史归档（ArchiveDays>0 时生效）：同样依赖单实例互斥（双实例会重复
-	// 迁移同一批工单，DELETE 幂等但会互相干扰批次计数）
-	go cronTabArchive()
+	if err := prepareGovernance(model.DB()); err != nil {
+		logger.DefaultLogger.Errorf("4.0 流程与权限初始化失败: %v", err)
+		os.Exit(1)
+		return
+	}
 	e := yee.New()
 	e.Pack("/front", f, "dist")
 	// CORS 收紧：配置了 CorsOrigins 就只放行这些来源（同源部署不受影响——

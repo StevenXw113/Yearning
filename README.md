@@ -1,3 +1,5 @@
+> **v4.0 development branch:** metadata stays on MySQL 8; React replaces `front/` and business endpoints use `/api/v4` only. Flow, permission and resource management are implemented. Execution, query sessions, AI and diagnostics still need integration. See [v4 documentation](docs/v4/README.md) and [development](docs/DEVELOPMENT.md). Product features and screenshots below include historical 3.x behavior.
+
 <div align="center">
 
 <h1 style="border-bottom: none">

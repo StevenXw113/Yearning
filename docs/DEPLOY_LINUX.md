@@ -1,5 +1,7 @@
 # Yearning Linux 部署（二进制 + systemd）
 
+状态：3.x 历史部署资料。v4.0 元数据库固定 MySQL 8，前端改用 npm/React，业务仅 /api/v4；当前构建见 [4.0 开发指南](DEVELOPMENT.md)，下文旧接口及旧调度配置不适用。
+
 状态：现行Linux 部署指南。[文档导航](README.md) / [文档维护规范](DOCUMENTATION.md)。
 
 CentOS / Rocky / Ubuntu，x86_64 或 ARM64。主程序 `Yearning` + 独立审核引擎 `engine`（HTTP）+ MySQL 元数据库，前端已 `go:embed` 进主程序。
@@ -32,7 +34,7 @@ sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo fir
 
 ## 2. MySQL 元数据库
 
-MySQL 8.0（5.7 亦可），字符集 **utf8mb4**。8.0 下若不想改 DSN，请用 `CREATE USER ... IDENTIFIED WITH mysql_native_password BY '...'` 建账号（应用未开 `allowPublicKeyRetrieval`，caching_sha2_password 在非 TLS 下会认证失败）：
+MySQL 8.0（4.0 元数据库固定要求），字符集 **utf8mb4**。8.0 下若不想改 DSN，请用 `CREATE USER ... IDENTIFIED WITH mysql_native_password BY '...'` 建账号（应用未开 `allowPublicKeyRetrieval`，caching_sha2_password 在非 TLS 下会认证失败）：
 
 ```sql
 CREATE DATABASE `Yearning_go` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;

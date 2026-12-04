@@ -1,5 +1,7 @@
 # Yearning Docker 部署（Linux 服务器）
 
+状态：3.x 历史部署资料。v4.0 已替换 React 和新 API，删除旧调度与业务接口；当前构建和 Compose 命令见 [4.0 开发指南](DEVELOPMENT.md)，不要按本文恢复旧入口。
+
 状态：现行Docker 部署指南。[文档导航](README.md) / [文档维护规范](DOCUMENTATION.md)。
 
 四容器：`frontend`（Nginx 静态 + 同源反代）、`yearning`（仅 API）、`engine`（HTTP 审核引擎）、`mysql`。

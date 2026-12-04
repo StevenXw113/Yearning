@@ -15,7 +15,6 @@ import (
 // 标准库 flag 足够，且省掉 gcli 及其 gookit/color、goutil 等一串传递依赖。
 //
 //	Yearning install      [-c conf.toml]              安装及数据初始化
-//	Yearning migrate      [-c conf.toml]              破坏性版本升级修复
 //	Yearning reset_super  [-c conf.toml]              重置超级管理员密码
 //	Yearning run          [-c conf.toml] [-p 8000]    启动
 func Command() {
@@ -32,12 +31,10 @@ func Command() {
 	case "install":
 		parseConfig(os.Args[2:], &config)
 		model.DBNew(config)
-		service.Migrate()
-	case "migrate":
-		parseConfig(os.Args[2:], &config)
-		model.DBNew(config)
-		service.DelCol()
-		service.MargeRuleGroup()
+		if err := service.Migrate(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "reset_super":
 		parseConfig(os.Args[2:], &config)
 		model.DBNew(config)
@@ -52,7 +49,10 @@ func Command() {
 		fs.StringVar(&port, "p", "8000", "Yearning启动端口")
 		_ = fs.Parse(os.Args[2:])
 		model.DBNew(config)
-		service.UpdateData()
+		if err := service.UpdateData(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		service.StartYearning(port)
 	case "version", "-v", "-version", "--version":
 		fmt.Printf("Yearning %s %s\n", vars.Version, vars.Kind)
@@ -83,7 +83,6 @@ func usage() {
 	fmt.Printf("版本: %s %s\n\n", vars.Version, vars.Kind)
 	fmt.Println("用法:")
 	fmt.Println("  Yearning install      [-c conf.toml]             安装及数据初始化")
-	fmt.Println("  Yearning migrate      [-c conf.toml]             破坏性版本升级修复")
 	fmt.Println("  Yearning reset_super  [-c conf.toml]             重置超级管理员密码")
 	fmt.Println("  Yearning run          [-c conf.toml] [-p 8000]   启动")
 	fmt.Println("  Yearning version                                 显示版本")

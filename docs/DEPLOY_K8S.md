@@ -1,5 +1,7 @@
 # Yearning Kubernetes 部署
 
+状态：3.x 历史部署资料。部署拓扑可作参考，v4.0 已删除旧业务接口与后台任务；当前构建、初始化和入口见 [4.0 开发指南](DEVELOPMENT.md)。本文不代表 4.0 部署验收。
+
 状态：部署参考。适用范围：本仓库构建的前端、主应用和引擎镜像。编写日期：2026-12-01。
 
 [文档导航](README.md) / [Docker 镜像说明](DEPLOY_DOCKER.md) / [用户指南](USER_GUIDE.md)。以下命令使用 Linux / macOS 的 POSIX shell；示例尚未在真实 Kubernetes 集群验收。

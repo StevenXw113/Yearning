@@ -27,10 +27,6 @@ RUN mkdir -p src/service/dist \
 
 RUN go build -trimpath -ldflags "-s -w" -o /out/Yearning .
 
-# gh-ost：OSC（OscMinRows>0 时启用）的运行期依赖
-ARG GH_OST_VERSION=v1.1.11
-RUN GOBIN=/out go install github.com/github/gh-ost/go/cmd/gh-ost@${GH_OST_VERSION}
-
 # ---------- 阶段二：运行时 ----------
 FROM alpine:3.20.2 AS run
 
@@ -42,7 +38,6 @@ RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
  && echo "Asia/Shanghai" > /etc/timezone
 
 COPY --from=build /out/Yearning /opt/Yearning
-COPY --from=build /out/gh-ost /usr/local/bin/gh-ost
 COPY docker/docker-entrypoint.sh /opt/docker-entrypoint.sh
 COPY docker/conf.toml /opt/conf.toml
 

@@ -116,6 +116,19 @@ func DBNew(cPath string) {
 	pool.SetConnMaxLifetime(time.Minute * 3)
 	pool.SetMaxOpenConns(50)
 	pool.SetMaxIdleConns(5)
+	var metadataVersion string
+	if err := pool.QueryRow("SELECT VERSION()").Scan(&metadataVersion); err != nil {
+		logger.DefaultLogger.Error("无法确认元数据库版本，Yearning 4.0 要求 MySQL 8")
+		_ = pool.Close()
+		os.Exit(1)
+		return
+	}
+	if !strings.HasPrefix(metadataVersion, "8.") || strings.Contains(strings.ToLower(metadataVersion), "mariadb") {
+		logger.DefaultLogger.Error("Yearning 4.0 元数据库仅支持 MySQL 8，请沿用 MySQL 8 元数据库")
+		_ = pool.Close()
+		os.Exit(1)
+		return
+	}
 	sqlPool = pool
 
 	db, err := gorm.Open(drive.New(drive.Config{

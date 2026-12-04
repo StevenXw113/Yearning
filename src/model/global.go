@@ -53,37 +53,15 @@ type general struct {
 	RpcTLSCert       string
 	RpcTLSKey        string
 	RpcTLSServerName string
-	// SuperUsers 超级管理员名单（逗号分隔），内置 admin 恒为超管无需配置。
-	// 此前管理端权限硬编码只认 admin 单账号，多管理员无法表达。
+	// SuperUsers 只用于首次引导显式管理角色，之后以账号 role 为准。
 	SuperUsers string
 	// CorsOrigins 允许的跨域来源（逗号分隔，如 https://yearning.example.com）。
 	// 空 = 保持通配 *（默认，兼容存量部署）；生产环境建议收紧到实际访问域名。
 	// 认证走 Authorization 头而非 Cookie，通配 * 的实际暴露面有限，但收紧后
 	// 连公开接口（登录页等）的跨域读取也被限制。
 	CorsOrigins string
-	// DisableInstanceLock 关闭单实例互斥（默认开启）。cron 统计、OSC 中止、
-	// 执行中超时自愈等均假设同一元数据库只有一个主实例在跑，多实例会互相破坏；
-	// 互斥基于 MySQL GET_LOCK，仅特殊部署（如主动外部调度）才应关闭。
+	// DisableInstanceLock 关闭基于 MySQL GET_LOCK 的单实例互斥，默认开启互斥。
 	DisableInstanceLock bool
-	// ExecTimeoutMinutes 单工单引擎执行超时（分钟），默认 5。0 = 不限制——
-	// 大批量 DML / 未走 OSC 的大 DDL 可能需要更久，被 5 分钟切断的 DDL 回滚代价很高。
-	ExecTimeoutMinutes int
-	// SelfHealHours 执行中(status=3)工单的僵尸自愈阈值（小时），默认 6。
-	// 进程崩溃会留下永远「执行中」的工单；超过阈值且 gh-ost 不在本进程运行
-	// （豁免长时 OSC）即置为失败并留痕。0 = 关闭自愈。
-	SelfHealHours int
-	// ArchiveDays 历史归档阈值（天），0 = 关闭（默认）。
-	// 终态（驳回/完成/失败/撤销）且创建时间早于 N 天的工单连同全部明细、
-	// 以及早于 N 天的查询审计日志，由每日归档 cron 迁移到同构 *_archive 表。
-	// 列表因此只保留活跃数据；归档数据经审计记录的归档接口查询。
-	ArchiveDays int
-	// GhOstPath gh-ost 可执行文件路径；留空则从 PATH 中查找 gh-ost
-	GhOstPath string
-	// OscMinRows 触发在线表结构变更(OSC)的表行数估算下限；<=0 表示关闭 OSC（全部走引擎执行）
-	OscMinRows int64
-	// GhOstArgs gh-ost 附加参数（空格分隔），用于适配环境差异。
-	// 例如数据源账号没有 performance_schema 权限时需加 "--skip-metadata-lock-check"
-	GhOstArgs string
 }
 
 type oidc struct {

@@ -18,10 +18,9 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
-	"encoding/json"
+
 	"errors"
 	"github.com/cookieY/yee"
-	"gorm.io/gorm"
 	"net/http"
 )
 
@@ -41,7 +40,7 @@ func UserGeneralLogin(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_LOGIN_TOO_MANY_ATTEMPTS)))
 	}
 	var account model.CoreAccount
-	if err := model.DB().Where("username = ?", u.Username).First(&account).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := model.DB().Where("username = ?", u.Username).First(&account).Error; err == nil {
 		if account.Username != u.Username {
 			recordFailure(key)
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New(i18n.DefaultLang.Load(i18n.ER_LOGIN))))
@@ -49,7 +48,7 @@ func UserGeneralLogin(c yee.Context) (err error) {
 		if factory.DjangoCheckPassword(&account, u.Password) {
 			resetAttempts(key)
 			// MFA 启用：第一步到此为止，只发 5 分钟的 mfa ticket，
-			// 前端带动态码调 /login/mfa 换正式 JWT（两步验证）
+			// 前端带动态码调 /api/v4/auth/mfa 换正式 JWT（两步验证）
 			if account.MfaEnabled == 1 {
 				ticket, terr := mfaTicket(u.Username)
 				if terr != nil {
@@ -70,7 +69,7 @@ func UserGeneralLogin(c yee.Context) (err error) {
 
 			if tokenErr != nil {
 				c.Logger().Error(tokenErr.Error())
-				return err
+				return tokenErr
 			}
 			dataStore := map[string]interface{}{
 				"token":     token,
@@ -84,32 +83,5 @@ func UserGeneralLogin(c yee.Context) (err error) {
 	}
 	recordFailure(key)
 	return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New(i18n.DefaultLang.Load(i18n.ER_LOGIN))))
-
-}
-
-func UserRegister(c yee.Context) (err error) {
-
-	if model.GloOther.Load().Register {
-		u := new(model.CoreAccount)
-		if err = c.Bind(u); err != nil {
-			c.Logger().Error(err.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
-		}
-		var unique model.CoreAccount
-		ix, _ := json.Marshal([]string{})
-		if model.DB().Where("username = ?", u.Username).Select("username").First(&unique).Error == gorm.ErrRecordNotFound {
-			model.DB().Create(&model.CoreAccount{
-				Username:   u.Username,
-				RealName:   u.RealName,
-				Password:   factory.DjangoEncrypt(u.Password, string(factory.GetRandom())),
-				Department: u.Department,
-				Email:      u.Email,
-			})
-			model.DB().Create(&model.CoreGrained{Username: u.Username, Group: ix})
-			return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_REGISTRATION_SUCCESS)))
-		}
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_USER_ALREADY_EXISTS)))
-	}
-	return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New(i18n.DefaultLang.Load(i18n.ER_REGISTER))))
 
 }

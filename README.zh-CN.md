@@ -1,3 +1,5 @@
+> **v4.0 开发分支**：元数据库固定 MySQL 8，React 已替换 `front/`，业务仅保留 `/api/v4`。当前完成流程、权限及基础资源管理；SQL 执行、查询会话、AI 与诊断尚待新版接入。以 [4.0 说明](docs/v4/README.md) 和 [开发指南](docs/DEVELOPMENT.md) 为准，以下产品功能及截图包含 3.x 历史能力。
+
 <div align="center">
 
 <h1 style="border-bottom: none">

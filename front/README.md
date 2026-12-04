@@ -1,43 +1,38 @@
-# Yearning 前端
+# Yearning 4.0 工作台
 
-状态：现行开发说明。[文档导航](../docs/README.md) / [完整开发指南](../docs/DEVELOPMENT.md)。
+状态：新版唯一前端工程。使用 React 19、TypeScript、Vite 8、Tailwind CSS 4、Radix 无障碍基础，以及 shadcn/ui 约定的本地组件。流程与权限模型见[阶段说明](../docs/v4/PLAN.md)。
 
-## 技术与依赖
+## 本地开发
 
-Vue 3、TypeScript、Vite、Pinia、ant-design-vue 和 monaco-editor。具体版本由 [package.json](package.json) 与 [pnpm-lock.yaml](pnpm-lock.yaml) 维护；使用 `packageManager` 声明的 pnpm 版本，Node 要求以安装依赖的 engines 为准。构建镜像使用的 Node 版本见 [frontend.Dockerfile](../docker/frontend.Dockerfile)。
-
-## 常用命令
-
-以下命令在 `front/` 目录执行：
+在 `front/` 执行（PowerShell 或 POSIX shell）：
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm dev
-pnpm test
-pnpm build
+npm ci
+npm run dev
 ```
 
-`pnpm build` 先执行 `vue-tsc --noEmit`，再构建 release 产物至 `front/dist/`。只做类型检查可运行 `pnpm exec vue-tsc --noEmit`。资源紧张时可使用 `pnpm test --maxWorkers=2` 限制测试并发。
+打开 `http://127.0.0.1:5174/front/`。Vite 将 `/api` 代理到 `http://127.0.0.1:8000`。后端需连接 MySQL 8 元数据库并完成模型初始化，可在 `vite.config.ts` 中调整本地后端地址。
 
-## 联调与发布
+## 构建
 
-[vite.config.ts](vite.config.ts) 的资源前缀为 `/front/`，开发请求代理到 `http://127.0.0.1:8000`，`/api` 启用 WebSocket 代理。联调前启动主应用与审核引擎，并配置真实测试数据源。
+在 `front/` 执行：
 
-- 二进制部署：将构建结果复制到 `src/service/dist/` 后重新编译主应用，步骤见[开发指南](../docs/DEVELOPMENT.md)。
-- Docker 部署：前端由 Nginx 单独托管，见[部署指南](../docs/DEPLOY_DOCKER.md)。
-- 主应用、引擎和前端的连接、规则与工单契约保持一致，契约修改应一起验证和发布。
+```sh
+npm run build
+```
 
-## 主要代码入口
+构建先运行 TypeScript 类型检查，再产出 `dist/`，静态部署路径为 `/front/`。服务端嵌入入口见[开发指南](../docs/DEVELOPMENT.md)。
 
-| 路径 | 用途 |
-| --- | --- |
-| [src/router.ts](src/router.ts) | 页面路由 |
-| [src/views/](src/views/) | 页面与功能入口 |
-| [src/components/](src/components/) | 共享组件 |
-| [src/lib/dba.ts](src/lib/dba.ts) | DBA 特批状态与普通阻断记录判定 |
-| [src/lang/](src/lang/) | 中英文文案 |
-| [src/types/](src/types/) | 前端类型及工单状态 |
+## 当前功能
 
-高危项展示 DBA 特批；命名、注释、索引等普通规则保留审核级别。普通 error 不能因工单已特批而隐藏，具体策略见[DBA 特批说明](../docs/engine-refactor/dba-approval.md)。
+- `/api/v4/auth/login` 账号登录、TOTP 两步验证，以及配置启用时的企业 SSO；OIDC 回调 token 在读取后立即从地址栏清除。
+- 依据 `/api/v4/me` 实时角色显示管理导航，工作台统计来自实际可见流程。
+- 变更审批和查询授权流程的创建、编辑、搜索、筛选、版本查看与归档。
+- 串行数据源阶段、每阶段 1–10 步审批、独立执行人，以及显式流程成员。
+- 账号创建与资料维护、管理角色分配、流程授权概览。
+- 多引擎数据源连接配置与凭据写入，以及按方言维护审核规则 JSON。
+- 明暗主题、响应式导航、Ctrl/Cmd+K 命令面板和键盘可操作的对话框。
 
-许可沿用 [AGPL v3](../LICENSE)。2021 © Henry Yee。
+浏览器仅持久化会话 token 与主题偏好，不保存 SQL、结果集、口令或业务草稿。网络与权限错误显式展示，所有列表使用真实接口。删除资源时服务端检查流程引用，提交编辑时服务端校验版本冲突。
+
+本阶段不提供 SQL 执行入口。完整 AI 预审、Grant 查询会话运行时和诊断中心仍属于后续工作，保存流程配置不能等同于 SQL 执行成功。

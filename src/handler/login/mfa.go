@@ -8,10 +8,9 @@ import (
 	"Yearning-go/src/lib/totp"
 	"Yearning-go/src/model"
 	"errors"
-	"fmt"
+
 	"github.com/cookieY/yee"
 	"github.com/golang-jwt/jwt/v5"
-	"gorm.io/gorm"
 	"net/http"
 	"time"
 )
@@ -20,8 +19,8 @@ import (
 //
 // 登录两步流：密码正确且 MFA 启用时，第一步不签发正式 JWT，而是返回一张
 // 5 分钟有效的 mfa ticket（claims 里只有 mfa_user，没有 name/is_record，
-// 即使被拿去调 /api/v2 也过不了任何需要身份的接口）；
-// 第二步带 ticket + 动态码调 /login/mfa 换取正式 JWT。
+// 即使被拿去调 /api/v4 也过不了任何需要身份的接口）；
+// 第二步带 ticket + 动态码调 /api/v4/auth/mfa 换取正式 JWT。
 //
 // OIDC 登录不走 MFA：二级认证由 IdP 侧负责（有 SSO 的部署不会同时用本地密码）。
 
@@ -80,7 +79,7 @@ func MfaLogin(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_LOGIN_TOO_MANY_ATTEMPTS)))
 	}
 	var account model.CoreAccount
-	if errors.Is(model.DB().Where("username =?", username).First(&account).Error, gorm.ErrRecordNotFound) || account.MfaEnabled != 1 {
+	if err := model.DB().Where("username = ?", username).First(&account).Error; err != nil || account.Username != username || account.MfaEnabled != 1 {
 		// ticket 对应的账号已关闭 MFA（管理员重置等），直接拒绝，让其重新走第一步
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_MFA_NOT_ENABLED)))
 	}
@@ -97,10 +96,14 @@ func MfaLogin(c yee.Context) (err error) {
 		recordFailure(key)
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_MFA_CODE_INVALID)))
 	}
-	resetAttempts(key)
 	// 记录已用步长：同一个码在有效期内不能再次登录（防重放）
-	model.DB().Model(model.CoreAccount{}).Where("username =?", username).
+	used := model.DB().Model(model.CoreAccount{}).
+		Where("id = ? AND mfa_enabled = 1 AND mfa_secret = ? AND mfa_last_step = ?", account.ID, account.MfaSecret, account.MfaLastStep).
 		Update("mfa_last_step", step)
+	if used.Error != nil || used.RowsAffected != 1 {
+		return c.JSON(http.StatusConflict, common.ERR_COMMON_TEXT_MESSAGE("认证状态已改变，请重新登录"))
+	}
+	resetAttempts(key)
 	token, tokenErr := factory.JwtAuth(factory.Token{
 		Username: account.Username,
 		RealName: account.RealName,
@@ -118,7 +121,7 @@ func MfaLogin(c yee.Context) (err error) {
 	}))
 }
 
-// ---- 以下为已登录用户自助管理（/api/v2/mfa/:tp，JWT 保护）----
+// ---- 以下为已登录用户自助管理（/api/v4/auth/mfa，JWT 保护）----
 
 type mfaCodeForm struct {
 	Code string `json:"code"`
@@ -132,7 +135,9 @@ func MfaSetup(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
 	var account model.CoreAccount
-	model.DB().Select("mfa_enabled").Where("username =?", user).First(&account)
+	if err := model.DB().Where("username = ?", user).First(&account).Error; err != nil || account.Username != user {
+		return c.JSON(http.StatusForbidden, common.ERR_COMMON_TEXT_MESSAGE("账号不存在或已失效"))
+	}
 	if account.MfaEnabled == 1 {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_MFA_ALREADY_ENABLED)))
 	}
@@ -140,10 +145,18 @@ func MfaSetup(c yee.Context) (err error) {
 	if gerr != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(gerr))
 	}
-	model.DB().Model(model.CoreAccount{}).Where("username =?", user).Updates(map[string]interface{}{
-		"mfa_secret":    enc.Encrypt(model.C.General.SecretKey, b32),
+	secret := enc.Encrypt(model.C.General.SecretKey, b32)
+	if secret == "" {
+		return c.JSON(http.StatusInternalServerError, common.ERR_COMMON_TEXT_MESSAGE("无法生成认证密钥"))
+	}
+	updated := model.DB().Model(model.CoreAccount{}).
+		Where("id = ? AND mfa_enabled = 0 AND mfa_secret = ?", account.ID, account.MfaSecret).Updates(map[string]interface{}{
+		"mfa_secret":    secret,
 		"mfa_last_step": 0,
 	})
+	if updated.Error != nil || updated.RowsAffected != 1 {
+		return c.JSON(http.StatusConflict, common.ERR_COMMON_TEXT_MESSAGE("认证状态已改变，请刷新后重试"))
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
 		"secret": b32,
 		"uri":    totp.URI("Yearning", user, b32),
@@ -170,7 +183,9 @@ func mfaConfirm(c yee.Context, enable bool) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
 	var account model.CoreAccount
-	model.DB().Select("mfa_secret, mfa_enabled, mfa_last_step").Where("username =?", user).First(&account)
+	if err := model.DB().Where("username = ?", user).First(&account).Error; err != nil || account.Username != user {
+		return c.JSON(http.StatusForbidden, common.ERR_COMMON_TEXT_MESSAGE("账号不存在或已失效"))
+	}
 	if account.MfaSecret == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_MFA_SECRET_INVALID)))
 	}
@@ -189,13 +204,19 @@ func mfaConfirm(c yee.Context, enable bool) (err error) {
 	if !ok {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_MFA_CODE_INVALID)))
 	}
+	changes := map[string]any{"mfa_enabled": 0, "mfa_secret": "", "mfa_last_step": 0}
 	if enable {
-		model.DB().Model(model.CoreAccount{}).Where("username =?", user).
-			Updates(map[string]interface{}{"mfa_enabled": 1, "mfa_last_step": step})
+		changes = map[string]any{"mfa_enabled": 1, "mfa_last_step": step}
+	}
+	updated := model.DB().Model(model.CoreAccount{}).
+		Where("id = ? AND mfa_secret = ? AND mfa_last_step = ? AND mfa_enabled = ?", account.ID, account.MfaSecret, account.MfaLastStep, account.MfaEnabled).
+		Updates(changes)
+	if updated.Error != nil || updated.RowsAffected != 1 {
+		return c.JSON(http.StatusConflict, common.ERR_COMMON_TEXT_MESSAGE("认证状态已改变，请刷新后重试"))
+	}
+	if enable {
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_MFA_ENABLED)))
 	}
-	model.DB().Model(model.CoreAccount{}).Where("username =?", user).
-		Updates(map[string]interface{}{"mfa_enabled": 0, "mfa_secret": "", "mfa_last_step": 0})
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_MFA_DISABLED)))
 }
 
@@ -206,57 +227,8 @@ func MfaStatus(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
 	var account model.CoreAccount
-	model.DB().Select("mfa_enabled").Where("username =?", user).First(&account)
+	if err := model.DB().Where("username = ?", user).First(&account).Error; err != nil || account.Username != user {
+		return c.JSON(http.StatusForbidden, common.ERR_COMMON_TEXT_MESSAGE("账号不存在或已失效"))
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"enabled": account.MfaEnabled == 1}))
-}
-
-func MfaGetApis(c yee.Context) (err error) {
-	switch c.Params("tp") {
-	case "setup":
-		return MfaSetup(c)
-	case "status":
-		return MfaStatus(c)
-	default:
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
-	}
-}
-
-func MfaPostApis(c yee.Context) (err error) {
-	switch c.Params("tp") {
-	case "enable":
-		return MfaEnable(c)
-	case "disable":
-		return MfaDisable(c)
-	default:
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
-	}
-}
-
-// SuperResetMFA 管理员重置用户 MFA（用户认证器丢失时的解锁出口）。
-// 直接清空绑定，用户下次登录只需密码，之后可重新绑定。挂在 /manage 下，
-// 由 SuperManageGroup 中间件保证仅超管可达。
-func SuperResetMFA(c yee.Context) (err error) {
-	u := new(struct {
-		Username string `json:"username"`
-	})
-	if err = c.Bind(u); err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
-	}
-	if u.Username == "" {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
-	}
-	res := model.DB().Model(model.CoreAccount{}).Where("username =?", u.Username).
-		Updates(map[string]interface{}{"mfa_enabled": 0, "mfa_secret": "", "mfa_last_step": 0})
-	if res.Error != nil || res.RowsAffected != 1 {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(fmt.Sprintf("用户 %s 不存在", u.Username)))
-	}
-	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(fmt.Sprintf(i18n.DefaultLang.Load(i18n.INFO_MFA_RESET), u.Username)))
-}
-
-// MfaRestFulAPis 已登录用户的 MFA 自助管理（挂在 /api/v2/mfa/:tp，JWT 保护）
-func MfaRestFulAPis() yee.RestfulAPI {
-	return yee.RestfulAPI{
-		Get:  MfaGetApis,
-		Post: MfaPostApis,
-	}
 }

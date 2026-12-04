@@ -1,5 +1,7 @@
 # Yearning Docker 部署（速查）
 
+状态：3.x 历史命令记录。4.0 前端改为 npm 构建 React，元数据库保持 mysql:8.0；当前构建和 Compose 初始化命令见 [开发指南](../docs/DEVELOPMENT.md)。
+
 四容器：`frontend`（Nginx 静态 + 反代）、`yearning`（仅 API）、`engine`（审核引擎）、`mysql`。
 镜像全部由本仓库源码构建，不用官方镜像。完整说明见 [`../docs/DEPLOY_DOCKER.md`](../docs/DEPLOY_DOCKER.md)。
 

@@ -139,10 +139,7 @@ func OidcLogin(c yee.Context) (err error) {
 	}
 	// 令牌置于 URL 片段（# 之后）中，浏览器不会将其发送到服务端，
 	// 因此不会出现在 Referer 与反向代理访问日志里。
-	return c.Redirect(302, fmt.Sprintf(
-		"/#/login?oidcLogin=1&token=%s&user=%s&real_name=%s&is_record=%d",
-		token, url.QueryEscape(account.Username), url.QueryEscape(account.RealName), account.IsRecorder),
-	)
+	return c.Redirect(302, "/front/#token="+url.QueryEscape(token))
 }
 
 func getAccount(code string) (ac *model.CoreAccount, err error) {
@@ -163,9 +160,11 @@ func getAccount(code string) (ac *model.CoreAccount, err error) {
 	email, _ := userMap[model.C.Oidc.EmailKey].(string)
 
 	account := new(model.CoreAccount)
-	if err := model.DB().Where("username = ?", username).First(&account).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	lookupErr := model.DB().Where("username = ?", username).First(account).Error
+	if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 		coreAccount := model.CoreAccount{
 			Username: username,
+			Role:     model.RoleMember,
 			RealName: realname,
 			// 用 16 位随机盐作初始口令：SSO 用户不走口令登录，
 			// 但初始口令仍要有足够熵，不能用可预测的短 ID 之类
@@ -174,12 +173,14 @@ func getAccount(code string) (ac *model.CoreAccount, err error) {
 			Email:      email,
 			IsRecorder: 2,
 		}
-		model.DB().Create(&coreAccount)
-		ix, _ := json.Marshal([]string{})
-		model.DB().Create(&model.CoreGrained{Username: username, Group: ix})
+		if err := model.DB().Create(&coreAccount).Error; err != nil {
+			return nil, errors.New("oidc account creation failed")
+		}
+		return &coreAccount, nil
 	}
-	model.DB().Where("username = ?", username).First(&account)
-
+	if lookupErr != nil || account.Username != username {
+		return nil, errors.New("oidc account lookup failed")
+	}
 	return account, nil
 }
 

@@ -12,8 +12,7 @@ import (
 )
 
 // instanceLockName MySQL 命名锁名：同一元数据库只允许一个 Yearning 主实例。
-// cron 重复统计（TotalTickets 重复插入）、OSC 中止（oscRunning 是进程内表）、
-// 执行中超时自愈等均依赖单实例；多实例会互相破坏。
+// 保护当前单实例部署约束，避免多个版本同时初始化和处理同一元数据库。
 const instanceLockName = "yearning_primary_instance"
 
 // instanceLockPing 持锁连接的保活间隔：既防服务器 wait_timeout 掐断空闲连接，

@@ -51,7 +51,8 @@ func (j *JSON) UnmarshalToJSON(i interface{}) error {
 
 type CoreAccount struct {
 	ID         uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	Username   string `gorm:"type:varchar(50);not null;index:user_idx" json:"username"`
+	Username   string `gorm:"type:varchar(50);not null;uniqueIndex:v4_username_unique" json:"username"`
+	Role       string `gorm:"type:varchar(16);not null;default 'member'" json:"role"`
 	Password   string `gorm:"type:varchar(150);not null" json:"password"`
 	Department string `gorm:"type:varchar(50);" json:"department"`
 	RealName   string `gorm:"type:varchar(50);" json:"real_name"`
@@ -167,7 +168,7 @@ type CoreDataSource struct {
 	IP               string                `gorm:"type:varchar(200);not null" json:"ip"`
 	Port             int                   `gorm:"type:int(10);not null" json:"port"`
 	Username         string                `gorm:"type:varchar(50);not null" json:"username"`
-	Password         string                `gorm:"type:varchar(150);not null" json:"password"`
+	Password         string                `gorm:"type:varchar(1024);not null" json:"-"`
 	IsQuery          int                   `gorm:"type:tinyint(2);not null" json:"is_query"` // 0写 1读 2读写
 	FlowID           int                   `gorm:"type:int(100);not null" json:"flow_id"`
 	SourceId         string                `gorm:"type:varchar(200);not null;index:source_idx"  json:"source_id"`
