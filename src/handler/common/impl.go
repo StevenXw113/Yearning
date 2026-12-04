@@ -16,7 +16,7 @@ func (p *PageList[any]) Paging() *PageList[any] {
 }
 
 func (p *PageList[any]) OrderBy(order string) *PageList[any] {
-	p.Order = order
+	p.order = order
 	return p
 }
 
@@ -29,10 +29,10 @@ func (p *PageList[any]) Query(scopes ...func(*gorm.DB) *gorm.DB) *PageList[any] 
 	if p.sel == "" {
 		p.sel = "*"
 	}
-	if p.Order == "" {
-		p.Order = "id desc"
+	if p.order == "" {
+		p.order = "id desc"
 	}
-	model.DB().Select(p.sel).Model(p.Data).Scopes(scopes...).Count(&p.Page).Order(p.Order).
+	model.DB().Select(p.sel).Model(p.Data).Scopes(scopes...).Count(&p.Page).Order(p.order).
 		Offset(p.startAt).Limit(p.endAt).Find(&p.Data)
 	return p
 }

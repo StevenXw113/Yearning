@@ -92,7 +92,12 @@ type ShowCreateTable struct {
 
 func (a *advisorFrom) Go() (tables []string, err error) {
 	var dataSource model.CoreDataSource
-	model.DB().Model(model.CoreDataSource{}).Where("source_id =?", a.SourceID).First(&dataSource)
+	if a.SourceID == "" {
+		return nil, errors.New("数据源不存在或暂时不可用")
+	}
+	if err := model.DB().Model(model.CoreDataSource{}).Where("source_id =?", a.SourceID).First(&dataSource).Error; err != nil || dataSource.SourceId == "" {
+		return nil, errors.New("数据源不存在或暂时不可用")
+	}
 
 	// MongoDB 没有 SHOW CREATE TABLE 可读：改为对集合取样、汇总字段名
 	// （只取字段名不取字段值，业务数据不进 prompt）

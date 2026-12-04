@@ -19,9 +19,9 @@ import (
 	"engine/dba"
 	"errors"
 	"fmt"
-	"github.com/cookieY/yee/logger"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -105,9 +105,13 @@ func FinalizeExecution(workId string, execErr error) {
 	if execErr != nil {
 		status = model.OrderStatusFailed
 	}
-	workOrderDB().Model(&model.CoreSqlOrder{}).
+	result := workOrderDB().Model(&model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` =?", workId, model.OrderStatusExecuting).
 		Updates(map[string]interface{}{"status": status})
+	if result.Error != nil {
+		metrics.AuditPersistenceFailuresTotal.Inc()
+		slog.Error("order_finalize_failed", "order_id", workId)
+	}
 }
 
 // executeClaimedOrder 抢占并执行。所有执行触发点（人工执行、末级审批立即执行、
@@ -158,7 +162,7 @@ func ExecuteOrder(u *Confirm, user string) common.Resp {
 	}
 	oscAsync, err := executeClaimedOrder(&order, user, model.OrderStatusWaiting)
 	if err != nil {
-		logger.DefaultLogger.Error(err)
+		slog.Error("order_execution_request_failed", "order_id", order.WorkId)
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	if oscAsync {
@@ -213,6 +217,28 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	if order == nil || order.WorkId == "" {
 		return false, errors.New(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
+	start := time.Now()
+	defer func() {
+		panicked := recover()
+		result := "success"
+		if err != nil || panicked != nil {
+			result = "failed"
+		}
+		if oscAsync {
+			result = "delegated"
+		} else {
+			tp := "ddl"
+			if order.Type == vars.DML {
+				tp = "dml"
+			}
+			metrics.OrdersTotal.With(tp, result).Inc()
+			metrics.OrderExecDuration.Observe(time.Since(start))
+		}
+		slog.Info("order_execution_completed", "order_id", order.WorkId, "source_id", order.SourceId, "result", result, "duration_ms", time.Since(start).Milliseconds(), "panic", panicked != nil)
+		if panicked != nil {
+			panic(panicked)
+		}
+	}()
 	if err := workOrderDB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
 		return false, fmt.Errorf("读取工单数据源失败: %w", err)
 	}
@@ -248,6 +274,13 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	// gh-ost 在后台 goroutine 里跑并自行收尾，本调用立即返回；
 	// 不满足接管条件时返回 false，按原链路交给引擎执行
 	if source.DBType == 0 {
+		var records []model.CoreSqlRecord
+		if err := workOrderDB().Where("work_id =?", order.WorkId).Find(&records).Error; err != nil {
+			return false, errors.New("工单执行记录读取失败，禁止派发")
+		}
+		if err := checkMySQLExecutionRecords(records); err != nil {
+			return false, err
+		}
 		if handled, _ := RunOSC(order, &source, p, actor, rule); handled {
 			return true, nil
 		}
@@ -269,7 +302,6 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 			return false, err
 		}
 	}
-	start := time.Now()
 	ctx, cancel := execContext()
 	defer cancel()
 	var dbaApproval *api.DBAApproval
@@ -280,6 +312,7 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 			Reason:   order.DBAApprovalReason,
 		}
 	}
+	slog.Info("order_execution_started", "order_id", order.WorkId, "source_id", order.SourceId, "accepted", order.Status == model.OrderStatusExecuting)
 	rep, err := client.Exec(ctx, &api.ExecRequest{
 		Order:         calls.OrderToAPI(order),
 		RuleSet:       wireRules,
@@ -312,23 +345,14 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}
 
 	if saveErr := persistExecution(workOrderDB(), order, actor, rep, execErr, err != nil || rep == nil, marker); saveErr != nil {
+		metrics.AuditPersistenceFailuresTotal.Inc()
+		slog.Error("order_result_persistence_failed", "order_id", order.WorkId, "source_id", order.SourceId)
 		return false, errors.Join(execErr, fmt.Errorf("工单执行结果落库失败，禁止自动重试: %w", saveErr))
 	}
 	if rep == nil {
 		return false, execErr
 	}
 
-	// 执行指标：成败与耗时（OSC 后台路径不计——耗时在其 goroutine 内不可测）
-	tp := "ddl"
-	if order.Type == vars.DML {
-		tp = "dml"
-	}
-	if rep.Ok && execErr == nil {
-		metrics.OrdersTotal.With(tp, "success").Inc()
-	} else {
-		metrics.OrdersTotal.With(tp, "failed").Inc()
-	}
-	metrics.OrderExecDuration.Observe(time.Since(start))
 	return false, execErr
 }
 
@@ -388,6 +412,16 @@ func checkExecutionRecords(records []model.CoreSqlRecord) error {
 		}
 	}
 	return engine.CheckExecutionRetry(states)
+}
+
+// Structured MySQL records belong to OSC and cannot use legacy prefix retries.
+func checkMySQLExecutionRecords(records []model.CoreSqlRecord) error {
+	for _, record := range records {
+		if record.ExecutionState != "" || record.AttemptState != "" {
+			return errors.New("工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过")
+		}
+	}
+	return nil
 }
 
 func normalizedExecutionState(state string) string {
@@ -578,6 +612,9 @@ func retryExecutionSQL(db *gorm.DB, order *model.CoreSqlOrder, skip bool) (strin
 		}
 		return order.SQL, nil
 	}
+	if err := checkMySQLExecutionRecords(records); err != nil {
+		return "", err
+	}
 	if skip {
 		return remainingSQLAfter(order.SQL, records)
 	}
@@ -616,7 +653,7 @@ func SkipAndContinue(u *Confirm, user string) common.Resp {
 	continueOrder.SQL = remain
 	oscAsync, err := executeClaimedOrder(&continueOrder, user, model.OrderStatusFailed)
 	if err != nil {
-		logger.DefaultLogger.Error(err)
+		slog.Error("order_skip_failed", "order_id", order.WorkId)
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	workOrderDB().Create(&model.CoreWorkflowDetail{
@@ -658,7 +695,7 @@ func RetryOrder(u *Confirm, user string) common.Resp {
 	retry.SQL = remain
 	oscAsync, err := executeClaimedOrder(&retry, user, model.OrderStatusFailed)
 	if err != nil {
-		logger.DefaultLogger.Error(err)
+		slog.Error("order_retry_failed", "order_id", order.WorkId)
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	workOrderDB().Create(&model.CoreWorkflowDetail{

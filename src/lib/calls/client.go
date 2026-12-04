@@ -191,12 +191,12 @@ func attemptSend[T any](ctx context.Context, c *EngineClient, method, path strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return zero, &transportError{
 			method:    method,
 			status:    resp.StatusCode,
 			retryable: gatewayRetryable(resp.StatusCode),
-			cause:     fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b))),
+			cause:     fmt.Errorf("HTTP %d", resp.StatusCode),
 		}
 	}
 	var rep T
@@ -217,9 +217,16 @@ type transportError struct {
 
 func (e *transportError) Error() string {
 	if e.status != 0 {
-		return fmt.Sprintf("引擎返回异常状态(%s): %v", e.method, e.cause)
+		return fmt.Sprintf("引擎返回异常状态(%s): HTTP %d", e.method, e.status)
 	}
-	return fmt.Sprintf("引擎不可达(%s): %v", e.method, e.cause)
+	// URL、远端响应和底层错误可能含凭据；仅对外暴露固定分类，保留 Unwrap 供错误判断。
+	if errors.Is(e.cause, context.Canceled) {
+		return fmt.Sprintf("引擎请求已取消(%s)", e.method)
+	}
+	if errors.Is(e.cause, context.DeadlineExceeded) {
+		return fmt.Sprintf("引擎请求超时(%s)", e.method)
+	}
+	return fmt.Sprintf("引擎通道失败(%s)，请检查连接或响应格式", e.method)
 }
 
 func (e *transportError) Unwrap() error { return e.cause }

@@ -14,8 +14,8 @@ import (
 )
 
 // connectPostgreSQL uses the same explicit connection configuration as the app.
-// Cached pools are owned by the engine and must not be closed by request handlers.
-func connectPostgreSQL(ctx context.Context, s *api.DataSource, schema string) (*sql.DB, error) {
+// The caller must close its lease after all operations complete.
+func connectPostgreSQL(ctx context.Context, s *api.DataSource, schema string) (*pooledDB, error) {
 	if s == nil {
 		return nil, fmt.Errorf("PostgreSQL datasource is required")
 	}
@@ -30,19 +30,7 @@ func connectPostgreSQL(ctx context.Context, s *api.DataSource, schema string) (*
 	}
 	digest := sha256.Sum256(encoded)
 	key := fmt.Sprintf("postgres|%x", digest)
-	if pool, ok := execPools.Load(key); ok {
-		return pool.(*sql.DB), nil
-	}
-	pool, err := postgresconn.Open(ctx, config)
-	if err != nil {
-		return nil, err
-	}
-	actual, loaded := execPools.LoadOrStore(key, pool)
-	if loaded {
-		pool.Close()
-		return actual.(*sql.DB), nil
-	}
-	return pool, nil
+	return execPools.acquire(key, func() (*sql.DB, error) { return postgresconn.Open(ctx, config) })
 }
 
 // execPostgreSQL 执行 PostgreSQL 工单：PostgreSQL 方言拆分后走共享骨架 execSQLStatements
@@ -55,7 +43,7 @@ func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api
 	}
 	stmts, err := sqltext.Split(req.Order.Sql, scanSession.options)
 	scanOptions := scanSession.options
-	scanSession.conn.Close()
+	scanSession.Close()
 	if err != nil || len(stmts) == 0 {
 		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
 	}
@@ -68,5 +56,6 @@ func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api
 		return &api.ExecReply{Ok: false, Error: "连接数据库失败: " + err.Error()}, nil
 	}
 
-	return execSQLStatements(ctx, db, stmts, req, sqltext.Postgres, nil, nil)
+	defer db.Close()
+	return execSQLStatements(ctx, db.DB, stmts, req, sqltext.Postgres, nil, nil)
 }

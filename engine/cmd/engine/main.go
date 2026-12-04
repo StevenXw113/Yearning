@@ -41,12 +41,13 @@ func main() {
 		Addr:              *addr,
 		Handler:           server.NewHandler(server.NewEngine(), token),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
 	}
-	if *tlsCert != "" && *tlsKey != "" {
-		tlsCfg, err := server.LoadServerTLS(*tlsCert, *tlsKey, *tlsClientCA)
-		if err != nil {
-			log.Fatalf("TLS 配置加载失败: %v", err)
-		}
+	tlsCfg, err := server.LoadServerTLS(*tlsCert, *tlsKey, *tlsClientCA)
+	if err != nil {
+		log.Fatalf("TLS 配置加载失败: %v", err)
+	}
+	if tlsCfg != nil {
 		log.Printf("engine TLS: enabled (client cert verification: %v)", *tlsClientCA != "")
 		srv.TLSConfig = tlsCfg
 	}

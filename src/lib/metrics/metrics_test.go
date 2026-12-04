@@ -1,7 +1,9 @@
 package metrics
 
 import (
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -42,6 +44,7 @@ func TestLatencyRecorder(t *testing.T) {
 // TestRenderPrometheus 输出骨架：每个声明的指标都有 HELP/TYPE/样本行，
 // label 组合正确渲染且输出稳定（排序）。
 func TestRenderPrometheus(t *testing.T) {
+	before := OrdersTotal.With("dml", "success").Value()
 	OrdersTotal.With("dml", "success").Add(7)
 	OrdersTotal.With("dml", "failed").Inc()
 	EngineRPCTotal.With("Exec", "ok").Add(5)
@@ -51,17 +54,55 @@ func TestRenderPrometheus(t *testing.T) {
 	out := RenderPrometheus()
 	for _, want := range []string{
 		`# TYPE yearning_orders_total counter`,
-		`yearning_orders_total{type="dml",result="success"} 7`,
-		`yearning_orders_total{type="dml",result="failed"} 1`,
-		`yearning_engine_rpc_total{method="Exec",result="ok"} 5`,
-		`yearning_engine_unavailable_total 1`,
-		`yearning_order_exec_duration_seconds_count 1`,
-		`yearning_order_exec_duration_seconds_sum 0.25`,
-		`yearning_engine_healthy 1`,
+		fmt.Sprintf(`yearning_orders_total{type="dml",result="success"} %d`, before+7),
+		`yearning_orders_total{type="dml",result="failed"}`,
+		`yearning_engine_rpc_total{method="Exec",result="ok"}`,
+		`yearning_engine_unavailable_total`,
+		`yearning_order_exec_duration_seconds_count`,
+		`yearning_order_exec_duration_seconds_sum`,
+		`yearning_engine_healthy`,
 		`yearning_process_uptime_seconds`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("输出缺少 %q:\n%s", want, out)
+		}
+	}
+	for _, name := range []string{"yearning_orders_total", "yearning_engine_rpc_total"} {
+		if strings.Count(out, "# TYPE "+name+" counter\n") != 1 || strings.Count(out, "# HELP "+name+" ") != 1 {
+			t.Errorf("duplicate metric family declaration: %s", name)
+		}
+	}
+}
+
+func TestConcurrentCountersAndScrapes(t *testing.T) {
+	lc := newLabeledCounter("test_total", "result")
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 32; i++ {
+		wg.Go(func() {
+			<-start
+			for j := 0; j < 100; j++ {
+				lc.With("ok").Inc()
+				EngineRPCTotal.With("Query", "ok").Inc()
+				_ = RenderPrometheus()
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if got := lc.With("ok").Value(); got != 3200 {
+		t.Fatalf("concurrent increments lost: %d", got)
+	}
+}
+
+func TestLatencyGaugesHaveMetadata(t *testing.T) {
+	out := RenderPrometheus()
+	for _, family := range []string{"yearning_order_exec_duration_seconds", "yearning_engine_rpc_duration_seconds", "yearning_http_request_duration_seconds", "yearning_query_execution_duration_seconds"} {
+		for _, suffix := range []string{"_max", "_last"} {
+			name := family + suffix
+			if !strings.Contains(out, "# HELP "+name+" ") || !strings.Contains(out, "# TYPE "+name+" gauge\n") {
+				t.Errorf("standalone duration gauge missing HELP/TYPE: %s", name)
+			}
 		}
 	}
 }

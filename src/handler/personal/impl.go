@@ -10,12 +10,14 @@ import (
 	"Yearning-go/src/model"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"engine/api"
+	"engine/queryguard"
 	"errors"
 	"fmt"
 	"github.com/cookieY/sqlx"
-	"github.com/cookieY/yee/logger"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -79,7 +81,14 @@ func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSour
 	return nil
 }
 
-func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, error) {
+func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Query, runErr error) {
+	defer func(start time.Time) { recordQueryExecution(dbType, start, runErr) }(time.Now())
+	defer func() {
+		if runErr != nil && len(m.InsulateWordList) > 0 {
+			// Driver errors can include data values, e.g. a failed CAST of a secret.
+			runErr = errors.New("受保护数据源查询失败，请检查语法、权限及数据类型")
+		}
+	}()
 	query := new(Query)
 	if db == nil {
 		return nil, errors.New(i18n.DefaultLang.Load(i18n.ER_DATABASE_CONNECTION_FAILED))
@@ -94,28 +103,42 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, er
 	// 这里用事务把「切库 + 查询」钉在同一条连接上，查询结束随 Rollback 释放。
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	var tx *sqlx.Tx
-	var err error
-	if dbType == model.DBTypePostgreSQL {
-		tx, err = db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true})
+	kind := calls.DataSourceKind(dbType)
+	if err := queryguard.Check(m.SQL, kind); err != nil {
+		return nil, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	// Rollback does not release session locks or all state changed by a view.
+	// Never return a query connection with unknown session state to the pool.
+	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
+	var tx *sql.Tx
+	if dbType == 0 || dbType == model.DBTypePostgreSQL {
+		tx, err = conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	} else {
-		tx, err = db.BeginTxx(ctx, nil)
+		tx, err = conn.BeginTx(ctx, nil)
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if dbType == model.DBTypePostgreSQL {
-		_, err = tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL search_path TO "%s"`, factory.EscapePostgreSQLIdentifier(schema)))
+		_, err = tx.ExecContext(ctx, `SET LOCAL search_path TO pg_catalog`)
 	} else {
-		_, err = tx.Exec(fmt.Sprintf("use `%s`", factory.EscapeIdentifier(schema)))
+		_, err = tx.ExecContext(ctx, fmt.Sprintf("use `%s`", factory.EscapeIdentifier(schema)))
 	}
 	if err != nil {
 		// 切库失败继续查会查到默认库的数据，必须中止（schema 已通过标识符校验，非空）
-		logger.LogCreator().Error(err)
 		return nil, err
 	}
-	rows, err := tx.QueryxContext(ctx, m.SQL)
+	safeSQL, err := queryguard.Prepare(ctx, tx, m.SQL, schema, kind)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, safeSQL)
 
 	if err != nil {
 		return nil, err
@@ -138,14 +161,13 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, er
 			break
 		}
 		results := make(map[string]interface{})
-		if err := rows.MapScan(results); err != nil {
+		if err := sqlx.MapScan(rows, results); err != nil {
 			return nil, err
 		}
 		for key := range results {
-			// 脱敏优先于类型处理：命中脱敏字段就直接替换，不再看它是什么类型。
-			// 逐个类型分支判断会漏掉 float / 时间 / 布尔 / NULL 等类型（原实现只覆盖了
-			// []uint8、int64、uint64），那等于把敏感值原样发给前端。
-			if m.excludeFieldContext(key) {
+			// Aliases, expressions and views do not carry trustworthy column provenance.
+			// A configured policy therefore masks every value, regardless of its name.
+			if len(m.InsulateWordList) > 0 {
 				results[key] = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
 				continue
 			}
@@ -185,6 +207,22 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (*Query, er
 		query.Field[0]["fixed"] = "left"
 	}
 	return query, nil
+}
+
+func recordQueryExecution(dbType int, start time.Time, err error) {
+	result := "ok"
+	if err != nil {
+		result = "error"
+	}
+	kind := calls.DataSourceKind(dbType)
+	elapsed := time.Since(start)
+	metrics.QueryExecutionsTotal.With(kind, result).Inc()
+	metrics.QueryExecutionDuration.Observe(elapsed)
+	if err != nil {
+		slog.Warn("query_execution_completed", "engine", kind, "result", result, "duration_ms", elapsed.Milliseconds())
+	} else {
+		slog.Info("query_execution_completed", "engine", kind, "result", result, "duration_ms", elapsed.Milliseconds())
+	}
 }
 
 // excludeFieldContext 判断结果列是否命中脱敏词表（大小写不敏感）。

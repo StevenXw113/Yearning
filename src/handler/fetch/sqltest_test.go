@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -47,40 +49,60 @@ func (s checkNoSQL) QueryContext(context.Context, string, ...any) (*sql.Rows, er
 }
 func (s checkNoSQL) QueryRowContext(context.Context, string, ...any) *sql.Row { panic(s.unexpected()) }
 
+// calls.Client caches its address for the entire test process, including -count
+// iterations. The HTTP fixture therefore has the same lifetime. Its handler
+// reports errors through a channel rather than retaining an expired testing.T.
+var (
+	checkEngineServer   *httptest.Server
+	checkEngineRequests = make(chan api.CheckRequest, 16)
+	checkEngineErrors   = make(chan error, 16)
+	checkEngineCalls    atomic.Int32
+)
+
+func TestMain(m *testing.M) {
+	checkEngineServer = httptest.NewServer(http.HandlerFunc(serveCheckEngine))
+	code := m.Run()
+	checkEngineServer.Close()
+	os.Exit(code)
+}
+
+func serveCheckEngine(w http.ResponseWriter, r *http.Request) {
+	checkEngineCalls.Add(1)
+	if r.Method != http.MethodPost || r.URL.Path != "/v1/check" {
+		checkEngineErrors <- fmt.Errorf("unexpected engine request: %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected endpoint", http.StatusBadRequest)
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer offline-check-token" {
+		checkEngineErrors <- errors.New("engine authorization not forwarded")
+	}
+	var req api.CheckRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		checkEngineErrors <- fmt.Errorf("decode Check request: %w", err)
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	checkEngineRequests <- req
+	w.Header().Set("Content-Type", "application/json")
+	record := &api.Record{Sql: "engine-check-marker", Level: 2}
+	if req.Source.GetKind() == "redis" {
+		record.Affected, record.AffectUnit = 2, "key"
+	} else if req.Source.GetKind() == "mysql" {
+		record.AffectRows = 7
+	}
+	if err := json.NewEncoder(w).Encode(api.CheckReply{Ok: true, Records: []*api.Record{record}}); err != nil {
+		checkEngineErrors <- fmt.Errorf("encode Check reply: %w", err)
+	}
+}
+
 func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing.T) {
-	// calls.Client is process-global: configure it before the first handler call,
-	// and share this one HTTP engine across every case (no parallel subtests).
-	requests := make(chan api.CheckRequest, 16)
-	var engineCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		engineCalls.Add(1)
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/check" {
-			t.Errorf("unexpected engine request: %s %s", r.Method, r.URL.Path)
-			http.Error(w, "unexpected endpoint", http.StatusBadRequest)
-			return
+	requests := checkEngineRequests
+	engineCalls := &checkEngineCalls
+	t.Cleanup(func() {
+		for len(checkEngineErrors) > 0 {
+			t.Error(<-checkEngineErrors)
 		}
-		if r.Header.Get("Authorization") != "Bearer offline-check-token" {
-			t.Error("engine authorization not forwarded")
-		}
-		var req api.CheckRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("decode Check request: %v", err)
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		requests <- req
-		w.Header().Set("Content-Type", "application/json")
-		record := &api.Record{Sql: "engine-check-marker", Level: 2}
-		if req.Source.GetKind() == "redis" {
-			record.Affected, record.AffectUnit = 2, "key"
-		} else if req.Source.GetKind() == "mysql" {
-			record.AffectRows = 7
-		}
-		if err := json.NewEncoder(w).Encode(api.CheckReply{Ok: true, Records: []*api.Record{record}}); err != nil {
-			t.Errorf("encode Check reply: %v", err)
-		}
-	}))
-	t.Cleanup(server.Close)
+	})
 	oldGeneral, oldLogger, oldDB, oldRule := model.C.General, model.DefaultLogger, model.DB(), model.GloRole.Load()
 	t.Cleanup(func() {
 		model.C.General, model.DefaultLogger = oldGeneral, oldLogger
@@ -88,7 +110,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 		model.GloRole.Store(oldRule)
 		permission.InvalidateAll()
 	})
-	model.C.General.RpcAddr = server.URL
+	model.C.General.RpcAddr = checkEngineServer.URL
 	model.C.General.RpcToken = "offline-check-token"
 	model.C.General.RpcTLSCA, model.C.General.RpcTLSCert, model.C.General.RpcTLSKey, model.C.General.RpcTLSServerName = "", "", "", ""
 	model.C.General.SecretKey = "offline-handler-regression-secret"

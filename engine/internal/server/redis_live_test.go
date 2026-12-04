@@ -73,7 +73,7 @@ func TestRedisLiveIntegration(t *testing.T) {
 	id := hex.EncodeToString(nonce[:])
 	prefix := "yearning:redis-engine-test:" + id + ":"
 	source := &api.DataSource{
-		SourceID: "redis-live-" + id, Kind: "redis",
+		SourceID: "redis-live-" + id, Kind: "redis", Password: os.Getenv("YEARNING_REDIS_TEST_PASSWORD"),
 		Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: addr, Mode: "standalone"}},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -117,6 +117,10 @@ func TestRedisLiveIntegration(t *testing.T) {
 		return k
 	}
 	t.Cleanup(func() {
+		if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+			t.Logf("retained Redis prefix=%s", prefix)
+			return
+		}
 		if len(keys) == 0 {
 			return
 		}
@@ -136,17 +140,30 @@ func TestRedisLiveIntegration(t *testing.T) {
 	rules := func(limit int32) *api.AuditRole {
 		return &api.AuditRole{RedisRules: api.RedisRules{RedisKeyPrefix: prefix, RedisMaxWriteKeys: limit}}
 	}
-	check := func(t *testing.T, command string, db int, policy *api.AuditRole) *api.Record {
+	check := func(t *testing.T, command string, db int, policy *api.AuditRole, expectedDBARule string) *api.Record {
 		t.Helper()
 		reply, err := e.Check(ctx, &api.CheckRequest{Source: source, Sql: command, Schema: "db" + strconv.Itoa(db), Mode: "write", RuleSet: policy})
-		if err != nil || reply == nil || !reply.Ok || reply.Error != "" || len(reply.Records) != 1 || reply.Records[0] == nil {
+		wantRecords := 1
+		if expectedDBARule != "" {
+			wantRecords++
+		}
+		if err != nil || reply == nil || !reply.Ok || reply.Error != "" || len(reply.Records) != wantRecords || reply.Records[0] == nil {
 			t.Fatalf("Engine.Check: reply=%+v err=%v", reply, err)
+		}
+		if reply.Records[0].RequiresDBAApproval {
+			t.Fatal("ordinary audit finding was merged with mandatory approval")
+		}
+		if expectedDBARule != "" {
+			approval := reply.Records[1]
+			if approval == nil || !approval.RequiresDBAApproval || approval.Level != 1 || approval.RuleID != expectedDBARule {
+				t.Fatal("mandatory DBA approval record missing or weakened")
+			}
 		}
 		return reply.Records[0]
 	}
-	execute := func(t *testing.T, command string, db int, workID string, policy *api.AuditRole) *api.ExecReply {
+	execute := func(t *testing.T, command string, db int, workID string, policy *api.AuditRole, approval *api.DBAApproval) *api.ExecReply {
 		t.Helper()
-		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, Order: &api.Order{
+		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, DBAApproval: approval, Order: &api.Order{
 			Sql: command, DataBase: "db" + strconv.Itoa(db), SourceId: source.SourceID, WorkId: workID,
 		}})
 		if err != nil || reply == nil {
@@ -202,13 +219,13 @@ func TestRedisLiveIntegration(t *testing.T) {
 	t.Run("MSETCheckEstimateAndConfirmedNoOp", func(t *testing.T) {
 		first, second := key(t, "mset:first"), key(t, "mset:second")
 		command := fmt.Sprintf("MSET %s one %s two", first, second)
-		record := check(t, command, 0, rules(0))
+		record := check(t, command, 0, rules(0), "")
 		if record.Level != 0 || record.Affected != 2 || record.AffectedKnown || record.AffectUnit != "key" {
 			t.Fatalf("expected static estimate of two unconfirmed keys: %+v", record)
 		}
 		absent(t, 0, first, second)
 		workID := "mset-" + id
-		reply := execute(t, command, 0, workID, rules(0))
+		reply := execute(t, command, 0, workID, rules(0), nil)
 		outcome(t, reply, true, "succeeded", 2)
 		plan := recovery(t, reply, 0, workID, first, second)
 		for i := range plan.Pre {
@@ -218,7 +235,7 @@ func TestRedisLiveIntegration(t *testing.T) {
 		}
 		value(t, 0, first, "one")
 		value(t, 0, second, "two")
-		reply = execute(t, command, 0, workID, rules(0))
+		reply = execute(t, command, 0, workID, rules(0), nil)
 		outcome(t, reply, true, "succeeded", 0)
 		plan = recovery(t, reply, 0, workID, first, second)
 		for i := range plan.Pre {
@@ -240,13 +257,13 @@ func TestRedisLiveIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		command := fmt.Sprintf("MSET %s db2-one %s db2-two", first, second)
-		record := check(t, command, 2, rules(0))
+		record := check(t, command, 2, rules(0), "")
 		if record.Level != 0 || record.Affected != 2 || record.AffectedKnown || record.AffectUnit != "key" {
 			t.Fatalf("DB2 check estimate: %+v", record)
 		}
 		absent(t, 2, first, second)
 		workID := "db2-" + id
-		reply := execute(t, command, 2, workID, rules(0))
+		reply := execute(t, command, 2, workID, rules(0), nil)
 		outcome(t, reply, true, "succeeded", 2)
 		recovery(t, reply, 2, workID, first, second)
 		value(t, 2, first, "db2-one")
@@ -265,16 +282,16 @@ func TestRedisLiveIntegration(t *testing.T) {
 	t.Run("MaxWriteKeysRejectsBeforeWriting", func(t *testing.T) {
 		first, second := key(t, "limited:first"), key(t, "limited:second")
 		command := fmt.Sprintf("MSET %s one %s two", first, second)
-		if record := check(t, command, 0, rules(0)); record.Level != 0 {
+		if record := check(t, command, 0, rules(0), ""); record.Level != 0 {
 			t.Fatalf("unlimited two-key Check should pass: %+v", record)
 		}
 		policy := rules(1)
-		record := check(t, command, 0, policy)
+		record := check(t, command, 0, policy, "")
 		if record.Level != 1 || record.Error == "" || record.Affected != 2 || record.AffectedKnown || record.AffectUnit != "key" {
 			t.Fatalf("two-key Check should be blocked by max-write-keys=1: %+v", record)
 		}
 		absent(t, 0, first, second)
-		reply := execute(t, command, 0, "limited-"+id, policy)
+		reply := execute(t, command, 0, "limited-"+id, policy, nil)
 		outcome(t, reply, false, "not_started", 0)
 		if reply.Error != record.Error || reply.RecoveryPlan != "" {
 			t.Fatalf("execution did not recheck the write-key limit: %+v", reply)
@@ -301,10 +318,24 @@ func TestRedisLiveIntegration(t *testing.T) {
 					}
 				}
 				command := fmt.Sprintf("COPY %s %s REPLACE", src, dst)
-				if record := check(t, command, 0, rules(0)); record.Level != 0 {
+				if record := check(t, command, 0, rules(0), "redis.key.overwrite"); record.Level != 0 {
 					t.Fatalf("COPY should reach runtime source-type validation: %+v", record)
 				}
-				reply := execute(t, command, 0, "copy-"+id, rules(0))
+				for _, approval := range []*api.DBAApproval{nil, {Approved: true}} {
+					rejected := execute(t, command, 0, "copy-unapproved-"+id, rules(0), approval)
+					if rejected.Ok || rejected.ExecutionState != "not_started" || rejected.Affected != 0 || !rejected.AffectedKnown || rejected.RecoveryPlan != "" || !strings.Contains(rejected.Error, "DBA") {
+						t.Fatalf("COPY without complete approval was not rejected: %+v", rejected)
+					}
+					if existing {
+						value(t, 0, dst, "keep")
+					} else {
+						absent(t, 0, dst)
+					}
+					if after, err := clients[0].Dump(ctx, src).Result(); err != nil || after != before {
+						t.Fatal("unapproved COPY changed its stream source")
+					}
+				}
+				reply := execute(t, command, 0, "copy-"+id, rules(0), &api.DBAApproval{Approved: true, Approver: "fixture-dba", Reason: "verify unsupported stream fails before mutation"})
 				outcome(t, reply, false, "not_started", 0)
 				if !strings.Contains(reply.Error, "unsupported snapshot type") || reply.RecoveryPlan != "" {
 					t.Fatalf("stream source was not refused before submission: %+v", reply)

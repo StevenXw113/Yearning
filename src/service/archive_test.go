@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"Yearning-go/src/model"
 
 	"github.com/cookieY/yee/logger"
+	driver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -20,13 +22,41 @@ func TestArchiveOnce(t *testing.T) {
 	if dsn == "" {
 		t.Skip("未设置 YEARING_TEST_META_DSN，跳过集成用例")
 	}
+	// Each run owns a fresh database so shuffled/repeated tests never erase
+	// an existing metadata database or a previous run's retained evidence.
+	cfg, err := driver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal("invalid metadata test configuration")
+	}
+	base, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal("cannot connect to metadata test database")
+	}
+	pool, err := base.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	cfg.DBName = fmt.Sprintf("yearning_archive_test_%x", time.Now().UnixNano())
+	if err := base.Exec("CREATE DATABASE `" + cfg.DBName + "`").Error; err != nil {
+		t.Fatal("cannot create isolated archive test database")
+	}
+	dsn = cfg.FormatDSN()
+	t.Logf("isolated archive database=%s", cfg.DBName)
 	logger.LogCreator(3)
 	gdb, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("连接元库失败: %v", err)
 	}
 	db := gdb.Session(&gorm.Session{AllowGlobalUpdate: true})
+	previousDB := model.DB()
 	model.UseDB(gdb) // RunArchiveOnce 内部走 model.DB()
+	defer model.UseDB(previousDB)
+	isolatedPool, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer isolatedPool.Close()
 
 	tables := []interface{}{
 		&model.CoreSqlOrder{}, &model.CoreSqlRecord{}, &model.CoreRollback{},
@@ -37,15 +67,16 @@ func TestArchiveOnce(t *testing.T) {
 		&model.CoreQueryRecordArchive{},
 	}
 	for _, tb := range tables {
-		_ = db.Migrator().DropTable(tb)
 		if err := db.AutoMigrate(tb); err != nil {
 			t.Fatalf("migrate %T: %v", tb, err)
 		}
 	}
 	defer func() {
-		for _, tb := range tables {
-			_ = db.Migrator().DropTable(tb)
+		if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+			t.Logf("retained archive database=%s", cfg.DBName)
+			return
 		}
+		_ = base.Exec("DROP DATABASE `" + cfg.DBName + "`").Error
 	}()
 
 	old := time.Now().AddDate(0, 0, -400).Format("2006-01-02 15:04")

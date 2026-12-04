@@ -42,7 +42,7 @@ func (s *CoreDataSource) PostgreSQLGorm(ctx context.Context, schema string) (*go
 	if err != nil {
 		return nil, err
 	}
-	db, err := gorm.Open(pgdrive.New(pgdrive.Config{Conn: pool}), &gorm.Config{})
+	db, err := gorm.Open(pgdrive.New(pgdrive.Config{Conn: pool}), &gorm.Config{Logger: newSafeGormLogger()})
 	if err != nil {
 		pool.Close()
 		return nil, err

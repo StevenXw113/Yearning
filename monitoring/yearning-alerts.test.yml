@@ -1,0 +1,260 @@
+# Deterministic pending/firing/resolved and threshold regression tests.
+rule_files:
+- yearning-alerts.yml
+evaluation_interval: 1m
+tests:
+- name: YearningApplicationDown
+  interval: 1m
+  input_series:
+  - series: up{job="yearning",instance="test-app:8000"}
+    values: 1 0x3 1x5
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: YearningApplicationDown
+    exp_alerts: []
+  - eval_time: 2m
+    alertname: YearningApplicationDown
+    exp_alerts:
+    - exp_labels:
+        job: yearning
+        instance: test-app:8000
+        severity: critical
+      exp_annotations:
+        summary: Yearning application cannot be scraped
+        description: Check the process, listener, network and scrape configuration.
+  - eval_time: 5m
+    alertname: YearningApplicationDown
+    exp_alerts: []
+- name: YearningEngineDown
+  interval: 1m
+  input_series:
+  - series: up{job="yearning-engine",instance="test-engine:13309"}
+    values: 1 0x3 1x5
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: YearningEngineDown
+    exp_alerts: []
+  - eval_time: 2m
+    alertname: YearningEngineDown
+    exp_alerts:
+    - exp_labels:
+        job: yearning-engine
+        instance: test-engine:13309
+        severity: critical
+      exp_annotations:
+        summary: Yearning engine cannot be scraped
+        description: Check the engine process and its separate metrics listener.
+  - eval_time: 5m
+    alertname: YearningEngineDown
+    exp_alerts: []
+- name: YearningEngineChannelUnavailable
+  interval: 1m
+  input_series:
+  - series: yearning_engine_healthy{job="yearning",instance="test-app:8000"}
+    values: 1 0x3 1x5
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: YearningEngineChannelUnavailable
+    exp_alerts: []
+  - eval_time: 2m
+    alertname: YearningEngineChannelUnavailable
+    exp_alerts:
+    - exp_labels:
+        job: yearning
+        instance: test-app:8000
+        severity: critical
+      exp_annotations:
+        summary: The latest engine call failed at the transport boundary
+        description: Inspect sanitized engine channel logs; this gauge reflects calls, not an active probe.
+  - eval_time: 5m
+    alertname: YearningEngineChannelUnavailable
+    exp_alerts: []
+- name: YearningEngineErrors
+  interval: 1m
+  input_series:
+  - series: engine_rpc_total{instance="test-engine:13309",method="Query",result="ok"}
+    values: 0+8x10 100+10x10
+  - series: engine_rpc_total{instance="test-engine:13309",method="Query",result="error"}
+    values: 0+2x10 20x10
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: YearningEngineErrors
+    exp_alerts: []
+  - eval_time: 6m
+    alertname: YearningEngineErrors
+    exp_alerts:
+    - exp_labels:
+        instance: test-engine:13309
+        severity: warning
+      exp_annotations:
+        summary: More than 10% of engine calls fail
+        description: Includes rejected input, authorization, audit and execution failures; inspect method/result
+          and order records.
+  - eval_time: 16m
+    alertname: YearningEngineErrors
+    exp_alerts: []
+- name: YearningOrderExecutionFailed
+  interval: 1m
+  input_series:
+  - series: yearning_orders_total{job="yearning",instance="test-app:8000",type="dml",result="failed"}
+    values: 0 1x8
+  alert_rule_test:
+  - eval_time: 0m
+    alertname: YearningOrderExecutionFailed
+    exp_alerts: []
+  - eval_time: 1m
+    alertname: YearningOrderExecutionFailed
+    exp_alerts:
+    - exp_labels:
+        instance: test-app:8000
+        severity: warning
+      exp_annotations:
+        summary: An order failed during execution or preflight
+        description: Inspect order_execution_completed and persisted order results. Do not retry changes blindly.
+  - eval_time: 6m
+    alertname: YearningOrderExecutionFailed
+    exp_alerts: []
+- name: YearningAuditPersistenceFailed yearning_query_audit_failures_total
+  interval: 1m
+  input_series:
+  - series: yearning_query_audit_failures_total{job="yearning",instance="test-app:8000"}
+    values: 0 1x8
+  alert_rule_test:
+  - eval_time: 0m
+    alertname: YearningAuditPersistenceFailed
+    exp_alerts: []
+  - eval_time: 1m
+    alertname: YearningAuditPersistenceFailed
+    exp_alerts:
+    - exp_labels:
+        instance: test-app:8000
+        job: yearning
+        severity: critical
+      exp_annotations: &id001
+        summary: An audit record could not be persisted
+        description: Check metadata database availability and capacity; reconcile affected work IDs before relying
+          on audit completeness.
+  - eval_time: 6m
+    alertname: YearningAuditPersistenceFailed
+    exp_alerts: []
+- name: YearningAuditPersistenceFailed yearning_audit_persistence_failures_total
+  interval: 1m
+  input_series:
+  - series: yearning_audit_persistence_failures_total{job="yearning",instance="test-app:8000"}
+    values: 0 1x8
+  alert_rule_test:
+  - eval_time: 0m
+    alertname: YearningAuditPersistenceFailed
+    exp_alerts: []
+  - eval_time: 1m
+    alertname: YearningAuditPersistenceFailed
+    exp_alerts:
+    - exp_labels:
+        instance: test-app:8000
+        job: yearning
+        severity: critical
+      exp_annotations: *id001
+  - eval_time: 6m
+    alertname: YearningAuditPersistenceFailed
+    exp_alerts: []
+- name: YearningQueryErrors
+  interval: 1m
+  input_series:
+  - series: yearning_query_executions_total{instance="test-app:8000",engine="mysql",result="ok"}
+    values: 0+8x10 100+10x10
+  - series: yearning_query_executions_total{instance="test-app:8000",engine="mysql",result="error"}
+    values: 0+2x10 20x10
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: YearningQueryErrors
+    exp_alerts: []
+  - eval_time: 6m
+    alertname: YearningQueryErrors
+    exp_alerts:
+    - exp_labels:
+        instance: test-app:8000
+        engine: mysql
+        severity: warning
+      exp_annotations:
+        summary: More than 10% of query execution attempts fail
+        description: Inspect query_execution_completed and authorized query records; input errors and database failures
+          both count.
+  - eval_time: 16m
+    alertname: YearningQueryErrors
+    exp_alerts: []
+- name: YearningAuthorizationDenials
+  interval: 1m
+  input_series:
+  - series: yearning_http_auth_denied_total{job="yearning",instance="test-app:8000"}
+    values: 0+20x10 200x10
+  alert_rule_test:
+  - eval_time: 2m
+    alertname: YearningAuthorizationDenials
+    exp_alerts: []
+  - eval_time: 6m
+    alertname: YearningAuthorizationDenials
+    exp_alerts:
+    - exp_labels:
+        instance: test-app:8000
+        job: yearning
+        severity: warning
+      exp_annotations:
+        summary: Frequent HTTP authentication or authorization denials
+        description: Check fixed route/method logs and access configuration. HTTP 200 business rejections and WebSocket
+          messages are outside this counter.
+  - eval_time: 16m
+    alertname: YearningAuthorizationDenials
+    exp_alerts: []
+- name: YearningEngineErrors exact-threshold
+  interval: 1m
+  input_series:
+  - series: engine_rpc_total{instance="test",method="Query",result="error"}
+    values: 0+1x20
+  - series: engine_rpc_total{instance="test",method="Query",result="ok"}
+    values: 0+9x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: YearningEngineErrors
+    exp_alerts: []
+- name: YearningEngineErrors low-volume
+  interval: 1m
+  input_series:
+  - series: engine_rpc_total{instance="test",method="Query",result="error"}
+    values: 0 1x20
+  - series: engine_rpc_total{instance="test",method="Query",result="ok"}
+    values: '0x21'
+  alert_rule_test:
+  - eval_time: 6m
+    alertname: YearningEngineErrors
+    exp_alerts: []
+- name: YearningQueryErrors exact-threshold
+  interval: 1m
+  input_series:
+  - series: yearning_query_executions_total{instance="test",engine="mysql",result="error"}
+    values: 0+1x20
+  - series: yearning_query_executions_total{instance="test",engine="mysql",result="ok"}
+    values: 0+9x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: YearningQueryErrors
+    exp_alerts: []
+- name: YearningQueryErrors low-volume
+  interval: 1m
+  input_series:
+  - series: yearning_query_executions_total{instance="test",engine="mysql",result="error"}
+    values: 0 1x20
+  - series: yearning_query_executions_total{instance="test",engine="mysql",result="ok"}
+    values: '0x21'
+  alert_rule_test:
+  - eval_time: 6m
+    alertname: YearningQueryErrors
+    exp_alerts: []
+- name: YearningAuthorizationDenials below-threshold
+  interval: 1m
+  input_series:
+  - series: yearning_http_auth_denied_total{instance="test"}
+    values: 0+10x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: YearningAuthorizationDenials
+    exp_alerts: []

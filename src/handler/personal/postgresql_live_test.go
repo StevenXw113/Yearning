@@ -1,6 +1,7 @@
 package personal
 
 import (
+	"Yearning-go/src/i18n"
 	"bytes"
 	"context"
 	"database/sql"
@@ -411,7 +412,9 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 		check("query masks sensitive field", !strings.Contains(fmt.Sprint(result.Results[0].Data[0]["secret"]), "private-"))
 	}
 	result = wsQuery("SELECT v FROM probe WHERE id=1", "other")
-	check("schema switching is isolated", result.Error == "" && len(result.Results) > 0 && fmt.Sprint(result.Results[0].Data[0]["v"]) == "999")
+	var otherSchemaValue int
+	err = pg.QueryRowContext(ctx, "SELECT v FROM other.probe WHERE id=1").Scan(&otherSchemaValue)
+	check("schema switching preserves protected output and target data", err == nil && otherSchemaValue == 999 && result.Error == "" && len(result.Results) > 0 && len(result.Results[0].Data) == 1 && fmt.Sprint(result.Results[0].Data[0]["v"]) == i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD))
 	result = wsQuery("UPDATE probe SET v=100 WHERE id=1", "audit")
 	check("query write rejected", result.Error != "" && value() == 1)
 	result = wsQuery("SELECT audit.side_effect()", "audit")

@@ -1,41 +1,125 @@
 package server
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 )
 
-// execPools 按连接串缓存执行池:每 Exec 新建即弃会让同一数据源
-// 在批次执行/连续工单下反复支付 TCP+auth 握手。
-//
-// ponytail: 无淘汰,条目=数据源×库 的量级(几十),口令变更走新 DSN
-// 自然分流,旧条目仅剩池对象本身不占连接(ConnMaxLifetime 已封顶)。
-// 条目失控时再上 LRU。
-var execPools sync.Map
+const maxExecPools = 64
+const execPoolIdleTTL = 5 * time.Minute
 
-func execPool(driver, dsn string, opts ...func(*sql.DB)) (*sql.DB, error) {
-	key := driver + "|" + dsn
-	if v, ok := execPools.Load(key); ok {
-		return v.(*sql.DB), nil
+type execPoolEntry struct {
+	db       *sql.DB
+	ready    chan struct{}
+	err      error
+	refs     int
+	lastUsed time.Time
+}
+
+type execPoolCache struct {
+	sync.Mutex
+	entries map[string]*execPoolEntry
+}
+
+// pooledDB is one request's lease. Closing it releases the lease, not an active
+// database connection owned by another request. Only idle entries are evicted.
+type pooledDB struct {
+	*sql.DB
+	once  sync.Once
+	cache *execPoolCache
+	entry *execPoolEntry
+}
+
+func (p *pooledDB) Close() error {
+	p.once.Do(func() {
+		p.cache.Lock()
+		p.entry.refs--
+		p.entry.lastUsed = time.Now()
+		p.cache.Unlock()
+	})
+	return nil
+}
+
+var execPools = execPoolCache{entries: make(map[string]*execPoolEntry)}
+
+func (c *execPoolCache) acquire(key string, open func() (*sql.DB, error)) (*pooledDB, error) {
+	c.Lock()
+	if entry := c.entries[key]; entry != nil {
+		entry.refs++
+		c.Unlock()
+		<-entry.ready
+		if entry.err != nil {
+			return nil, entry.err
+		}
+		return &pooledDB{DB: entry.db, cache: c, entry: entry}, nil
 	}
-	db, err := sql.Open(driver, dsn)
-	if err != nil {
-		return nil, fmt.Errorf("打开数据库失败: %w", err)
+	var expired []*sql.DB
+	now := time.Now()
+	var oldestKey string
+	var oldest *execPoolEntry
+	for k, entry := range c.entries {
+		if entry.refs != 0 {
+			continue
+		}
+		if now.Sub(entry.lastUsed) >= execPoolIdleTTL {
+			delete(c.entries, k)
+			expired = append(expired, entry.db)
+		} else if oldest == nil || entry.lastUsed.Before(oldest.lastUsed) {
+			oldestKey, oldest = k, entry
+		}
 	}
-	for _, opt := range opts {
-		opt(db)
+	if len(c.entries) >= maxExecPools && oldest != nil {
+		delete(c.entries, oldestKey)
+		expired = append(expired, oldest.db)
 	}
-	db.SetConnMaxIdleTime(time.Minute)
-	db.SetConnMaxLifetime(time.Minute * 3)
-	db.SetMaxOpenConns(20)
-	db.SetMaxIdleConns(5)
-	actual, loaded := execPools.LoadOrStore(key, db)
-	if loaded {
-		// 并发下另一个 goroutine 先存了:用它的,关掉自己这份
+	if len(c.entries) >= maxExecPools {
+		c.Unlock()
+		for _, old := range expired {
+			old.Close()
+		}
+		return nil, errors.New("数据源连接池已满，请稍后重试")
+	}
+	// Reserve before opening: concurrent PostgreSQL handshakes must also obey
+	// the cache bound, not only pools that have finished opening.
+	entry := &execPoolEntry{refs: 1, lastUsed: now, ready: make(chan struct{})}
+	c.entries[key] = entry
+	c.Unlock()
+	for _, old := range expired {
+		old.Close()
+	}
+	db, err := open()
+	if err == nil {
+		db.SetConnMaxIdleTime(time.Minute)
+		db.SetConnMaxLifetime(3 * time.Minute)
+		db.SetMaxOpenConns(20)
+		db.SetMaxIdleConns(5)
+	} else if db != nil {
 		db.Close()
-		return actual.(*sql.DB), nil
 	}
-	return db, nil
+	c.Lock()
+	entry.db, entry.err = db, err
+	if err != nil {
+		delete(c.entries, key)
+	}
+	close(entry.ready)
+	c.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &pooledDB{DB: db, cache: c, entry: entry}, nil
+}
+
+func execPool(driver, dsn string) (*pooledDB, error) {
+	key := fmt.Sprintf("%s|%x", driver, sha256.Sum256([]byte(dsn)))
+	return execPools.acquire(key, func() (*sql.DB, error) {
+		db, err := sql.Open(driver, dsn)
+		if err != nil {
+			return nil, errors.New("打开数据库失败")
+		}
+		return db, nil
+	})
 }

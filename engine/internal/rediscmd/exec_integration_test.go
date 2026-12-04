@@ -51,8 +51,8 @@ func TestRedisIntegrationAddress(t *testing.T) {
 	}
 }
 
-// Opt in against an explicitly chosen local Redis 7+ instance. No credentials,
-// application configuration, wildcard deletion, or FLUSH commands are used.
+// Opt in against an explicitly chosen local Redis 7+ instance. Only randomly
+// namespaced keys are changed; credentials are read from the test environment.
 func TestRedisLuaIntegration(t *testing.T) {
 	addr := os.Getenv("YEARNING_REDIS_TEST_ADDR")
 	if addr == "" {
@@ -64,7 +64,7 @@ func TestRedisLuaIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	client := redis.NewClient(&redis.Options{
-		Addr: addr, DB: 0, MaxRetries: -1,
+		Addr: addr, Password: os.Getenv("YEARNING_REDIS_TEST_PASSWORD"), DB: 0, MaxRetries: -1,
 		DialTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
 		ContextTimeoutEnabled: true,
 	})
@@ -97,6 +97,10 @@ func TestRedisLuaIntegration(t *testing.T) {
 		return k
 	}
 	t.Cleanup(func() {
+		if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+			t.Logf("retained Redis prefix=%s", prefix)
+			return
+		}
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
 		if len(keys) > 0 {

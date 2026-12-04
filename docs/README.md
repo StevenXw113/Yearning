@@ -28,8 +28,13 @@
 | MongoDB 规则实现 | [MongoDB 规则模块](../engine/internal/mongocheck/README.md) |
 | SQL 通用规则实现 | [SQL 通用规则模块](../engine/internal/customrules/README.md) |
 | 文档命名、状态、示例和验证要求 | [文档维护规范](DOCUMENTATION.md) |
+| 安全日志、核心指标和告警接入 | [可观测性](OBSERVABILITY.md) |
 
 ## 方案与验收记录
+
+[2026-12-04 安全审查与测试报告](engine-refactor/security-review-2026-12-04.md) 记录授权、注入、日志与指标修复，三轮测试结果，以及未解决风险和部署阻塞。
+
+[查询与 SQL 变更并发治理](engine-refactor/concurrency-design.md) 为待确认的设计草案，记录当前缺口、建议预算和压测验收，尚未实施。
 
 [引擎重构与验收索引](engine-refactor/README.md) 汇总原生 SQL、PostgreSQL、MongoDB、Redis、批量工单及 DBA 特批的方案、报告、真实测试证据和适用边界。
 

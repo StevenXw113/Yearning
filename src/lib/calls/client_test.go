@@ -6,12 +6,73 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"engine/api"
 )
+
+func TestTransportErrorsDoNotExposeRemoteContent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"proxy", 500, "password=SENTINEL-secret SELECT email FROM private"},
+		{"malformed", 200, `{"SENTINEL-secret": "unterminated`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			_, err := newTestClient(t, srv, "").Exec(context.Background(), &api.ExecRequest{})
+			if err == nil || strings.Contains(err.Error(), "SENTINEL") || strings.Contains(err.Error(), "SELECT") {
+				t.Fatalf("unsafe transport error: %v", err)
+			}
+		})
+	}
+	err := &transportError{method: "Exec", cause: errors.New("dial https://user:SENTINEL-password@private/?token=SECRET")}
+	if strings.Contains(err.Error(), "SENTINEL") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatal("transport diagnostic contains credentials")
+	}
+}
+
+func TestConcurrentExecFailureNeverRetries(t *testing.T) {
+	var attempts atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	cli := newTestClient(t, srv, "")
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Go(func() {
+			if _, err := cli.Exec(context.Background(), &api.ExecRequest{}); err == nil {
+				t.Error("missing transport error")
+			}
+		})
+	}
+	wg.Wait()
+	if attempts.Load() != 32 {
+		t.Fatalf("execution retried: %d attempts", attempts.Load())
+	}
+}
+
+func TestCanceledRequestPreservesCause(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cli := &EngineClient{base: "http://127.0.0.1:1", http: http.DefaultClient, backoff: defaultBackoff}
+	_, err := cli.Exec(ctx, &api.ExecRequest{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation lost: %v", err)
+	}
+}
 
 const testBackoff = time.Millisecond
 

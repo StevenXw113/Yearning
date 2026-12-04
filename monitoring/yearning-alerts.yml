@@ -1,0 +1,73 @@
+groups:
+  - name: yearning
+    rules:
+      - alert: YearningApplicationDown
+        expr: up{job="yearning"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Yearning application cannot be scraped'
+          description: 'Check the process, listener, network and scrape configuration.'
+      - alert: YearningEngineDown
+        expr: up{job="yearning-engine"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Yearning engine cannot be scraped'
+          description: 'Check the engine process and its separate metrics listener.'
+      - alert: YearningEngineChannelUnavailable
+        expr: yearning_engine_healthy == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The latest engine call failed at the transport boundary'
+          description: 'Inspect sanitized engine channel logs; this gauge reflects calls, not an active probe.'
+      - alert: YearningEngineErrors
+        expr: |
+          (sum by (instance) (rate(engine_rpc_total{result="error"}[5m]))
+          / clamp_min(sum by (instance) (rate(engine_rpc_total[5m])), 0.001) > 0.1)
+          and on (instance) (sum by (instance) (increase(engine_rpc_total[5m])) >= 10)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than 10% of engine calls fail'
+          description: 'Includes rejected input, authorization, audit and execution failures; inspect method/result and order records.'
+      - alert: YearningOrderExecutionFailed
+        expr: sum by (instance) (increase(yearning_orders_total{result="failed"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'An order failed during execution or preflight'
+          description: 'Inspect order_execution_completed and persisted order results. Do not retry changes blindly.'
+      - alert: YearningAuditPersistenceFailed
+        expr: |
+          (increase(yearning_query_audit_failures_total[5m]) > 0)
+          or (increase(yearning_audit_persistence_failures_total[5m]) > 0)
+        labels:
+          severity: critical
+        annotations:
+          summary: 'An audit record could not be persisted'
+          description: 'Check metadata database availability and capacity; reconcile affected work IDs before relying on audit completeness.'
+      - alert: YearningQueryErrors
+        expr: |
+          (sum by (instance, engine) (rate(yearning_query_executions_total{result="error"}[5m]))
+          / clamp_min(sum by (instance, engine) (rate(yearning_query_executions_total[5m])), 0.001) > 0.1)
+          and on (instance, engine) (sum by (instance, engine) (increase(yearning_query_executions_total[5m])) >= 10)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than 10% of query execution attempts fail'
+          description: 'Inspect query_execution_completed and authorized query records; input errors and database failures both count.'
+      - alert: YearningAuthorizationDenials
+        expr: increase(yearning_http_auth_denied_total[5m]) > 60
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Frequent HTTP authentication or authorization denials'
+          description: 'Check fixed route/method logs and access configuration. HTTP 200 business rejections and WebSocket messages are outside this counter.'

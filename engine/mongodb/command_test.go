@@ -138,6 +138,10 @@ func TestExecuteRollbackIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+			t.Log("retained isolated test fixture")
+			return
+		}
 		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		_ = client.Disconnect(cleanup)

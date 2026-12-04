@@ -72,7 +72,7 @@ func AccordingQueryToAssigned(isRecord bool, username string) func(db *gorm.DB) 
 		if isRecord || permission.IsSuperUser(username) {
 			return db
 		}
-		return db.Where("`assigned` like ?", "%"+username+"%")
+		return db.Where("`assigned` = ?", username)
 	}
 }
 

@@ -427,10 +427,16 @@ func PostOrderComment(c yee.Context) (err error) {
 	if err := c.Bind(u); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
+	if u.WorkId == "" || !checkOrderPerm(c, u.WorkId) {
+		return denyOrder(c)
+	}
 	t := new(factory.Token).JwtParse(c)
 	u.Time = time.Now().Format("2006-01-02 15:04")
 	u.Username = t.Username
-	model.DB().Model(model.CoreOrderComment{}).Create(u)
+	result := model.DB().Model(model.CoreOrderComment{}).Create(u)
+	if result.Error != nil || result.RowsAffected != 1 {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("评论保存失败，请稍后重试"))
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.COMMENT_IS_POST)))
 }
 
@@ -501,6 +507,9 @@ func FetchSQLAdvisor(c yee.Context) (err error) {
 	if err := c.Bind(u); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
+	if !checkSourcePerm(c, u.SourceID) {
+		return deny(c, u.SourceID)
+	}
 	tables, err := u.Go()
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
@@ -521,6 +530,9 @@ func Text2SQL(c yee.Context) (err error) {
 	u := new(advisorFrom)
 	if err := c.Bind(u); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+	}
+	if !checkSourcePerm(c, u.SourceID) {
+		return deny(c, u.SourceID)
 	}
 	tables, err := u.Go()
 	if err != nil {

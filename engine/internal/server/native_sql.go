@@ -7,6 +7,8 @@ import (
 	"engine/api"
 	"engine/internal/sqlcheck"
 	"engine/internal/sqltext"
+	"engine/queryguard"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -15,33 +17,49 @@ import (
 
 type nativeSQLSession struct {
 	conn    *sql.Conn
+	pool    *pooledDB
 	options sqltext.Options
 }
 
+func (s *nativeSQLSession) Close() {
+	s.conn.Close()
+	s.pool.Close()
+}
+
+// Keep driver diagnostics in the error chain, never in a client-visible message.
+type nativeConnectionError struct{ cause error }
+
+func (e *nativeConnectionError) Error() string {
+	return "原生数据源连接失败，请检查连接配置、权限、TLS 和网络"
+}
+
+func (e *nativeConnectionError) Unwrap() error { return e.cause }
+
 // openNativeSQL pins lexer settings, native prepare and explain to one connection.
-func openNativeSQL(ctx context.Context, src *api.DataSource, schema string, d sqltext.Dialect) (*nativeSQLSession, error) {
-	var db *sql.DB
-	var err error
+func openNativeSQL(ctx context.Context, src *api.DataSource, schema string, d sqltext.Dialect) (_ *nativeSQLSession, err error) {
+	defer func() {
+		if err != nil {
+			err = &nativeConnectionError{cause: err}
+		}
+	}()
+	var db *pooledDB
 	if src == nil || (d != sqltext.Postgres && src.Ip == "") {
 		return nil, fmt.Errorf("原生 SQL 审核需要可连接的数据源")
 	}
 	if d == sqltext.Postgres {
 		db, err = connectPostgreSQL(ctx, src, schema)
 	} else {
-		var dsn string
-		dsn, err = mysqlDSN(src, schema)
-		if err == nil {
-			db, err = execPool("mysql", dsn)
-		}
+		db, err = mysqlPool(src, schema)
 	}
 	if err != nil {
 		return nil, err
 	}
 	c, err := db.Conn(ctx)
 	if err != nil {
+		db.Close()
 		return nil, err
 	}
-	s := &nativeSQLSession{conn: c, options: sqltext.Options{Dialect: d}}
+	s := &nativeSQLSession{conn: c, pool: db, options: sqltext.Options{Dialect: d}}
 	if d == sqltext.Postgres {
 		var v string
 		err = c.QueryRowContext(ctx, "SHOW standard_conforming_strings").Scan(&v)
@@ -50,7 +68,7 @@ func openNativeSQL(ctx context.Context, src *api.DataSource, schema string, d sq
 		if schema != "" {
 			_, err = c.ExecContext(ctx, "USE "+quoteIdent(schema))
 			if err != nil {
-				c.Close()
+				s.Close()
 				return nil, err
 			}
 		}
@@ -66,7 +84,7 @@ func openNativeSQL(ctx context.Context, src *api.DataSource, schema string, d sq
 		}
 	}
 	if err != nil {
-		c.Close()
+		s.Close()
 		return nil, err
 	}
 	return s, nil
@@ -168,7 +186,25 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 	if err != nil {
 		return &api.CheckReply{Error: "连接原生审核数据源失败: " + err.Error()}
 	}
-	defer s.conn.Close()
+	defer s.Close()
+	// Even EXPLAIN may evaluate immutable functions. PostgreSQL uses an isolated
+	// read-only transaction; MySQL forbids even PREPARE DML in read-only mode.
+	var txOptions *sql.TxOptions
+	if d == sqltext.Postgres {
+		txOptions = &sql.TxOptions{ReadOnly: true}
+	}
+	tx, err := s.conn.BeginTx(ctx, txOptions)
+	if err != nil {
+		return &api.CheckReply{Error: "无法开启原生只读审核事务"}
+	}
+	defer tx.Rollback()
+	kind := "mysql"
+	if d == sqltext.Postgres {
+		kind = "postgres"
+		if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO pg_catalog, pg_temp"); err != nil {
+			return &api.CheckReply{Error: "无法隔离原生审核命名空间"}
+		}
+	}
 	stmts, err := sqltext.Split(req.Sql, s.options)
 	if err != nil {
 		return &api.CheckReply{Error: "SQL 拆分失败: " + err.Error()}
@@ -189,11 +225,22 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 			recs = append(recs, rec)
 			continue
 		}
-		if err := s.validate(ctx, text); err != nil {
+		safeSQL, err := queryguard.PrepareAudit(ctx, tx, text, req.Schema, kind)
+		if err != nil {
+			rec.Status, rec.Level, rec.Error = "不支持安全原生审核", 1, "原生审核无法证明 SQL 无规划副作用：仅支持普通基表、内置类型和允许的内置函数"
+			if errors.Is(err, queryguard.ErrRelationUnavailable) {
+				rec.Status, rec.Error = "表信息不可用", err.Error()
+			} else if errors.Is(err, queryguard.ErrMetadataUnavailable) {
+				rec.Status, rec.Error = "元数据读取失败", err.Error()
+			}
+			recs = append(recs, rec)
+			continue
+		}
+		if err := s.validate(ctx, safeSQL); err != nil {
 			rec.Status, rec.Level = "原生校验失败", 1
 			rec.Error = "数据库原生语法/语义校验失败: " + err.Error()
 		} else {
-			rows, err := s.estimate(ctx, text, tokens)
+			rows, err := s.estimate(ctx, safeSQL, tokens)
 			if err != nil {
 				rec.Status, rec.Level = "执行计划失败", 1
 				rec.Error = "数据库执行计划分析失败: " + err.Error()

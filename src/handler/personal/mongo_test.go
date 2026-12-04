@@ -2,6 +2,7 @@ package personal
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -158,6 +159,10 @@ func TestMongoCommandIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+			t.Logf("retained MongoDB query fixture collection: %s", collection)
+			return
+		}
 		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stop()
 		if err := coll.Drop(cleanup); err != nil {
@@ -178,15 +183,15 @@ func TestMongoCommandIntegration(t *testing.T) {
 	t.Cleanup(func() { model.GloOther.Store(previous) })
 	t.Run("FindLimitMaskingAndFields", func(t *testing.T) {
 		q, err := runMongoCommand(client, dbName, fmt.Sprintf(`{"find":%q,"filter":{},"sort":{"_id":1},"limit":9999}`, collection), "EMAIL")
-		if err != nil || len(q.Data) != 2 || len(q.Field) != 3 {
+		if err != nil || len(q.Data) != 2 || len(q.Field) != 1 {
 			t.Fatalf("query contract: rows/fields mismatch: %v %v", q, err)
 		}
 		for _, row := range q.Data {
-			if row["email"] == "fixture@example.test" || row["email"] == nil {
+			if row["result"] == nil || len(row) != 1 {
 				t.Fatal("sensitive field was not masked")
 			}
 		}
-		if q.Field[0]["title"] != "_id" || q.Field[0]["fixed"] != "left" {
+		if q.Field[0]["title"] != "result" || q.Field[0]["fixed"] != "left" {
 			t.Fatal("field ordering contract changed")
 		}
 		q, err = runMongoCommand(client, dbName, fmt.Sprintf(`{"find":%q,"limit":1,"maxTimeMS":5000,"comment":"yearning-budget-short"}`, collection), "")
@@ -207,6 +212,22 @@ func TestMongoCommandIntegration(t *testing.T) {
 			}
 			if strings.Contains(command, `"count"`) && q.Data[0]["n"] != int32(2) && q.Data[0]["n"] != int64(2) {
 				t.Fatalf("count result mismatch: %v", q.Data)
+			}
+		}
+	})
+	t.Run("AggregationAliasesNestedAndDynamicKeysStayMasked", func(t *testing.T) {
+		for _, pipeline := range []string{
+			`[{"$project":{"_id":0,"visible":"$email","nested":{"copy":"$email"}}}]`,
+			`[{"$replaceWith":{"$arrayToObject":{"$map":{"input":[0],"in":{"k":"$email","v":"$group"}}}}}]`,
+		} {
+			command := fmt.Sprintf(`{"aggregate":%q,"pipeline":%s,"cursor":{}}`, collection, pipeline)
+			q, err := runMongoCommand(client, dbName, command, "email")
+			if err != nil {
+				t.Fatal("real masking aggregation failed")
+			}
+			encoded, _ := json.Marshal(q)
+			if len(q.Data) == 0 || len(q.Field) != 1 || strings.Contains(string(encoded), "fixture@example.test") || q.Data[0]["result"] == nil {
+				t.Fatal("transformed sensitive MongoDB output escaped masking")
 			}
 		}
 	})

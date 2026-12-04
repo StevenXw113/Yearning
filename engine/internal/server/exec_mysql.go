@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
@@ -15,10 +17,10 @@ import (
 	"engine/internal/sqltext"
 )
 
-// mysqlDSN 构造 MySQL DSN。首期支持明文 TCP；配了 CA/Cert/Key 则启用 TLS。
-func mysqlDSN(s *api.DataSource, db string) (string, error) {
+// mysqlConfig preserves certificate material for mysql.NewConnector.
+func mysqlConfig(s *api.DataSource, db string) (*mysql.Config, error) {
 	if s == nil || s.Ip == "" {
-		return "", fmt.Errorf("数据源 IP 为空")
+		return nil, fmt.Errorf("数据源 IP 为空")
 	}
 	user := s.Username
 	if user == "" {
@@ -26,13 +28,38 @@ func mysqlDSN(s *api.DataSource, db string) (string, error) {
 	}
 	cfg := mysql.NewConfig()
 	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr, cfg.DBName = user, s.Password, "tcp", net.JoinHostPort(s.Ip, fmt.Sprint(s.Port)), db
-	cfg.Params = map[string]string{"charset": "utf8mb4"}
+	cfg.Collation = "utf8mb4_general_ci"
 	cfg.ParseTime, cfg.Loc = true, time.Local
 	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 5*time.Second, 30*time.Second, 30*time.Second
-	if s.Ca != "" || s.Cert != "" || s.Key != "" {
-		cfg.TLSConfig = "preferred"
+	var err error
+	cfg.TLS, err = mysqlTLSConfig(s)
+	if err != nil {
+		return nil, err
 	}
-	return cfg.FormatDSN(), nil
+	if cfg.TLS != nil {
+		cfg.TLSConfig = "true"
+	}
+	return cfg, nil
+}
+
+func mysqlPool(s *api.DataSource, schema string) (*pooledDB, error) {
+	encoded, err := json.Marshal(struct {
+		Source *api.DataSource
+		Schema string
+	}{s, schema})
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("mysql-native|%x", sha256.Sum256(encoded))
+	cfg, err := mysqlConfig(s, schema)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return execPools.acquire(key, func() (*sql.DB, error) { return sql.OpenDB(connector), nil })
 }
 
 // execSQL 执行 MySQL 工单：连接与切库后走共享骨架 execSQLStatements
@@ -45,7 +72,7 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 	}
 	stmts, err := sqltext.Split(req.Order.Sql, scanSession.options)
 	scanOptions := scanSession.options
-	scanSession.conn.Close()
+	scanSession.Close()
 	if err != nil || len(stmts) == 0 {
 		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
 	}
@@ -53,15 +80,12 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 		return rejectedDBAExecution(err.Error()), nil
 	}
 
-	dsn, err := mysqlDSN(req.Source, req.Order.DataBase)
-	if err != nil {
-		return &api.ExecReply{Ok: false, Error: err.Error()}, nil
-	}
-	// 池按 DSN 缓存复用(见 dbpool.go),不再每单新建即弃
-	db, err := execPool("mysql", dsn)
+	// 配置摘要区分证书轮换，不把 TLS 对象序列化回 DSN。
+	db, err := mysqlPool(req.Source, req.Order.DataBase)
 	if err != nil {
 		return &api.ExecReply{Ok: false, Error: "打开数据库失败: " + err.Error()}, nil
 	}
+	defer db.Close()
 	if err := db.PingContext(ctx); err != nil {
 		return &api.ExecReply{Ok: false, Error: "连接数据库失败: " + err.Error()}, nil
 	}
@@ -74,10 +98,10 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 	var buildRollback func(ctx context.Context, q rowQueryer, text string) (string, string)
 	var capture func(ctx context.Context) ([]string, string)
 	if req.Order.Backup == 1 {
-		meta := newTableMeta(db, req.Order.DataBase)
-		if c, ok := newBinlogCapture(ctx, req.Source, db, meta, req.Order.DataBase, stmts, scanOptions); ok {
+		meta := newTableMeta(db.DB, req.Order.DataBase)
+		if c, ok := newBinlogCapture(ctx, req.Source, db.DB, meta, req.Order.DataBase, stmts, scanOptions); ok {
 			capture = func(ctx context.Context) ([]string, string) {
-				return captureRollback(ctx, c, db)
+				return captureRollback(ctx, c, db.DB)
 			}
 		} else {
 			// 前镜像构建器按查询连接缓存（db 与事务各一份，主键/列信息不重复查询）
@@ -99,7 +123,7 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 		}
 	}
 
-	return execSQLStatements(ctx, db, stmts, req, sqltext.MySQL, buildRollback, capture)
+	return execSQLStatements(ctx, db.DB, stmts, req, sqltext.MySQL, buildRollback, capture)
 }
 
 // captureRollback 执行完成（含提交）后读取 binlog 位点并抓取整单回滚语句。

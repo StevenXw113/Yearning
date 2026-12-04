@@ -33,13 +33,8 @@ func ObserveRPC(method string, d time.Duration, ok bool) {
 		result = "error"
 	}
 	key := method + "\x00" + result
-	if v, ok := rpcTotal.Load(key); ok {
-		v.(*atomic.Int64).Add(1)
-	} else {
-		c := &atomic.Int64{}
-		c.Store(1)
-		rpcTotal.Store(key, c)
-	}
+	v, _ := rpcTotal.LoadOrStore(key, &atomic.Int64{})
+	v.(*atomic.Int64).Add(1)
 	rpcCalls.Add(1)
 	ns := d.Nanoseconds()
 	rpcDurationNsSum.Add(ns)
@@ -56,15 +51,16 @@ func Render() string {
 	var b []byte
 	append := func(s string) { b = append(b, s...) }
 
-	append("# HELP engine_rpc_total Engine gRPC calls\n# TYPE engine_rpc_total counter\n")
+	append("# HELP engine_rpc_total Engine HTTP calls\n# TYPE engine_rpc_total counter\n")
 	rpcTotal.Range(func(k, v any) bool {
 		parts := splitKey(k.(string))
 		append(fmt.Sprintf("engine_rpc_total{method=%q,result=%q} %d\n", parts[0], parts[1], v.(*atomic.Int64).Load()))
 		return true
 	})
-	append("# HELP engine_rpc_duration_seconds Engine gRPC call duration\n# TYPE engine_rpc_duration_seconds summary\n")
+	append("# HELP engine_rpc_duration_seconds Engine HTTP call duration\n# TYPE engine_rpc_duration_seconds summary\n")
 	append(fmt.Sprintf("engine_rpc_duration_seconds_count %d\n", rpcCalls.Load()))
 	append(fmt.Sprintf("engine_rpc_duration_seconds_sum %f\n", float64(rpcDurationNsSum.Load())/1e9))
+	append("# HELP engine_rpc_duration_seconds_max Maximum observed HTTP call duration\n# TYPE engine_rpc_duration_seconds_max gauge\n")
 	append(fmt.Sprintf("engine_rpc_duration_seconds_max %f\n", float64(rpcDurationNsMax.Load())/1e9))
 	append("# HELP engine_active_execs Exec RPCs currently running\n# TYPE engine_active_execs gauge\n")
 	append(fmt.Sprintf("engine_active_execs %d\n", ActiveExecs.Load()))

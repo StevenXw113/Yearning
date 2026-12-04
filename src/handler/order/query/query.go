@@ -8,7 +8,6 @@ import (
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/lib/pusher"
 	"Yearning-go/src/model"
-	"errors"
 	"github.com/cookieY/yee"
 	"github.com/golang-jwt/jwt/v5"
 	"gorm.io/gorm"
@@ -64,13 +63,16 @@ func FetchQueryRecordProfile(c yee.Context) (err error) {
 }
 
 func QueryDeleteEmptyRecord(c yee.Context) (err error) {
-	var j []model.CoreQueryOrder
-	model.DB().Select("work_id").Where("`status` =?", 3).Find(&j)
-	for _, i := range j {
-		var k model.CoreQueryRecord
-		if err := model.DB().Where("work_id =?", i.WorkId).First(&k).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-			model.DB().Where("work_id =?", i.WorkId).Delete(&model.CoreQueryOrder{})
-		}
+	user := new(factory.Token).JwtParse(c).Username
+	if user == "" {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
+	}
+	// Keep ownership and the no-records condition in the same deletion statement.
+	result := model.DB().Where("username = ? AND status = ?", user, 3).
+		Where("NOT EXISTS (SELECT 1 FROM core_query_records WHERE core_query_records.work_id = core_query_orders.work_id)").
+		Delete(&model.CoreQueryOrder{})
+	if result.Error != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_CLEAR)))
 }
@@ -82,19 +84,15 @@ func QueryHandlerSets(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
 	token := new(factory.Token).JwtParse(c)
-	empty := new(model.CoreQueryOrder)
-	found := model.DB().Where("work_id=? AND status=? AND assigned = ?", u.WorkId, 1, token.Username).Find(empty).Error
 	switch c.Params("tp") {
 	case "agreed":
-		if !errors.Is(found, gorm.ErrRecordNotFound) {
-			model.DB().Model(model.CoreQueryOrder{}).Where("work_id =?", u.WorkId).Updates(&model.CoreQueryOrder{Status: 2, ApprovalTime: time.Now().Format("2006-01-02 15:04")})
+		if updateQueryApproval(u.WorkId, token.Username, 2) {
 			pusher.NewMessagePusher(u.WorkId).Query().QueryBuild(pusher.AgreeStatus).Push()
 			return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_AGREE)))
 		}
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	case "reject":
-		if !errors.Is(found, gorm.ErrRecordNotFound) {
-			model.DB().Model(model.CoreQueryOrder{}).Where("work_id =?", u.WorkId).Updates(&model.CoreQueryOrder{Status: 4})
+		if updateQueryApproval(u.WorkId, token.Username, 4) {
 			pusher.NewMessagePusher(u.WorkId).Query().QueryBuild(pusher.RejectStatus).Push()
 			return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_REJECT)))
 		}
@@ -119,6 +117,22 @@ func QueryHandlerSets(c yee.Context) (err error) {
 	default:
 		return
 	}
+}
+
+// updateQueryApproval atomically checks the reviewer and pending state, so a
+// repeated request or concurrent approval/rejection cannot overwrite a decision.
+func updateQueryApproval(workID, user string, status int) bool {
+	if workID == "" || user == "" || (status != 2 && status != 4) {
+		return false
+	}
+	updates := map[string]any{"status": status}
+	if status == 2 {
+		updates["approval_time"] = time.Now().Format("2006-01-02 15:04")
+	}
+	result := model.DB().Model(&model.CoreQueryOrder{}).
+		Where("work_id = ? AND status = ? AND assigned = ?", workID, 1, user).
+		Updates(updates)
+	return result.Error == nil && result.RowsAffected == 1
 }
 
 func AuditQueryOrderProfileFetchApis(c yee.Context) (err error) {

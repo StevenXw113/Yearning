@@ -50,27 +50,24 @@ func nativeTestSource(t *testing.T, kind string) *api.DataSource {
 func nativeTestDB(t *testing.T, kind string) (*sql.DB, *api.DataSource) {
 	t.Helper()
 	s := nativeTestSource(t, kind)
-	var db *sql.DB
+	var db *pooledDB
 	var err error
 	if kind == "mysql" {
-		dsn, e := mysqlDSN(s, "native_audit")
-		if e != nil {
-			t.Fatal(e)
-		}
-		db, err = sql.Open("mysql", dsn)
+		db, err = mysqlPool(s, "native_audit")
 	} else {
 		db, err = connectPostgreSQL(t.Context(), s, "native_audit")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { db.Close() })
 	// Test instances are explicitly configured; fixtures use their dedicated schema.
 	for _, q := range []string{"CREATE TABLE IF NOT EXISTS native_probe (id INT PRIMARY KEY, name VARCHAR(32))", "DELETE FROM native_probe", "INSERT INTO native_probe(id,name) VALUES(1,'before'),(2,'before'),(3,'before')", "CREATE TABLE IF NOT EXISTS t (id INT PRIMARY KEY,name VARCHAR(32))"} {
 		if _, err := db.ExecContext(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return db, s
+	return db.DB, s
 }
 
 func TestNativeAudit(t *testing.T) {
@@ -93,8 +90,8 @@ func TestNativeAudit(t *testing.T) {
 				{"ddl-prepare", "CREATE TABLE native_never_created(id INT PRIMARY KEY)", &api.AuditRole{}, false},
 				{"ddl-alter", "ALTER TABLE native_probe ADD COLUMN never_added INT", &api.AuditRole{DdlAllowColumnType: true, DdlAllowChangeColumnPosition: true}, false},
 				{"ddl-drop", "DROP TABLE native_probe", &api.AuditRole{DdlEnableDropTable: true}, false},
-				{"drop-comments", "/* review */ DROP/**/TABLE native_probe", &api.AuditRole{}, true},
-				{"truncate-comments", "/* review */ TRUNCATE TABLE native_probe", &api.AuditRole{DdlForbidTruncate: true}, true},
+				{"drop-comments", "/* review */ DROP/**/TABLE native_probe", &api.AuditRole{}, false},
+				{"truncate-comments", "/* review */ TRUNCATE TABLE native_probe", &api.AuditRole{DdlForbidTruncate: true}, false},
 				{"keywords", "CREATE TABLE native_keyword_probe(id INT)", &api.AuditRole{CheckIdentifier: true}, false},
 				{"reserved-name", "CREATE TABLE native_keyword_probe(\"select\" INT)", &api.AuditRole{CheckIdentifier: true}, true},
 			} {
@@ -103,8 +100,16 @@ func TestNativeAudit(t *testing.T) {
 						c.sql = "CREATE TABLE native_keyword_probe(`select` INT)"
 					}
 					rep, err := NewEngine().Check(t.Context(), &api.CheckRequest{Source: src, Schema: "native_audit", Sql: c.sql, RuleSet: c.role})
-					if err != nil || !rep.Ok || len(rep.Records) != 1 {
+					needsDBA := c.name == "ddl-drop" || c.name == "drop-comments" || c.name == "truncate-comments"
+					wantRecords := 1
+					if needsDBA {
+						wantRecords++
+					}
+					if err != nil || !rep.Ok || len(rep.Records) != wantRecords {
 						t.Fatalf("native check failed: err=%v reply=%+v", err, rep)
+					}
+					if needsDBA && (!rep.Records[1].RequiresDBAApproval || rep.Records[1].Level != 1 || rep.Records[1].RuleID == "") {
+						t.Fatal("destructive operation lost mandatory DBA approval")
 					}
 					rec := rep.Records[0]
 					if c.name == "reserved-name" && !strings.Contains(rec.Error, "NAMING_IDENTIFIER_NO_KEYWORD") {
@@ -112,9 +117,6 @@ func TestNativeAudit(t *testing.T) {
 					}
 					if c.name == "valid-update" && rec.AffectRows == 0 {
 						t.Fatalf("native plan estimate missing: %+v", rec)
-					}
-					if (c.name == "drop-comments" || c.name == "truncate-comments") && !strings.Contains(rec.Error, "forbid-") {
-						t.Fatalf("comment obscured destructive policy: %+v", rec)
 					}
 					if (rec.Level == 1) != c.blocked {
 						t.Fatalf("blocked=%v record=%+v", c.blocked, rec)

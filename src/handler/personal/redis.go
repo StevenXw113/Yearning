@@ -16,8 +16,6 @@ import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
-	"Yearning-go/src/lib/permission"
-	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"engine/rediscommand"
 
@@ -31,13 +29,6 @@ import (
 // 正常命令是毫秒级的，30 秒已相当宽裕；需要长时间执行的命令
 // （KEYS 全量遍历之类）本来就被只读白名单与审核规则挡在外面。
 const redisCommandTimeout = 30 * time.Second
-
-func redisMetadataPermitted(c yee.Context, sourceID string) bool {
-	user := new(factory.Token).JwtParse(c).Username
-	return user != "" && sourceID != "" && permission.NewPermissionService(model.DB()).Equal(&permission.Control{
-		User: user, Kind: vars.QUERY, SourceId: sourceID,
-	})
-}
 
 // FetchRedisDatabaseInfo 列出 Redis 的逻辑库（db0..dbN，树的第一层）。
 // 契约与 MySQL / Mongo 版一致：带上 db_type，前端据此决定右键生成什么语句。
@@ -182,7 +173,7 @@ func socketRedisResults(c yee.Context, ws *websocket.Conn, u model.CoreDataSourc
 			c.Logger().Error(err)
 			return
 		}
-		d, ok := permitQueryOrder(user)
+		d, ok := permitSourceQueryOrder(user, u.SourceId)
 		if !ok {
 			_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Status: true}))
 			continue
@@ -289,7 +280,8 @@ func runRedisCommandWithBudget(getClient func(int) (model.RedisConn, error), sch
 	return runRedisCommandWithContextBudget(func(_ context.Context, db int) (model.RedisConn, error) { return getClient(db) }, schema, command, insulateWordList, b)
 }
 
-func runRedisCommandWithContextBudget(getClient func(context.Context, int) (model.RedisConn, error), schema, command, insulateWordList string, b redisQueryBudget) (*Query, error) {
+func runRedisCommandWithContextBudget(getClient func(context.Context, int) (model.RedisConn, error), schema, command, insulateWordList string, b redisQueryBudget) (result *Query, runErr error) {
+	defer func(start time.Time) { recordQueryExecution(model.DBTypeRedis, start, runErr) }(time.Now())
 	if b.MaxRows == 0 || b.MaxRows > 1<<31-1 || b.MaxBytes <= 0 || b.Timeout <= 0 || b.Timeout > redisCommandTimeout {
 		return nil, errors.New("invalid Redis query budget")
 	}

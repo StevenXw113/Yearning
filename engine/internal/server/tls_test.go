@@ -16,11 +16,45 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"engine/api"
 )
+
+func TestServerTLSConfigurationFailsClosed(t *testing.T) {
+	if cfg, err := LoadServerTLS("", "", ""); cfg != nil || err != nil {
+		t.Fatal("unconfigured TLS must preserve explicit plaintext operation")
+	}
+	const secret = "private-file-path-sentinel"
+	for _, files := range [][3]string{
+		{secret, "", ""},
+		{"", secret, ""},
+		{"", "", secret},
+		{secret, "", secret},
+		{"", secret, secret},
+		{secret, secret, ""},
+	} {
+		for range 3 {
+			cfg, err := LoadServerTLS(files[0], files[1], files[2])
+			if cfg != nil || err == nil || strings.Contains(err.Error(), secret) {
+				t.Fatal("partial or invalid TLS silently disabled encryption or exposed configuration")
+			}
+		}
+	}
+	cert, key, _, _, _ := genTLSArtifacts(t, t.TempDir())
+	invalidCA := filepath.Join(t.TempDir(), "invalid-ca")
+	if err := os.WriteFile(invalidCA, []byte(secret), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, ca := range []string{secret, invalidCA} {
+		cfg, err := LoadServerTLS(cert, key, ca)
+		if cfg != nil || err == nil || strings.Contains(err.Error(), secret) {
+			t.Fatal("invalid client CA was accepted or exposed")
+		}
+	}
+}
 
 // 生成自签 CA / 服务端证书 / 客户端证书（测试专用，内存生成落临时目录）。
 func genTLSArtifacts(t *testing.T, dir string) (serverCert, serverKey, clientCert, clientKey, caPath string) {

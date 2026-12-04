@@ -15,6 +15,7 @@ package service
 
 import (
 	"Yearning-go/src/engine"
+	"Yearning-go/src/lib/observability"
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
 	"context"
@@ -116,12 +117,12 @@ func StartYearning(port string) {
 	} else {
 		e.Use(middleware.Cors())
 	}
-	e.Use(middleware.Logger())
 	e.Use(middleware.Secure())
 	e.Use(middleware.Recovery())
 	e.Use(middleware.GzipWithConfig(middleware.GzipConfig{
 		Level: 9,
 	}))
+	observability.Install(e)
 	e.SetLogLevel(model.TransferLogLevel())
 	e.GET("/", func(c yee.Context) error {
 		return c.HTML(http.StatusOK, html)

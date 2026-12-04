@@ -16,11 +16,10 @@ package model
 import (
 	"Yearning-go/src/i18n"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
-	"encoding/hex"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"github.com/BurntSushi/toml"
@@ -29,6 +28,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // 注册 database/sql 的 postgres 驱动（查询链路 sqlx 用）
 	drive "gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -69,7 +69,7 @@ var defaultSecretKeys = map[string]struct{}{
 func initConfig(cPath string) {
 	_, err := toml.DecodeFile(cPath, &C)
 	if err != nil {
-		logger.DefaultLogger.Error(err)
+		logger.DefaultLogger.Error("配置文件解析失败，请检查 TOML 格式")
 	}
 	var jwt = os.Getenv("SECRET_KEY")
 	var lang = os.Getenv("Y_LANG")
@@ -122,7 +122,7 @@ func DBNew(cPath string) {
 		Conn:                      retryReadPool{pool},
 		DefaultStringSize:         256,   // string 类型字段的默认长度
 		SkipInitializeWithVersion: false, // 根据当前 MySQL 版本自动配置
-	}), &gorm.Config{AllowGlobalUpdate: false}) // 禁止无 WHERE 的全表更新/删除
+	}), &gorm.Config{AllowGlobalUpdate: false, Logger: newSafeGormLogger()}) // 禁止无 WHERE 的全表更新/删除
 	if err != nil {
 		logger.DefaultLogger.Error(i18n.DefaultLang.Load(i18n.ER_MYSQL_CONNECTION_FAILED))
 		os.Exit(1)
@@ -167,17 +167,19 @@ func DB() *gorm.DB {
 }
 
 func NewDBSub(dsn DSN) (*gorm.DB, error) {
-	d, err := InitDSN(dsn)
+	connector, err := MySQLConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
+	pool := sql.OpenDB(connector)
 	var db *gorm.DB
 	db, err = gorm.Open(drive.New(drive.Config{
-		DSN:                       d,
+		Conn:                      pool,
 		DefaultStringSize:         256,   // string 类型字段的默认长度
 		SkipInitializeWithVersion: false, // 根据当前 MySQL 版本自动配置
-	}), &gorm.Config{})
+	}), &gorm.Config{Logger: newSafeGormLogger()})
 	if err != nil {
+		pool.Close()
 		return nil, err
 	}
 	// 目标库连接与元库同款池参数:查询页会话、OSC 估算等长持连接,
@@ -199,44 +201,71 @@ func Close(db *gorm.DB) error {
 	return orm.Close()
 }
 
+// InitDSN only supports configurations representable without global TLS state.
+// Runtime callers use MySQLConnector so credential/certificate rotation does not
+// retain certificate material in the driver's process-wide registry.
 func InitDSN(dsn DSN) (string, error) {
-	if dsn.DBType == DBTypePostgreSQL {
-		return "", errors.New("PostgreSQL requires connection.postgres; use ConnectPostgreSQL")
+	if dsn.CA != "" || dsn.Cert != "" || dsn.Key != "" {
+		return "", errors.New("custom MySQL TLS requires MySQLConnector")
 	}
-	var tlsName string
-	if dsn.CA != "" && dsn.Cert != "" && dsn.Key != "" {
-		certPool := x509.NewCertPool()
-		if ok := certPool.AppendCertsFromPEM([]byte(dsn.CA)); !ok {
-			return "", fmt.Errorf("failed to append ca certs")
+	cfg, err := newMySQLConfig(dsn)
+	if err != nil {
+		return "", err
+	}
+	return cfg.FormatDSN(), nil
+}
+
+func MySQLConnector(dsn DSN) (driver.Connector, error) {
+	cfg, err := newMySQLConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := mmsql.NewConnector(cfg)
+	if err != nil {
+		return nil, errors.New("invalid MySQL connection configuration")
+	}
+	return connector, nil
+}
+
+func newMySQLConfig(dsn DSN) (*mmsql.Config, error) {
+	if dsn.DBType == DBTypePostgreSQL {
+		return nil, errors.New("PostgreSQL requires connection.postgres; use ConnectPostgreSQL")
+	}
+	var tlsConfig *tls.Config
+	if dsn.CA != "" || dsn.Cert != "" || dsn.Key != "" {
+		if (dsn.Cert == "") != (dsn.Key == "") {
+			return nil, errors.New("MySQL TLS client certificate and key must be configured together")
 		}
-		certs, err := tls.X509KeyPair([]byte(dsn.Cert), []byte(dsn.Key))
-		if err != nil {
-			return "", err
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: strings.Trim(dsn.Host, "[]")}
+		if dsn.CA != "" {
+			tlsConfig.RootCAs = x509.NewCertPool()
+			if !tlsConfig.RootCAs.AppendCertsFromPEM([]byte(dsn.CA)) {
+				return nil, errors.New("invalid MySQL TLS CA certificate")
+			}
 		}
-		// 不关闭证书校验：否则管理员配置的 CA 形同虚设，
-		// 中间人可伪装成数据库骗取数据源明文口令与全部 SQL 内容。
-		// 配置名按证书内容派生，避免多个数据源共用同一个名字互相覆盖。
-		sum := sha256.Sum256([]byte(dsn.CA + dsn.Cert + dsn.Key))
-		tlsName = "yearning-" + hex.EncodeToString(sum[:8])
-		if err := mmsql.RegisterTLSConfig(tlsName, &tls.Config{
-			RootCAs:      certPool,
-			Certificates: []tls.Certificate{certs},
-		}); err != nil {
-			return "", err
+		if dsn.Cert != "" {
+			certs, err := tls.X509KeyPair([]byte(dsn.Cert), []byte(dsn.Key))
+			if err != nil {
+				return nil, errors.New("invalid MySQL TLS client certificate or key")
+			}
+			tlsConfig.Certificates = []tls.Certificate{certs}
 		}
+
 	}
 	cfg := mmsql.Config{
 		User:                 dsn.Username,
 		Passwd:               dsn.Password,
-		Addr:                 fmt.Sprintf("%s:%d", dsn.Host, dsn.Port), //IP:PORT
+		Addr:                 net.JoinHostPort(strings.Trim(dsn.Host, "[]"), fmt.Sprint(dsn.Port)), //IP:PORT
 		Net:                  "tcp",
 		DBName:               dsn.DBName,
 		Loc:                  time.Local,
 		AllowNativePasswords: true,
 		ParseTime:            true,
 	}
-	if tlsName != "" {
-		cfg.TLSConfig = tlsName
+	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 5*time.Second, 30*time.Second, 30*time.Second
+	cfg.TLS = tlsConfig
+	if tlsConfig != nil {
+		cfg.TLSConfig = "true"
 	}
-	return cfg.FormatDSN(), nil
+	return &cfg, nil
 }

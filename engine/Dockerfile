@@ -3,7 +3,7 @@
 # 运行时为 distroless：无 shell，无 curl，只能看日志排查
 
 # build stage
-FROM golang:1.27 AS build
+FROM golang:1.27.4 AS build
 ARG GOPROXY_URL=https://goproxy.cn,direct
 ENV GOPROXY=$GOPROXY_URL \
     CGO_ENABLED=0

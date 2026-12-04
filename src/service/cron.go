@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/cookieY/yee/logger"
 	"github.com/robfig/cron/v3"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,7 +67,7 @@ func cronTabDelayOrder() {
 				// 此时这里不能再动状态
 				oscAsync, execErr := audit.ExecuteWorkOrder(&order, "DelayScheduler")
 				if execErr != nil {
-					logger.DefaultLogger.Errorf("延迟工单 %s 执行失败: %v", order.WorkId, execErr)
+					slog.Error("scheduled_order_execution_failed", "order_id", order.WorkId)
 				}
 				if !oscAsync {
 					audit.FinalizeExecution(order.WorkId, execErr)

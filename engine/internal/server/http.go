@@ -3,6 +3,8 @@ package server
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -45,8 +47,10 @@ func NewHandler(eng *Engine, token string) http.Handler {
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(bearerToken(r)), []byte(token)) != 1 {
+			start := time.Now()
 			writeError(w, http.StatusUnauthorized,
 				"无效或缺失的引擎访问令牌(需 Header authorization: Bearer <token>)")
+			observeRequest(rpcMethod(r.URL.Path), time.Since(start), http.StatusUnauthorized, true)
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -95,8 +99,13 @@ func (h *handler) query(w http.ResponseWriter, r *http.Request) {
 // decode 请求体解码:64MB 上限 + JSON。失败即 400,不再进入业务逻辑。
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxMsgSize)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "请求体解析失败: "+err.Error())
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "请求体必须且只能包含一个 JSON 对象")
 		return false
 	}
 	return true
@@ -105,12 +114,48 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 // reply 业务响应:实现层返回 error 属内部失败(500);业务失败(审核不通过、
 // 执行出错)由实现层以 rep.Ok=false / rep.Error 表达,照常 200 返回。
 func reply(w http.ResponseWriter, rep any, err error) {
+	if sw, ok := w.(*statusWriter); ok {
+		sw.failed = err != nil || businessFailed(rep)
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "引擎内部处理失败")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(rep)
+	if err := json.NewEncoder(w).Encode(rep); err != nil {
+		if sw, ok := w.(*statusWriter); ok {
+			sw.failed = true
+		}
+	}
+}
+
+func businessFailed(rep any) bool {
+	var records []*api.Record
+	switch v := rep.(type) {
+	case *api.CheckReply:
+		if v == nil || !v.Ok || v.Error != "" {
+			return true
+		}
+		records = v.Records
+	case *api.QueryReply:
+		if v == nil || !v.Ok || v.Error != "" {
+			return true
+		}
+		records = v.Records
+	case *api.ExecReply:
+		if v == nil || !v.Ok || v.Error != "" {
+			return true
+		}
+		records = v.Records
+	case *api.MergeAlterTablesReply:
+		return v == nil || !v.Ok || v.Error != ""
+	}
+	for _, record := range records {
+		if record != nil && record.Level == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {
@@ -122,7 +167,8 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 // timed 计时埋点:统计业务处理本身的耗时(认证通过之后,与原拦截器一致)。
 type statusWriter struct {
 	http.ResponseWriter
-	code int
+	code   int
+	failed bool
 }
 
 func (s *statusWriter) WriteHeader(c int) {
@@ -134,8 +180,40 @@ func timed(method string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		defer func() {
+			if recover() != nil {
+				sw.failed = true
+				writeError(sw, http.StatusInternalServerError, "引擎内部处理失败")
+			}
+			observeRequest(method, time.Since(start), sw.code, sw.failed)
+		}()
 		next(sw, r)
-		emetrics.ObserveRPC(method, time.Since(start), sw.code < http.StatusInternalServerError)
+	}
+}
+
+func observeRequest(method string, duration time.Duration, status int, failed bool) {
+	ok := status < http.StatusBadRequest && !failed
+	emetrics.ObserveRPC(method, duration, ok)
+	// Only bounded metadata is logged; SQL, credentials and database errors stay out.
+	if ok {
+		slog.Info("engine request completed", "method", method, "status", status, "result", "ok", "duration_ms", duration.Milliseconds())
+	} else {
+		slog.Warn("engine request failed", "method", method, "status", status, "result", "error", "duration_ms", duration.Milliseconds())
+	}
+}
+
+func rpcMethod(path string) string {
+	switch path {
+	case "/v1/check":
+		return "Check"
+	case "/v1/query":
+		return "Query"
+	case "/v1/exec":
+		return "Exec"
+	case "/v1/merge-alter-tables":
+		return "MergeAlterTables"
+	default:
+		return "Other"
 	}
 }
 

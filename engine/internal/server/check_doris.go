@@ -37,7 +37,7 @@ func checkDoris(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
 	var native *nativeSQLSession
 	defer func() {
 		if native != nil {
-			native.conn.Close()
+			native.Close()
 		}
 	}()
 	for _, text := range stmts {

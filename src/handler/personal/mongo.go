@@ -80,7 +80,7 @@ func socketMongoResults(c yee.Context, ws *websocket.Conn, u model.CoreDataSourc
 			c.Logger().Error(err)
 			return
 		}
-		d, ok := permitQueryOrder(user)
+		d, ok := permitSourceQueryOrder(user, u.SourceId)
 		if !ok {
 			_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Status: true}))
 			continue
@@ -178,7 +178,13 @@ func checkQueryPolicy(ctx context.Context, source *model.CoreDataSource, schema,
 // runMongoCommand 执行一条 MongoDB 命令并转成前端表格契约。
 // 命令就是 db.runCommand 的 JSON 体（如 {"find":"users","filter":{},"limit":10}）：
 // 透传命令而非自造查询语法，find / aggregate / count / distinct 等原生能力不需要额外解析器。
-func runMongoCommand(client *mongo.Client, schema, command, insulateWordList string) (*Query, error) {
+func runMongoCommand(client *mongo.Client, schema, command, insulateWordList string) (result *Query, runErr error) {
+	defer func(start time.Time) { recordQueryExecution(model.DBTypeMongoDB, start, runErr) }(time.Now())
+	defer func() {
+		if runErr != nil && len(lowerList(strings.Split(insulateWordList, ","))) > 0 {
+			runErr = errors.New("受保护数据源查询失败，请检查命令、权限及数据类型")
+		}
+	}()
 	if !factory.IsValidIdentifier(schema) {
 		return nil, errors.New(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE))
 	}
@@ -220,8 +226,22 @@ func runMongoCommand(client *mongo.Client, schema, command, insulateWordList str
 		return nil, errors.New("MongoDB 查询响应超过字节预算")
 	}
 
-	// 脱敏沿用 SQL 版那一套：按字段名比对（大小写不敏感）
-	spec := MultiSQLRunner{InsulateWordList: factory.MapOn(lowerList(strings.Split(insulateWordList, ",")))}
+	return mongoQueryResult(raw, limit, insulateWordList), nil
+}
+
+func mongoQueryResult(raw bson.M, limit uint64, insulateWordList string) *Query {
+	// Aggregation and views can move sensitive values into arbitrary values or keys.
+	// Without provenance a configured policy returns a fixed placeholder column.
+	if len(lowerList(strings.Split(insulateWordList, ","))) > 0 {
+		query := &Query{Field: []map[string]interface{}{{"title": "result", "dataIndex": "result", "width": 200, "fixed": "left"}}}
+		for range mongoRows(raw) {
+			if uint64(len(query.Data)) >= limit {
+				break
+			}
+			query.Data = append(query.Data, map[string]interface{}{"result": i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)})
+		}
+		return query
+	}
 
 	query := new(Query)
 	fields := make(map[string]struct{})
@@ -237,10 +257,6 @@ func runMongoCommand(client *mongo.Client, schema, command, insulateWordList str
 					"title": k, "dataIndex": k, "width": 200, "resizable": true, "ellipsis": true,
 				})
 			}
-			if spec.excludeFieldContext(k) {
-				out[k] = i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD)
-				continue
-			}
 			out[k] = mongoDisplay(v)
 		}
 		query.Data = append(query.Data, out)
@@ -252,7 +268,7 @@ func runMongoCommand(client *mongo.Client, schema, command, insulateWordList str
 	if len(query.Field) > 0 {
 		query.Field[0]["fixed"] = "left"
 	}
-	return query, nil
+	return query
 }
 
 // mongoRows 取命令响应里的行集：cursor.firstBatch 是 find / aggregate 的结果，

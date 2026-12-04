@@ -18,11 +18,13 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/lib/pusher"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"context"
+	"database/sql"
 	"engine/rediscommand"
 	"errors"
 	"github.com/cookieY/sqlx"
@@ -32,6 +34,7 @@ import (
 	"golang.org/x/net/websocket"
 	"gorm.io/gorm"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -128,7 +131,10 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 	var u model.CoreDataSource
 
-	model.DB().Where("source_id =?", c.QueryParam("source_id")).First(&u)
+	resultSource := model.DB().Where("source_id =?", c.QueryParam("source_id")).First(&u)
+	if resultSource.Error != nil || !queryMetadataPermitted(c, u.SourceId) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(querySourceDeniedMessage(u.DBType)))
+	}
 
 	// MongoDB 没有 SHOW DATABASES 这类元数据语句，走独立实现
 	if u.DBType == model.DBTypeMongoDB {
@@ -142,9 +148,6 @@ func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 
 	// Redis 同理：没有 SHOW DATABASES，「库」是 db0..dbN 的编号选择器
 	if u.DBType == model.DBTypeRedis {
-		if !redisMetadataPermitted(c, u.SourceId) {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
-		}
 		list, redisErr := FetchRedisDatabaseInfo(&u)
 		if redisErr != nil {
 			c.Logger().Error(redisErr.Error())
@@ -155,9 +158,6 @@ func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 
 	// PostgreSQL 没有 SHOW DATABASES，「库」映射为 schema
 	if u.DBType == model.DBTypePostgreSQL {
-		if !redisMetadataPermitted(c, u.SourceId) {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 PostgreSQL 数据源"))
-		}
 		list, postgresqlErr := FetchPostgreSQLSchemaInfo(&u)
 		if postgresqlErr != nil {
 			c.Logger().Error(postgresqlErr.Error())
@@ -188,7 +188,7 @@ func FetchRedisKeyDetail(c yee.Context) (err error) {
 	if sourceId == "" || key == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
-	if !redisMetadataPermitted(c, sourceId) || (model.GloOther.Load().Query && queryOrder.SourceId != sourceId) {
+	if !queryMetadataPermitted(c, sourceId) || (model.GloOther.Load().Query && queryOrder.SourceId != sourceId) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
 	}
 	var u model.CoreDataSource
@@ -217,7 +217,10 @@ func FetchQueryTableInfo(c yee.Context) (err error) {
 
 	var u model.CoreDataSource
 
-	model.DB().Where("source_id =?", unescape).First(&u)
+	resultSource := model.DB().Where("source_id =?", unescape).First(&u)
+	if resultSource.Error != nil || !queryMetadataPermitted(c, u.SourceId) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(querySourceDeniedMessage(u.DBType)))
+	}
 
 	if u.DBType == model.DBTypeMongoDB {
 		list, mongoErr := FetchMongoCollectionInfo(&u, t)
@@ -230,9 +233,6 @@ func FetchQueryTableInfo(c yee.Context) (err error) {
 
 	// Redis 的「表」是键名（SCAN 抽样，不遍历整个键空间）
 	if u.DBType == model.DBTypeRedis {
-		if !redisMetadataPermitted(c, u.SourceId) {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
-		}
 		list, redisErr := FetchRedisKeyInfo(&u, t)
 		if redisErr != nil {
 			c.Logger().Error(redisErr.Error())
@@ -243,9 +243,6 @@ func FetchQueryTableInfo(c yee.Context) (err error) {
 
 	// PostgreSQL 的「表」是 schema 下的表
 	if u.DBType == model.DBTypePostgreSQL {
-		if !redisMetadataPermitted(c, u.SourceId) {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 PostgreSQL 数据源"))
-		}
 		list, postgresqlErr := FetchPostgreSQLTableInfo(&u, t)
 		if postgresqlErr != nil {
 			c.Logger().Error(postgresqlErr.Error())
@@ -323,7 +320,7 @@ func SocketQueryResults(c yee.Context) (err error) {
 				}
 				core.db = sqlx.NewDb(pool, "pgx")
 			} else {
-				dsn, err := model.InitDSN(model.DSN{
+				connector, err := model.MySQLConnector(model.DSN{
 					Username: u.Username,
 					Password: enc.Decrypt(model.C.General.SecretKey, u.Password),
 					Host:     u.IP,
@@ -338,10 +335,16 @@ func SocketQueryResults(c yee.Context) (err error) {
 					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
 					return
 				}
-				core.db, err = sqlx.Connect("mysql", dsn)
+				core.db = sqlx.NewDb(sql.OpenDB(connector), "mysql")
+				core.db.SetConnMaxIdleTime(time.Minute)
+				core.db.SetConnMaxLifetime(3 * time.Minute)
+				core.db.SetMaxOpenConns(20)
+				core.db.SetMaxIdleConns(5)
+				err = core.db.Ping()
 				if err != nil {
-					c.Logger().Error(err)
-					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
+					core.db.Close()
+					slog.Warn("query_connection_failed", "engine", "mysql")
+					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: "数据源连接失败，请检查连接配置和网络"}))
 					return
 				}
 			}
@@ -367,7 +370,7 @@ func SocketQueryResults(c yee.Context) (err error) {
 				msg.MultiSQLRunner = []MultiSQLRunner{}
 				clock := time.Now()
 				// 无已通过的申请、或申请已到期：回 status，由前端提示重新申请
-				d, ok := permitQueryOrder(user)
+				d, ok := permitSourceQueryOrder(user, u.SourceId)
 				if !ok {
 					if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Status: true})); err != nil {
 						c.Logger().Error(err)
@@ -419,21 +422,52 @@ func UndoQueryOrder(c yee.Context) (err error) {
 // 申请超期时顺手置为已结束并返回 false；SQL 与 MongoDB 两条查询路径共用。
 func permitQueryOrder(user string) (model.CoreQueryOrder, bool) {
 	var d model.CoreQueryOrder
-	if err := model.DB().Where("username =? AND status =?", user, 2).Last(&d).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if user == "" {
+		return d, false
+	}
+	if err := model.DB().Where("username =? AND status =?", user, 2).Last(&d).Error; err != nil {
 		return d, false
 	}
 	if factory.TimeDifference(d.ApprovalTime) {
-		model.DB().Model(model.CoreQueryOrder{}).Where("username =?", user).Updates(&model.CoreQueryOrder{Status: 3})
+		model.DB().Model(model.CoreQueryOrder{}).Where("work_id = ? AND username = ? AND status = ?", d.WorkId, user, 2).Updates(&model.CoreQueryOrder{Status: 3})
 		return d, false
 	}
 	return d, true
+}
+
+func querySourceDeniedMessage(kind int) string {
+	switch kind {
+	case model.DBTypeRedis:
+		return "无权访问该 Redis 数据源"
+	case model.DBTypePostgreSQL:
+		return "无权访问该 PostgreSQL 数据源"
+	default:
+		return "无权访问该数据源"
+	}
+}
+
+func queryMetadataPermitted(c yee.Context, sourceID string) bool {
+	user := new(factory.Token).JwtParse(c).Username
+	return user != "" && sourceID != "" && permission.NewPermissionService(model.DB()).Equal(&permission.Control{
+		User: user, Kind: vars.QUERY, SourceId: sourceID,
+	})
+}
+
+// Every command on an open websocket must still belong to its current approval
+// and source grant; approvals can change while a connection stays open.
+func permitSourceQueryOrder(user, sourceID string) (model.CoreQueryOrder, bool) {
+	d, ok := permitQueryOrder(user)
+	if !ok || sourceID == "" || (model.GloOther.Load().Query && d.SourceId != sourceID) {
+		return d, false
+	}
+	return d, permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: vars.QUERY, SourceId: sourceID})
 }
 
 // saveQueryRecord 落一条查询审计记录。同步写：异步时进程异常退出会丢掉这条日志，
 // 而查询日志本身就是审计依据，单行插入的开销可以忽略。
 // audit 是查询侧规则审核的命中说明（SQL 路径传空串）。
 func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost int, audit string) {
-	model.DB().Create(&model.CoreQueryRecord{
+	result := model.DB().Create(&model.CoreQueryRecord{
 		WorkId: d.WorkId,
 		SQL:    sql,
 		ExTime: cost,
@@ -442,4 +476,8 @@ func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost in
 		Schema: schema,
 		Audit:  audit,
 	})
+	if result.Error != nil {
+		metrics.QueryAuditFailuresTotal.Inc()
+		slog.Error("query audit persistence failed", "event", "query_audit_persist_failed", "work_id", d.WorkId)
+	}
 }

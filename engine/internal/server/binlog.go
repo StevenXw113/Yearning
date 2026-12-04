@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"database/sql"
 	"fmt"
 	"math/rand"
@@ -81,39 +79,17 @@ func newBinlogCapture(ctx context.Context, src *api.DataSource, db *sql.DB, meta
 	}
 	// 复制流与 SQL 连接同源：数据源配了 TLS 时复制流也走 TLS，
 	// 否则口令与整段行数据在复制连接上明文传输
-	if tc := binlogTLSConfig(src); tc != nil {
-		cfg.TLSConfig = tc
+	tc, err := mysqlTLSConfig(src)
+	if err != nil {
+		return nil, false
 	}
+	cfg.TLSConfig = tc
 	return &binlogCapture{
 		cfg:    cfg,
 		meta:   meta,
 		tables: tables,
 		start:  start,
 	}, true
-}
-
-// binlogTLSConfig 按 DataSource 的 CA / 客户端证书构造复制流 TLS 配置。
-// CA 或证书对非法（解析失败）时返回 nil：退回明文与旧行为一致，由抓取失败路径兜底。
-func binlogTLSConfig(src *api.DataSource) *tls.Config {
-	if src.Ca == "" && src.Cert == "" && src.Key == "" {
-		return nil
-	}
-	cfg := &tls.Config{ServerName: src.Ip}
-	if src.Ca != "" {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM([]byte(src.Ca)) {
-			return nil
-		}
-		cfg.RootCAs = pool
-	}
-	if src.Cert != "" && src.Key != "" {
-		cert, err := tls.X509KeyPair([]byte(src.Cert), []byte(src.Key))
-		if err != nil {
-			return nil
-		}
-		cfg.Certificates = []tls.Certificate{cert}
-	}
-	return cfg
 }
 
 // masterStatus 读取当前 binlog 位点。未开 binlog 或无 REPLICATION CLIENT 权限时返回 false。
