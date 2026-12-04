@@ -1,0 +1,179 @@
+-test.shuffle 1796379846389938829
+=== RUN   TestRedisLuaIntegration
+    exec_integration_test.go:87: executing Lua against Redis 7.4.12, DB 0
+=== RUN   TestRedisLuaIntegration/five_types
+=== RUN   TestRedisLuaIntegration/five_types/string
+=== RUN   TestRedisLuaIntegration/five_types/list
+=== RUN   TestRedisLuaIntegration/five_types/set
+=== RUN   TestRedisLuaIntegration/five_types/hash
+=== RUN   TestRedisLuaIntegration/five_types/zset
+=== RUN   TestRedisLuaIntegration/budget_rejections
+=== RUN   TestRedisLuaIntegration/budget_rejections/list
+=== RUN   TestRedisLuaIntegration/budget_rejections/set
+=== RUN   TestRedisLuaIntegration/budget_rejections/hash
+=== RUN   TestRedisLuaIntegration/budget_rejections/zset
+=== RUN   TestRedisLuaIntegration/absolute_expiry
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/keys_1000_and_1001
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/items_10000_and_10001
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/value_1MiB_and_over
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/total_16MiB
+=== RUN   TestRedisLuaIntegration/post_budget_failure_is_partial
+=== RUN   TestRedisLuaIntegration/reviewed_recovery_restores_binary_and_absolute_expiry
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_false
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_true
+=== RUN   TestRedisLuaIntegration/copy_preserves_source_and_snapshots_destination_only
+=== RUN   TestRedisLuaIntegration/hash_field_expiry_rejected_before_write
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes/NX
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes/XX
+=== NAME  TestRedisLuaIntegration
+    exec_integration_test.go:101: retained Redis prefix=yearning:redis-lua-test:43ef9a798fd7a05c3ee10cca57cff7c2:
+--- PASS: TestRedisLuaIntegration (0.24s)
+    --- PASS: TestRedisLuaIntegration/five_types (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/string (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/list (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/set (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/hash (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/zset (0.00s)
+    --- PASS: TestRedisLuaIntegration/budget_rejections (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/list (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/set (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/hash (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/zset (0.00s)
+    --- PASS: TestRedisLuaIntegration/absolute_expiry (0.00s)
+    --- PASS: TestRedisLuaIntegration/default_snapshot_limits (0.23s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/keys_1000_and_1001 (0.06s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/items_10000_and_10001 (0.03s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/value_1MiB_and_over (0.00s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/total_16MiB (0.14s)
+    --- PASS: TestRedisLuaIntegration/post_budget_failure_is_partial (0.00s)
+    --- PASS: TestRedisLuaIntegration/reviewed_recovery_restores_binary_and_absolute_expiry (0.00s)
+    --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write (0.00s)
+        --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_false (0.00s)
+        --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_true (0.00s)
+    --- PASS: TestRedisLuaIntegration/copy_preserves_source_and_snapshots_destination_only (0.00s)
+    --- PASS: TestRedisLuaIntegration/hash_field_expiry_rejected_before_write (0.00s)
+    --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes (0.00s)
+        --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes/NX (0.00s)
+        --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes/XX (0.00s)
+=== RUN   TestRedisLuaIntegration
+    exec_integration_test.go:87: executing Lua against Redis 7.4.12, DB 0
+=== RUN   TestRedisLuaIntegration/five_types
+=== RUN   TestRedisLuaIntegration/five_types/string
+=== RUN   TestRedisLuaIntegration/five_types/list
+=== RUN   TestRedisLuaIntegration/five_types/set
+=== RUN   TestRedisLuaIntegration/five_types/hash
+=== RUN   TestRedisLuaIntegration/five_types/zset
+=== RUN   TestRedisLuaIntegration/budget_rejections
+=== RUN   TestRedisLuaIntegration/budget_rejections/list
+=== RUN   TestRedisLuaIntegration/budget_rejections/set
+=== RUN   TestRedisLuaIntegration/budget_rejections/hash
+=== RUN   TestRedisLuaIntegration/budget_rejections/zset
+=== RUN   TestRedisLuaIntegration/absolute_expiry
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/keys_1000_and_1001
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/items_10000_and_10001
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/value_1MiB_and_over
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/total_16MiB
+=== RUN   TestRedisLuaIntegration/post_budget_failure_is_partial
+=== RUN   TestRedisLuaIntegration/reviewed_recovery_restores_binary_and_absolute_expiry
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_false
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_true
+=== RUN   TestRedisLuaIntegration/copy_preserves_source_and_snapshots_destination_only
+=== RUN   TestRedisLuaIntegration/hash_field_expiry_rejected_before_write
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes/NX
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes/XX
+=== NAME  TestRedisLuaIntegration
+    exec_integration_test.go:101: retained Redis prefix=yearning:redis-lua-test:18f0406e9d81f27eda72e5ec4b28d779:
+--- PASS: TestRedisLuaIntegration (0.25s)
+    --- PASS: TestRedisLuaIntegration/five_types (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/string (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/list (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/set (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/hash (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/zset (0.00s)
+    --- PASS: TestRedisLuaIntegration/budget_rejections (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/list (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/set (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/hash (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/zset (0.00s)
+    --- PASS: TestRedisLuaIntegration/absolute_expiry (0.00s)
+    --- PASS: TestRedisLuaIntegration/default_snapshot_limits (0.24s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/keys_1000_and_1001 (0.07s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/items_10000_and_10001 (0.03s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/value_1MiB_and_over (0.00s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/total_16MiB (0.13s)
+    --- PASS: TestRedisLuaIntegration/post_budget_failure_is_partial (0.00s)
+    --- PASS: TestRedisLuaIntegration/reviewed_recovery_restores_binary_and_absolute_expiry (0.00s)
+    --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write (0.00s)
+        --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_false (0.00s)
+        --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_true (0.00s)
+    --- PASS: TestRedisLuaIntegration/copy_preserves_source_and_snapshots_destination_only (0.00s)
+    --- PASS: TestRedisLuaIntegration/hash_field_expiry_rejected_before_write (0.00s)
+    --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes (0.00s)
+        --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes/NX (0.00s)
+        --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes/XX (0.00s)
+=== RUN   TestRedisLuaIntegration
+    exec_integration_test.go:87: executing Lua against Redis 7.4.12, DB 0
+=== RUN   TestRedisLuaIntegration/five_types
+=== RUN   TestRedisLuaIntegration/five_types/string
+=== RUN   TestRedisLuaIntegration/five_types/list
+=== RUN   TestRedisLuaIntegration/five_types/set
+=== RUN   TestRedisLuaIntegration/five_types/hash
+=== RUN   TestRedisLuaIntegration/five_types/zset
+=== RUN   TestRedisLuaIntegration/budget_rejections
+=== RUN   TestRedisLuaIntegration/budget_rejections/list
+=== RUN   TestRedisLuaIntegration/budget_rejections/set
+=== RUN   TestRedisLuaIntegration/budget_rejections/hash
+=== RUN   TestRedisLuaIntegration/budget_rejections/zset
+=== RUN   TestRedisLuaIntegration/absolute_expiry
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/keys_1000_and_1001
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/items_10000_and_10001
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/value_1MiB_and_over
+=== RUN   TestRedisLuaIntegration/default_snapshot_limits/total_16MiB
+=== RUN   TestRedisLuaIntegration/post_budget_failure_is_partial
+=== RUN   TestRedisLuaIntegration/reviewed_recovery_restores_binary_and_absolute_expiry
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_false
+=== RUN   TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_true
+=== RUN   TestRedisLuaIntegration/copy_preserves_source_and_snapshots_destination_only
+=== RUN   TestRedisLuaIntegration/hash_field_expiry_rejected_before_write
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes/NX
+=== RUN   TestRedisLuaIntegration/conditional_set_zero_changes/XX
+=== NAME  TestRedisLuaIntegration
+    exec_integration_test.go:101: retained Redis prefix=yearning:redis-lua-test:4e8d502cbf0a8c1e3ad819157423aa6d:
+--- PASS: TestRedisLuaIntegration (0.24s)
+    --- PASS: TestRedisLuaIntegration/five_types (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/string (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/list (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/set (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/hash (0.00s)
+        --- PASS: TestRedisLuaIntegration/five_types/zset (0.00s)
+    --- PASS: TestRedisLuaIntegration/budget_rejections (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/list (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/set (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/hash (0.00s)
+        --- PASS: TestRedisLuaIntegration/budget_rejections/zset (0.00s)
+    --- PASS: TestRedisLuaIntegration/absolute_expiry (0.00s)
+    --- PASS: TestRedisLuaIntegration/default_snapshot_limits (0.23s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/keys_1000_and_1001 (0.07s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/items_10000_and_10001 (0.03s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/value_1MiB_and_over (0.00s)
+        --- PASS: TestRedisLuaIntegration/default_snapshot_limits/total_16MiB (0.13s)
+    --- PASS: TestRedisLuaIntegration/post_budget_failure_is_partial (0.00s)
+    --- PASS: TestRedisLuaIntegration/reviewed_recovery_restores_binary_and_absolute_expiry (0.00s)
+    --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write (0.00s)
+        --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_false (0.00s)
+        --- PASS: TestRedisLuaIntegration/copy_rejects_unsupported_source_before_write/destination_exists_true (0.00s)
+    --- PASS: TestRedisLuaIntegration/copy_preserves_source_and_snapshots_destination_only (0.00s)
+    --- PASS: TestRedisLuaIntegration/hash_field_expiry_rejected_before_write (0.00s)
+    --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes (0.00s)
+        --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes/NX (0.00s)
+        --- PASS: TestRedisLuaIntegration/conditional_set_zero_changes/XX (0.00s)
+PASS

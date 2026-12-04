@@ -1,0 +1,17 @@
+-test.shuffle 1796379847654912795
+=== RUN   TestQueryGuardLive
+=== RUN   TestQueryGuardLive/mysql
+    live_test.go:147: retained MYSQL fixture: guard_live_18ee05f42d318997
+--- PASS: TestQueryGuardLive (0.06s)
+    --- PASS: TestQueryGuardLive/mysql (0.06s)
+=== RUN   TestQueryGuardLive
+=== RUN   TestQueryGuardLive/mysql
+    live_test.go:147: retained MYSQL fixture: guard_live_18ee05f430f14abc
+--- PASS: TestQueryGuardLive (0.05s)
+    --- PASS: TestQueryGuardLive/mysql (0.05s)
+=== RUN   TestQueryGuardLive
+=== RUN   TestQueryGuardLive/mysql
+    live_test.go:147: retained MYSQL fixture: guard_live_18ee05f433adcb16
+--- PASS: TestQueryGuardLive (0.04s)
+    --- PASS: TestQueryGuardLive/mysql (0.04s)
+PASS

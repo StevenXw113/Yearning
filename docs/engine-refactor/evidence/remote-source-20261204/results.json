@@ -1,0 +1,92 @@
+[
+  {
+    "suite": "redis-engine",
+    "exit_code": 0,
+    "passed_events": 21,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.04,
+    "ok": true
+  },
+  {
+    "suite": "redis-lua",
+    "exit_code": 0,
+    "passed_events": 84,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.74,
+    "ok": true
+  },
+  {
+    "suite": "redis-lost-ack",
+    "exit_code": 0,
+    "passed_events": 3,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.01,
+    "ok": true
+  },
+  {
+    "suite": "redis-query",
+    "exit_code": 0,
+    "passed_events": 3,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.01,
+    "ok": true
+  },
+  {
+    "suite": "cluster-engine",
+    "exit_code": 0,
+    "passed_events": 21,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.16,
+    "ok": true
+  },
+  {
+    "suite": "cluster-metadata",
+    "exit_code": 0,
+    "passed_events": 3,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.04,
+    "ok": true
+  },
+  {
+    "suite": "cluster-query",
+    "exit_code": 0,
+    "passed_events": 3,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.02,
+    "ok": true
+  },
+  {
+    "suite": "mysql-audit",
+    "exit_code": 0,
+    "passed_events": 60,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.29,
+    "ok": true
+  },
+  {
+    "suite": "mysql-guard",
+    "exit_code": 0,
+    "passed_events": 6,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.15,
+    "ok": true
+  },
+  {
+    "suite": "mysql-masking",
+    "exit_code": 0,
+    "passed_events": 6,
+    "failed_events": 0,
+    "skipped_events": 0,
+    "seconds": 0.13,
+    "ok": true
+  }
+]

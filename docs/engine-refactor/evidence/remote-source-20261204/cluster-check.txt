@@ -1,0 +1,28 @@
+127.0.0.1:17003 (843f9126...) -> 140 keys | 5461 slots | 1 slaves.
+127.0.0.1:17002 (ba3793d0...) -> 130 keys | 5462 slots | 1 slaves.
+127.0.0.1:17006 (d06fb688...) -> 127 keys | 5461 slots | 1 slaves.
+[OK] 397 keys in 3 masters.
+0.02 keys per slot on average.
+>>> Performing Cluster Check (using node 127.0.0.1:17001)
+S: 3cd945b2c33055e69091be1962796c2763e1c7c0 127.0.0.1:17001
+   slots: (0 slots) slave
+   replicates d06fb6883617272c581e7fc1c0678e74f80bf2b8
+M: 843f91265b6b042e9615054d64a7b9ca14a8d071 127.0.0.1:17003
+   slots:[10923-16383] (5461 slots) master
+   1 additional replica(s)
+M: ba3793d04a271c05c736b91893ffe0aaaf3ba832 127.0.0.1:17002
+   slots:[5461-10922] (5462 slots) master
+   1 additional replica(s)
+M: d06fb6883617272c581e7fc1c0678e74f80bf2b8 127.0.0.1:17006
+   slots:[0-5460] (5461 slots) master
+   1 additional replica(s)
+S: 554ca9490efe2cc0863d4295b2111079bb1d97cc 127.0.0.1:17004
+   slots: (0 slots) slave
+   replicates ba3793d04a271c05c736b91893ffe0aaaf3ba832
+S: 884676960242cf6c9fc5bb7e04f28dcdd0322ae3 127.0.0.1:17005
+   slots: (0 slots) slave
+   replicates 843f91265b6b042e9615054d64a7b9ca14a8d071
+[OK] All nodes agree about slots configuration.
+>>> Check for open slots...
+>>> Check slots coverage...
+[OK] All 16384 slots covered.

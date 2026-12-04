@@ -1,0 +1,122 @@
+-test.shuffle 1796379847364708910
+=== RUN   TestNativeAudit
+=== RUN   TestNativeAudit/mysql
+=== RUN   TestNativeAudit/mysql/valid
+=== RUN   TestNativeAudit/mysql/syntax
+=== RUN   TestNativeAudit/mysql/missing-table
+=== RUN   TestNativeAudit/mysql/where-rule
+=== RUN   TestNativeAudit/mysql/valid-update
+=== RUN   TestNativeAudit/mysql/warning
+=== RUN   TestNativeAudit/mysql/observe
+=== RUN   TestNativeAudit/mysql/insert-limit
+=== RUN   TestNativeAudit/mysql/ddl-prepare
+=== RUN   TestNativeAudit/mysql/ddl-alter
+=== RUN   TestNativeAudit/mysql/ddl-drop
+=== RUN   TestNativeAudit/mysql/drop-comments
+=== RUN   TestNativeAudit/mysql/truncate-comments
+=== RUN   TestNativeAudit/mysql/keywords
+=== RUN   TestNativeAudit/mysql/reserved-name
+=== RUN   TestNativeAudit/mysql/execute-commit
+=== RUN   TestNativeAudit/mysql/execute-syntax-rollback
+=== RUN   TestNativeAudit/mysql/execute-limit-rollback
+--- PASS: TestNativeAudit (0.06s)
+    --- PASS: TestNativeAudit/mysql (0.06s)
+        --- PASS: TestNativeAudit/mysql/valid (0.00s)
+        --- PASS: TestNativeAudit/mysql/syntax (0.00s)
+        --- PASS: TestNativeAudit/mysql/missing-table (0.00s)
+        --- PASS: TestNativeAudit/mysql/where-rule (0.00s)
+        --- PASS: TestNativeAudit/mysql/valid-update (0.00s)
+        --- PASS: TestNativeAudit/mysql/warning (0.00s)
+        --- PASS: TestNativeAudit/mysql/observe (0.00s)
+        --- PASS: TestNativeAudit/mysql/insert-limit (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-prepare (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-alter (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-drop (0.00s)
+        --- PASS: TestNativeAudit/mysql/drop-comments (0.00s)
+        --- PASS: TestNativeAudit/mysql/truncate-comments (0.00s)
+        --- PASS: TestNativeAudit/mysql/keywords (0.00s)
+        --- PASS: TestNativeAudit/mysql/reserved-name (0.00s)
+        --- PASS: TestNativeAudit/mysql/execute-commit (0.00s)
+        --- PASS: TestNativeAudit/mysql/execute-syntax-rollback (0.00s)
+        --- PASS: TestNativeAudit/mysql/execute-limit-rollback (0.00s)
+=== RUN   TestNativeAudit
+=== RUN   TestNativeAudit/mysql
+=== RUN   TestNativeAudit/mysql/valid
+=== RUN   TestNativeAudit/mysql/syntax
+=== RUN   TestNativeAudit/mysql/missing-table
+=== RUN   TestNativeAudit/mysql/where-rule
+=== RUN   TestNativeAudit/mysql/valid-update
+=== RUN   TestNativeAudit/mysql/warning
+=== RUN   TestNativeAudit/mysql/observe
+=== RUN   TestNativeAudit/mysql/insert-limit
+=== RUN   TestNativeAudit/mysql/ddl-prepare
+=== RUN   TestNativeAudit/mysql/ddl-alter
+=== RUN   TestNativeAudit/mysql/ddl-drop
+=== RUN   TestNativeAudit/mysql/drop-comments
+=== RUN   TestNativeAudit/mysql/truncate-comments
+=== RUN   TestNativeAudit/mysql/keywords
+=== RUN   TestNativeAudit/mysql/reserved-name
+=== RUN   TestNativeAudit/mysql/execute-commit
+=== RUN   TestNativeAudit/mysql/execute-syntax-rollback
+=== RUN   TestNativeAudit/mysql/execute-limit-rollback
+--- PASS: TestNativeAudit (0.19s)
+    --- PASS: TestNativeAudit/mysql (0.19s)
+        --- PASS: TestNativeAudit/mysql/valid (0.00s)
+        --- PASS: TestNativeAudit/mysql/syntax (0.00s)
+        --- PASS: TestNativeAudit/mysql/missing-table (0.00s)
+        --- PASS: TestNativeAudit/mysql/where-rule (0.00s)
+        --- PASS: TestNativeAudit/mysql/valid-update (0.00s)
+        --- PASS: TestNativeAudit/mysql/warning (0.00s)
+        --- PASS: TestNativeAudit/mysql/observe (0.00s)
+        --- PASS: TestNativeAudit/mysql/insert-limit (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-prepare (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-alter (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-drop (0.00s)
+        --- PASS: TestNativeAudit/mysql/drop-comments (0.00s)
+        --- PASS: TestNativeAudit/mysql/truncate-comments (0.00s)
+        --- PASS: TestNativeAudit/mysql/keywords (0.00s)
+        --- PASS: TestNativeAudit/mysql/reserved-name (0.00s)
+        --- PASS: TestNativeAudit/mysql/execute-commit (0.15s)
+        --- PASS: TestNativeAudit/mysql/execute-syntax-rollback (0.01s)
+        --- PASS: TestNativeAudit/mysql/execute-limit-rollback (0.00s)
+=== RUN   TestNativeAudit
+=== RUN   TestNativeAudit/mysql
+=== RUN   TestNativeAudit/mysql/valid
+=== RUN   TestNativeAudit/mysql/syntax
+=== RUN   TestNativeAudit/mysql/missing-table
+=== RUN   TestNativeAudit/mysql/where-rule
+=== RUN   TestNativeAudit/mysql/valid-update
+=== RUN   TestNativeAudit/mysql/warning
+=== RUN   TestNativeAudit/mysql/observe
+=== RUN   TestNativeAudit/mysql/insert-limit
+=== RUN   TestNativeAudit/mysql/ddl-prepare
+=== RUN   TestNativeAudit/mysql/ddl-alter
+=== RUN   TestNativeAudit/mysql/ddl-drop
+=== RUN   TestNativeAudit/mysql/drop-comments
+=== RUN   TestNativeAudit/mysql/truncate-comments
+=== RUN   TestNativeAudit/mysql/keywords
+=== RUN   TestNativeAudit/mysql/reserved-name
+=== RUN   TestNativeAudit/mysql/execute-commit
+=== RUN   TestNativeAudit/mysql/execute-syntax-rollback
+=== RUN   TestNativeAudit/mysql/execute-limit-rollback
+--- PASS: TestNativeAudit (0.04s)
+    --- PASS: TestNativeAudit/mysql (0.04s)
+        --- PASS: TestNativeAudit/mysql/valid (0.00s)
+        --- PASS: TestNativeAudit/mysql/syntax (0.00s)
+        --- PASS: TestNativeAudit/mysql/missing-table (0.00s)
+        --- PASS: TestNativeAudit/mysql/where-rule (0.00s)
+        --- PASS: TestNativeAudit/mysql/valid-update (0.00s)
+        --- PASS: TestNativeAudit/mysql/warning (0.00s)
+        --- PASS: TestNativeAudit/mysql/observe (0.00s)
+        --- PASS: TestNativeAudit/mysql/insert-limit (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-prepare (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-alter (0.00s)
+        --- PASS: TestNativeAudit/mysql/ddl-drop (0.00s)
+        --- PASS: TestNativeAudit/mysql/drop-comments (0.00s)
+        --- PASS: TestNativeAudit/mysql/truncate-comments (0.00s)
+        --- PASS: TestNativeAudit/mysql/keywords (0.00s)
+        --- PASS: TestNativeAudit/mysql/reserved-name (0.00s)
+        --- PASS: TestNativeAudit/mysql/execute-commit (0.00s)
+        --- PASS: TestNativeAudit/mysql/execute-syntax-rollback (0.00s)
+        --- PASS: TestNativeAudit/mysql/execute-limit-rollback (0.00s)
+PASS

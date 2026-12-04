@@ -1,0 +1,53 @@
+-test.shuffle 1796379846349613637
+=== RUN   TestRedisLiveIntegration
+    redis_live_test.go:105: real Redis 7.4.12 via shared connection entry; isolated prefix=yearning:redis-engine-test:87f40b7ac86de536a590e03a47b666a1:
+=== RUN   TestRedisLiveIntegration/MSETCheckEstimateAndConfirmedNoOp
+=== RUN   TestRedisLiveIntegration/DB2SelectionAndScopedCleanupPreserveDB0
+=== RUN   TestRedisLiveIntegration/MaxWriteKeysRejectsBeforeWriting
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=false
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=true
+=== NAME  TestRedisLiveIntegration
+    redis_live_test.go:121: retained Redis prefix=yearning:redis-engine-test:87f40b7ac86de536a590e03a47b666a1:
+--- PASS: TestRedisLiveIntegration (0.01s)
+    --- PASS: TestRedisLiveIntegration/MSETCheckEstimateAndConfirmedNoOp (0.00s)
+    --- PASS: TestRedisLiveIntegration/DB2SelectionAndScopedCleanupPreserveDB0 (0.00s)
+    --- PASS: TestRedisLiveIntegration/MaxWriteKeysRejectsBeforeWriting (0.00s)
+    --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges (0.00s)
+        --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=false (0.00s)
+        --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=true (0.00s)
+=== RUN   TestRedisLiveIntegration
+    redis_live_test.go:105: real Redis 7.4.12 via shared connection entry; isolated prefix=yearning:redis-engine-test:53b764a3b6e8be4f25b2794cf9a12332:
+=== RUN   TestRedisLiveIntegration/MSETCheckEstimateAndConfirmedNoOp
+=== RUN   TestRedisLiveIntegration/DB2SelectionAndScopedCleanupPreserveDB0
+=== RUN   TestRedisLiveIntegration/MaxWriteKeysRejectsBeforeWriting
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=false
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=true
+=== NAME  TestRedisLiveIntegration
+    redis_live_test.go:121: retained Redis prefix=yearning:redis-engine-test:53b764a3b6e8be4f25b2794cf9a12332:
+--- PASS: TestRedisLiveIntegration (0.01s)
+    --- PASS: TestRedisLiveIntegration/MSETCheckEstimateAndConfirmedNoOp (0.00s)
+    --- PASS: TestRedisLiveIntegration/DB2SelectionAndScopedCleanupPreserveDB0 (0.00s)
+    --- PASS: TestRedisLiveIntegration/MaxWriteKeysRejectsBeforeWriting (0.00s)
+    --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges (0.00s)
+        --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=false (0.00s)
+        --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=true (0.00s)
+=== RUN   TestRedisLiveIntegration
+    redis_live_test.go:105: real Redis 7.4.12 via shared connection entry; isolated prefix=yearning:redis-engine-test:f5c1a1631f7b53c7a2aff06467838f10:
+=== RUN   TestRedisLiveIntegration/MSETCheckEstimateAndConfirmedNoOp
+=== RUN   TestRedisLiveIntegration/DB2SelectionAndScopedCleanupPreserveDB0
+=== RUN   TestRedisLiveIntegration/MaxWriteKeysRejectsBeforeWriting
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=false
+=== RUN   TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=true
+=== NAME  TestRedisLiveIntegration
+    redis_live_test.go:121: retained Redis prefix=yearning:redis-engine-test:f5c1a1631f7b53c7a2aff06467838f10:
+--- PASS: TestRedisLiveIntegration (0.01s)
+    --- PASS: TestRedisLiveIntegration/MSETCheckEstimateAndConfirmedNoOp (0.00s)
+    --- PASS: TestRedisLiveIntegration/DB2SelectionAndScopedCleanupPreserveDB0 (0.00s)
+    --- PASS: TestRedisLiveIntegration/MaxWriteKeysRejectsBeforeWriting (0.00s)
+    --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges (0.00s)
+        --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=false (0.00s)
+        --- PASS: TestRedisLiveIntegration/COPYStreamSourceRejectedBeforeDestinationChanges/existing=true (0.00s)
+PASS

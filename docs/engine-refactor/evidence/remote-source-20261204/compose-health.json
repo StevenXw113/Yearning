@@ -1,0 +1,58 @@
+[
+  {
+    "Service": "cluster1",
+    "Name": "yearning-source-validation-cluster1-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  },
+  {
+    "Service": "cluster2",
+    "Name": "yearning-source-validation-cluster2-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  },
+  {
+    "Service": "cluster3",
+    "Name": "yearning-source-validation-cluster3-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  },
+  {
+    "Service": "cluster4",
+    "Name": "yearning-source-validation-cluster4-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  },
+  {
+    "Service": "cluster5",
+    "Name": "yearning-source-validation-cluster5-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  },
+  {
+    "Service": "cluster6",
+    "Name": "yearning-source-validation-cluster6-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  },
+  {
+    "Service": "mysql",
+    "Name": "yearning-source-validation-mysql-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "mysql@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5"
+  },
+  {
+    "Service": "redis",
+    "Name": "yearning-source-validation-redis-1",
+    "State": "running",
+    "Health": "healthy",
+    "Image": "redis@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  }
+]

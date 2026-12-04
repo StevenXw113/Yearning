@@ -1,0 +1,8 @@
+{
+  "redis_key": "yearning:restart-test:75af3aceac2b4748ba1eb4c078f01bf5",
+  "mysql_schema": "restart_75af3aceac2b4748ba1eb4c078f01bf5",
+  "redis_persisted": true,
+  "mysql_persisted": true,
+  "containers_healthy": 8,
+  "fixture_retained": true
+}

@@ -1,0 +1,5 @@
+private/
+.env
+evidence/
+bin/
+__pycache__/

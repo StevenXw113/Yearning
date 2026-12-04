@@ -1,0 +1,32 @@
+services:
+  mongodb:
+    image: ${MONGO_IMAGE:-mongo:8.0}
+    restart: unless-stopped
+    mem_limit: 768m
+    ports: ['127.0.0.1:27317:27017']
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: yearning_root
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/mongo-root
+    command: [mongod, --wiredTigerCacheSizeGB, '0.25', --bind_ip_all]
+    volumes:
+      - mongodb-data:/data/db
+      - mongodb-config:/data/configdb
+      - ./private/mongo-init.js:/docker-entrypoint-initdb.d/validation.js:ro
+      - ./private/mongo-health.js:/run/mongo-health.js:ro
+    secrets: [mongo-root, mongo-app]
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --file, /run/mongo-health.js]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+secrets:
+  mongo-root:
+    file: ./private/mongo-root
+  mongo-app:
+    file: ./private/mongo-app
+
+volumes:
+  mongodb-data:
+  mongodb-config:

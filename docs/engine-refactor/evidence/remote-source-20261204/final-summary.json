@@ -1,0 +1,34 @@
+{
+  "captured_at_utc": "2026-12-04T10:24:08Z",
+  "containers_healthy": 8,
+  "loopback_ports": [
+    13306,
+    16379,
+    17001,
+    17002,
+    17003,
+    17004,
+    17005,
+    17006,
+    27001,
+    27002,
+    27003,
+    27004,
+    27005,
+    27006
+  ],
+  "credential_evidence_files_checked": 58,
+  "credential_hits": 0,
+  "mysql_wrong_password_rejected": true,
+  "latest_suite": "evidence/run-20261204T102406Z",
+  "passed_events": 210,
+  "failed_events": 0,
+  "skipped_events": 0,
+  "binaries_sha256": {
+    "bin/engine-queryguard": "d8b7780607da24af253d10f37efc69b872bde85749742df2be29a90643413763",
+    "bin/engine-rediscmd": "bf300c6d6a62ccb65b52260d5737e92e4c5ecddb1081dd6918489cf41065c5f9",
+    "bin/engine-server": "c7adbd0c0ec1f0d1d0b2acb938d486eb6da1de2cdd4138040c13cfaf27afd382",
+    "bin/root-model": "8b5f0fc47960f6af7142e53abb6afaa5f49c6f4692f6ea1842ad80a2b37adcab",
+    "bin/root-personal": "be16048988ed6271ca7dacb6bb750f9d8a83ca66a3479c03e8b68d362870aaa3"
+  }
+}

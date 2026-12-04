@@ -1,0 +1,23 @@
+-test.shuffle 1796379847351959908
+=== RUN   TestRedisClusterQueryLive
+2026/12/04 18:24:07 INFO query_execution_completed engine=redis result=ok duration_ms=0
+2026/12/04 18:24:07 INFO query_execution_completed engine=redis result=ok duration_ms=0
+2026/12/04 18:24:07 WARN query_execution_completed engine=redis result=error duration_ms=0
+2026/12/04 18:24:07 WARN query_execution_completed engine=redis result=error duration_ms=0
+    redis_cluster_live_test.go:49: retained query fixture key=yearning:redis-query-test:6c7edbea4c0d947faec65de467dee575:email
+--- PASS: TestRedisClusterQueryLive (0.00s)
+=== RUN   TestRedisClusterQueryLive
+2026/12/04 18:24:07 INFO query_execution_completed engine=redis result=ok duration_ms=0
+2026/12/04 18:24:07 INFO query_execution_completed engine=redis result=ok duration_ms=0
+2026/12/04 18:24:07 WARN query_execution_completed engine=redis result=error duration_ms=0
+2026/12/04 18:24:07 WARN query_execution_completed engine=redis result=error duration_ms=0
+    redis_cluster_live_test.go:49: retained query fixture key=yearning:redis-query-test:5cba00e93ce6b1ec8c1700d1c880f27a:email
+--- PASS: TestRedisClusterQueryLive (0.00s)
+=== RUN   TestRedisClusterQueryLive
+2026/12/04 18:24:07 INFO query_execution_completed engine=redis result=ok duration_ms=0
+2026/12/04 18:24:07 INFO query_execution_completed engine=redis result=ok duration_ms=0
+2026/12/04 18:24:07 WARN query_execution_completed engine=redis result=error duration_ms=0
+2026/12/04 18:24:07 WARN query_execution_completed engine=redis result=error duration_ms=0
+    redis_cluster_live_test.go:49: retained query fixture key=yearning:redis-query-test:c67b5a26260a81a16305d083f5e623af:email
+--- PASS: TestRedisClusterQueryLive (0.00s)
+PASS
