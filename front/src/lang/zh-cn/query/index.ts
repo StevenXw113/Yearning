@@ -33,6 +33,8 @@ export default {
   'query.show.table': '查看表数据',
   'query.show.arch': '查看表结构',
   'query.editor.beauty': 'SQL美化',
+  'query.editor.resize': '拖动调整编辑区高度',
+  'query.editor.resize.tips': '上下拖动调整高度，双击还原；聚焦后可用上下方向键调整，Enter 还原',
   'query.editor.merge': '多条alter语句合并',
   'query.editor.advisor': '智能SQL优化建议',
   'query.editor.text2sql': '智能SQL生成',

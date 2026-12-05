@@ -91,6 +91,14 @@ export interface OrderItem {
 }
 
 export interface SQLTesting {
+  doris_findings?: {
+    rule_id: string;
+    status: 'PASS' | 'HIT' | 'UNKNOWN' | 'NOT_APPLICABLE';
+    reason?: string;
+    risk?: string;
+    action?: 'DENY' | 'REQUIRE_APPROVAL' | 'WARN' | 'ALLOW';
+    message: string;
+  }[];
   requires_dba_approval?: boolean;
   status: number;
   level: number;

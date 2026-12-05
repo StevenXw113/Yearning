@@ -35,6 +35,8 @@ export default {
   'query.show.arch': 'Viewing Table Architecture',
   'query.show.table': 'Viewing Table Data',
   'query.editor.beauty': 'SQL beauty',
+  'query.editor.resize': 'Drag to resize editor height',
+  'query.editor.resize.tips': 'Drag up or down to resize; double-click to reset. When focused, use Up/Down arrows to resize or Enter to reset.',
   'query.editor.merge': 'DDL merged',
   'query.editor.query': 'Query',
   'query.editor.test': 'SQL testing',

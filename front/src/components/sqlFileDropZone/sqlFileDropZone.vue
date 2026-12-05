@@ -7,6 +7,7 @@
     @drop.capture="onDrop"
   >
     <a-upload
+      v-if="showPicker"
       class="sql-file-picker"
       accept=".sql,.txt"
       :show-upload-list="false"
@@ -19,7 +20,7 @@
         ><small>{{ t('common.upload.formats') }}</small></span
       >
     </a-upload>
-    <slot />
+    <slot :select-file="selectFile" />
     <div v-if="dragDepth > 0" class="sql-file-drop-overlay" role="status">
       {{ t('order.apply.upload.drop') }}
     </div>
@@ -32,6 +33,7 @@
   import { CloudUploadOutlined } from '@ant-design/icons-vue';
   import { useI18n } from 'vue-i18n';
 
+  withDefaults(defineProps<{ showPicker?: boolean }>(), { showPicker: true });
   const emit = defineEmits<{ file: [file: File] }>();
   const { message } = App.useApp();
   const { t } = useI18n();

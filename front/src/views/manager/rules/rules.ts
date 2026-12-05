@@ -2,7 +2,28 @@ import i18n from '@/lang';
 import type { EngineRuleConfig, Rules } from '@/apis/rules';
 
 export type RuleCategory =
-  'statement' | 'table' | 'column' | 'index' | 'naming' | 'system' | 'engine';
+  | 'statement'
+  | 'table'
+  | 'column'
+  | 'index'
+  | 'naming'
+  | 'system'
+  | 'engine'
+  | 'command'
+  | 'key'
+  | 'read'
+  | 'write'
+  | 'ttl'
+  | 'delete'
+  | 'script'
+  | 'security'
+  | 'collection'
+  | 'document'
+  | 'query'
+  | 'distribution'
+  | 'replication'
+  | 'model'
+  | 'osc';
 
 interface Rule {
   desc: string;
@@ -765,8 +786,14 @@ export const RULE_CATEGORIES: { key: RuleCategory; i18n: string }[] = [
   { key: 'engine', i18n: 'ruleCatEngine' },
 ];
 
-export function filterRules(list: Rule[], cat: RuleCategory | 'all'): Rule[] {
-  return cat === 'all' ? list : list.filter((r) => r.category === cat);
+export function filterRules(
+  list: Rule[],
+  cat: RuleCategory | 'all',
+  engine?: RuleEngine,
+): Rule[] {
+  return cat === 'all'
+    ? list
+    : list.filter((r) => ruleCategory(r, engine) === cat);
 }
 
 // 规则适用的数据库类型：Mongo/Redis/Doris 是各自专属规则；
@@ -780,6 +807,204 @@ export const RULE_ENGINES: { key: RuleEngine; label: string }[] = [
   { key: 'redis', label: 'Redis' },
   { key: 'doris', label: 'Doris' },
 ];
+
+interface EngineCategory {
+  key: RuleCategory;
+  i18n: string;
+  // 未列出规则时沿用通用分类；列出的规则仅在当前引擎下重新分组。
+  rules?: string[];
+}
+
+const ENGINE_CATEGORIES: Record<RuleEngine, EngineCategory[]> = {
+  mysql: [
+    ...RULE_CATEGORIES.map((c) =>
+      c.key === 'engine' ? { ...c, i18n: 'ruleCatExecution' } : c,
+    ),
+    {
+      key: 'osc',
+      i18n: 'ruleCatOnlineChange',
+      rules: ['IsOSC', 'OscSize', 'OSCExpr'],
+    },
+  ],
+  postgres: RULE_CATEGORIES.map((c) =>
+    c.key === 'engine' ? { ...c, i18n: 'ruleCatExecution' } : c,
+  ),
+  mongo: [
+    {
+      key: 'document',
+      i18n: 'ruleCatDocumentWrite',
+      rules: [
+        'MongoForbidEmptyFilter',
+        'MongoForbidImmutableId',
+        'MongoForbidUpsert',
+        'MongoForbidMultiWrite',
+        'MongoMaxAffectRows',
+      ],
+    },
+    {
+      key: 'collection',
+      i18n: 'ruleCatCollection',
+      rules: [
+        'MongoForbidDropCollection',
+        'MongoForbidSystemCollection',
+        'MongoForbidCappedConvert',
+        'MongoForbidCollMod',
+      ],
+    },
+    {
+      key: 'query',
+      i18n: 'ruleCatQuery',
+      rules: [
+        'MongoRegexUnanchored',
+        'MongoNegationOperator',
+        'MongoOrClause',
+        'MongoLargeInList',
+        'MongoQueryForbidNoFilter',
+        'MongoQueryForbidLookup',
+        'MongoQueryForbidNoLimit',
+      ],
+    },
+    { key: 'index', i18n: 'ruleCatIndex' },
+    { key: 'naming', i18n: 'ruleCatNaming' },
+    {
+      key: 'security',
+      i18n: 'ruleCatSecurity',
+      rules: [
+        'MongoForbidDangerous',
+        'MongoForbidWhere',
+        'MongoForbidAdminCommand',
+      ],
+    },
+  ],
+  redis: [
+    {
+      key: 'command',
+      i18n: 'ruleCatCommand',
+      rules: [
+        'RedisCommandSyntax',
+        'RedisUnknownCommand',
+        'RedisKeyExtraction',
+        'RedisForbidConnectionControl',
+        'RedisForbidWatch',
+        'RedisForbidBlockingCommand',
+        'RedisForbidSubscription',
+      ],
+    },
+    {
+      key: 'key',
+      i18n: 'ruleCatKey',
+      rules: [
+        'RedisKeyPrefix',
+        'RedisMaxKeyLen',
+        'RedisForbiddenKeyPattern',
+        'RedisSensitiveKeyAccess',
+        'RedisDbScope',
+      ],
+    },
+    {
+      key: 'read',
+      i18n: 'ruleCatRead',
+      rules: [
+        'RedisForbidKeysCommand',
+        'RedisForbidRandomKey',
+        'RedisScanMatchRequired',
+        'RedisMaxScanCount',
+        'RedisFullCollectionRead',
+        'RedisMaxReadElements',
+        'RedisMaxReadKeys',
+        'RedisExpensiveRead',
+      ],
+    },
+    {
+      key: 'write',
+      i18n: 'ruleCatWrite',
+      rules: [
+        'RedisMaxValueSize',
+        'RedisMaxCommandPayload',
+        'RedisMaxWriteKeys',
+        'RedisMaxWriteElements',
+        'RedisNonIdempotentWrite',
+        'RedisLargeOffsetWrite',
+        'RedisForbidRename',
+        'RedisCopyOverwrite',
+        'RedisStoreOperation',
+        'RedisStreamStateChange',
+      ],
+    },
+    {
+      key: 'ttl',
+      i18n: 'ruleCatTTL',
+      rules: [
+        'RedisRequireTtl',
+        'RedisTtlLossOnOverwrite',
+        'RedisForbidPersist',
+        'RedisMinTtl',
+        'RedisMaxTtl',
+        'RedisImmediateExpire',
+      ],
+    },
+    {
+      key: 'delete',
+      i18n: 'ruleCatDelete',
+      rules: [
+        'RedisDeleteKey',
+        'RedisMaxDeleteKeys',
+        'RedisProtectedKeyDelete',
+        'RedisLargeRangeDelete',
+      ],
+    },
+    {
+      key: 'script',
+      i18n: 'ruleCatScript',
+      rules: ['RedisForbidScript', 'RedisForbidScriptManagement'],
+    },
+    {
+      key: 'security',
+      i18n: 'ruleCatSecurity',
+      rules: [
+        'RedisForbidDangerous',
+        'RedisForbidAdmin',
+        'RedisForbidDebug',
+        'RedisForbidMonitor',
+        'RedisForbidAclChange',
+        'RedisForbidModuleChange',
+        'RedisForbidReplica',
+        'RedisForbidClusterChange',
+        'RedisForbidPersistence',
+        'RedisForbidMigration',
+        'RedisForbidMove',
+      ],
+    },
+  ],
+  doris: [
+    ...RULE_CATEGORIES.map((c) =>
+      c.key === 'engine' ? { ...c, i18n: 'ruleCatExecution' } : c,
+    ),
+    {
+      key: 'distribution',
+      i18n: 'ruleCatDistribution',
+      rules: ['DorisRequireDistribution', 'DorisBucketLimit'],
+    },
+    {
+      key: 'replication',
+      i18n: 'ruleCatReplication',
+      rules: ['DorisReplicationNum'],
+    },
+    { key: 'model', i18n: 'ruleCatKeyModel', rules: ['DorisKeyModel'] },
+  ],
+};
+
+function ruleCategory(r: Rule, engine?: RuleEngine): RuleCategory {
+  if (!engine) return r.category;
+  return (
+    ENGINE_CATEGORIES[engine].find((c) => c.rules?.includes(r.name))?.key ??
+    r.category
+  );
+}
+
+export function ruleCategories(engine?: RuleEngine): EngineCategory[] {
+  return engine ? ENGINE_CATEGORIES[engine] : RULE_CATEGORIES;
+}
 
 export function ruleEngines(r: Rule): RuleEngine[] {
   switch (r.type) {
@@ -802,10 +1027,14 @@ export function filterByEngine(list: Rule[], engine?: RuleEngine): Rule[] {
 
 export function categoryCounts(
   list: Rule[],
+  engine?: RuleEngine,
 ): Record<RuleCategory | 'all', number> {
   const out = { all: list.length } as Record<RuleCategory | 'all', number>;
-  for (const c of RULE_CATEGORIES) out[c.key] = 0;
-  for (const r of list) out[r.category] += 1;
+  for (const c of ruleCategories(engine)) out[c.key] = 0;
+  for (const r of list) {
+    const category = ruleCategory(r, engine);
+    out[category] = (out[category] ?? 0) + 1;
+  }
   return out;
 }
 

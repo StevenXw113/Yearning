@@ -27,7 +27,11 @@
     :message="$t('ruleDBAApprovalPolicy')"
     :description="$t('ruleDBAApprovalPolicyDesc')"
   />
-  <a-segmented v-model:value="activeCat" :options="catOptions" />
+  <a-segmented
+    class="rule-categories"
+    v-model:value="activeCat"
+    :options="catOptions"
+  />
   <br />
   <a-table
     bordered
@@ -140,7 +144,7 @@
   import {
     Rule,
     rule,
-    RULE_CATEGORIES,
+    ruleCategories,
     filterRules,
     filterByEngine,
     categoryCounts,
@@ -148,7 +152,7 @@
     type RuleCategory,
     type RuleEngine,
   } from './rules';
-  import { computed, onMounted, ref } from 'vue';
+  import { computed, onMounted, ref, watch } from 'vue';
   import {
     Rules,
     RuleHistory,
@@ -252,21 +256,30 @@
   const keyword = ref('');
   // 按数据库类型过滤后的规则池：分类页签的计数也要基于它，否则数字与实际行数对不上
   const pool = computed(() => filterByEngine(rule, props.engine));
-  const counts = computed(() => categoryCounts(pool.value));
+  const counts = computed(() => categoryCounts(pool.value, props.engine));
   const catOptions = computed(() => [
     {
       label: `${t('ruleCatAll')} (${counts.value.all})`,
       value: 'all' as const,
     },
-    ...RULE_CATEGORIES.map((c) => ({
-      label: `${t(c.i18n)} (${counts.value[c.key]})`,
-      value: c.key,
-    })),
+    ...ruleCategories(props.engine)
+      .filter((c) => counts.value[c.key] > 0)
+      .map((c) => ({
+        label: `${t(c.i18n)} (${counts.value[c.key]})`,
+        value: c.key,
+      })),
   ]);
   const rules = computed(() =>
-    filterRules(pool.value, activeCat.value).filter(
+    filterRules(pool.value, activeCat.value, props.engine).filter(
       (item) => keyword.value === '' || item.desc.indexOf(keyword.value) !== -1,
     ),
+  );
+
+  watch(
+    () => props.engine,
+    () => {
+      activeCat.value = 'all';
+    },
   );
 
   const id = ref(0);
@@ -405,3 +418,14 @@
     onRules,
   });
 </script>
+
+<style scoped>
+  .rule-categories {
+    max-width: 100%;
+    margin-bottom: 8px;
+  }
+
+  .rule-categories :deep(.ant-segmented-group) {
+    flex-wrap: wrap;
+  }
+</style>

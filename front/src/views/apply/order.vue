@@ -3,7 +3,11 @@
     :title="$t('order.apply.commit.title')"
     :sub-title="$t('order.apply.commit.desc')"
   ></PageHeader>
-  <SQLFileDropZone @file="loadSQLFile">
+  <SQLFileDropZone
+    v-slot="{ selectFile }"
+    :show-picker="false"
+    @file="loadSQLFile"
+  >
     <a-row
       :gutter="[20, 20]"
       type="flex"
@@ -13,7 +17,11 @@
       <a-col :xs="24" :xl="7">
         <a-card :title="$t('common.apply.settings')" class="order-settings">
           <a-form
-            layout="vertical"
+            layout="horizontal"
+            label-align="left"
+            :label-col="{ flex: '76px' }"
+            :wrapper-col="{ flex: '1' }"
+            :colon="false"
             ref="formRef"
             :model="orderItems"
             :rules="rules"
@@ -54,7 +62,7 @@
             <a-form-item :label="$t('common.table.remark')" name="text">
               <a-textarea
                 v-model:value="orderItems.text"
-                :rows="3"
+                :rows="2"
                 show-count
                 allow-clear
               >
@@ -107,8 +115,6 @@
               </a-tooltip>
             </a-form-item>
           </a-form>
-          <!-- 动作区：左栏卡片只有 ~260px，三个按钮同排会挤出卡片，
-             这里改成整宽动作栏——次要操作一排（放不下自动换行）、文件名一行、主操作整宽 -->
           <a-space direction="vertical" :size="8" style="width: 100%">
             <a-space wrap :size="8">
               <a-button
@@ -119,9 +125,6 @@
                 >{{ $t('order.apply.table.info') }}</a-button
               >
             </a-space>
-            <a-typography-text type="secondary">
-              {{ $t('order.apply.upload.hint') }}
-            </a-typography-text>
             <a-typography-text
               v-if="orderItems.file"
               type="secondary"
@@ -149,7 +152,20 @@
       </a-col>
       <a-col :xs="24" :xl="17">
         <a-card class="order-editor">
-          <a-tabs v-model:activeKey="activeKey">
+          <a-tabs v-model:activeKey="activeKey" class="order-editor-tabs">
+            <template #rightExtra>
+              <a-upload
+                class="order-sql-import"
+                accept=".sql,.txt"
+                :show-upload-list="false"
+                :before-upload="selectFile"
+              >
+                <a-button size="small" :title="$t('common.upload.formats')">
+                  <template #icon><CloudUploadOutlined /></template>
+                  {{ $t('common.upload.label') }}
+                </a-button>
+              </a-upload>
+            </template>
             <a-tab-pane :key="1" :tab="$t('order.apply.tab.sql')" force-render>
               <a-spin :spinning="spin" :delay="100">
                 <a-alert
@@ -233,6 +249,7 @@
 
 <script lang="ts" setup>
   import Editor from '@/components/editor/editor.vue';
+  import { CloudUploadOutlined } from '@ant-design/icons-vue';
   import SQLFileDropZone from '@/components/sqlFileDropZone/sqlFileDropZone.vue';
   import JunoMixin from '@/mixins/juno';
   import { onMounted, reactive, ref, onUnmounted, watch } from 'vue';
@@ -665,10 +682,17 @@
 
 <style scoped>
   .order-settings :deep(.ant-form-item) {
-    margin-bottom: 16px;
+    margin-bottom: 12px;
+  }
+  .order-settings :deep(.ant-form-item-row) {
+    flex-wrap: nowrap;
+  }
+  .order-settings :deep(.ant-form-item-control) {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .order-settings :deep(.ant-form-item-label) {
-    padding-bottom: 6px;
+    padding: 0 8px 0 0;
   }
   .order-settings :deep(.ant-form-item-label > label) {
     color: var(--ui-text-muted);
@@ -682,11 +706,24 @@
   .order-settings :deep(.ant-radio-wrapper) {
     margin-right: 0;
   }
+  .order-settings :deep(.ant-card-head) {
+    min-height: 44px;
+    padding: 0 16px;
+  }
+  .order-settings :deep(.ant-card-head-title) {
+    padding: 10px 0;
+  }
   .order-settings :deep(.ant-card-body) {
-    padding: 20px;
+    padding: 16px;
   }
   .order-editor {
     min-width: 0;
+  }
+  .order-editor-tabs :deep(.ant-tabs-nav-wrap) {
+    flex: 0 1 auto;
+  }
+  .order-sql-import {
+    margin-left: 20px;
   }
   .order-workspace {
     align-items: flex-start;
