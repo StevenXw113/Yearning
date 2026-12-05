@@ -57,6 +57,12 @@ func Check(kind, command string) (Requirement, error) {
 			if r := SQLRequirement(tokens); r.Required && !result.Required {
 				result = r
 			}
+			if strings.EqualFold(strings.TrimSpace(kind), "doris") && !result.Required {
+				switch sqltext.Command(tokens) {
+				case "INSERT", "UPDATE", "DELETE":
+					result = required("doris.write.model", "Doris 写入需确认表模型、修改范围、UPSERT 覆盖、重复聚合及幂等语义")
+				}
+			}
 		}
 		// Before a connection exists the SQL mode is unknown. Detect high-risk
 		// statements under either string-escape mode; native validation still
@@ -67,6 +73,12 @@ func Check(kind, command string) (Requirement, error) {
 				if tokens, err := sqltext.Scan(stmt, alternate); err == nil {
 					if r := SQLRequirement(tokens); r.Required && !result.Required {
 						result = r
+					}
+					if strings.EqualFold(strings.TrimSpace(kind), "doris") && !result.Required {
+						switch sqltext.Command(tokens) {
+						case "INSERT", "UPDATE", "DELETE":
+							result = required("doris.write.model", "Doris 写入需确认表模型、修改范围、UPSERT 覆盖、重复聚合及幂等语义")
+						}
 					}
 				}
 			}

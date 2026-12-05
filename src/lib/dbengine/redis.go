@@ -85,21 +85,36 @@ func (redisEngine) ListCollections(ctx context.Context, src *model.CoreDataSourc
 
 // QueryTreeDatabases 查询页左树的「库」层节点。
 func (e redisEngine) QueryTreeDatabases(ctx context.Context, src *model.CoreDataSource) ([]map[string]any, error) {
-	names, err := e.ListDatabases(ctx, src, true)
+	result, err := src.RedisDatabasesResult(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return treeNodes(names, "Schema", false, e.DBType()), nil
+	return redisMetadataTree(result, "Schema", false), nil
 }
 
 // QueryTreeCollections 查询页左树的「键」层节点：key 是键名，
 // 前端据此生成 Redis 命令（见 front/src/views/query/tree.vue）。
 func (e redisEngine) QueryTreeCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]map[string]any, error) {
-	names, err := e.ListCollections(ctx, src, db)
+	n, err := rediscommand.ParseDB(db)
 	if err != nil {
 		return nil, err
 	}
-	return treeNodes(names, "Table", true, e.DBType()), nil
+	result, err := src.RedisScanKeysResult(ctx, n, "", model.RedisScanLimit)
+	if err != nil {
+		return nil, err
+	}
+	return redisMetadataTree(result, "Table", true), nil
+}
+
+func redisMetadataTree(result model.RedisMetadataResult, meta string, leaf bool) []map[string]any {
+	nodes := treeNodes(result.Names, meta, leaf, model.DBTypeRedis)
+	for _, node := range nodes {
+		node["metadata_source"] = result.Source
+		node["truncated"] = result.Truncated
+		node["nodes_total"] = result.NodesTotal
+		node["nodes_scanned"] = result.NodesScanned
+	}
+	return nodes
 }
 
 // TableFields Redis 键没有 schema，返回空。

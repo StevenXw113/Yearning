@@ -6,7 +6,7 @@ import (
 	"Yearning-go/src/handler/manage/flow"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
-	"Yearning-go/src/lib/enc"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/lib/permission"
@@ -173,7 +173,7 @@ func ExecuteOrder(u *Confirm, user string) common.Resp {
 
 // withTxMode 工单级事务模式覆写：tx=1 时强制 DML 走事务（引擎按 DmlTransaction
 // 开事务），优先级高于规则集的同名开关，覆盖执行/重试/定时/批次全链路。
-// 必须返回拷贝：ruleId=0 时 CheckDataSourceRule 返回全局规则单例（model.GloRole.Load()），
+// 必须返回拷贝：ruleId=0 时 CheckDataSourceRuleSet 返回全局规则单例（model.GloRole.Load()），
 // 原地修改会把覆写泄漏给之后的所有请求。浅拷贝即可，RuleLevel map 只读共享。
 func withTxMode(rule *engine.AuditRole, tx uint) *engine.AuditRole {
 	if rule == nil || tx != 1 {
@@ -261,19 +261,14 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}
 	// 工单勾选了事务模式 → 覆写规则的 DMLTransaction（见 withTxMode 的拷贝说明）
 	rule = withTxMode(rule, order.TxMode)
-	// 与 fetch.go 同理:空口令数据源解密出的空串是合法明文,不是秘钥失败
-	p := ""
-	if source.Password != "" {
-		p = enc.Decrypt(model.C.General.SecretKey, source.Password)
-		if p == "" {
-			return false, errors.New("数据源口令解密失败，请检查 SECRET_KEY 是否一致")
-		}
+	wireSource, err := calls.DataSourceToAPI(&source)
+	if err != nil {
+		return false, err
 	}
+	policy := dbengine.For(source.DBType).Policy()
 
-	// 大表 ALTER 由 gh-ost 接管做在线变更（进度写入 osc_info 供详情页展示）：
-	// gh-ost 在后台 goroutine 里跑并自行收尾，本调用立即返回；
-	// 不满足接管条件时返回 false，按原链路交给引擎执行
-	if source.DBType == 0 {
+	switch policy.Retry {
+	case dbengine.RetryByRemainingSQL:
 		var records []model.CoreSqlRecord
 		if err := workOrderDB().Where("work_id =?", order.WorkId).Find(&records).Error; err != nil {
 			return false, errors.New("工单执行记录读取失败，禁止派发")
@@ -281,8 +276,14 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 		if err := checkMySQLExecutionRecords(records); err != nil {
 			return false, err
 		}
-		if handled, _ := RunOSC(order, &source, p, actor, rule); handled {
-			return true, nil
+	case dbengine.RetryByEvidence:
+	default:
+		return false, errors.New("数据源引擎未声明执行保护策略，禁止派发")
+	}
+	// gh-ost 接管后在后台执行和收尾，其余变更交给引擎。
+	if policy.OnlineSchemaChange {
+		if handled, oscErr := RunOSC(order, &source, wireSource.Password, actor, rule); handled {
+			return true, oscErr
 		}
 	}
 
@@ -291,12 +292,12 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 		return false, err
 	}
 	wireRules := engine.AuditRoleToAPI(rule)
-	if source.DBType != model.DBTypeMongoDB && source.DBType != model.DBTypeRedis &&
+	if policy.GlobalRowLimit &&
 		maxAffectRows > 0 && (wireRules.MaxAffectRows == 0 || maxAffectRows < wireRules.MaxAffectRows) {
 		wireRules.MaxAffectRows = maxAffectRows
 	}
 	var marker *model.CoreSqlRecord
-	if source.DBType != 0 {
+	if policy.Retry == dbengine.RetryByEvidence {
 		marker, err = prepareExecution(workOrderDB(), order, source.DBType, wireRules)
 		if err != nil {
 			return false, err
@@ -317,20 +318,8 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 		Order:         calls.OrderToAPI(order),
 		RuleSet:       wireRules,
 		MaxAffectRows: maxAffectRows,
-		Source: &api.DataSource{
-			SourceID:   source.SourceId,
-			Ip:         source.IP,
-			Port:       int32(source.Port),
-			Username:   source.Username,
-			Password:   p,
-			Ca:         source.CAFile,
-			Cert:       source.Cert,
-			Key:        source.KeyFile,
-			Kind:       calls.DataSourceKind(source.DBType),
-			AuthDb:     source.AuthDatabase,
-			Connection: source.Connection,
-		},
-		DBAApproval: dbaApproval,
+		Source:        wireSource,
+		DBAApproval:   dbaApproval,
 	})
 
 	execErr := calls.CombineReplyErr(rep, err)
@@ -341,7 +330,7 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 		execErr = errors.New("引擎执行失败")
 	}
 	if marker != nil && execErr == nil && rep.ExecutionState != "succeeded" {
-		execErr = errors.New("非 MySQL 执行结果未确认成功，请人工核对执行状态")
+		execErr = errors.New("执行结果未确认成功，请人工核对执行状态")
 	}
 
 	if saveErr := persistExecution(workOrderDB(), order, actor, rep, execErr, err != nil || rep == nil, marker); saveErr != nil {
@@ -356,10 +345,6 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	return false, execErr
 }
 
-// boundRuleContract 记录派发时绑定的规则快照属于当前唯一契约。
-// CoreSqlRecord.RuleVersion 是工单执行记录字段，不是数据源契约版本。
-const boundRuleContract = 1
-
 // prepareExecution serializes even automatic callers on the order row. An unknown
 // marker must commit before dispatch, and survives any failure to store the reply.
 func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *api.AuditRole) (*model.CoreSqlRecord, error) {
@@ -367,13 +352,8 @@ func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *a
 		WorkId: order.WorkId, SQL: order.SQL, State: "unknown", ExecutionState: "unknown", AttemptState: "unknown",
 		Time: time.Now().Format("2006-01-02 15:04"),
 	}
-	var namespace any
-	switch kind {
-	case model.DBTypeMongoDB:
-		marker.RuleVersion, namespace = boundRuleContract, rules.MongoRules
-	case model.DBTypeRedis:
-		marker.RuleVersion, namespace = boundRuleContract, rules.RedisRules
-	}
+	version, namespace := dbengine.RuleSnapshot(dbengine.For(kind), rules)
+	marker.RuleVersion = version
 	if namespace != nil {
 		snapshot, err := json.Marshal(namespace)
 		if err != nil {
@@ -398,7 +378,7 @@ func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *a
 		return tx.Create(marker).Error
 	})
 	if err != nil {
-		return nil, fmt.Errorf("非 MySQL 执行保护失败: %w", err)
+		return nil, fmt.Errorf("工单执行保护失败: %w", err)
 	}
 	return marker, nil
 }
@@ -434,13 +414,13 @@ func normalizedExecutionState(state string) string {
 }
 
 func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep *api.ExecReply, execErr error, uncertain bool, marker *model.CoreSqlRecord) error {
-	nonMySQL := marker != nil
+	guarded := marker != nil
 	outcome := api.ExecReply{}
 	if rep != nil {
 		outcome = *rep
 	}
-	uncertain = nonMySQL && uncertain
-	if nonMySQL {
+	uncertain = guarded && uncertain
+	if guarded {
 		outcome.ExecutionState = normalizedExecutionState(outcome.ExecutionState)
 	}
 	if uncertain {
@@ -458,7 +438,7 @@ func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep 
 					rollbacks = append(rollbacks, model.CoreRollback{WorkId: order.WorkId, SQL: r.Rollback})
 				}
 			}
-			if nonMySQL {
+			if guarded {
 				record.ExecutionState = normalizedExecutionState(record.ExecutionState)
 			}
 			if uncertain {
@@ -595,8 +575,7 @@ func remainingSQLAfter(sql string, records []model.CoreSqlRecord) (string, error
 	return remain, nil
 }
 
-// Non-MySQL commands retain their complete syntax: no command was started when
-// this policy permits continuation, so there is no executed prefix to remove.
+// Evidence-based retries retain the complete command: no statement was started.
 func retryExecutionSQL(db *gorm.DB, order *model.CoreSqlOrder, skip bool) (string, error) {
 	var source model.CoreDataSource
 	if err := db.Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
@@ -606,11 +585,15 @@ func retryExecutionSQL(db *gorm.DB, order *model.CoreSqlOrder, skip bool) (strin
 	if err := db.Where("work_id =?", order.WorkId).Order("id asc").Find(&records).Error; err != nil {
 		return "", err
 	}
-	if source.DBType != 0 {
+	switch dbengine.For(source.DBType).Policy().Retry {
+	case dbengine.RetryByEvidence:
 		if err := checkExecutionRecords(records); err != nil {
 			return "", err
 		}
 		return order.SQL, nil
+	case dbengine.RetryByRemainingSQL:
+	default:
+		return "", errors.New("数据源引擎不支持自动重试或跳过")
 	}
 	if err := checkMySQLExecutionRecords(records); err != nil {
 		return "", err

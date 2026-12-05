@@ -240,26 +240,37 @@ type Order struct {
 
 // Record 单条语句审核/执行记录,与 Yearning engine.Record 对齐。
 type Record struct {
-	ExecutionState   string   `json:"execution_state,omitempty"`
-	Affected         uint64   `json:"affected"`
-	AffectedKnown    bool     `json:"affected_known"`
-	AffectUnit       string   `json:"affect_unit,omitempty"`
-	Sql              string   `json:"sql"`
-	AffectRows       uint32   `json:"affect_rows"`
-	Status           string   `json:"status"`
-	Error            string   `json:"error"`
-	Level            uint32   `json:"level"` // critical=0 error=1 warning=2 info=3 debug=4
-	ExecTime         string   `json:"exec_time"`
-	Table            string   `json:"table"`
-	Schema           string   `json:"schema"`
-	IsOsc            bool     `json:"is_osc"`
-	InsulateWordList []string `json:"insulate_word_list"`
+	DorisFindings    []DorisFinding `json:"doris_findings,omitempty"`
+	ExecutionState   string         `json:"execution_state,omitempty"`
+	Affected         uint64         `json:"affected"`
+	AffectedKnown    bool           `json:"affected_known"`
+	AffectUnit       string         `json:"affect_unit,omitempty"`
+	Sql              string         `json:"sql"`
+	AffectRows       uint32         `json:"affect_rows"`
+	Status           string         `json:"status"`
+	Error            string         `json:"error"`
+	Level            uint32         `json:"level"` // critical=0 error=1 warning=2 info=3 debug=4
+	ExecTime         string         `json:"exec_time"`
+	Table            string         `json:"table"`
+	Schema           string         `json:"schema"`
+	IsOsc            bool           `json:"is_osc"`
+	InsulateWordList []string       `json:"insulate_word_list"`
 	// Rollback 该语句的回滚语句(执行前抓取前镜像生成,可能为空)。
 	Rollback string `json:"rollback"`
 	// RuleID / RuleIDs 稳定规则 ID。RuleID 为单命中主 ID，RuleIDs 汇总全部命中。
 	RuleID              string   `json:"rule_id,omitempty"`
 	RuleIDs             []string `json:"rule_ids,omitempty"`
 	RequiresDBAApproval bool     `json:"requires_dba_approval,omitempty"`
+}
+
+// DorisFinding preserves unavailable evidence instead of treating it as PASS.
+type DorisFinding struct {
+	RuleID  string `json:"rule_id"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Risk    string `json:"risk,omitempty"`
+	Action  string `json:"action,omitempty"`
+	Message string `json:"message"`
 }
 
 // KeyState 键状态快照（Redis）：由调用方探测后传入，引擎不连库。

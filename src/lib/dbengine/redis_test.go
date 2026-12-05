@@ -1,6 +1,7 @@
 package dbengine
 
 import (
+	"Yearning-go/src/model"
 	"context"
 	"testing"
 )
@@ -32,5 +33,12 @@ func TestRedisListsRespectCanceledContext(t *testing.T) {
 	}
 	if _, err := (redisEngine{}).ListCollections(ctx, nil, "db0"); err != context.Canceled {
 		t.Fatalf("keys cancellation: %v", err)
+	}
+}
+
+func TestRedisMetadataTreeAnnotations(t *testing.T) {
+	nodes := redisMetadataTree(model.RedisMetadataResult{Names: []string{"key"}, Source: "cluster_scan", Truncated: true, NodesScanned: 2, NodesTotal: 2}, "Table", true)
+	if len(nodes) != 1 || nodes[0]["metadata_source"] != "cluster_scan" || nodes[0]["truncated"] != true || nodes[0]["nodes_scanned"] != 2 || nodes[0]["nodes_total"] != 2 {
+		t.Fatalf("metadata lost: %v", nodes)
 	}
 }

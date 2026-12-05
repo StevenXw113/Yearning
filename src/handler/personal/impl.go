@@ -4,7 +4,7 @@ import (
 	"Yearning-go/src/engine"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
-	"Yearning-go/src/lib/enc"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/model"
@@ -40,6 +40,7 @@ type QueryDeal struct {
 		SourceId string `json:"source_id"`
 	}
 	MultiSQLRunner []MultiSQLRunner
+	Audit          string
 }
 
 type MultiSQLRunner struct {
@@ -53,6 +54,12 @@ type Query struct {
 }
 
 func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSource) error {
+	q.Audit = ""
+	q.MultiSQLRunner = nil
+	wireSource, err := calls.DataSourceToAPI(source)
+	if err != nil {
+		return err
+	}
 	client, err := calls.Client()
 	if err != nil {
 		return err
@@ -63,18 +70,23 @@ func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSour
 		Sql:              q.Ref.Sql,
 		Limit:            model.GloOther.Load().Limit,
 		InsulateWordList: insulateWordList,
-		// 方言：PostgreSQL 走 PostgreSQL 解析器，mysql/mongo/redis 由引擎按 kind 分流（此处主要修正 PostgreSQL 预检）
-		Kind:   calls.DataSourceKind(source.DBType),
-		Schema: q.Ref.Schema,
-		Source: &api.DataSource{SourceID: source.SourceId, Connection: source.Connection, Kind: calls.DataSourceKind(source.DBType), Ip: source.IP, Port: int32(source.Port), Username: source.Username, Password: enc.Decrypt(model.C.General.SecretKey, source.Password), Ca: source.CAFile, Cert: source.Cert, Key: source.KeyFile},
+		Kind:             wireSource.Kind,
+		Schema:           q.Ref.Schema,
+		Source:           wireSource,
 	})
 	if rep == nil || !rep.Ok {
 		return calls.CombineReplyErr(rep, err)
 	}
 	for _, i := range rep.Records {
 		rec := engine.RecordFromAPI(i)
-		if rec.Error != "" {
+		if rec.Error != "" && rec.Level <= 1 {
 			return errors.New(rec.Error)
+		}
+		if rec.Error != "" {
+			if q.Audit != "" {
+				q.Audit += "；"
+			}
+			q.Audit += rec.Error
 		}
 		q.MultiSQLRunner = append(q.MultiSQLRunner, MultiSQLRunner{SQL: rec.SQL, InsulateWordList: factory.MapOn(lowerList(rec.InsulateWordList))})
 	}
@@ -97,10 +109,7 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 	if !factory.IsValidIdentifier(schema) {
 		return nil, errors.New(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE))
 	}
-	// 切库：MySQL 用 use，PostgreSQL 用 SET search_path（PostgreSQL 的「库」映射为 schema）。
-	// 两者都是会话状态，必须与查询落在同一条连接上：database/sql 池上直接 Exec
-	// 只影响当时那条连接，断线重连/换连接后会话状态丢失，查询会落到错误的库。
-	// 这里用事务把「切库 + 查询」钉在同一条连接上，查询结束随 Rollback 释放。
+	// 会话准备与查询固定在同一连接，事务能力由对应引擎决定。
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	kind := calls.DataSourceKind(dbType)
@@ -115,30 +124,23 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 	// Rollback does not release session locks or all state changed by a view.
 	// Never return a query connection with unknown session state to the pool.
 	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
-	var tx *sql.Tx
-	if dbType == 0 || dbType == model.DBTypePostgreSQL {
-		tx, err = conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	} else {
-		tx, err = conn.BeginTx(ctx, nil)
-	}
+	tx, err := dbengine.For(dbType).BeginSQLQuery(ctx, conn, schema)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if dbType == model.DBTypePostgreSQL {
-		_, err = tx.ExecContext(ctx, `SET LOCAL search_path TO pg_catalog`)
-	} else {
-		_, err = tx.ExecContext(ctx, fmt.Sprintf("use `%s`", factory.EscapeIdentifier(schema)))
+	var session interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	} = conn
+	if tx != nil {
+		defer tx.Rollback()
+		session = tx
 	}
-	if err != nil {
-		// 切库失败继续查会查到默认库的数据，必须中止（schema 已通过标识符校验，非空）
-		return nil, err
-	}
-	safeSQL, err := queryguard.Prepare(ctx, tx, m.SQL, schema, kind)
+	safeSQL, err := queryguard.Prepare(ctx, session, m.SQL, schema, kind)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, safeSQL)
+	rows, err := session.QueryContext(ctx, safeSQL)
 
 	if err != nil {
 		return nil, err

@@ -6,7 +6,17 @@
 
 [`Engine`](engine.go) 提供连接校验与探活、规则集转换、元数据、补全、提交校验、`RequiresDBAApproval` 和执行策略。接口不包含 `Execute`。实现不得导入 handler 包，以免形成循环依赖。
 
+连接管理调用 `ValidateConnection` / `TestConnection`；规则方言和 Definition 校验由 `RuleDialect` / `SupportsRuleDefinition` / `ValidateRuleDefinition` 提供。字段、索引、结构审阅及查询树分别调用对应接口，handler 不按 DBType 自行选择连接或拼接元数据语句。
+
+SQL 查询通过 `OpenSQLQuery` 打开连接池，再由 `BeginSQLQuery` 在固定连接上准备会话。MySQL/PostgreSQL 返回只读事务，Doris 返回 nil 事务并在该连接上直接执行；调用方结束时回滚已有事务并丢弃连接。Doris 不套用 MySQL 只读事务。查询预检仅阻断错误级记录，警告通过既有 `audit` 字段展示并留痕。MongoDB/Redis 按公共 Policy 的查询通道选择命令执行器。
+
 规则审核由引擎 HTTP 通道按 kind 分派。工单执行经主程序调用引擎 Exec，执行状态与恢复信息由上层保存。元数据、提交校验和查询的权限/脱敏/审计仍由对应主程序路径负责，不能从 Exec 的统一调用方式推断其他路径拥有相同职责。
+
+完整引擎请求中的数据源统一由 `calls.DataSourceToAPI` 从持久化配置构造：先经适配层校验连接，再解密口令，携带 SourceID、connection、认证库与 TLS 字段。空密文允许空口令；非空密文解密失败时停止派发。此方法仅供服务端加载的数据源使用，不接收客户端覆盖连接信息。MongoDB/Redis 的纯静态命令规则预检只发送 kind，不需要发送凭据。
+
+人工审批后执行、人工执行、定时执行、批次及自动任务共用工单执行链路。自动任务先原子抢占审核中的工单，再执行并收尾；成功后的流程层级更新受完成状态约束。`Policy.GlobalRowLimit` 决定是否叠加自动任务的 SQL 行数上限，`OnlineSchemaChange` 决定是否允许 gh-ost。MySQL 采用 `RetryByRemainingSQL`；Doris、PostgreSQL、MongoDB、Redis 采用 `RetryByEvidence`，先提交 unknown 保护记录，只有已有记录全部证明 not_started 时才允许重试完整命令。未声明执行保护策略的引擎禁止派发和重试。规则快照通过 `RuleSnapshot` 选取对应命名空间。
+
+DDL 数据源列表与计数统一取 `DDLTypes` 的能力集合；列表地址搜索通过 `SourceAddressFilter` 使用各引擎实际持久化字段。字段和索引结构统一定义在本包，handler 中的别名保留原前端序列化契约。旧的通用 SQL 元数据扫描方法及独立自动任务 Exec 路径已删除。
 
 ## 规则配置
 
@@ -27,11 +37,12 @@
 
 | kind | 引擎连接字段 |
 | --- | --- |
+| `mysql` / `doris` | 公共 `ip` / `port`；不接受 `connection` 对象 |
 | `postgres` | `postgres.address`、`postgres.port`、`postgres.database`、`postgres.ssl_mode` |
 | `mongodb` | `mongodb.address`、`mongodb.port`、`mongodb.auth_db` |
 | `redis` | `redis.address`、`redis.port`、`redis.mode` |
 
-认证与 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，不移入连接 JSON。MongoDB / Redis 不回退读取旧 `IP` / `Port`（JSON 为 `ip` / `port`）、`redis_mode` 或 MongoDB 旧 `auth_database`。缺失连接对象或 kind 不匹配应报配置错误；非 MySQL 旧开发数据源必须重配，不读取历史连接格式、不自动迁移。
+认证与 TLS 使用公共字段，密码沿用现有加密存储，TLS PEM 使用独立字段，不移入连接 JSON。MongoDB / Redis 不回退读取旧 `IP` / `Port`（JSON 为 `ip` / `port`）、`redis_mode` 或 MongoDB 旧 `auth_database`。PostgreSQL / MongoDB / Redis 缺失连接对象或 kind 不匹配应报配置错误；这三类旧开发数据源必须重配，不读取历史连接格式、不自动迁移。公共引擎接口统一调用方式，各引擎的连接字段按上表校验。
 
 MongoDB 连接由共享 `engine/mongoconn` 配置构造，支持裸地址、seed 列表及 `mongodb://` / `mongodb+srv://` URI。URI 不允许内嵌凭据；用户名/密码使用公共字段，非空 `connection.mongodb.auth_db` 覆盖 URI 的 `authSource`。保留受支持的 URI 连接选项，URI 中不得存放密钥。URI 中的 `retryWrites=true` 不能覆盖系统禁用写重试的设置。
 

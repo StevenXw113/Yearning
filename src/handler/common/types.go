@@ -1,5 +1,7 @@
 package common
 
+import "Yearning-go/src/lib/dbengine"
+
 type PageList[T any] struct {
 	Current  int    ` json:"current"`
 	PageSize int    `json:"pageSize"`
@@ -47,31 +49,9 @@ type QueryOrder struct {
 	Tp       string `json:"tp"`
 }
 
-type _dbInfo struct {
-	Results   []string
-	QueryList []map[string]interface{}
-}
+type FieldInfo = dbengine.FieldInfo
 
-type FieldInfo struct {
-	Field      string  `gorm:"Column:Field" json:"field"`
-	Type       string  `gorm:"Column:Type" json:"type"`
-	Collation  string  `gorm:"Column:Collation" json:"collation"`
-	Null       string  `gorm:"Column:Null" json:"null"`
-	Key        string  `gorm:"Column:Key" json:"key"`
-	Default    *string `gorm:"Column:Default" json:"default"`
-	Extra      string  `gorm:"Column:Extra" json:"extra"`
-	Privileges string  `gorm:"Column:Privileges" json:"privileges"`
-	Comment    string  `gorm:"Column:Comment" json:"comment"`
-}
-
-type IndexInfo struct {
-	Table      string `gorm:"Column:Table"`
-	NonUnique  int    `gorm:"Column:Non_unique"`
-	IndexName  string `gorm:"Column:Key_name"`
-	Seq        int    `gorm:"Column:Seq_in_index"`
-	ColumnName string `gorm:"Column:Column_name"`
-	IndexType  string `gorm:"Column:Index_type"`
-}
+type IndexInfo = dbengine.IndexInfo
 
 type Resp struct {
 	Payload interface{} `json:"payload"`

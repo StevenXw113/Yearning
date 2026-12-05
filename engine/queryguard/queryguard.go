@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"engine/internal/sqltext"
@@ -187,6 +188,12 @@ func prepare(ctx context.Context, db Queryer, text, schema, kind string, audit b
 			o.NoBackslashEscapes = o.NoBackslashEscapes || flag == "NO_BACKSLASH_ESCAPES"
 			o.ANSIQuotes = o.ANSIQuotes || flag == "ANSI_QUOTES"
 		}
+		if kind == "doris" {
+			if bits, err := strconv.ParseUint(strings.TrimSpace(mode), 10, 64); err == nil {
+				o.ANSIQuotes = bits&4 != 0
+				o.NoBackslashEscapes = bits&(1<<20) != 0
+			}
+		}
 	}
 	t, err := sqltext.Scan(text, o)
 	if err != nil {
@@ -244,7 +251,11 @@ FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass($1)`, qualified)
 			if err != nil {
 				return "", ErrMetadataUnavailable
 			}
-			if tableType != "BASE TABLE" || !words("innodb myisam memory aria olap")[strings.ToLower(engine)] {
+			allowedEngine := words("innodb myisam memory aria olap")[strings.ToLower(engine)]
+			if kind == "doris" {
+				allowedEngine = words("olap doris")[strings.ToLower(engine)]
+			}
+			if tableType != "BASE TABLE" || !allowedEngine {
 				return "", errUnsafe
 			}
 		}

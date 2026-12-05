@@ -21,7 +21,6 @@ import (
 	"Yearning-go/src/lib/calls"
 	"Yearning-go/src/lib/customrule"
 	"Yearning-go/src/lib/dbengine"
-	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
@@ -83,22 +82,17 @@ func FetchSource(c yee.Context) (err error) {
 	permission := permission.NewPermissionService(model.DB()).CreatePermissionList(user)
 	switch u.Tp {
 	case "count":
-		ddl := len(permission.DDLSource)
-		// Redis 只走「变更(DML)」入口，DDL 计数里要剔除，否则数字与卡片对不上
-		if ddl > 0 {
-			var redisInDDL int64
-			model.DB().Model(model.CoreDataSource{}).
-				Where("source_id IN (?) AND db_type = ?", permission.DDLSource, model.DBTypeRedis).
-				Count(&redisInDDL)
-			ddl -= int(redisInDDL)
+		var ddl int64
+		if err := model.DB().Model(model.CoreDataSource{}).
+			Where("source_id IN (?) AND db_type IN (?)", permission.DDLSource, dbengine.DDLTypes()).Count(&ddl).Error; err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
 		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"ddl": ddl, "dml": len(permission.DMLSource), "query": len(permission.QuerySource)}))
 	case "dml":
 		model.DB().Select("source,id_c,source_id,db_type").Where("source_id IN (?)", permission.DMLSource).Find(&source)
 	case "ddl":
-		// Redis 没有 DDL / DML 之分：只在「变更」入口出现一次，避免同一个源在两处重复出现
 		model.DB().Select("source,id_c,source_id,db_type").
-			Where("source_id IN (?) AND db_type <> ?", permission.DDLSource, model.DBTypeRedis).
+			Where("source_id IN (?) AND db_type IN (?)", permission.DDLSource, dbengine.DDLTypes()).
 			Find(&source)
 	case "query":
 		var ord model.CoreQueryOrder
@@ -264,14 +258,9 @@ func FetchSQLTest(c yee.Context) (err error) {
 	if rule == nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("数据源规则不存在")))
 	}
-	// Decrypt 无错误信号:空密文(数据源未设口令)解密出的空串是合法明文,
-	// 只有「存储了密文却解不出」才算秘钥失败。
-	p := ""
-	if s.Password != "" {
-		p = enc.Decrypt(model.C.General.SecretKey, s.Password)
-		if p == "" {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_KEY_DECRYPTION_FAILED)))
-		}
+	wireSource, err := calls.DataSourceToAPI(&s)
+	if err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	client, err := calls.Client()
 	if err != nil {
@@ -280,21 +269,9 @@ func FetchSQLTest(c yee.Context) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	rep, err := client.Check(ctx, &api.CheckRequest{
-		Sql:    u.SQL,
-		Schema: u.Database,
-		Source: &api.DataSource{
-			SourceID:   s.SourceId,
-			Connection: s.Connection,
-			Ip:         s.IP,
-			Port:       int32(s.Port),
-			Username:   s.Username,
-			Password:   p,
-			Ca:         s.CAFile,
-			Cert:       s.Cert,
-			Key:        s.KeyFile,
-			Kind:       calls.DataSourceKind(s.DBType),
-			AuthDb:     s.AuthDatabase,
-		},
+		Sql:     u.SQL,
+		Schema:  u.Database,
+		Source:  wireSource,
 		Lang:    model.C.General.Lang,
 		RuleSet: engine.AuditRoleToAPI(rule),
 		// 申请页检测：显式声明按变更命令审核，Mongo 数据源填 find 会报「不是变更命令」

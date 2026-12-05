@@ -263,6 +263,9 @@ func newMySQLConfig(dsn DSN) (*mmsql.Config, error) {
 		ParseTime:            true,
 	}
 	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 5*time.Second, 30*time.Second, 30*time.Second
+	// Doris metadata accepts bound values over COM_QUERY; older FE versions do
+	// not implement MySQL's general prepared-statement protocol.
+	cfg.InterpolateParams = dsn.DBType == DBTypeDoris
 	cfg.TLS = tlsConfig
 	if tlsConfig != nil {
 		cfg.TLSConfig = "true"

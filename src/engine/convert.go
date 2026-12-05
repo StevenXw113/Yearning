@@ -197,5 +197,6 @@ func RecordFromAPI(p *api.Record) Record {
 		RuleID:              p.RuleID,
 		RuleIDs:             p.RuleIDs,
 		RequiresDBAApproval: p.RequiresDBAApproval,
+		DorisFindings:       p.DorisFindings,
 	}
 }

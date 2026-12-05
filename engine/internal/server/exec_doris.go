@@ -2,162 +2,265 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
+	"time"
 
 	"engine/api"
-
-	_ "github.com/go-sql-driver/mysql" // Doris 兼容 MySQL 协议，用 mysql driver 直连
+	"engine/dba"
+	"engine/internal/sqltext"
+	mysql "github.com/go-sql-driver/mysql"
 )
 
-// dorisDSN 构造 Doris 连接串。Doris 兼容 MySQL 协议（FE 的 MySQL 协议端口），
-// 用 go-sql-driver/mysql 直连即可。
-func dorisDSN(s *api.DataSource, db string) (string, error) {
-	if s == nil || s.Ip == "" {
-		return "", fmt.Errorf("数据源 IP 为空")
+func dorisDSN(src *api.DataSource, schema string) (string, error) {
+	cfg, err := mysqlConfig(src, schema)
+	if err != nil {
+		return "", err
 	}
-	user := s.Username
-	if user == "" {
-		user = "root"
-	}
-	return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4", user, s.Password, s.Ip, s.Port, db), nil
+	return cfg.FormatDSN(), nil
 }
 
-// splitDorisStatements 按分号切分 Doris 语句。
-//
-// Doris 的建表 DDL 是自有语法（DISTRIBUTED BY / PROPERTIES / KEY 模型），
-// MySQL 解析器拆不了，所以这里不做语法解析、只按分号切分；每条语句的语法对错
-// 交给 Doris 在执行时报。引号内的分号跳过，注释里的分号也跳过——
-// `-- xx;` / `# xx;` / `/* xx; */` 里的分号属于注释文本，切开会拼出残缺语句。
-func splitDorisStatements(sql string) []string {
-	var (
-		stmts []string
-		buf   strings.Builder
-		quote byte
-	)
-	for i := 0; i < len(sql); i++ {
-		c := sql[i]
-		if quote != 0 {
-			// 反斜杠转义只在字符串内有效（反引号标识符内 '\' 是普通字符）
-			if c == '\\' && quote != '`' && i+1 < len(sql) {
-				i++
-				buf.WriteByte(c)
-				buf.WriteByte(sql[i])
-				continue
-			}
-			if c == quote {
-				// 引号双写（'' / "" / ``）是转义，不结束引号
-				if i+1 < len(sql) && sql[i+1] == quote {
-					i++
-					buf.WriteByte(c)
-					buf.WriteByte(sql[i])
-					continue
-				}
-				quote = 0
-			}
-			buf.WriteByte(c)
-			continue
-		}
-		// 行注释：-- 后须跟空白/行尾（与 MySQL 词法一致，不误伤 --x 这类负号表达式）
-		if c == '-' && i+1 < len(sql) && sql[i+1] == '-' &&
-			(i+2 >= len(sql) || sql[i+2] == ' ' || sql[i+2] == '\t' || sql[i+2] == '\r' || sql[i+2] == '\n') {
-			for ; i < len(sql) && sql[i] != '\n'; i++ {
-			}
-			if i < len(sql) {
-				buf.WriteByte('\n')
-			}
-			continue
-		}
-		if c == '#' {
-			for ; i < len(sql) && sql[i] != '\n'; i++ {
-			}
-			if i < len(sql) {
-				buf.WriteByte('\n')
-			}
-			continue
-		}
-		// 块注释 /* ... */（含 /*! ... */ 版本注释，切分层面一律按注释对待）
-		if c == '/' && i+1 < len(sql) && sql[i+1] == '*' {
-			end := strings.Index(sql[i+2:], "*/")
-			buf.WriteByte(' ')
-			if end < 0 { // 未闭合：吞掉剩余全部
-				break
-			}
-			i = i + 2 + end + 1 // 指向 "*/" 的 '/'，随 for 的 i++ 落到注释后
-			continue
-		}
-		switch c {
-		case '\'', '"', '`':
-			quote = c
-			buf.WriteByte(c)
-		case ';':
-			if s := strings.TrimSpace(buf.String()); s != "" {
-				stmts = append(stmts, s)
-			}
-			buf.Reset()
-		default:
-			buf.WriteByte(c)
-		}
-	}
-	if s := strings.TrimSpace(buf.String()); s != "" {
-		stmts = append(stmts, s)
-	}
-	return stmts
+// Legacy helper: entry points use sqltext.Split and retain its diagnostics.
+func splitDorisStatements(text string) []string {
+	statements, _ := sqltext.Split(text, sqltext.Options{Dialect: sqltext.MySQL})
+	return statements
 }
 
-// execDoris 执行 Doris 工单：按分号切分后逐条执行。
-//
-// Doris 是分析型 MPP：DML 不支持事务、也没有 binlog 前镜像，
-// 与 PostgreSQL 一样接受「不可回滚」，回滚语句留空，执行结果照常写 Records。
+func dorisOptions(mode string) sqltext.Options {
+	options := sqltext.Options{Dialect: sqltext.MySQL}
+	if bits, err := strconv.ParseUint(strings.TrimSpace(mode), 10, 64); err == nil {
+		options.ANSIQuotes = bits&4 != 0
+		options.NoBackslashEscapes = bits&(1<<20) != 0
+		return options
+	}
+	for _, value := range strings.Split(mode, ",") {
+		switch strings.ToUpper(strings.TrimSpace(value)) {
+		case "ANSI_QUOTES":
+			options.ANSIQuotes = true
+		case "NO_BACKSLASH_ESCAPES":
+			options.NoBackslashEscapes = true
+		}
+	}
+	return options
+}
+
+// Dedicated sessions prevent partial-update or resource variables leaking between tasks.
+func openDoris(ctx context.Context, src *api.DataSource, schema string) (*sql.DB, *sql.Conn, sqltext.Options, error) {
+	options := sqltext.Options{Dialect: sqltext.MySQL}
+	cfg, err := mysqlConfig(src, schema)
+	if err != nil {
+		return nil, nil, options, err
+	}
+	cfg.InterpolateParams = true
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, nil, options, err
+	}
+	db := sql.OpenDB(connector)
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(0)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		db.Close()
+		return nil, nil, options, err
+	}
+	closeOnError := func(err error) (*sql.DB, *sql.Conn, sqltext.Options, error) {
+		conn.Close()
+		db.Close()
+		return nil, nil, options, err
+	}
+	if err := conn.PingContext(ctx); err != nil {
+		return closeOnError(err)
+	}
+	var mode string
+	if err := conn.QueryRowContext(ctx, "SELECT @@SESSION.sql_mode").Scan(&mode); err != nil {
+		return closeOnError(err)
+	}
+	return db, conn, dorisOptions(mode), nil
+}
+
 func (e *Engine) execDoris(ctx context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-	stmts := splitDorisStatements(req.Order.Sql)
-	if len(stmts) == 0 {
-		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
+	statements, err := sqltext.Split(req.Order.Sql, sqltext.Options{Dialect: sqltext.MySQL})
+	if err != nil || len(statements) == 0 {
+		return dorisNotStarted(req.Order.Sql, "SQL 拆分失败"), nil
 	}
-
-	dsn, err := dorisDSN(req.Source, req.Order.DataBase)
+	db, conn, options, err := openDoris(ctx, req.Source, req.Order.DataBase)
 	if err != nil {
-		return &api.ExecReply{Ok: false, Error: err.Error()}, nil
-	}
-	db, err := execPool("mysql", dsn)
-	if err != nil {
-		return &api.ExecReply{Ok: false, Error: "打开数据库失败: " + err.Error()}, nil
+		return dorisNotStarted(req.Order.Sql, "Doris 连接失败，请检查配置、权限及网络"), nil
 	}
 	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		return &api.ExecReply{Ok: false, Error: "连接数据库失败: " + err.Error()}, nil
+	defer conn.Close()
+	statements, err = sqltext.Split(req.Order.Sql, options)
+	if err != nil {
+		return dorisNotStarted(req.Order.Sql, "SQL 与目标会话词法设置不兼容"), nil
 	}
-	if req.Order.DataBase != "" {
-		if _, err = db.ExecContext(ctx, "USE `"+escapeSQLIdent(req.Order.DataBase)+"`"); err != nil {
-			return &api.ExecReply{Ok: false, Error: "切换库失败: " + err.Error()}, nil
-		}
+	if err := validateNativeDBA(statements, options, req.DBAApproval); err != nil {
+		return dorisNotStarted(req.Order.Sql, err.Error()), nil
 	}
-
-	recs := make([]*api.Record, 0, len(stmts))
-	for _, text := range stmts {
-		rec := &api.Record{Sql: text, Status: "执行中", Level: 0}
-		res, err := db.ExecContext(ctx, text)
+	for _, text := range statements {
+		tokens, err := sqltext.Scan(text, options)
 		if err != nil {
-			rec.Error = err.Error()
-			rec.Status = "执行失败"
-			rec.Level = 1
-			recs = append(recs, rec)
-			return &api.ExecReply{Ok: false, Error: rec.Error, Records: recs}, nil
+			return dorisNotStarted(req.Order.Sql, "无法核实目标会话下的写入审批"), nil
 		}
-		if n, err := res.RowsAffected(); err == nil {
-			rec.AffectRows = uint32(n)
+		cmd := sqltext.Command(tokens)
+		if (cmd == "INSERT" || cmd == "UPDATE" || cmd == "DELETE") && !dba.Valid(req.DBAApproval) {
+			return dorisNotStarted(req.Order.Sql, "Doris 写入必须完成 DBA 特批"), nil
 		}
-		// 规则集影响行数上限：超限即中止（已执行的不可撤回，但不再放行后续语句）
-		if over, limit := affectRowOverLimit(req.RuleSet, orderType(req.Order.Type), rec.AffectRows); over {
-			rec.Error = fmt.Sprintf("影响行数 %d 超过规则集上限 %d，已中止执行", rec.AffectRows, limit)
-			rec.Status = "执行失败"
-			rec.Level = 1
-			recs = append(recs, rec)
-			return &api.ExecReply{Ok: false, Error: rec.Error, Records: recs}, nil
-		}
-		rec.Status = "已执行"
-		recs = append(recs, rec)
 	}
-	// Doris 无 binlog / 前镜像回滚，回滚语句留空
-	return &api.ExecReply{Ok: true, Records: recs}, nil
+	check := checkDorisConnection(ctx, &api.CheckRequest{Sql: req.Order.Sql, Schema: req.Order.DataBase, Source: req.Source, RuleSet: req.RuleSet}, conn, options)
+	for _, rec := range check.Records {
+		if rec.Level == 1 {
+			return dorisNotStarted(req.Order.Sql, "执行前复核未通过: "+rec.Error), nil
+		}
+	}
+	if !check.Ok {
+		return dorisNotStarted(req.Order.Sql, check.Error), nil
+	}
+	records := make([]*api.Record, len(statements))
+	for i, text := range statements {
+		records[i] = &api.Record{Sql: text, Schema: req.Order.DataBase, Status: "未执行", ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "row"}
+	}
+	for i, text := range statements {
+		rec := records[i]
+		rec.ExecutionState, rec.Status, rec.AffectedKnown = "unknown", "执行中", false
+		started := time.Now()
+		result, err := conn.ExecContext(ctx, text)
+		rec.ExecTime = time.Since(started).String()
+		if err != nil {
+			var serverErr *mysql.MySQLError
+			if errors.As(err, &serverErr) {
+				switch serverErr.Number {
+				case 1044, 1045, 1049, 1064, 1142, 1143, 1146, 1227:
+					rec.ExecutionState, rec.Status = "failed", "执行失败"
+					rec.Error = fmt.Sprintf("Doris 拒绝语句（错误码 %d）", serverErr.Number)
+				default:
+					// Doris may report commit/visibility timeouts as generic server errors.
+					rec.Status = "执行结果未知"
+					rec.Error = fmt.Sprintf("Doris 返回错误码 %d，提交结果尚未核实；禁止自动重试", serverErr.Number)
+				}
+			} else {
+				rec.Status, rec.Error = "执行结果未知", "连接中断或超时，先核实 Doris 任务状态；禁止自动重试"
+			}
+			rec.Level = 1
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			return dorisExecutionReply(false, rec.Error, records), nil
+		}
+		rec.ExecutionState, rec.Status = "succeeded", "已执行"
+		tokens, _ := sqltext.Scan(text, options)
+		cmd := sqltext.Command(tokens)
+		if cmd == "INSERT" {
+			if n, err := result.RowsAffected(); err == nil && n >= 0 {
+				rec.Affected, rec.AffectedKnown = uint64(n), true
+				rec.AffectRows = uint32(min(uint64(n), uint64(math.MaxUint32)))
+			}
+			if err := dorisInsertOutcome(ctx, conn, rec); err != nil {
+				rec.ExecutionState, rec.Status, rec.Level, rec.Error = "unknown", "执行结果未知", 1, err.Error()
+				return dorisExecutionReply(false, rec.Error, records), nil
+			}
+			if rec.Level == 1 {
+				return dorisExecutionReply(false, rec.Error, records), nil
+			}
+		}
+		limit := uint64(0)
+		if req.RuleSet != nil {
+			limit = uint64(req.RuleSet.MaxAffectRows)
+			if req.Order.Type == 0 {
+				limit = uint64(req.RuleSet.MaxDdlAffectRows)
+			}
+		}
+		if limit > 0 && rec.AffectedKnown && rec.Affected > limit {
+			rec.Level, rec.Status, rec.Error = 1, "已执行，后续已中止", fmt.Sprintf("实际影响行数 %d 超过上限 %d；已提交的语句未回滚", rec.Affected, limit)
+			return dorisExecutionReply(false, rec.Error, records), nil
+		}
+	}
+	return dorisExecutionReply(true, "", records), nil
+}
+
+func dorisInsertOutcome(ctx context.Context, conn *sql.Conn, rec *api.Record) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	rows, err := conn.QueryContext(ctx, "SHOW LAST INSERT")
+	if err != nil {
+		return fmt.Errorf("INSERT 已发送，无法读取事务终态；禁止自动重试")
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil || len(columns) == 0 || len(columns) > 32 || !rows.Next() {
+		return fmt.Errorf("INSERT 已发送，事务证据缺失；禁止自动重试")
+	}
+	values := make([]sql.RawBytes, len(columns))
+	pointers := make([]any, len(columns))
+	for i := range values {
+		pointers[i] = &values[i]
+	}
+	if err := rows.Scan(pointers...); err != nil {
+		return fmt.Errorf("INSERT 已发送，无法读取事务证据；禁止自动重试")
+	}
+	facts := map[string]string{}
+	for i, column := range columns {
+		if len(values[i]) > 4096 {
+			return fmt.Errorf("INSERT 事务证据超过读取预算；禁止自动重试")
+		}
+		key := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(column, "_", ""), " ", ""))
+		facts[key] = string(values[i])
+	}
+	if rows.Next() || rows.Err() != nil {
+		return fmt.Errorf("INSERT 事务证据不完整；禁止自动重试")
+	}
+	status := facts["transactionstatus"]
+	if status == "" {
+		status = facts["status"]
+	}
+	txn := facts["transactionid"]
+	if txn == "" {
+		txn = facts["txnid"]
+	}
+	if id, err := strconv.ParseUint(txn, 10, 64); err != nil || id == 0 {
+		return fmt.Errorf("INSERT 事务标识缺失；禁止自动重试")
+	}
+	if !strings.EqualFold(status, "VISIBLE") {
+		return fmt.Errorf("INSERT 事务 %s 尚未核实可见终态；禁止自动重试", txn)
+	}
+	addDorisFinding(rec, api.DorisFinding{RuleID: "DORIS.DML.019", Status: "PASS", Action: "ALLOW", Message: "INSERT 事务 " + txn + " 已可见；业务数据验证尚未执行"})
+	if loaded, err := strconv.ParseUint(facts["loadedrows"], 10, 64); err == nil {
+		rec.Affected, rec.AffectedKnown = loaded, true
+		rec.AffectRows = uint32(min(loaded, uint64(math.MaxUint32)))
+	}
+	if filtered, err := strconv.ParseUint(facts["filteredrows"], 10, 64); err == nil && filtered > 0 {
+		rec.Level, rec.Status, rec.Error = 1, "已执行，后续已中止", fmt.Sprintf("INSERT 已可见但过滤 %d 行；需核实业务数据，已提交语句未回滚", filtered)
+	}
+	return nil
+}
+
+func dorisNotStarted(text, message string) *api.ExecReply {
+	return &api.ExecReply{Error: message, ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "row", Records: []*api.Record{{Sql: text, Status: "未执行", Error: message, Level: 1, ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "row"}}}
+}
+
+func dorisExecutionReply(ok bool, message string, records []*api.Record) *api.ExecReply {
+	reply := &api.ExecReply{Ok: ok, Error: message, ExecutionState: "succeeded", AffectedKnown: true, AffectUnit: "row", Records: records}
+	if !ok {
+		reply.ExecutionState = "failed"
+	}
+	succeeded := false
+	for _, rec := range records {
+		if math.MaxUint64-reply.Affected < rec.Affected {
+			reply.Affected, reply.AffectedKnown = math.MaxUint64, false
+		} else {
+			reply.Affected += rec.Affected
+		}
+		reply.AffectedKnown = reply.AffectedKnown && rec.AffectedKnown
+		succeeded = succeeded || rec.ExecutionState == "succeeded"
+		if rec.ExecutionState == "unknown" {
+			reply.ExecutionState = "unknown"
+		}
+	}
+	if !ok && succeeded && reply.ExecutionState != "unknown" {
+		reply.ExecutionState = "partial"
+	}
+	return reply
 }

@@ -3,6 +3,7 @@ package db
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
@@ -55,67 +56,17 @@ func (u *CommonDBPost) UnmarshalJSON(data []byte) error {
 }
 
 func validateConnection(source *model.CoreDataSource) error {
-	descriptor, ok := api.EngineByDBType(source.DBType)
-	if !ok {
-		return errors.New("unsupported datasource engine")
+	if source == nil {
+		return errors.New("数据源为空")
 	}
-	if descriptor.Kind == "mongodb" || descriptor.Kind == "redis" || descriptor.Kind == "postgres" {
-		return source.Connection.Validate(descriptor.Kind)
-	}
-	if source.Connection != nil {
-		return errors.New("connection configuration is unsupported for this engine")
-	}
-	return nil
+	return dbengine.For(source.DBType).ValidateConnection(source)
 }
 
 func ConnTest(u *model.CoreDataSource) error {
 	if err := validateConnection(u); err != nil {
 		return err
 	}
-	if u.DBType == model.DBTypePostgreSQL {
-		db, err := u.ConnectPostgreSQLWith(context.Background(), u.Password, "")
-		if err != nil {
-			return err
-		}
-		return db.Close()
-	}
-	// MongoDB 数据源用 mongo 驱动探活，不经过 gorm / mysql 方言。
-	// 口令在这里已经是明文（调用方解过密文），别再走会解密的 ConnectMongo
-	if u.DBType == model.DBTypeMongoDB {
-		client, err := u.ConnectMongoWith(u.Password)
-		if err != nil {
-			return err
-		}
-		return client.Disconnect(context.Background())
-	}
-	// Redis 数据源用 go-redis 探活，同样不经过 gorm / mysql 方言
-	if u.DBType == model.DBTypeRedis {
-		client, err := u.ConnectRedisWith(u.Password)
-		if err != nil {
-			return err
-		}
-		return client.Close()
-	}
-	// 其余 SQL 引擎使用 MySQL 协议。
-	db, err := model.NewDBSub(model.DSN{
-		Username: u.Username,
-		Password: u.Password,
-		Host:     u.IP,
-		Port:     u.Port,
-		DBName:   "",
-		CA:       u.CAFile,
-		Cert:     u.Cert,
-		Key:      u.KeyFile,
-		DBType:   u.DBType,
-	})
-	if err != nil {
-		return err
-	}
-	d, err := db.DB()
-	if err != nil {
-		return err
-	}
-	return d.Close()
+	return dbengine.For(u.DBType).TestConnection(context.Background(), u, u.Password)
 }
 
 func SuperEditSource(source *model.CoreDataSource, fields tlsFields) common.Resp {
@@ -265,18 +216,7 @@ func appendIfMissing(list []string, v string) []string {
 
 // dataSourceDialect 返回数据源类型对应的规则集方言。
 func dataSourceDialect(dbType int) ruleset.Dialect {
-	switch dbType {
-	case model.DBTypeMongoDB:
-		return ruleset.DialectMongoDB
-	case model.DBTypeRedis:
-		return ruleset.DialectRedis
-	case model.DBTypeDoris:
-		return ruleset.DialectDoris
-	case model.DBTypePostgreSQL:
-		return ruleset.DialectPostgres
-	default:
-		return ruleset.DialectMySQL
-	}
+	return dbengine.For(dbType).RuleDialect()
 }
 
 // validateDataSourceRuleBinding 校验数据源只能绑定本方言规则集。
@@ -305,14 +245,15 @@ func validateRuleSetBinding(source *model.CoreDataSource, rule *model.CoreRules)
 		return fmt.Errorf("%s 数据源不能绑定 %s 规则集", expected, rule.Dialect)
 	}
 	if len(rule.Definition) > 0 {
-		if expected != ruleset.DialectMongoDB {
+		adapter := dbengine.For(source.DBType)
+		if !adapter.SupportsRuleDefinition() {
 			return errors.New("仅 MongoDB 支持规则集定义")
 		}
 		def, err := ruleset.Decode(rule.Definition)
 		if err != nil {
 			return fmt.Errorf("MongoDB 规则集 Definition 非法: %w", err)
 		}
-		if err := ruleset.ValidateMongoDefinition(def); err != nil {
+		if err := adapter.ValidateRuleDefinition(def); err != nil {
 			return fmt.Errorf("MongoDB 规则集非法: %w", err)
 		}
 	}

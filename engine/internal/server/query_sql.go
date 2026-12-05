@@ -99,5 +99,12 @@ func queryPostgreSQL(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
 	return queryDialect(ctx, sqltext.Postgres, r)
 }
 func queryDoris(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
-	return queryDialect(ctx, sqltext.MySQL, r)
+	if r.Source == nil || normalizeKind(r.Source.Kind) != "doris" || normalizeKind(r.Kind) != "doris" {
+		return &api.QueryReply{Error: "Doris 查询需要匹配的数据源"}
+	}
+	reply := checkDoris(ctx, &api.CheckRequest{Sql: r.Sql, Schema: r.Schema, Source: r.Source, Mode: "query"})
+	for _, record := range reply.Records {
+		record.InsulateWordList = splitList(r.InsulateWordList)
+	}
+	return &api.QueryReply{Ok: reply.Ok, Error: reply.Error, Records: reply.Records}
 }

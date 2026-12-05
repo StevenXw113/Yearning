@@ -1,5 +1,7 @@
 package engine
 
+import "engine/api"
+
 type AuditRole struct {
 	DMLTransaction                 bool   `json:"DMLTransaction"`    // DML语句采用事务机制执行
 	DMLAllowLimitSTMT              bool   `json:"DMLAllowLimitSTMT"` // 是否允许update/insert 语句使用limit关键字
@@ -174,22 +176,23 @@ type RedisRules struct {
 }
 
 type Record struct {
-	ExecutionState      string   `json:"execution_state,omitempty"`
-	Affected            uint64   `json:"affected"`
-	AffectedKnown       bool     `json:"affected_known"`
-	AffectUnit          string   `json:"affect_unit,omitempty"`
-	SQL                 string   `json:"sql"`
-	AffectRows          uint     `json:"affect_rows"`
-	Status              string   `json:"status"`
-	Error               string   `json:"error"`
-	Level               uint8    `json:"level"`
-	ExecTime            string   `json:"exec_time"`
-	Table               string   `json:"table"`
-	Schema              string   `json:"schema"`
-	IsOSC               bool     `json:"is_osc"`
-	InsulateWordList    []string `json:"insulate_word_list"`
-	RollBack            string   `json:"rollback"`
-	RuleID              string   `json:"rule_id,omitempty"`
-	RuleIDs             []string `json:"rule_ids,omitempty"`
-	RequiresDBAApproval bool     `json:"requires_dba_approval,omitempty"`
+	DorisFindings       []api.DorisFinding `json:"doris_findings,omitempty"`
+	ExecutionState      string             `json:"execution_state,omitempty"`
+	Affected            uint64             `json:"affected"`
+	AffectedKnown       bool               `json:"affected_known"`
+	AffectUnit          string             `json:"affect_unit,omitempty"`
+	SQL                 string             `json:"sql"`
+	AffectRows          uint               `json:"affect_rows"`
+	Status              string             `json:"status"`
+	Error               string             `json:"error"`
+	Level               uint8              `json:"level"`
+	ExecTime            string             `json:"exec_time"`
+	Table               string             `json:"table"`
+	Schema              string             `json:"schema"`
+	IsOSC               bool               `json:"is_osc"`
+	InsulateWordList    []string           `json:"insulate_word_list"`
+	RollBack            string             `json:"rollback"`
+	RuleID              string             `json:"rule_id,omitempty"`
+	RuleIDs             []string           `json:"rule_ids,omitempty"`
+	RequiresDBAApproval bool               `json:"requires_dba_approval,omitempty"`
 }

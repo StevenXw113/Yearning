@@ -8,6 +8,7 @@ import (
 
 	"engine/api"
 	"engine/ruleset"
+	"gorm.io/gorm"
 )
 
 // excludeDbList 解析数据源的排除库列表（逗号分隔，容忍空白）。
@@ -48,7 +49,7 @@ func treeNodes(names []string, meta string, isLeaf bool, dbType int) []map[strin
 
 // sqlTreeNodes 生成 SQL 家族（MySQL / Doris）的左树节点。
 // 表节点的 key 带库名前缀（`db`.`table`），前端右键据此生成
-// `select * from `db`.`table``（见 front/src/views/query/tree.vue）。
+// `select * from `db`.`table“（见 front/src/views/query/tree.vue）。
 func sqlTreeNodes(names []string, db, meta string, isLeaf bool, dbType int) []map[string]any {
 	out := make([]map[string]any, 0, len(names))
 	for _, n := range names {
@@ -78,6 +79,27 @@ func DDLTypes() []int {
 	}
 	sortInts(out)
 	return out
+}
+
+// SourceAddressFilter searches each engine's persisted address representation.
+// Typed connections never fall back to an unrelated legacy IP.
+func SourceAddressFilter(text string) func(*gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if text == "" {
+			return db
+		}
+		return db.Where(`CASE db_type
+   WHEN ? THEN CASE
+    WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'mongodb'
+    THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.mongodb.address')) END
+   WHEN ? THEN CASE
+    WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'redis'
+    THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.redis.address')) END
+   WHEN ? THEN CASE
+    WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'postgres'
+    THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.postgres.address')) END
+   ELSE ip END LIKE ?`, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypePostgreSQL, "%"+text+"%")
+	}
 }
 
 // sortInts 原地按升序排 int 切片（registry 是 map，遍历顺序不稳定）。

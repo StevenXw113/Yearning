@@ -14,6 +14,7 @@ package dbengine
 
 import (
 	"context"
+	"database/sql"
 
 	"Yearning-go/src/model"
 
@@ -64,10 +65,11 @@ const (
 type RetryMode int
 
 const (
-	// RetryByRemainingSQL 语句级：按已执行语句续跑剩余 SQL（SQL 家族）。
-	RetryByRemainingSQL RetryMode = iota
-	// RetryByEvidence 命令级：整条命令一次执行，无前缀可删，
-	// 只能凭「全部记录为 not_started」的证据重试。
+	// RetryUnsupported 未注册策略时拒绝重试。
+	RetryUnsupported RetryMode = iota
+	// RetryByRemainingSQL 按已执行语句续跑剩余 SQL（MySQL）。
+	RetryByRemainingSQL
+	// RetryByEvidence 仅在全部执行记录均为 not_started 时重试完整命令。
 	RetryByEvidence
 )
 
@@ -148,4 +150,9 @@ type Engine interface {
 	SchemaSwitchSQL(schema string) (string, error)
 	// SQLDriver 该引擎在 database/sql 下的驱动名（仅 SQL 家族）。
 	SQLDriver() string
+	// OpenSQLQuery 打开查询连接池；口令来自持久化数据源，由实现解密。
+	OpenSQLQuery(ctx context.Context, src *model.CoreDataSource) (*sql.DB, error)
+	// BeginSQLQuery 在固定连接上准备查询环境。返回 nil 事务时直接使用该连接；
+	// 返回事务时调用方必须 Rollback，并在查询结束后丢弃固定连接。
+	BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string) (*sql.Tx, error)
 }

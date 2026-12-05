@@ -29,29 +29,6 @@ import (
 // mongoCommandTimeout 单条 Mongo 命令的超时（聚合可能较慢，比建连宽松）
 const mongoCommandTimeout = 60 * time.Second
 
-// FetchMongoDatabaseInfo 列出 Mongo 实例里的业务库（库表树第一层，契约与 MySQL 版一致）
-func FetchMongoDatabaseInfo(u *model.CoreDataSource) ([]map[string]interface{}, error) {
-	names, err := u.MongoDatabases()
-	if err != nil {
-		return nil, err
-	}
-	// 带上 db_type：前端左树按根节点的类型决定右键生成 SQL 还是命令 JSON
-	return treeNodes(names, "Schema", false, model.DBTypeMongoDB), nil
-}
-
-// FetchMongoCollectionInfo 列出库下的集合（树第二层）。
-// key 就是集合名（MySQL 版是 `db`.`table`）：前端按数据源类型生成对应的查询语句。
-func FetchMongoCollectionInfo(u *model.CoreDataSource, schema string) ([]map[string]interface{}, error) {
-	if !factory.IsValidIdentifier(schema) {
-		return nil, errors.New(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE))
-	}
-	names, err := u.MongoCollections(schema)
-	if err != nil {
-		return nil, err
-	}
-	return treeNodes(names, "Table", true, model.DBTypeMongoDB), nil
-}
-
 // socketMongoResults 与 SocketQueryResults 同构的 Mongo 版本：
 // 权限校验、申请校验、审计落库、消息格式都与 SQL 版保持一致，只有"执行"这步换成 Mongo 命令。
 func socketMongoResults(c yee.Context, ws *websocket.Conn, u model.CoreDataSource, user string) {

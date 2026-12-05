@@ -4,6 +4,7 @@ import (
 	"Yearning-go/src/engine"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
@@ -81,6 +82,9 @@ func resolveGhOst() string {
 // DDL + 单条 ALTER TABLE + 表行数估算达到阈值 + gh-ost 可用。
 // reason 为不满足时的原因，用于日志——静默回退到引擎会让运维以为 OSC 生效了。
 func oscPlan(order *model.CoreSqlOrder, source *model.CoreDataSource) (path, table, alter, reason string, ok bool) {
+	if source == nil || !dbengine.For(source.DBType).Policy().OnlineSchemaChange {
+		return "", "", "", "数据源引擎不支持 OSC", false
+	}
 	if order.Type != vars.DDL {
 		return "", "", "", "非 DDL 工单", false
 	}
@@ -129,7 +133,11 @@ func tableReachesThreshold(database, table string, source *model.CoreDataSource)
 // checkAlter 用审核引擎对 ALTER 做静态审核。
 // gh-ost 绕开了引擎的执行路径，规则校验不能一并绕过：存在错误级(critical/error)问题时返回 false，
 // 交回引擎执行链路，由引擎按既有逻辑拒绝。
-func checkAlter(order *model.CoreSqlOrder, source *model.CoreDataSource, password string, rule *engine.AuditRole) (ok bool, reason string) {
+func checkAlter(order *model.CoreSqlOrder, source *model.CoreDataSource, rule *engine.AuditRole) (ok bool, reason string) {
+	wireSource, err := calls.DataSourceToAPI(source)
+	if err != nil {
+		return false, err.Error()
+	}
 	client, err := calls.Client()
 	if err != nil {
 		return false, fmt.Sprintf("引擎不可用: %v", err)
@@ -137,19 +145,9 @@ func checkAlter(order *model.CoreSqlOrder, source *model.CoreDataSource, passwor
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	rep, err := client.Check(ctx, &api.CheckRequest{
-		Sql:    order.SQL,
-		Schema: order.DataBase,
-		Source: &api.DataSource{
-			Ip:       source.IP,
-			Port:     int32(source.Port),
-			Username: source.Username,
-			Password: password,
-			Ca:       source.CAFile,
-			Cert:     source.Cert,
-			Key:      source.KeyFile,
-			Kind:     calls.DataSourceKind(source.DBType),
-			AuthDb:   source.AuthDatabase,
-		},
+		Sql:     order.SQL,
+		Schema:  order.DataBase,
+		Source:  wireSource,
 		Lang:    model.C.General.Lang,
 		RuleSet: engine.AuditRoleToAPI(rule),
 		Mode:    engine.CheckModeWrite,
@@ -194,7 +192,7 @@ func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, password, a
 		}
 		return false, nil
 	}
-	if ok, _ := checkAlter(order, source, password, rule); !ok {
+	if ok, _ := checkAlter(order, source, rule); !ok {
 		slog.Info("osc_delegated_to_engine", "order_id", order.WorkId, "reason", "audit_rejected")
 		return false, nil
 	}

@@ -15,6 +15,7 @@ package factory
 
 import (
 	"Yearning-go/src/engine"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/model"
 	crand "crypto/rand"
 	"encoding/json"
@@ -136,23 +137,10 @@ func ToMsg(v interface{}) []byte {
 	return b
 }
 
-func CheckDataSourceRule(ruleId int) (*engine.AuditRole, error) {
-	if ruleId != 0 {
-		var r model.CoreRules
-		var rule engine.AuditRole
-		model.DB().Where("id = ?", ruleId).First(&r)
-		if err := json.Unmarshal(r.AuditRole, &rule); err != nil {
-			return nil, err
-		}
-		return &rule, nil
-	}
-	return model.GloRole.Load(), nil
-}
-
 // CheckDataSourceRuleSet 返回数据源生效的规则。
 //
 // RuleId != 0 时只读该规则集：优先使用 Definition，不回退、不合并全局规则。
-// MongoDB 的 Definition 会被转换回 AuditRole 供引擎请求使用；其他数据源直接使用 AuditRole。
+// Definition 的校验与转换由数据源引擎提供。
 // RuleId == 0 回退全局规则。
 func CheckDataSourceRuleSet(source *model.CoreDataSource) (*ruleset.Definition, *engine.AuditRole, error) {
 	if source == nil {
@@ -176,25 +164,31 @@ func CheckDataSourceRuleSet(source *model.CoreDataSource) (*ruleset.Definition, 
 		if err != nil {
 			return nil, nil, fmt.Errorf("解析数据源规则集 #%d 失败: %w", source.RuleId, err)
 		}
-		if source.DBType == model.DBTypeMongoDB {
-			if err := ruleset.ValidateMongoDefinition(def); err != nil {
-				return nil, nil, fmt.Errorf("数据源规则集 #%d 非法: %w", source.RuleId, err)
-			}
-			return &def, engine.AuditRoleFromAPI(ruleset.MongoDefinitionToAPI(def)), nil
+		adapter := dbengine.For(source.DBType)
+		if err := adapter.ValidateRuleDefinition(def); err != nil {
+			return nil, nil, fmt.Errorf("数据源规则集 #%d 非法: %w", source.RuleId, err)
 		}
-		return nil, nil, fmt.Errorf("数据源类型 #%d 暂不支持规则集定义 #%d", source.DBType, source.RuleId)
+		role, err := adapter.DefinitionToRole(def)
+		if err != nil {
+			return nil, nil, fmt.Errorf("转换数据源规则集 #%d 失败: %w", source.RuleId, err)
+		}
+		return &def, engine.AuditRoleFromAPI(role), nil
 	}
 
 	var old engine.AuditRole
 	if err := json.Unmarshal(r.AuditRole, &old); err != nil {
 		return nil, nil, fmt.Errorf("解析数据源规则集 #%d 失败: %w", source.RuleId, err)
 	}
-	if source.DBType == model.DBTypeMongoDB {
-		def := ruleset.MongoDefinitionFromAPI(engine.AuditRoleToAPI(&old))
-		if err := ruleset.ValidateMongoDefinition(def); err != nil {
+	adapter := dbengine.For(source.DBType)
+	if adapter.SupportsRuleDefinition() {
+		def, err := adapter.RoleToDefinition(engine.AuditRoleToAPI(&old))
+		if err != nil {
+			return nil, nil, fmt.Errorf("转换数据源规则集 #%d 失败: %w", source.RuleId, err)
+		}
+		if err := adapter.ValidateRuleDefinition(*def); err != nil {
 			return nil, nil, fmt.Errorf("数据源规则集 #%d 非法: %w", source.RuleId, err)
 		}
-		return &def, &old, nil
+		return def, &old, nil
 	}
 	return nil, &old, nil
 }

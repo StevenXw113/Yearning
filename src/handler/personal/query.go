@@ -16,7 +16,7 @@ package personal
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/enc"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/lib/permission"
@@ -24,7 +24,6 @@ import (
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"context"
-	"database/sql"
 	"engine/rediscommand"
 	"errors"
 	"github.com/cookieY/sqlx"
@@ -48,7 +47,7 @@ type queryResults struct {
 	Status    bool     `msgpack:"status"`
 	HeartBeat string   `msgpack:"heartbeat"`
 	IsOnly    bool     `msgpack:"is_only"`
-	// Audit 查询侧规则命中的提示（只有 MongoDB 查询有）：不影响结果，前端以提示形式展示。
+	// Audit 查询侧规则命中的提示：不影响结果，前端以提示形式展示。
 	// 命中拦截级规则时走 Error，这里只承载 warn / observe。
 	Audit string `msgpack:"audit"`
 }
@@ -136,43 +135,12 @@ func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(querySourceDeniedMessage(u.DBType)))
 	}
 
-	// MongoDB 没有 SHOW DATABASES 这类元数据语句，走独立实现
-	if u.DBType == model.DBTypeMongoDB {
-		list, mongoErr := FetchMongoDatabaseInfo(&u)
-		if mongoErr != nil {
-			c.Logger().Error(mongoErr.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(mongoErr))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(list))
-	}
-
-	// Redis 同理：没有 SHOW DATABASES，「库」是 db0..dbN 的编号选择器
-	if u.DBType == model.DBTypeRedis {
-		list, redisErr := FetchRedisDatabaseInfo(&u)
-		if redisErr != nil {
-			c.Logger().Error(redisErr.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(redisErr))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(list))
-	}
-
-	// PostgreSQL 没有 SHOW DATABASES，「库」映射为 schema
-	if u.DBType == model.DBTypePostgreSQL {
-		list, postgresqlErr := FetchPostgreSQLSchemaInfo(&u)
-		if postgresqlErr != nil {
-			c.Logger().Error(postgresqlErr.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(postgresqlErr))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(list))
-	}
-
-	result, err := common.ScanDataRows(u, "", "SHOW DATABASES;", "Schema", true, false)
-
+	list, err := dbengine.For(u.DBType).QueryTreeDatabases(c.Request().Context(), &u)
 	if err != nil {
 		c.Logger().Error(err.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	return c.JSON(http.StatusOK, common.SuccessPayload(result.QueryList))
+	return c.JSON(http.StatusOK, common.SuccessPayload(list))
 }
 
 // FetchRedisKeyDetail 查询页右键「查看数据」用：返回该键的类型与应执行的那条只读命令。
@@ -193,7 +161,7 @@ func FetchRedisKeyDetail(c yee.Context) (err error) {
 	}
 	var u model.CoreDataSource
 	model.DB().Where("source_id =?", sourceId).First(&u)
-	if u.SourceId == "" || u.DBType != model.DBTypeRedis {
+	if u.SourceId == "" || !dbengine.For(u.DBType).Policy().KeyDetail {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
 	db, dbErr := rediscommand.ParseDB(c.QueryParam("schema"))
@@ -222,41 +190,12 @@ func FetchQueryTableInfo(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(querySourceDeniedMessage(u.DBType)))
 	}
 
-	if u.DBType == model.DBTypeMongoDB {
-		list, mongoErr := FetchMongoCollectionInfo(&u, t)
-		if mongoErr != nil {
-			c.Logger().Error(mongoErr.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(mongoErr))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"table": list}))
-	}
-
-	// Redis 的「表」是键名（SCAN 抽样，不遍历整个键空间）
-	if u.DBType == model.DBTypeRedis {
-		list, redisErr := FetchRedisKeyInfo(&u, t)
-		if redisErr != nil {
-			c.Logger().Error(redisErr.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(redisErr))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"table": list}))
-	}
-
-	// PostgreSQL 的「表」是 schema 下的表
-	if u.DBType == model.DBTypePostgreSQL {
-		list, postgresqlErr := FetchPostgreSQLTableInfo(&u, t)
-		if postgresqlErr != nil {
-			c.Logger().Error(postgresqlErr.Error())
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(postgresqlErr))
-		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"table": list}))
-	}
-
-	result, err := common.ScanDataRows(u, t, "SHOW TABLES;", "Table", true, true)
+	list, err := dbengine.For(u.DBType).QueryTreeCollections(c.Request().Context(), &u, t)
 	if err != nil {
 		c.Logger().Error(err.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"table": result.QueryList}))
+	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"table": list}))
 
 }
 
@@ -302,52 +241,32 @@ func SocketQueryResults(c yee.Context) (err error) {
 			core := new(queryCore)
 			var u model.CoreDataSource
 			model.DB().Where("source_id =?", args.SourceId).First(&u)
-			// MongoDB 走独立执行器：连接与结果集都不经过 database/sql
-			if u.DBType == model.DBTypeMongoDB {
+			adapter := dbengine.For(u.DBType)
+			switch adapter.Policy().Query {
+			case dbengine.FlavorMongo:
 				socketMongoResults(c, ws, u, user)
 				return
-			}
-			// Redis 走独立执行器：命令是文本、连接不经 database/sql
-			if u.DBType == model.DBTypeRedis {
+			case dbengine.FlavorRedis:
 				socketRedisResults(c, ws, u, user)
 				return
+			case dbengine.FlavorSQL:
+			default:
+				_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: "数据源不支持查询"}))
+				return
 			}
-			if u.DBType == model.DBTypePostgreSQL {
-				pool, pgErr := u.ConnectPostgreSQL(context.Background(), "")
-				if pgErr != nil {
-					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: pgErr.Error()}))
-					return
-				}
-				core.db = sqlx.NewDb(pool, "pgx")
-			} else {
-				connector, err := model.MySQLConnector(model.DSN{
-					Username: u.Username,
-					Password: enc.Decrypt(model.C.General.SecretKey, u.Password),
-					Host:     u.IP,
-					Port:     u.Port,
-					CA:       u.CAFile,
-					Cert:     u.Cert,
-					Key:      u.KeyFile,
-					DBType:   u.DBType,
-				})
-				if err != nil {
-					c.Logger().Error(err)
-					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()}))
-					return
-				}
-				core.db = sqlx.NewDb(sql.OpenDB(connector), "mysql")
-				core.db.SetConnMaxIdleTime(time.Minute)
-				core.db.SetConnMaxLifetime(3 * time.Minute)
-				core.db.SetMaxOpenConns(20)
-				core.db.SetMaxIdleConns(5)
-				err = core.db.Ping()
-				if err != nil {
-					core.db.Close()
-					slog.Warn("query_connection_failed", "engine", "mysql")
-					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: "数据源连接失败，请检查连接配置和网络"}))
-					return
-				}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			pool, err := adapter.OpenSQLQuery(ctx, &u)
+			cancel()
+			if err != nil {
+				slog.Warn("query_connection_failed", "engine", adapter.Kind())
+				_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: "数据源连接失败，请检查连接配置和网络"}))
+				return
 			}
+			core.db = sqlx.NewDb(pool, adapter.SQLDriver())
+			core.db.SetConnMaxIdleTime(time.Minute)
+			core.db.SetConnMaxLifetime(3 * time.Minute)
+			core.db.SetMaxOpenConns(20)
+			core.db.SetMaxIdleConns(5)
 			core.insulateWordList = u.InsulateWordList
 			core.source = u.Source
 			core.dbType = u.DBType
@@ -400,9 +319,8 @@ func SocketQueryResults(c yee.Context) (err error) {
 				}
 
 				queryTime := int(time.Since(clock).Seconds() * 1000)
-				// SQL 查询侧没有规则审核（引擎 QueryRequest 不带规则集），留痕为空
-				saveQueryRecord(d, msg.Ref.Sql, core.source, msg.Ref.Schema, queryTime, "")
-				if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Export: d.Export == 1, Results: queryData, QueryTime: queryTime})); err != nil {
+				saveQueryRecord(d, msg.Ref.Sql, core.source, msg.Ref.Schema, queryTime, msg.Audit)
+				if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Export: d.Export == 1, Results: queryData, QueryTime: queryTime, Audit: msg.Audit})); err != nil {
 					c.Logger().Error(err)
 				}
 			}
@@ -465,7 +383,7 @@ func permitSourceQueryOrder(user, sourceID string) (model.CoreQueryOrder, bool) 
 
 // saveQueryRecord 落一条查询审计记录。同步写：异步时进程异常退出会丢掉这条日志，
 // 而查询日志本身就是审计依据，单行插入的开销可以忽略。
-// audit 是查询侧规则审核的命中说明（SQL 路径传空串）。
+// audit 是查询侧规则审核的命中说明。
 func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost int, audit string) {
 	result := model.DB().Create(&model.CoreQueryRecord{
 		WorkId: d.WorkId,

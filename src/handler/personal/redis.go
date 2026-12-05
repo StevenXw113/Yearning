@@ -30,44 +30,6 @@ import (
 // （KEYS 全量遍历之类）本来就被只读白名单与审核规则挡在外面。
 const redisCommandTimeout = 30 * time.Second
 
-// FetchRedisDatabaseInfo 列出 Redis 的逻辑库（db0..dbN，树的第一层）。
-// 契约与 MySQL / Mongo 版一致：带上 db_type，前端据此决定右键生成什么语句。
-func FetchRedisDatabaseInfo(u *model.CoreDataSource) ([]map[string]interface{}, error) {
-	result, err := u.RedisDatabasesResult(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	return redisMetadataTree(result, "Schema", false), nil
-}
-
-// FetchRedisKeyInfo 列出某个逻辑库里的键（树的第二层）。
-//
-// ⚠️ Redis 没有「表」这个概念：这一层就是**键名**，而且只取前 RedisScanLimit 条——
-// 键空间可能上百万，SCAN 全量遍历既慢也没意义。前端把它当「表名」用
-// （选中后生成 GET / TYPE / TTL 这类命令，工单的 table 字段存的也是键名）。
-func FetchRedisKeyInfo(u *model.CoreDataSource, schema string) ([]map[string]interface{}, error) {
-	db, err := rediscommand.ParseDB(schema)
-	if err != nil {
-		return nil, err
-	}
-	result, err := u.RedisScanKeysResult(context.Background(), db, "", model.RedisScanLimit)
-	if err != nil {
-		return nil, err
-	}
-	return redisMetadataTree(result, "Table", true), nil
-}
-
-func redisMetadataTree(result model.RedisMetadataResult, meta string, leaf bool) []map[string]interface{} {
-	nodes := treeNodes(result.Names, meta, leaf, model.DBTypeRedis)
-	for _, node := range nodes {
-		node["metadata_source"] = result.Source
-		node["truncated"] = result.Truncated
-		node["nodes_total"] = result.NodesTotal
-		node["nodes_scanned"] = result.NodesScanned
-	}
-	return nodes
-}
-
 // RedisKeyDetail 查询页「查看数据」的前置：键类型、TTL、大小与应执行的那条只读命令。
 //
 // Redis 没有表，也没有「一条命令看所有类型」的读法（GET 对 hash 直接 WRONGTYPE），
