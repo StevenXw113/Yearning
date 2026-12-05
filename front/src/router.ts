@@ -10,6 +10,7 @@ NProgress.configure({ showSpinner: false });
 
 const router = createRouter({
   history: createWebHashHistory(),
+  scrollBehavior: (_to, _from, savedPosition) => savedPosition || { top: 0 },
   routes: [
     {
       path: '/login',

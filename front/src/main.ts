@@ -15,8 +15,17 @@ extend(localeData);
 import('@/style/base.less');
 
 createApp(App)
-  .directive('watermark', (el, binding) => {
-    addWaterMarker(binding.value.text);
+  .directive('watermark', {
+    mounted(_el, binding) {
+      addWaterMarker(binding.value.text);
+    },
+    updated(_el, binding) {
+      if (binding.value.text !== binding.oldValue?.text)
+        addWaterMarker(binding.value.text);
+    },
+    beforeUnmount() {
+      document.getElementById('1.23452384164.123412415')?.remove();
+    },
   })
   .use(i18n)
   .use(pinia)
@@ -55,8 +64,8 @@ function addWaterMarker(text: string) {
   div.style.opacity = '0.1';
   div.style.position = 'fixed';
   div.style.zIndex = '100000';
-  div.style.width = document.documentElement.clientWidth + 'px';
-  div.style.height = document.documentElement.clientHeight + 'px';
+  div.style.width = '100%';
+  div.style.height = '100%';
   div.style.background =
     'url(' + can.toDataURL('image/png') + ') left top repeat';
   document.body.appendChild(div);

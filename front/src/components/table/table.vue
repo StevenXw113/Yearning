@@ -208,9 +208,10 @@
   });
 
   onMounted(() => {
-    props.isAll
-      ? (loading.value = false)
-      : (loading.value = props.tblRef.data.length === 0);
+    loading.value =
+      !props.isAll &&
+      props.tblRef.fn !== undefined &&
+      props.tblRef.data.length === 0;
     nextTick(() => {
       props.tblRef.defaultPageSize !== undefined
         ? (pSize.value = props.tblRef.defaultPageSize as number)

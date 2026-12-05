@@ -4,16 +4,16 @@
     :sub-title="$t('order.apply.commit.desc')"
   ></PageHeader>
   <SQLFileDropZone @file="loadSQLFile">
-    <a-row :gutter="24" type="flex" justify="center">
-      <a-col :md="24" :xl="6">
-        <a-card>
-          <!-- 左栏保持 6/24：试过收到 5/24 给编辑器让宽（1600 下编辑器 1015→1075px），
-             但两条路都不行——横排标签在 ≤1440 窗口下标签列只剩 ~50px，
-             「执行方式」「是否回滚」必被裁；竖排标签不裁字却把左卡从 507px 撑到 747px，
-             1366×768 这类屏幕下「获取表结构/上传SQL文件/提交」会掉出首屏。
-             标签余量靠 style 里收窄冒号间距补，见 .ant-form-item-label::after -->
+    <a-row
+      :gutter="[20, 20]"
+      type="flex"
+      justify="center"
+      class="order-workspace"
+    >
+      <a-col :xs="24" :xl="7">
+        <a-card :title="$t('common.apply.settings')" class="order-settings">
           <a-form
-            v-bind="layout"
+            layout="vertical"
             ref="formRef"
             :model="orderItems"
             :rules="rules"
@@ -78,7 +78,7 @@
               <a-date-picker
                 v-if="execMode === 'schedule'"
                 show-time
-                style="margin-left: 12px"
+                style="margin-top: 8px; max-width: 100%"
                 :disabled-date="disabledDate"
                 :disabled-time="disabledTime"
                 @ok="delayTime"
@@ -118,13 +118,6 @@
                 @click="fetchTableArch"
                 >{{ $t('order.apply.table.info') }}</a-button
               >
-              <a-upload
-                :before-upload="loadSQLFile"
-                :show-upload-list="false"
-                accept=".sql,.txt"
-              >
-                <a-button size="small">{{ $t('order.apply.upload') }}</a-button>
-              </a-upload>
             </a-space>
             <a-typography-text type="secondary">
               {{ $t('order.apply.upload.hint') }}
@@ -154,8 +147,8 @@
           </a-space>
         </a-card>
       </a-col>
-      <a-col :sm="24" :md="24" :xl="18">
-        <a-card>
+      <a-col :xs="24" :xl="17">
+        <a-card class="order-editor">
           <a-tabs v-model:activeKey="activeKey">
             <a-tab-pane :key="1" :tab="$t('order.apply.tab.sql')" force-render>
               <a-spin :spinning="spin" :delay="100">
@@ -276,10 +269,6 @@
   // 标签列 7/24：6/24 时在 1366 窗口下只有 ~55px，而「执行方式」+ 冒号要 ~64px，
   // 会被 antd 裁掉（原有问题）。7/24 让 1366 下也有 ~68px；控件区仍有 165px+，
   // 1600 窗口下 207px 够「执行方式」两行排布
-  const layout = {
-    labelCol: { span: 7 },
-    wrapperCol: { span: 17 },
-  };
 
   const loadingTblBtn = ref(false);
 
@@ -675,24 +664,31 @@
 </script>
 
 <style scoped>
-  /* 左栏是 xl=6 的窄卡（1600 下实测 340px 宽），antd 默认每个表单项 24px 的下间距
-   已经和行高(32px)差不多，整列显得很空。压到 10px，8 行省下约 110px 高度。 */
-  :deep(.ant-form-item) {
-    margin-bottom: 10px;
+  .order-settings :deep(.ant-form-item) {
+    margin-bottom: 16px;
   }
-  /* 标签列 6/24 约 65px，「执行方式」+ 冒号约 64px 卡在边缘；
-   antd 给冒号留了 8px 右间距，收到 3px（并收左间距）腾出余量，避免被裁 */
-  :deep(.ant-form-item-label > label)::after {
-    margin: 0 3px 0 1px;
+  .order-settings :deep(.ant-form-item-label) {
+    padding-bottom: 6px;
   }
-  /* 执行方式/是否回滚的单选组：控件区 187px，默认每个选项各占一行（实测 3 行 66px）。
-   去掉 antd 的 8px 右间距后，列间距 ≤8px 才能两两排下（实测 2 行 46px） */
-  :deep(.ant-radio-group) {
+  .order-settings :deep(.ant-form-item-label > label) {
+    color: var(--ui-text-muted);
+    font-size: 12px;
+  }
+  .order-settings :deep(.ant-radio-group) {
     display: flex;
     flex-wrap: wrap;
-    gap: 2px 8px;
+    gap: 6px 12px;
   }
-  :deep(.ant-radio-group .ant-radio-wrapper) {
-    margin-right: 0; /* 间距交给上面的 gap，避免和 antd 的 8px 叠加 */
+  .order-settings :deep(.ant-radio-wrapper) {
+    margin-right: 0;
+  }
+  .order-settings :deep(.ant-card-body) {
+    padding: 20px;
+  }
+  .order-editor {
+    min-width: 0;
+  }
+  .order-workspace {
+    align-items: flex-start;
   }
 </style>

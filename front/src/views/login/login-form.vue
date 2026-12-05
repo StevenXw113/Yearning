@@ -1,74 +1,133 @@
 <template>
-  <img src="../../assets/login/logo.png" width="350" />
-  <br />
-  <!-- 第二步：MFA 动态码（第一步密码通过且账号启用了 MFA 时显示） -->
-  <a-form v-if="mfaRequired" :model="mfaForm">
-    <a-form-item>
-      <a-typography-text style="color: rgba(255, 255, 255, 0.75)">
-        {{ $t('user.mfa.login.tips') }}（{{ mfaForm.user }}）
-      </a-typography-text>
-    </a-form-item>
-    <a-form-item>
+  <a-alert
+    v-if="loginError"
+    type="error"
+    show-icon
+    :message="loginError"
+    role="alert"
+    style="margin-bottom: 20px"
+  />
+  <a-form
+    v-if="mfaRequired"
+    layout="vertical"
+    :model="mfaForm"
+    @finish="mfaConfirm"
+  >
+    <a-alert
+      type="info"
+      show-icon
+      :message="$t('user.mfa.login.tips')"
+      :description="mfaForm.user"
+      class="login-mfa-hint"
+    />
+    <a-form-item
+      :label="$t('user.mfa.code')"
+      name="code"
+      :rules="[
+        {
+          required: true,
+          pattern: /^[0-9]{6}$/,
+          message: $t('common.login.codeRequired'),
+        },
+      ]"
+    >
       <a-input
         v-model:value="mfaForm.code"
-        class="login-input login-code"
+        class="login-code"
+        size="large"
         :placeholder="$t('user.mfa.code')"
-        :aria-label="$t('user.mfa.code')"
         :maxlength="6"
-        @press-enter="() => mfaConfirm()"
+        inputmode="numeric"
+        autocomplete="one-time-code"
       />
     </a-form-item>
-    <a-button type="primary" block @click="mfaConfirm">{{
-      $t('common.signin')
-    }}</a-button>
-    <a-button type="text" block style="margin-top: 10px" @click="backToLogin">
-      {{ $t('user.mfa.back') }}
-    </a-button>
+    <a-button
+      type="primary"
+      html-type="submit"
+      block
+      size="large"
+      :loading="submitting"
+      >{{ $t('common.signin') }}</a-button
+    >
+    <a-button
+      type="text"
+      block
+      class="login-back"
+      :disabled="submitting"
+      @click="backToLogin"
+      >{{ $t('user.mfa.back') }}</a-button
+    >
   </a-form>
-  <!-- 第一步：账号密码 -->
-  <a-form v-else :model="loginForm">
-    <a-form-item>
+  <a-form v-else layout="vertical" :model="loginForm" @finish="userSignIn">
+    <a-form-item
+      :label="$t('user.username')"
+      name="username"
+      :rules="[
+        {
+          required: true,
+          whitespace: true,
+          message: $t('common.login.usernameRequired'),
+        },
+      ]"
+    >
       <a-input
         v-model:value="loginForm.username"
-        class="login-input"
-        :placeholder="$t('user.username')"
-        :aria-label="$t('user.username')"
-      />
+        size="large"
+        :placeholder="$t('common.login.usernameRequired')"
+        autocomplete="username"
+        autocapitalize="none"
+        :spellcheck="false"
+        ><template #prefix><UserOutlined class="login-field-icon" /></template
+      ></a-input>
     </a-form-item>
-    <a-form-item>
-      <a-input
+    <a-form-item
+      :label="$t('user.password')"
+      name="password"
+      :rules="[
+        { required: true, message: $t('common.login.passwordRequired') },
+      ]"
+    >
+      <a-input-password
         v-model:value="loginForm.password"
-        class="login-input"
-        :placeholder="$t('user.password')"
-        :aria-label="$t('user.password')"
-        type="password"
-        @press-enter="() => userSignIn()"
-      />
+        size="large"
+        :placeholder="$t('common.login.passwordRequired')"
+        autocomplete="current-password"
+        ><template #prefix><LockOutlined class="login-field-icon" /></template
+      ></a-input-password>
     </a-form-item>
-    <a-button type="primary" block @click="userSignIn">{{
-      $t('common.signin')
-    }}</a-button>
     <a-button
-      v-if="oidcEnabled"
-      class="login-secondary"
-      type="dashed"
+      type="primary"
+      html-type="submit"
       block
-      ghost
-      @click="oidcSignIn"
-      >OIDC {{ $t('common.signin') }}
-    </a-button>
+      size="large"
+      :loading="submitting"
+      class="login-submit"
+      >{{ $t('common.signin') }}<ArrowRightOutlined
+    /></a-button>
+    <template v-if="oidcEnabled"
+      ><a-divider plain>{{ $t('common.login.or') }}</a-divider
+      ><a-button block size="large" :disabled="submitting" @click="oidcSignIn"
+        >OIDC {{ $t('common.signin') }}</a-button
+      ></template
+    >
   </a-form>
 </template>
-
 <script setup lang="ts">
   import { UnwrapRef, reactive, ref, onMounted, computed } from 'vue';
+  import { useI18n } from 'vue-i18n';
   import { signIn, mfaSignIn, LoginFrom, getOIDCState } from '@/apis/loginApi';
   import router from '@/router';
   import { useUserStore, useMenuStore } from '@/store';
   import { useRoute } from 'vue-router';
-  import { useDebounceFn } from '@vueuse/core';
-  import { App } from 'ant-design-vue';
-  const { message } = App.useApp();
+  import {
+    UserOutlined,
+    LockOutlined,
+    ArrowRightOutlined,
+  } from '@ant-design/icons-vue';
+
+  const { t } = useI18n();
+  const loginError = ref('');
+  const submitting = ref(false);
 
   const loginForm: UnwrapRef<LoginFrom> = reactive({
     username: '',
@@ -119,77 +178,96 @@
     window.location.href = oidcSignInUrl.value;
   };
 
-  const userSignIn = useDebounceFn(async () => {
-    const { data } = await signIn(loginForm);
-    if (data.code === 1301) {
-      return;
+  const userSignIn = async () => {
+    if (submitting.value) return;
+    submitting.value = true;
+    loginError.value = '';
+    try {
+      const { data } = await signIn(loginForm);
+      if (data.code !== 1200) {
+        loginError.value = data.text;
+        return;
+      }
+      if (data.payload?.mfa_required) {
+        mfaForm.ticket = data.payload.ticket;
+        mfaForm.user = data.payload.user || loginForm.username;
+        mfaForm.code = '';
+        loginForm.password = '';
+        mfaRequired.value = true;
+        return;
+      }
+      userStore.USER_STORE(data.payload);
+      menuStore.CHANGE_SELECTED(['/home']);
+      router.replace('/home');
+    } catch {
+      loginError.value = t('common.login.networkError');
+    } finally {
+      submitting.value = false;
     }
-    // 密码正确但启用了 MFA：不发正式 token，进入第二步
-    if (data.payload?.mfa_required) {
-      mfaForm.ticket = data.payload.ticket;
-      mfaForm.user = data.payload.user || loginForm.username;
-      mfaForm.code = '';
-      mfaRequired.value = true;
-      return;
-    }
-    userStore.USER_STORE(data.payload);
-    menuStore.CHANGE_SELECTED(['/home']);
-    router.replace('/home');
-  }, 200);
+  };
 
-  const mfaConfirm = useDebounceFn(async () => {
-    if (!mfaForm.code.trim()) return;
-    const { data } = await mfaSignIn(mfaForm.ticket, mfaForm.code.trim());
-    if (data.code !== 1200) {
-      // 动态码错误/票据过期：保留输入视图让用户重试（错误次数由后端限流锁定）
-      message.error(data.text);
-      return;
+  const mfaConfirm = async () => {
+    if (submitting.value) return;
+    submitting.value = true;
+    loginError.value = '';
+    try {
+      const { data } = await mfaSignIn(mfaForm.ticket, mfaForm.code.trim());
+      if (data.code !== 1200) {
+        loginError.value = data.text;
+        return;
+      }
+      userStore.USER_STORE(data.payload);
+      menuStore.CHANGE_SELECTED(['/home']);
+      router.replace('/home');
+    } catch {
+      loginError.value = t('common.login.networkError');
+    } finally {
+      submitting.value = false;
     }
-    userStore.USER_STORE(data.payload);
-    menuStore.CHANGE_SELECTED(['/home']);
-    router.replace('/home');
-  }, 200);
+  };
 
   const backToLogin = () => {
+    loginError.value = '';
     mfaRequired.value = false;
     mfaForm.ticket = '';
     mfaForm.code = '';
   };
 </script>
 
-<style lang="less" scoped>
-  /* 登录页在照片背景上：输入表面与描边都要足够可见，文字对比 >= 4.5:1。 */
-  :deep(.login-input.ant-input) {
-    height: 40px;
-    padding: 8px 12px;
-    color: #ffffff;
+<style scoped>
+  .login-field-icon {
+    color: var(--ui-text-muted);
+    margin-right: 6px;
+  }
+  .login-submit.ant-btn {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  :deep(.ant-input-affix-wrapper),
+  :deep(.ant-btn-lg),
+  .login-code {
+    min-height: 46px;
     font-size: 14px;
-    background-color: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.32);
-    border-radius: var(--ui-radius);
-    transition: border-color 150ms ease, box-shadow 150ms ease,
-      background-color 150ms ease;
-
-    &::placeholder {
-      color: rgba(255, 255, 255, 0.68);
-    }
-
-    &:hover,
-    &:focus {
-      background-color: rgba(15, 23, 42, 0.72);
-      border-color: #6ea8d8;
-      box-shadow: 0 0 0 2px rgba(110, 168, 216, 0.28);
-    }
   }
-
-  :deep(.login-code.ant-input) {
-    letter-spacing: 4px;
+  :deep(.ant-form-item) {
+    margin-bottom: 22px;
+  }
+  :deep(.ant-form-item-label > label) {
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .login-code {
     text-align: center;
+    letter-spacing: 6px;
+    font-variant-numeric: tabular-nums;
   }
-
-  :deep(.login-secondary.ant-btn-background-ghost) {
-    margin-top: var(--ui-space-2);
-    color: rgba(255, 255, 255, 0.92);
-    border-color: rgba(255, 255, 255, 0.4);
+  .login-mfa-hint {
+    margin-bottom: 24px;
+  }
+  .login-back {
+    margin-top: 12px;
   }
 </style>

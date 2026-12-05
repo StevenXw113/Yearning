@@ -2,21 +2,34 @@
   <!-- 标签与输入框同排（antd 默认横向布局）；不给标签设固定宽度，长标签自动撑开，不会被输入框截断 -->
   <a-alert v-if="catalogFailed" type="error" :message="connection.catalogError">
     <template #action
-      ><a-button size="small" @click="reloadCatalog">{{
+      ><a-button @click="reloadCatalog">{{
         connection.retry
       }}</a-button></template
     >
   </a-alert>
   <a-alert v-if="connectionError" type="error" :message="connectionError" />
-  <a-form ref="formRef" :model="dbForm" :rules="rules">
-    <a-form-item :label="$t('common.table.env')" name="idc">
-      <a-select v-model:value="dbForm.idc">
+  <a-form
+    ref="formRef"
+    class="source-create-form"
+    layout="vertical"
+    :model="dbForm"
+    :rules="rules"
+  >
+    <a-form-item :label="$t('common.table.env')" class="field-half" name="idc">
+      <a-select
+        v-model:value="dbForm.idc"
+        :placeholder="$t('common.check.env')"
+      >
         <a-select-option v-for="i in idc" :key="i" :value="i">{{
           i
         }}</a-select-option>
       </a-select>
     </a-form-item>
-    <a-form-item :label="$t('common.table.db_type')" name="db_type">
+    <a-form-item
+      :label="$t('common.table.db_type')"
+      class="field-half"
+      name="db_type"
+    >
       <a-select
         v-model:value="dbForm.db_type"
         :loading="catalogLoading"
@@ -31,7 +44,7 @@
         >
       </a-select>
     </a-form-item>
-    <a-form-item :label="$t('db.environment.tag')">
+    <a-form-item class="field-half" :label="$t('db.environment.tag')">
       <a-auto-complete
         v-model:value="dbForm.environment_tag"
         style="width: 100%"
@@ -39,7 +52,7 @@
         :placeholder="$t('db.environment.tag.tips')"
       />
     </a-form-item>
-    <a-form-item :label="$t('common.rules')">
+    <a-form-item class="field-half" :label="$t('common.rules')">
       <!-- 新建时即可指定规则集,与编辑弹窗对齐;0 = 全局规则 -->
       <a-select v-model:value="dbForm.rule_id" style="width: 100%">
         <a-select-option :key="-1" :value="0">{{
@@ -54,7 +67,10 @@
       </a-select>
     </a-form-item>
     <a-form-item :label="$t('common.table.name')" name="source">
-      <a-input v-model:value="dbForm.source"></a-input>
+      <a-input
+        v-model:value="dbForm.source"
+        :placeholder="$t('db.check.name')"
+      ></a-input>
     </a-form-item>
     <a-form-item
       v-if="connection.isRedis"
@@ -69,7 +85,7 @@
         :placeholder="connection.placeholder"
       ></a-input>
     </a-form-item>
-    <a-form-item :label="$t('db.port')" name="port">
+    <a-form-item :label="$t('db.port')" class="field-half" name="port">
       <a-input-number
         v-model:value="dbForm.port"
         :disabled="connection.usesURI"
@@ -99,25 +115,33 @@
     </a-form-item>
     <template v-if="checked">
       <a-form-item :label="$t('db.ssl.ca')">
-        <a-button size="small" @click="open.ca = true">
+        <a-button @click="open.ca = true">
           {{ $t('db.upload') }}
         </a-button>
       </a-form-item>
       <a-form-item :label="$t('db.ssl.certificate')">
-        <a-button size="small" @click="open.cert = true">
+        <a-button @click="open.cert = true">
           {{ $t('db.upload') }}
         </a-button>
       </a-form-item>
       <a-form-item :label="$t('db.ssl.key')">
-        <a-button size="small" @click="open.key = true">
+        <a-button @click="open.key = true">
           {{ $t('db.upload') }}
         </a-button>
       </a-form-item>
     </template>
-    <a-form-item :label="$t('user.username')" name="username">
+    <a-form-item
+      :label="$t('user.username')"
+      class="field-half"
+      name="username"
+    >
       <a-input v-model:value="dbForm.username"></a-input>
     </a-form-item>
-    <a-form-item :label="$t('user.password')" name="password">
+    <a-form-item
+      :label="$t('user.password')"
+      class="field-half"
+      name="password"
+    >
       <a-input-password v-model:value="dbForm.password"></a-input-password>
     </a-form-item>
     <a-form-item
@@ -130,14 +154,22 @@
         :placeholder="$t('db.authDatabaseTips')"
       ></a-input>
     </a-form-item>
-    <a-form-item :label="$t('menu.manage.flow')" name="flow_id">
+    <a-form-item
+      :label="$t('menu.manage.flow')"
+      class="field-half"
+      name="flow_id"
+    >
       <a-select v-model:value="dbForm.flow_id">
         <a-select-option v-for="i in flow" :key="i.id" :value="i.id">{{
           i.source
         }}</a-select-option>
       </a-select>
     </a-form-item>
-    <a-form-item :label="$t('db.principal')" name="principal">
+    <a-form-item
+      :label="$t('db.principal')"
+      class="field-half"
+      name="principal"
+    >
       <a-select
         v-model:value="dbForm.principal"
         style="width: 100%"
@@ -158,26 +190,23 @@
         <a-radio :value="1">{{ $t('db.r') }}</a-radio>
       </a-radio-group>
     </a-form-item>
-    <a-form-item :label="$t('common.action')">
-      <a-space size="small">
+    <a-form-item class="source-form-actions">
+      <a-space>
         <a-button
-          type="dashed"
+          type="default"
           :loading="loading"
-          size="small"
           :disabled="formBlocked"
           @click="checkConn"
           >{{ $t('db.test') }}
         </a-button>
         <a-button
           type="primary"
-          size="small"
           :disabled="formBlocked"
+          :loading="creating"
           @click="createSource"
           >{{ $t('common.create') }}</a-button
         >
-        <a-button type="primary" danger size="small" @click="resetFields"
-          >{{ $t('common.cancel') }}
-        </a-button>
+        <a-button @click="resetFields">{{ $t('common.reset') }} </a-button>
       </a-space>
     </a-form-item>
   </a-form>
@@ -364,6 +393,7 @@
   }));
 
   const loading = ref(false);
+  const creating = ref(false);
 
   const principalList = computed(() => commonStore.principal);
 
@@ -465,6 +495,20 @@
 
   const resetFields = () => {
     formRef.value.resetFields();
+    connectionError.value = '';
+    checked.value = false;
+    Object.assign(dbForm.value, {
+      environment_tag: '',
+      rule_id: 0,
+      ca_file: '',
+      cert: '',
+      key_file: '',
+      connection: undefined,
+    });
+    if (!DB_TYPES.value.some((type) => type.value === dbForm.value.db_type))
+      dbForm.value.db_type = DB_TYPES.value[0]?.value ?? NO_ENGINE;
+    onTypeChange(dbForm.value.db_type);
+    dbForm.value.port = dbTypePort(dbForm.value.db_type, 0);
   };
 
   const fill = async (vl: Source) => {
@@ -474,26 +518,40 @@
     connectionError.value = '';
   };
 
-  const createSource = () => {
-    if (catalogLoading.value || catalogFailed.value) return;
+  const createSource = async () => {
+    if (formBlocked.value || creating.value) return;
     connectionError.value = connectionProblem(
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
       locale.value,
     );
     if (connectionError.value) return;
-    formRef.value.validate().then(async () => {
-      await cs({
+    try {
+      await formRef.value.validate();
+    } catch {
+      return;
+    }
+    creating.value = true;
+    try {
+      const { data } = await cs({
         db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
         tp: 'create',
       });
+      if (data.code !== 1200) {
+        connectionError.value = data.text;
+        return;
+      }
       emit('created');
       resetFields();
-    });
+    } catch {
+      connectionError.value = t('db.create.failed');
+    } finally {
+      creating.value = false;
+    }
   };
 
   const checkConn = async () => {
-    if (catalogLoading.value || catalogFailed.value) return;
+    if (formBlocked.value || loading.value) return;
     connectionError.value = connectionProblem(
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
@@ -502,10 +560,13 @@
     if (connectionError.value) return;
     loading.value = true;
     try {
-      await cs({
+      const { data } = await cs({
         db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
         tp: 'test',
       });
+      if (data.code !== 1200) connectionError.value = data.text;
+    } catch {
+      connectionError.value = t('db.connection.failed');
     } finally {
       loading.value = false;
     }
@@ -517,12 +578,43 @@
 </script>
 
 <style scoped>
-  /* 字段多、容器窄：行距 24px→10px、标签 12px，一行放下「标签 + 输入框」；
-   标签宽度交给内容，长标签（英文）自动撑开，不会被输入框截断 */
-  :deep(.ant-form-item) {
-    margin-bottom: 10px;
+  .source-create-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
   }
-  :deep(.ant-form-item .ant-form-item-label) {
-    font-size: 12px;
+  .source-create-form > :deep(.ant-form-item) {
+    grid-column: span 2;
+  }
+  .source-create-form > :deep(.field-half) {
+    grid-column: span 1;
+  }
+  .source-form-actions {
+    position: sticky;
+    bottom: -24px;
+    z-index: 1;
+    padding: 16px 0 8px;
+    margin: 0 -2px;
+    background: var(--ui-surface);
+    border-top: 1px solid var(--ui-border);
+  }
+  @media (max-width: 479px) {
+    .source-create-form > :deep(.field-half) {
+      grid-column: span 2;
+    }
+  }
+
+  :deep(.ant-form-item) {
+    margin-bottom: 20px;
+  }
+  :deep(.ant-form-item-label > label) {
+    font-size: 13px;
+    font-weight: 500;
+  }
+  :deep(.ant-input-number) {
+    width: 100%;
+  }
+  :deep(.ant-alert) {
+    margin-bottom: 16px;
   }
 </style>

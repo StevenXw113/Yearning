@@ -1,4 +1,56 @@
 export default {
+  'db.list.failed': 'Unable to load data sources. Please try again.',
+  'db.connection.failed':
+    'Connection check failed. Check your network and try again.',
+  'common.workspace.title': 'Workspace',
+  'common.workspace.subtitle': 'Database changes & audit',
+  'common.navigation': 'Main navigation',
+  'common.navigation.toggle': 'Toggle navigation',
+  'common.fullscreen': 'Toggle fullscreen',
+  'common.reset': 'Reset',
+  'common.refresh': 'Refresh',
+  'common.moreFilters': 'More filters',
+  'common.batchOrder': 'Batch change request',
+  'common.login.headline': 'Clarity and control for every database change.',
+  'common.login.description':
+    'Review SQL, approve changes and query your data in one shared workspace.',
+  'common.login.audit': 'Review before execution',
+  'common.login.auditHint': 'Identify SQL risks before making changes.',
+  'common.login.sources': 'Your data sources, together',
+  'common.login.sourcesHint':
+    'Connect databases and manage access by environment.',
+  'common.login.workflow': 'A clear, traceable workflow',
+  'common.login.workflowHint':
+    'Follow every step from request to review and execution.',
+  'common.login.welcome': 'Welcome back',
+  'common.login.continue': 'Sign in to continue to your workspace.',
+  'common.login.footer': 'Yearning · Database changes & audit',
+  'common.login.or': 'Or use your organization account',
+  'common.login.usernameRequired': 'Enter your username',
+  'common.login.passwordRequired': 'Enter your password',
+  'common.login.codeRequired': 'Enter a 6-digit verification code',
+  'common.login.networkError':
+    'Unable to sign in. Check your connection and try again.',
+  'common.home.welcome': 'Hello, {name}',
+  'common.home.welcomeHint':
+    'Start with your pending tasks and the latest database activity.',
+  'common.home.newOrder': 'New request',
+  'db.create.hint':
+    'Enter the connection details, choose an environment and check connectivity before creating a source.',
+  'db.create.failed':
+    'Unable to create the source. Check your connection and try again.',
+  'db.search.name': 'Search data source names',
+  'db.search.address': 'Enter a connection address',
+  'db.list.title': 'Data sources',
+  'db.list.hint':
+    'Find sources by environment and manage connections and access.',
+  'common.apply.available': 'Available data sources',
+  'common.apply.pickSource':
+    'Choose a data source to write SQL or request query access.',
+  'common.apply.settings': 'Request settings',
+  'common.upload.label': 'Import SQL file',
+  'common.upload.description': 'Drop a file here or click to choose',
+  'common.upload.formats': 'Supports .sql / .txt, up to 10 MB',
   'common.create': 'Create',
   'common.add': 'Add',
   'common.qq': 'https://gitter.im/talk-to-yearning',

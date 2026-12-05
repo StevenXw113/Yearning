@@ -1,5 +1,24 @@
 <template>
   <main class="home-dashboard">
+    <header class="workspace-welcome"
+      ><div
+        ><span class="workspace-eyebrow">{{ t('common.workspace.title') }}</span
+        ><h1>{{
+          t('common.home.welcome', {
+            name: userStore.account.real_name || userStore.account.user,
+          })
+        }}</h1
+        ><p>{{ t('common.home.welcomeHint') }}</p></div
+      ><div class="welcome-actions"
+        ><a-button @click="$router.push('/server/order/common/list')">{{
+          t('menu.order.self')
+        }}</a-button
+        ><a-button type="primary" @click="$router.push('/apply/list')"
+          ><template #icon><PlusOutlined /></template
+          >{{ t('common.home.newOrder') }}</a-button
+        ></div
+      ></header
+    >
     <div v-if="bannerError" class="dashboard-error" role="status">
       <ExclamationCircleOutlined aria-hidden="true" />
       <span>{{ t('common.home.metricsError') }}</span>
@@ -158,6 +177,8 @@
     NotificationOutlined,
     ExclamationCircleOutlined,
   } from '@ant-design/icons-vue';
+  import { PlusOutlined } from '@ant-design/icons-vue';
+  import { useUserStore } from '@/store';
   import SourceRanking from './sourceRanking.vue';
   import ActivityTrend from './activityTrend.vue';
   import { getBannerContext, getTopContext } from '@/apis/dash';
@@ -166,6 +187,7 @@
   import { sanitizeHTML } from '@/lib/sanitize';
 
   const { t, locale } = useI18n();
+  const userStore = useUserStore();
   const banner = ref<DashboardBanner | null>(null);
   const bannerLoading = ref(true);
   const bannerError = ref(false);
@@ -311,10 +333,49 @@
 </script>
 
 <style scoped>
+  .workspace-welcome {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 20px;
+    margin-bottom: 28px;
+  }
+  .workspace-eyebrow {
+    font-size: 12px;
+    color: var(--ui-text-muted);
+  }
+  .workspace-welcome h1 {
+    font-size: 27px;
+    font-weight: 650;
+    letter-spacing: -0.6px;
+    line-height: 1.4;
+    margin: 6px 0 8px;
+    color: var(--ui-text);
+  }
+  .workspace-welcome p {
+    color: var(--ui-text-muted);
+    font-size: 13px;
+    margin: 0;
+  }
+  .welcome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  @media (max-width: 767px) {
+    .workspace-welcome {
+      margin-bottom: 24px;
+    }
+    .workspace-welcome h1 {
+      font-size: 24px;
+    }
+  }
+
   .home-dashboard {
     max-width: 1600px;
     margin: 0 auto;
-    padding: 8px 0 24px;
+    padding: 0 0 24px;
     color: var(--ui-text);
   }
   .overview-grid {
@@ -344,7 +405,7 @@
     width: 34px;
     height: 34px;
     border-radius: 8px;
-    background: var(--ui-surface-2);
+    background: var(--ui-accent-soft);
     color: var(--ui-focus);
     font-size: 17px;
     text-decoration: none;

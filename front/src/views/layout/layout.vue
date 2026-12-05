@@ -1,318 +1,428 @@
 <template>
-  <div v-watermark="{ text: userStore.account.user }">
-    <a-layout style="min-height: 100vh">
-      <!-- 窄屏（<992px）自动收起成 0 宽，靠顶栏的折叠图标展开，
-           取代原来那个永远打不开的 drawer（is_open 全文件没人置 true） -->
+  <div v-watermark="{ text: userStore.account.user }" class="app-shell">
+    <a-layout class="app-layout">
       <a-layout-sider
-        v-model:collapsed="collapsed"
+        v-if="!isMobile"
+        class="app-sidebar"
+        :collapsed="collapsed"
+        :collapsed-width="76"
+        :width="232"
         :trigger="null"
         collapsible
-        breakpoint="lg"
-        :collapsed-width="0"
-        :width="200"
       >
-        <div class="logo">
-          <img :src="logoUrl" alt="Yearning" />
-        </div>
-        <Menu></Menu>
-      </a-layout-sider>
-
-      <a-layout>
-        <a-row>
-          <a-layout-header :style="{ zIndex: 1, width: '100%' }">
-            <div class="header-bar">
-              <div class="header-actions">
-                <menu-unfold-outlined
-                  v-if="collapsed"
-                  class="trigger"
-                  role="button"
-                  tabindex="0"
-                  aria-label="Toggle sidebar"
-                  @click="() => (collapsed = !collapsed)"
-                  @keydown.enter="() => (collapsed = !collapsed)"
-                />
-                <menu-fold-outlined
-                  v-else
-                  class="trigger"
-                  role="button"
-                  tabindex="0"
-                  aria-label="Toggle sidebar"
-                  @click="() => (collapsed = !collapsed)"
-                  @keydown.enter="() => (collapsed = !collapsed)"
-                />
-                <a-button type="text" @click="toggle">
-                  <template v-if="isFullscreen" #icon>
-                    <FullscreenExitOutlined />
-                  </template>
-                  <template v-else #icon>
-                    <FullscreenOutlined />
-                  </template>
-                </a-button>
-              </div>
-              <div class="header-right">
-                <a-tooltip
-                  :title="
-                    isDark ? $t('common.theme.light') : $t('common.theme.dark')
-                  "
-                >
-                  <a-button
-                    type="text"
-                    :aria-label="
-                      isDark
-                        ? $t('common.theme.light')
-                        : $t('common.theme.dark')
-                    "
-                    @click="changeTheme"
-                  >
-                    <!-- 图标库(icons-vue 7)没有 sun/moon，内联两条描边路径，颜色跟 currentColor -->
-                    <template #icon>
-                      <svg
-                        v-if="isDark"
-                        class="theme-icon"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"
-                        />
-                      </svg>
-                      <svg
-                        v-else
-                        class="theme-icon"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                      >
-                        <circle cx="12" cy="12" r="4.2" />
-                        <path
-                          d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7"
-                        />
-                      </svg>
-                    </template>
-                  </a-button>
-                </a-tooltip>
-                <a-dropdown>
-                  <span class="user-entry user-name">{{
-                    userStore.account.user
-                  }}</span>
-                  <template #overlay>
-                    <a-menu @click="changeUser">
-                      <a-menu-item key="/home/profile">
-                        <a href="javascript:;">{{
-                          $t('common.profile.title')
-                        }}</a>
-                      </a-menu-item>
-                      <a-menu-item key="/exist">
-                        <a href="javascript:;">{{ $t('menu.loginout') }}</a>
-                      </a-menu-item>
-                    </a-menu>
-                  </template>
-                </a-dropdown>
-              </div>
-            </div>
-          </a-layout-header>
-        </a-row>
-        <a-row>
-          <!-- minWidth:0 让 flex 项可以收缩，否则宽表格会把整页顶出横向滚动条 -->
-          <a-layout-content
-            :style="{
-              margin: '16px 20px 24px',
-              overflow: 'initial',
-              minWidth: 0,
-            }"
+        <RouterLink
+          class="app-brand"
+          to="/home/workplace"
+          :aria-label="t('menu.home')"
+        >
+          <img :src="logoUrl" alt="" /><span v-if="!collapsed"
+            >Yearning<small>{{ t('common.workspace.subtitle') }}</small></span
           >
-            <router-view v-slot="{ Component }">
-              <component :is="Component" />
-            </router-view>
-          </a-layout-content>
-        </a-row>
+        </RouterLink>
+        <nav :aria-label="t('common.navigation')"
+          ><Menu :collapsed="collapsed"
+        /></nav>
+        <div v-if="!collapsed" class="sidebar-footer"
+          ><span class="sidebar-footer-mark">Y</span
+          ><div
+            >{{ t('common.workspace.title') }}<small>{{ Version }}</small></div
+          ></div
+        >
+      </a-layout-sider>
+      <a-drawer
+        v-model:open="mobileOpen"
+        placement="left"
+        :width="272"
+        :title="'Yearning'"
+        :body-style="{ padding: '12px 8px' }"
+      >
+        <nav :aria-label="t('common.navigation')"
+          ><Menu @close="mobileOpen = false"
+        /></nav>
+      </a-drawer>
+      <a-layout class="app-main">
+        <a-layout-header class="app-header">
+          <div class="header-location">
+            <a-button
+              type="text"
+              class="header-icon"
+              :aria-label="t('common.navigation.toggle')"
+              :aria-expanded="isMobile ? mobileOpen : !collapsed"
+              @click="toggleNavigation"
+            >
+              <template #icon
+                ><MenuUnfoldOutlined
+                  v-if="isMobile || collapsed" /><MenuFoldOutlined v-else
+              /></template>
+            </a-button>
+            <div class="header-breadcrumb"
+              ><span>{{ sectionTitle }}</span
+              ><span class="breadcrumb-divider">/</span
+              ><strong>{{ pageTitle }}</strong></div
+            >
+          </div>
+          <div class="header-actions">
+            <a-tooltip :title="t('common.fullscreen')"
+              ><a-button
+                type="text"
+                class="header-icon fullscreen-action"
+                :aria-label="t('common.fullscreen')"
+                @click="toggle"
+                ><template #icon
+                  ><FullscreenExitOutlined
+                    v-if="isFullscreen" /><FullscreenOutlined
+                    v-else /></template></a-button
+            ></a-tooltip>
+            <a-tooltip
+              :title="isDark ? t('common.theme.light') : t('common.theme.dark')"
+            >
+              <a-button
+                type="text"
+                class="header-icon"
+                :aria-label="
+                  isDark ? t('common.theme.light') : t('common.theme.dark')
+                "
+                @click="toggleTheme"
+              >
+                <template #icon
+                  ><svg
+                    class="theme-icon"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <template v-if="isDark">
+                      <circle cx="12" cy="12" r="4" />
+                      <path
+                        d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"
+                      />
+                    </template>
+                    <path
+                      v-else
+                      d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"
+                    /></svg
+                ></template>
+              </a-button>
+            </a-tooltip>
+            <span class="header-divider" aria-hidden="true" />
+            <a-dropdown :trigger="['click']">
+              <button class="user-entry" type="button" aria-haspopup="menu"
+                ><span class="user-avatar">{{
+                  userStore.account.user?.slice(0, 1).toUpperCase()
+                }}</span
+                ><span class="user-name">{{
+                  userStore.account.real_name || userStore.account.user
+                }}</span
+                ><DownOutlined class="user-chevron"
+              /></button>
+              <template #overlay
+                ><a-menu @click="changeUser"
+                  ><a-menu-item key="/home/profile"
+                    ><UserOutlined />
+                    {{ t('common.profile.title') }}</a-menu-item
+                  ><a-menu-divider /><a-menu-item key="/exist"
+                    ><LogoutOutlined /> {{ t('menu.loginout') }}</a-menu-item
+                  ></a-menu
+                ></template
+              >
+            </a-dropdown>
+          </div>
+        </a-layout-header>
+        <a-layout-content id="main-content" class="app-content"
+          ><router-view
+        /></a-layout-content>
       </a-layout>
     </a-layout>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { toggleTheme, isDark as themeIsDark } from '@/style/theme';
-  import Menu from '@/components/menu/menu.vue';
-  import { useUserStore } from '@/store';
-  import { useRouter } from 'vue-router';
+  import { computed, ref, watch } from 'vue';
+  import { RouterLink, useRouter, useRoute } from 'vue-router';
+  import { useI18n } from 'vue-i18n';
+  import { useFullscreen, useMediaQuery } from '@vueuse/core';
   import {
     FullscreenOutlined,
     FullscreenExitOutlined,
     MenuUnfoldOutlined,
     MenuFoldOutlined,
+    DownOutlined,
+    UserOutlined,
+    LogoutOutlined,
   } from '@ant-design/icons-vue';
-  import { useFullscreen } from '@vueuse/core';
-  import { computed, ref } from 'vue';
+  import { toggleTheme, isDark as currentTheme } from '@/style/theme';
+  import { Version } from '@/config/vars';
+  import Menu from '@/components/menu/menu.vue';
+  import { useUserStore } from '@/store';
 
-  // 只用系统图标（public/icon.png），不再用带文字的整张 logo，省掉那一段横向空白
-  const logoUrl = `${import.meta.env.BASE_URL}icon.png`;
-
-  const userStore = useUserStore();
-
+  const { t } = useI18n();
   const router = useRouter();
-
-  const collapsed = ref<boolean>(false);
-
-  // antd 4 主题运行时切换（CSS-in-JS token + data-theme CSS 变量），不再整页重载
-  const isDark = computed(() => themeIsDark.value);
-
-  const changeTheme = () => {
-    toggleTheme();
-  };
-
-  const changeUser = (e: { key: string | number }) => {
-    const key = e.key as string;
-    if (key === '/exist') {
+  const route = useRoute();
+  const userStore = useUserStore();
+  const collapsed = ref(false);
+  const mobileOpen = ref(false);
+  const isMobile = useMediaQuery('(max-width: 991px)');
+  const isDark = computed(() => currentTheme.value === 'dark');
+  const logoUrl = import.meta.env.BASE_URL + 'icon.png';
+  const { isFullscreen, toggle } = useFullscreen();
+  const toggleNavigation = () =>
+    isMobile.value
+      ? (mobileOpen.value = !mobileOpen.value)
+      : (collapsed.value = !collapsed.value);
+  watch(isMobile, () => {
+    mobileOpen.value = false;
+  });
+  const pageTitle = computed(() => {
+    const key: Record<string, string> = {
+      '/home/workplace': 'menu.home',
+      '/home/profile': 'common.profile.title',
+      '/advisor/ai': 'menu.order.advisor',
+      '/apply/list': 'menu.order.apply',
+      '/apply/order': 'order.apply.commit.title',
+      '/apply/batch': 'common.batchOrder',
+      '/apply/query': 'menu.order.query',
+      '/server/order/common/list': 'menu.order.self',
+      '/server/order/audit/list': 'menu.order.title',
+      '/server/order/audit': 'menu.order.title',
+      '/server/query/list': 'menu.order.query',
+      '/manager/db': 'menu.manage.source',
+      '/manager/user': 'menu.manage.user',
+      '/manager/flow': 'menu.manage.flow',
+      '/manager/policy': 'menu.manage.policy',
+      '/manager/rules': 'menu.manage.rule',
+      '/manager/autotask': 'menu.manage.auto',
+      '/manager/board': 'menu.manage.board',
+      '/manager/setting': 'menu.manage.setting',
+    };
+    return key[route.path]
+      ? t(key[route.path])
+      : String(route.meta.title || t('common.workspace.title'));
+  });
+  const sectionTitle = computed(() =>
+    route.path.startsWith('/manager')
+      ? t('menu.manage')
+      : route.path.startsWith('/server')
+        ? t('menu.order.title')
+        : t('common.workspace.title'),
+  );
+  const changeUser = (event: { key: string | number }) => {
+    if (event.key === '/exist') {
       sessionStorage.clear();
       userStore.account.token = '';
       router.push('/login');
-    } else {
-      router.push(key);
-    }
+    } else router.push(String(event.key));
   };
-
-  const { isFullscreen, toggle } = useFullscreen();
 </script>
 
 <style scoped>
-  /* 只放图标：与菜单图标同一左内边距，上下留白收窄 */
-  .logo {
+  .app-layout {
+    min-height: 100dvh;
+  }
+  .app-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    background: var(--ui-surface);
+    border-right: 1px solid var(--ui-border);
+  }
+  .app-sidebar :deep(.ant-layout-sider-children) {
+    display: flex;
+    flex-direction: column;
+  }
+  .app-brand {
     display: flex;
     align-items: center;
-    padding: 10px 12px 10px 32px; /* 32px = 菜单项胶囊内缩 8 + 内边距 24，图标与菜单图标同一条竖线 */
-    margin-bottom: 6px;
-    border-bottom: 1px solid var(--frame-line);
+    gap: 11px;
+    height: 80px;
+    flex-shrink: 0;
+    padding: 0 22px;
+    color: var(--ui-text);
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: -0.6px;
+    white-space: nowrap;
   }
-  .logo img {
+  .app-brand img {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+  .app-brand small {
     display: block;
+    margin-top: 1px;
+    color: var(--ui-text-muted);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 1px;
+  }
+  .app-sidebar nav {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 8px 24px;
+  }
+  .sidebar-footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 20px 20px;
+    padding-top: 18px;
+    border-top: 1px solid var(--ui-border);
+    font-size: 12px;
+    color: var(--ui-text-muted);
+  }
+  .sidebar-footer small {
+    display: block;
+    margin-top: 3px;
+    font-size: 11px;
+  }
+  .sidebar-footer-mark {
+    display: grid;
+    place-items: center;
     width: 30px;
     height: 30px;
+    background: var(--ui-surface-2);
+    border: 1px solid var(--ui-border);
+    border-radius: 8px;
+    font-weight: 700;
   }
-  /* 收起时图标居中，与收起的菜单图标对齐 */
-  :deep(.ant-layout-sider-collapsed) .logo {
-    justify-content: center;
-    padding-left: 12px;
+  .app-main {
+    min-width: 0;
   }
-
-  /* 去掉分隔线后靠底色区分：暗色主题下框架（侧栏+顶栏）比内容区(#1F262E)暗一档，
-   原来的 #21262D 与内容区只差 1%，去掉线会糊成一片。
-   取值走 CSS 变量，否则亮色主题下侧栏/顶栏也会是这块深色 */
-  :deep(.ant-layout-sider),
-  :deep(.ant-layout-header) {
-    background: var(--frame-bg);
-  }
-
-  /* 展开态侧栏宽度按内容自适应（收起态仍用 antd 的 80px） */
-  :deep(.ant-layout-sider:not(.ant-layout-sider-collapsed)) {
-    flex: 0 0 auto !important;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-  }
-
-  /* 子菜单箭头紧跟标题文字：antd 默认把它绝对定位在列最右侧 */
-  :deep(.ant-menu-inline .ant-menu-submenu-title) {
-    padding-right: 12px; /* 不再为浮动箭头预留 34px */
-  }
-  :deep(.ant-menu-inline .ant-menu-submenu-title .ant-menu-submenu-arrow) {
-    position: static;
-    transform: none;
-    margin-left: 6px;
-  }
-
-  /* ── 侧边菜单：内缩圆角胶囊高亮，替掉 antd 默认的整条填充 ── */
-  :deep(.ant-menu-inline .ant-menu-item),
-  :deep(.ant-menu-inline .ant-menu-submenu-title) {
-    width: auto;
-    margin: 4px 8px;
-    border-radius: 6px;
-  }
-  /* antd 选中项右侧的 3px 竖条，和胶囊样式冲突 */
-  :deep(.ant-menu-item-selected)::after {
-    display: none;
-  }
-  :deep(.ant-menu-light .ant-menu-item:hover),
-  :deep(.ant-menu-light .ant-menu-submenu-title:hover) {
-    background: var(--frame-hover);
-  }
-  /* 去掉菜单右侧 1px 分隔线；整列统一用侧栏底色（#21262D）与内容区（#1F262E）区分。
-   .ant-menu 同时覆盖展开(inline)与收起(vertical)两种模式 */
-  :deep(.ant-menu) {
-    border-right: none;
-    border-inline-end: none;
-    background: transparent;
-  }
-  /* 子菜单只要胶囊高亮，不要整块底色 */
-  :deep(.ant-menu-sub.ant-menu-inline) {
-    background: transparent;
-  }
-  :deep(.ant-menu-item .anticon),
-  :deep(.ant-menu-submenu-title .anticon) {
-    font-size: 15px;
-  }
-  /* 展开的分组：标题加一层淡淡底色，标出当前所在分组 */
-  :deep(.ant-menu-submenu-open > .ant-menu-submenu-title) {
-    background: var(--frame-group);
-  }
-  /* 子项靠字色区分层级，选中/悬停时回到高对比 */
-  :deep(.ant-menu-sub .ant-menu-item) {
-    color: var(--menu-sub-color);
-  }
-  :deep(.ant-menu-sub .ant-menu-item-selected),
-  :deep(.ant-menu-sub .ant-menu-item:hover) {
-    color: var(--menu-sub-active);
-  }
-  :deep(.ant-menu-submenu-arrow) {
-    opacity: 0.45;
-  }
-
-  /* 收起态宽度为 0 时 antd 会在左上角浮出一个箭头，顶栏已经有折叠图标了，去掉避免两个入口打架 */
-  :deep(.ant-layout-sider-zero-width-trigger) {
-    display: none;
-  }
-
-  /* 顶栏：左侧操作区 + 右侧用户区，两端对齐，不再用栅格 offset 定位 */
-  .header-bar {
+  .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
     display: flex;
-    align-items: center;
     justify-content: space-between;
-    height: 100%;
+    align-items: center;
+    gap: 12px;
+    height: 64px;
+    padding: 0 28px;
+    background: var(--ui-surface);
+    border-bottom: 1px solid var(--ui-border);
+    line-height: normal;
   }
+  .header-location,
   .header-actions {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 8px;
+    min-width: 0;
   }
-  /* 折叠/全屏图标原本没有任何样式（12px、无手型） */
-  .trigger {
-    font-size: 18px;
-    cursor: pointer;
+  .header-location {
+    flex: 1;
   }
-
-  .header-right {
+  .header-icon.ant-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    color: var(--ui-text-muted);
+  }
+  .header-breadcrumb {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    min-width: 0;
+    font-size: 13px;
+    color: var(--ui-text-muted);
+  }
+  .header-breadcrumb strong {
+    color: var(--ui-text);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .breadcrumb-divider {
+    color: var(--ui-border);
+  }
+  .header-divider {
+    width: 1px;
+    height: 24px;
+    margin: 0 8px;
+    background: var(--ui-border);
+  }
+  .user-entry {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 9px;
+    min-height: 40px;
+    padding: 4px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ui-text);
+    font: inherit;
+  }
+  .user-entry:hover {
+    background: var(--ui-surface-2);
+  }
+  .user-avatar {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    color: var(--ui-focus);
+    background: var(--ui-accent-soft);
+    border-radius: 50%;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .user-name {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .user-chevron {
+    color: var(--ui-text-muted);
+    font-size: 10px;
   }
   .theme-icon {
-    width: 1em;
-    height: 1em;
+    width: 18px;
+    height: 18px;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.8;
+    stroke-width: 1.7;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-
-  .user-entry {
-    cursor: pointer;
-    padding: 0 8px;
-    border-radius: 6px;
+  .app-content {
+    min-width: 0;
+    margin: 0;
+    padding: 28px 32px 40px;
   }
-  .user-entry:hover {
-    background: var(--frame-hover-strong);
+  @media (max-width: 1200px) {
+    .app-content {
+      padding: 24px;
+    }
   }
-  .user-name {
-    font-weight: bold;
+  @media (max-width: 767px) {
+    .app-header {
+      padding: 0 12px;
+      height: 60px;
+    }
+    .app-content {
+      padding: 20px 16px 32px;
+    }
+    .header-breadcrumb > span,
+    .user-name,
+    .user-chevron,
+    .header-icon.fullscreen-action {
+      display: none;
+    }
+    .header-divider {
+      margin: 0 2px;
+    }
+    .header-actions {
+      gap: 2px;
+    }
+    .header-icon.ant-btn {
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>

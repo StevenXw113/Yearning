@@ -133,13 +133,6 @@
                 </a-form-item>
               </a-form>
               <a-space wrap class="block-upload">
-                <a-upload
-                  :before-upload="(f: File) => loadBlockFile(f, b.uid)"
-                  :show-upload-list="false"
-                  accept=".sql,.txt"
-                >
-                  <a-button size="small">上传SQL文件</a-button>
-                </a-upload>
                 <a-typography-text type="secondary">
                   {{ $t('order.apply.upload.hint') }}
                 </a-typography-text>
@@ -577,6 +570,16 @@
 
   /* 页面级动作条：与上方卡片同间距 */
   .batch-actions {
+    position: sticky;
+    bottom: 16px;
+    z-index: 10;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px;
+    background: var(--ui-surface);
+    border: 1px solid var(--ui-border);
+    border-radius: 10px;
+    box-shadow: var(--ui-shadow);
     display: flex;
     align-items: center;
     justify-content: space-between;

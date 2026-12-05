@@ -1,37 +1,4 @@
-/* 全站业务样式（antd-vue 4 迁移后唯一的全局样式文件）。
-   原 v3 的 theme.less/light.less 拆分为：
-   - antd 组件差异 → src/style/theme.ts 的 token/algorithm
-   - 本文件的纯 CSS（颜色走 :root[data-theme] CSS 变量，运行时随主题切换） */
-
-/* ── 主题 CSS 变量：框架配色（侧栏/顶栏/菜单）与业务文字色 ── */
-:root[data-theme='dark'] {
-  --frame-bg: #1a1f26;
-  --frame-line: rgba(255, 255, 255, 0.06);
-  --frame-hover: rgba(255, 255, 255, 0.06);
-  --frame-hover-strong: rgba(255, 255, 255, 0.08);
-  --frame-group: rgba(255, 255, 255, 0.04);
-  --menu-sub-color: rgba(255, 255, 255, 0.7);
-  --menu-sub-active: rgba(255, 255, 255, 0.95);
-  --border-split: #3e4451;
-  --state-color: rgb(193, 205, 214);
-  --editor-border: #3e4451;
-}
-
-:root[data-theme='light'] {
-  --frame-bg: #ffffff;
-  --frame-line: rgba(0, 0, 0, 0.06);
-  --frame-hover: rgba(0, 0, 0, 0.04);
-  --frame-hover-strong: rgba(0, 0, 0, 0.06);
-  --frame-group: rgba(0, 0, 0, 0.02);
-  --menu-sub-color: rgba(0, 0, 0, 0.65);
-  --menu-sub-active: rgba(0, 0, 0, 0.88);
-  --border-split: #efefef;
-  --state-color: #1b1b1b;
-  --editor-border: #efefef;
-}
-
-/* ── 全局设计 token：Data-Dense Dashboard ──
-   组件差异走 theme.ts 的 antd token；这里只放跨组件共享的间距、焦点、表面色。 */
+/* Shared surfaces and typography follow the Ant Design theme in theme.ts. */
 :root {
   --ui-space-1: 4px;
   --ui-space-2: 8px;
@@ -39,43 +6,58 @@
   --ui-space-4: 16px;
   --ui-space-5: 20px;
   --ui-space-6: 24px;
-  --ui-radius: 6px;
-  --ui-focus: #1e40af;
+  --ui-radius: 8px;
+  --ui-focus: #2563eb;
+  --ui-accent-soft: #eaf1ff;
   --ui-chart-secondary: #0f766e;
-  --ui-text: #0f172a;
-  --ui-text-muted: #475569;
-  --ui-surface: #ffffff;
-  --ui-surface-2: #f8fafc;
-  --ui-border: #e2e8f0;
-  --ui-row-hover: #eff6ff;
+  --ui-text: #17263c;
+  --ui-text-muted: #526277;
+  --ui-surface: #fff;
+  --ui-surface-2: #f7f9fc;
+  --ui-border: #e5eaf1;
+  --ui-row-hover: #f2f6fd;
+  --ui-background: #f5f7fa;
+  --ui-shadow: 0 2px 8px rgba(16, 36, 62, 0.025);
+  --editor-border: #e5eaf1;
+  --state-color: #17263c;
 }
-
 :root[data-theme='dark'] {
-  --ui-focus: #6ea8d8;
+  color-scheme: dark;
+  --ui-focus: #8ab4ff;
+  --ui-accent-soft: #263c59;
   --ui-chart-secondary: #5eead4;
   --ui-text: #e6edf7;
-  --ui-text-muted: #9fb3c8;
+  --ui-text-muted: #a7b6c9;
   --ui-surface: #1b232e;
   --ui-surface-2: #232d3b;
-  --ui-border: #2b3543;
+  --ui-border: #303d4e;
   --ui-row-hover: #263446;
+  --ui-background: #141a22;
+  --ui-shadow: none;
+  --editor-border: #303d4e;
+  --state-color: #e6edf7;
 }
-
-/* 基础排版与可访问性：13px 基准、统一行高、清晰焦点、减少动效。 */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 html {
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.6;
+  background: var(--ui-background);
 }
-
 body {
   margin: 0;
   font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
-    Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
   color: var(--ui-text);
 }
-
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
 :where(
   a,
   button,
@@ -86,32 +68,18 @@ body {
 ) {
   cursor: pointer;
 }
-
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--ui-focus);
-  outline-offset: 2px;
+  outline-offset: 3px;
   border-radius: var(--ui-radius);
 }
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
-/* 细滚动条：暗色下不刺眼，亮色下不抢内容。 */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--ui-border) transparent;
 }
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 *::-webkit-scrollbar-thumb {
   background: var(--ui-border);
@@ -120,26 +88,20 @@ body {
 *::-webkit-scrollbar-track {
   background: transparent;
 }
-
-/* 卡片与页头：一致的圆角/边框/留白，开启页面层级。 */
-:where(.ant-card, .ant-page-header) {
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius);
+:where(.ant-card) {
+  border-radius: 10px;
   background: var(--ui-surface);
-}
-:where(.ant-page-header) {
-  padding: var(--ui-space-3) var(--ui-space-4);
-}
-:where(.ant-page-header-heading-title) {
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.4;
+  box-shadow: var(--ui-shadow);
 }
 :where(.ant-card-head-title) {
   font-weight: 600;
 }
-
-/* 表格：行高紧凑、数字等宽、表头不换行、悬停反馈清晰。 */
+:where(.ant-page-header) {
+  margin-bottom: 20px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+}
 :where(.ant-table-thead > tr > th) {
   font-weight: 600;
   white-space: nowrap;
@@ -152,62 +114,36 @@ body {
   background: var(--ui-row-hover) !important;
 }
 :where(.ant-table-wrapper .ant-pagination) {
-  margin: var(--ui-space-3) 0 0;
+  margin: 20px 0 0;
+  flex-wrap: wrap;
+  gap: 4px;
 }
-
-/* 表单：错误文案紧贴字段且可读。 */
 :where(.ant-form-item-explain-error) {
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.6;
 }
-
-/* 筛选栏：独立表面 + 自动换行，避免控件被栅格拉成长条。 */
+:where(.ant-form-item-extra) {
+  font-size: 12px;
+  line-height: 1.7;
+}
+:where(.ant-btn) {
+  font-weight: 500;
+  box-shadow: none;
+}
+:where(.ant-tag) {
+  border-radius: 5px;
+  font-size: 12px;
+}
 .table-page-search-wrapper {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--ui-space-1) var(--ui-space-3);
-  padding: var(--ui-space-3);
-  margin-bottom: var(--ui-space-3);
+  gap: 8px 16px;
+  padding: 16px;
+  margin-bottom: 20px;
   border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius);
-  background: var(--ui-surface);
-}
-
-/* 窄屏：收紧内容边距并保留表格横向滚动，不让宽表顶破视口。 */
-@media (max-width: 768px) {
-  :where(.ant-layout-content) {
-    margin: var(--ui-space-3) var(--ui-space-2) 0 !important;
-  }
-  :where(.ant-page-header) {
-    padding: var(--ui-space-2) var(--ui-space-3);
-  }
-  :where(.ant-table-wrapper .ant-table) {
-    font-size: 12px;
-  }
-  :where(.table-page-search-wrapper) {
-    padding: var(--ui-space-2);
-  }
-}
-
-.fff {
-  color: #fff;
-}
-
-.editor_border {
-  border: 1px solid var(--editor-border);
-}
-
-.state_color {
-  color: var(--state-color);
-}
-
-/* ── 列表页筛选栏（.table-page-search-wrapper）──
-   原样式用 :sm="8" 把每个筛选项均分 1/3 行宽，控件跟着栅格一起拉长，
-   1430px 下行宽 1233px 时日期范围/下拉框分别被拉到 329px / 357px，中间还空一大段。
-   改成按内容定宽：标签 12px + 固定宽度控件依次排列，宽度不够时自动换行 */
-.table-page-search-wrapper {
-  /* 去掉栅格等比列宽与 offset 占位，列宽随内容 */
+  border-radius: 8px;
+  background: var(--ui-surface-2);
   .ant-col {
     flex: 0 0 auto;
     width: auto;
@@ -216,27 +152,81 @@ body {
   .ant-col[class*='-offset-'] {
     margin-left: 0;
   }
-
   .ant-form-item {
     margin-bottom: 12px;
     margin-right: 12px;
   }
   .ant-form-item-label {
-    font-size: 12px;
+    font-size: 13px;
   }
-
-  /* 各类筛选控件的统一宽度 */
   .ant-picker {
     width: 300px;
+    max-width: 100%;
   }
   .ant-select {
-    width: 170px;
+    width: 180px;
   }
   .ant-input,
   .ant-input-affix-wrapper {
-    width: 170px;
+    width: 180px;
   }
   .ant-input-number {
     width: 120px;
   }
+}
+.fff {
+  color: #fff;
+}
+.editor_border {
+  border: 1px solid var(--editor-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.state_color {
+  color: var(--state-color);
+}
+@media (max-width: 767px) {
+  :where(.ant-card .ant-card-body) {
+    padding: 16px;
+  }
+  .table-page-search-wrapper {
+    padding: 12px;
+    > .ant-form {
+      width: 100%;
+    }
+    .ant-col {
+      flex: 0 0 100%;
+      max-width: 100%;
+    }
+    .ant-form-item {
+      margin-right: 0;
+    }
+    .ant-select,
+    .ant-picker,
+    .ant-input,
+    .ant-input-affix-wrapper,
+    .ant-input-number {
+      width: 100%;
+    }
+  }
+  :where(.ant-table-wrapper .ant-table) {
+    font-size: 13px;
+  }
+  :where(.ant-btn:not(.ant-btn-sm)) {
+    min-height: 40px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.ant-drawer-content-wrapper {
+  max-width: 100vw;
 }

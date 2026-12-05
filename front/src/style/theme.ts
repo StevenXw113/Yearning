@@ -12,7 +12,7 @@ export type ThemeName = 'dark' | 'light';
 const THEME_KEY = 'theme';
 
 export const isDark = ref<ThemeName>(
-  (localStorage.getItem(THEME_KEY) as ThemeName) || 'dark',
+  localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light',
 );
 
 export function applyTheme(name: ThemeName) {
@@ -35,12 +35,12 @@ type ThemeConfig = Omit<AntdThemeConfig, 'components'> & {
 };
 
 function buildThemeConfig(name: ThemeName): ThemeConfig {
-  // Data-Dense Dashboard: 双主题共用 13px 基准字号、32px 控件高度、6px 圆角，
+  // 双主题共用 14px 字号、36px 控件高度和 8px 圆角，
   // 表格/卡片走紧凑内边距；颜色走语义 token，业务 CSS 不能再散落硬编码色值。
   const shared = {
-    borderRadius: 6,
-    fontSize: 13,
-    controlHeight: 32,
+    borderRadius: 8,
+    fontSize: 14,
+    controlHeight: 36,
     fontSizeHeading3: 20,
     fontSizeHeading4: 16,
     fontSizeHeading5: 14,
@@ -51,10 +51,10 @@ function buildThemeConfig(name: ThemeName): ThemeConfig {
       algorithm: theme.darkAlgorithm,
       token: {
         ...shared,
-        colorPrimary: '#6EA8D8',
-        colorInfo: '#6EA8D8',
+        colorPrimary: '#8AB4FF',
+        colorInfo: '#8AB4FF',
         colorSuccess: '#3ECF8E',
-        colorWarning: '#F5A524',
+        colorWarning: '#F5B74E',
         colorError: '#F87171',
         colorBgLayout: '#141A22',
         colorBgContainer: '#1B232E',
@@ -81,9 +81,9 @@ function buildThemeConfig(name: ThemeName): ThemeConfig {
           itemSelectedColor: '#FFFFFF',
         },
         Tabs: {
-          itemSelectedColor: '#F5A524',
-          inkBarColor: '#F5A524',
-          itemHoverColor: '#F5A524',
+          itemSelectedColor: '#8AB4FF',
+          inkBarColor: '#8AB4FF',
+          itemHoverColor: '#8AB4FF',
         },
         Transfer: { listHeaderBg: '#232D3B' },
       },
@@ -93,15 +93,15 @@ function buildThemeConfig(name: ThemeName): ThemeConfig {
     algorithm: theme.defaultAlgorithm,
     token: {
       ...shared,
-      colorPrimary: '#1E40AF',
-      colorInfo: '#1E40AF',
+      colorPrimary: '#2563EB',
+      colorInfo: '#2563EB',
       colorSuccess: '#15803D',
       colorWarning: '#B45309',
       colorError: '#DC2626',
-      colorBgLayout: '#F1F5F9',
+      colorBgLayout: '#F5F7FA',
       colorBgContainer: '#FFFFFF',
       colorText: '#0F172A',
-      colorTextSecondary: '#475569',
+      colorTextSecondary: '#526277',
       colorBorder: '#CBD5E1',
       colorBorderSecondary: '#E2E8F0',
     },
@@ -116,15 +116,15 @@ function buildThemeConfig(name: ThemeName): ThemeConfig {
       },
       Card: { headBg: '#F8FAFC', bodyPadding: 16 },
       Menu: {
-        itemSelectedBg: '#DBEAFE',
+        itemSelectedBg: '#EAF1FF',
         itemHoverBg: '#EFF6FF',
-        itemColor: '#475569',
-        itemSelectedColor: '#1E40AF',
+        itemColor: '#526277',
+        itemSelectedColor: '#2563EB',
       },
       Tabs: {
-        itemSelectedColor: '#1E40AF',
-        inkBarColor: '#1E40AF',
-        itemHoverColor: '#1E40AF',
+        itemSelectedColor: '#2563EB',
+        inkBarColor: '#2563EB',
+        itemHoverColor: '#2563EB',
       },
     },
   };
