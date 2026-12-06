@@ -1,5 +1,5 @@
 <template>
-  <a-card :title="$t('user.mfa.title')" style="margin-top: 16px">
+  <a-card :title="$t('user.mfa.title')" class="mfa-card">
     <template #extra>
       <a-tag :color="enabled ? 'green' : 'default'">
         {{ enabled ? $t('user.mfa.on') : $t('user.mfa.off') }}
@@ -8,10 +8,7 @@
 
     <!-- 已绑定：解绑入口（需当前动态码，防止拿到会话的人直接关掉二级认证） -->
     <template v-if="enabled">
-      <a-typography-paragraph type="secondary">
-        {{ $t('user.mfa.bound.tips') }}
-      </a-typography-paragraph>
-      <a-space>
+      <div class="mfa-controls">
         <a-input-password
           v-model:value="disableCode"
           :placeholder="$t('user.mfa.code')"
@@ -23,15 +20,15 @@
             $t('user.mfa.disable')
           }}</a-button>
         </a-popconfirm>
-      </a-space>
+      </div>
     </template>
 
     <!-- 未绑定：扫码/录密钥 → 输入动态码确认 -->
     <template v-else-if="setup">
-      <a-row :gutter="24">
-        <a-col :xs="24" :md="10" style="text-align: center">
+      <div class="mfa-setup">
+        <div class="mfa-qr">
           <canvas ref="qrRef" width="200" height="200"></canvas>
-          <div style="word-break: break-all; color: #888; font-size: 12px">
+          <div class="mfa-secret">
             {{ $t('user.mfa.manual') }}:
             <a-typography-paragraph
               :copyable="{ text: setup.secret }"
@@ -41,13 +38,13 @@
               {{ setup.secret }}
             </a-typography-paragraph>
           </div>
-        </a-col>
-        <a-col :xs="24" :md="14">
+        </div>
+        <div class="mfa-confirm">
           <a-typography-paragraph>
             {{ $t('user.mfa.setup.tips') }}
           </a-typography-paragraph>
-          <a-space direction="vertical">
-            <a-space>
+          <div class="mfa-confirm-actions">
+            <div class="mfa-controls">
               <a-input
                 v-model:value="enableCode"
                 :placeholder="$t('user.mfa.code')"
@@ -58,20 +55,17 @@
               <a-button type="primary" :loading="confirming" @click="doEnable">
                 {{ $t('user.mfa.enable') }}
               </a-button>
-            </a-space>
+            </div>
             <a-button size="small" @click="regenSetup">
               {{ $t('user.mfa.regen') }}
             </a-button>
-          </a-space>
-        </a-col>
-      </a-row>
+          </div>
+        </div>
+      </div>
     </template>
 
     <!-- 初始：开始绑定 -->
     <template v-else>
-      <a-typography-paragraph type="secondary">
-        {{ $t('user.mfa.intro') }}
-      </a-typography-paragraph>
       <a-button type="primary" ghost @click="regenSetup">
         {{ $t('user.mfa.start') }}
       </a-button>
@@ -153,3 +147,62 @@
     }
   });
 </script>
+
+<style scoped>
+  .mfa-card :deep(.ant-card-head) {
+    min-height: 48px;
+    padding: 0 20px;
+  }
+  .mfa-card :deep(.ant-card-head-title) {
+    font-size: 15px;
+  }
+  .mfa-card :deep(.ant-card-body) {
+    padding: 16px 20px;
+  }
+  .mfa-card :deep(.ant-tag) {
+    margin-inline-end: 0;
+  }
+  .mfa-setup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+  }
+  .mfa-qr {
+    flex: 0 1 220px;
+    min-width: 0;
+    text-align: center;
+  }
+  .mfa-qr canvas {
+    max-width: 100%;
+    height: auto;
+  }
+  .mfa-secret {
+    overflow-wrap: anywhere;
+    color: var(--ui-text-muted);
+    font-size: 12px;
+  }
+  .mfa-confirm {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+  .mfa-confirm-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .mfa-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  @media (max-width: 575px) {
+    .mfa-card :deep(.ant-card-head) {
+      padding: 0 16px;
+    }
+    .mfa-card :deep(.ant-card-body) {
+      padding: 16px;
+    }
+  }
+</style>

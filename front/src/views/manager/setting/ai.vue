@@ -1,6 +1,6 @@
 <template>
-  <a-row>
-    <a-col :span="10">
+  <a-row :gutter="[32, 24]">
+    <a-col :xs="24" :xl="12">
       <a-form>
         <a-form-item :label="$t('setting.ai.protocol')">
           <a-select
@@ -79,8 +79,7 @@
         </a-form-item>
       </a-form>
     </a-col>
-    <a-divider type="vertical" />
-    <a-col :span="10">
+    <a-col :xs="24" :xl="12">
       <a-form>
         <a-form-item :label="$t('setting.ai.advisor_prompt')">
           <a-textarea
@@ -115,9 +114,9 @@
           ></a-textarea>
         </a-form-item>
       </a-form>
-      <Btn />
     </a-col>
   </a-row>
+  <div class="settings-actions"><Btn /></div>
 </template>
 
 <script setup lang="ts">

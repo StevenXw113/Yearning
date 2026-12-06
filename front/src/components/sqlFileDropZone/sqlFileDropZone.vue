@@ -15,8 +15,7 @@
     >
       <span class="sql-file-drop-hint"
         ><CloudUploadOutlined aria-hidden="true" /><span
-          ><strong>{{ t('common.upload.label') }}</strong
-          ><span>{{ t('common.upload.description') }}</span></span
+          ><strong>{{ t('common.upload.label') }}</strong></span
         ><small>{{ t('common.upload.formats') }}</small></span
       >
     </a-upload>
@@ -93,9 +92,9 @@
   .sql-file-drop-hint {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
     width: 100%;
-    padding: 16px 20px;
+    padding: 12px 16px;
     text-align: left;
     border: 1px dashed var(--ui-border);
     border-radius: 10px;
@@ -113,24 +112,18 @@
   .sql-file-drop-hint > .anticon {
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
+    width: 32px;
+    height: 32px;
     flex-shrink: 0;
     border-radius: 8px;
     color: var(--ui-focus);
     background: var(--ui-accent-soft);
-    font-size: 22px;
+    font-size: 18px;
   }
   .sql-file-drop-hint strong {
     display: block;
     font-size: 13px;
     font-weight: 600;
-  }
-  .sql-file-drop-hint span span {
-    display: block;
-    color: var(--ui-text-muted);
-    font-size: 12px;
-    margin-top: 3px;
   }
   .sql-file-drop-hint small {
     margin-left: auto;
@@ -144,7 +137,7 @@
     }
     .sql-file-drop-hint small {
       width: 100%;
-      margin-left: 54px;
+      margin-left: 44px;
     }
   }
 

@@ -1,9 +1,5 @@
 <template>
-  <PageHeader
-    :title="$t('menu.manage.source')"
-    :sub-title="$t('common.db.sub')"
-    :back="false"
-  >
+  <PageHeader :title="$t('menu.manage.source')" :back="false">
     <template #extra
       ><a-button type="primary" @click="createOpen = true"
         ><template #icon><PlusOutlined /></template>{{ $t('common.new')
@@ -18,7 +14,6 @@
     :width="560"
     :force-render="true"
   >
-    <p class="source-form-intro">{{ $t('db.create.hint') }}</p>
     <DBForm @created="onCreated" />
   </a-drawer>
 </template>
@@ -48,10 +43,3 @@
     commonStore.GET_FLOWS();
   });
 </script>
-<style scoped>
-  .source-form-intro {
-    color: var(--ui-text-muted);
-    line-height: 1.7;
-    margin: 0 0 24px;
-  }
-</style>

@@ -1,5 +1,5 @@
 <template>
-  <PageHeader :title="title.title" :sub-title="title.subTitle"></PageHeader>
+  <PageHeader :title="title.title"></PageHeader>
   <OrderTable :key="route.fullPath"></OrderTable>
 </template>
 
@@ -16,8 +16,8 @@
 
   const checkTitle = (audit: string): { [key: string]: string } => {
     return audit === 'audit'
-      ? { title: t('order.order.title'), subTitle: t('order.desc.audit') }
-      : { title: t('menu.order.self'), subTitle: t('order.desc.self') };
+      ? { title: t('order.order.title') }
+      : { title: t('menu.order.self') };
   };
 
   let title = ref(checkTitle(route.params.tp as string));

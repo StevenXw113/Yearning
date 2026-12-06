@@ -1,5 +1,5 @@
 <template>
-  <a-button type="primary" block @click="updateSettingInfo(config)">{{
+  <a-button type="primary" @click="updateSettingInfo(config)">{{
     $t('common.save')
   }}</a-button>
 </template>

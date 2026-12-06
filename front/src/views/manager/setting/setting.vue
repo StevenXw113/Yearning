@@ -1,5 +1,5 @@
 <template>
-  <PageHeader :title="title.title" :sub-title="title.subTitle"></PageHeader>
+  <PageHeader :title="title.title"></PageHeader>
   <a-card>
     <a-tabs v-model:activeKey="activeKey">
       <a-tab-pane key="basic" :tab="$t('setting.basic')"><Basic /></a-tab-pane>
@@ -27,7 +27,6 @@
 
   const title = {
     title: t('setting.title'),
-    subTitle: t('setting.desc'),
   };
 
   const config = ref({

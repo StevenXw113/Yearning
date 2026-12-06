@@ -72,9 +72,6 @@
                 {{ sourceEngine(item.db_type)?.name }}
               </span>
               <span class="source-card-environment" :title="item.idc || '—'">
-                <span class="source-card-environment-label">{{
-                  $t('common.table.env')
-                }}</span>
                 {{ item.idc || '—' }}
               </span>
             </div>
@@ -248,9 +245,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .source-card-environment-label {
-    margin-right: 4px;
   }
   .source-card-action {
     flex-shrink: 0;

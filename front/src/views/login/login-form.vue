@@ -35,7 +35,6 @@
         v-model:value="mfaForm.code"
         class="login-code"
         size="large"
-        :placeholder="$t('user.mfa.code')"
         :maxlength="6"
         inputmode="numeric"
         autocomplete="one-time-code"
@@ -73,12 +72,10 @@
       <a-input
         v-model:value="loginForm.username"
         size="large"
-        :placeholder="$t('common.login.usernameRequired')"
         autocomplete="username"
         autocapitalize="none"
         :spellcheck="false"
-        ><template #prefix><UserOutlined class="login-field-icon" /></template
-      ></a-input>
+      />
     </a-form-item>
     <a-form-item
       :label="$t('user.password')"
@@ -90,10 +87,8 @@
       <a-input-password
         v-model:value="loginForm.password"
         size="large"
-        :placeholder="$t('common.login.passwordRequired')"
         autocomplete="current-password"
-        ><template #prefix><LockOutlined class="login-field-icon" /></template
-      ></a-input-password>
+      />
     </a-form-item>
     <a-button
       type="primary"
@@ -119,11 +114,7 @@
   import router from '@/router';
   import { useUserStore, useMenuStore } from '@/store';
   import { useRoute } from 'vue-router';
-  import {
-    UserOutlined,
-    LockOutlined,
-    ArrowRightOutlined,
-  } from '@ant-design/icons-vue';
+  import { ArrowRightOutlined } from '@ant-design/icons-vue';
 
   const { t } = useI18n();
   const loginError = ref('');
@@ -235,10 +226,6 @@
 </script>
 
 <style scoped>
-  .login-field-icon {
-    color: var(--ui-text-muted);
-    margin-right: 6px;
-  }
   .login-submit.ant-btn {
     margin-top: 8px;
     display: flex;

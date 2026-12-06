@@ -1,7 +1,6 @@
 <template>
-  <a-row>
-    <a-col :span="10">
-      <a-divider orientation="left">{{ $t('setting.adv') }}</a-divider>
+  <a-row :gutter="[32, 24]">
+    <a-col :xs="24" :xl="11">
       <a-form>
         <a-form-item :label="$t('setting.adv.query.limit')">
           <a-input-number
@@ -16,9 +15,7 @@
             }}</a-tag>
           </template>
 
-          <br />
-          <br />
-          <a-space>
+          <a-space class="settings-tag-input">
             <a-input
               v-model:value="config.other.force"
               :placeholder="$t('setting.adv.env.tips')"
@@ -38,9 +35,7 @@
             }}</a-tag>
           </template>
 
-          <br />
-          <br />
-          <a-space>
+          <a-space class="settings-tag-input">
             <a-input
               v-model:value="productionTagInput"
               :placeholder="$t('setting.adv.production.tags.tips')"
@@ -66,11 +61,11 @@
             <a-radio :value="true">{{ $t('common.yes') }}</a-radio>
           </a-radio-group>
         </a-form-item>
-        <a-form-item :label="$t('setting.adv.order.manual')">
+        <a-form-item
+          :label="$t('setting.adv.order.manual')"
+          :tooltip="$t('setting.adv.order.manual.tips')"
+        >
           <a-switch v-model:checked="config.other.manual_execute"></a-switch>
-          <span style="margin-left: 8px; color: #888">{{
-            $t('setting.adv.order.manual.tips')
-          }}</span>
         </a-form-item>
         <a-form-item :label="$t('setting.adv.query.expire')">
           <a-input-number v-model:value="config.other.ex_query_time" :min="1">
@@ -82,7 +77,7 @@
         </a-form-item>
       </a-form>
     </a-col>
-    <a-col :span="11" offset="1">
+    <a-col :xs="24" :xl="13">
       <a-divider orientation="left">{{ $t('setting.data.clear') }}</a-divider>
       <a-form>
         <a-form-item :label="$t('setting.data.clear.order')">
@@ -117,19 +112,10 @@
             </a-popconfirm>
           </a-space>
         </a-form-item>
-        <a-alert message="Warning" type="warning" show-icon>
-          <template #icon>
-            <SmileOutlined></SmileOutlined>
-          </template>
-          <template #description>
-            <div v-html="$t('setting.data.clear.alert')"></div>
-          </template>
-        </a-alert>
       </a-form>
-      <br />
-      <Btn :config="config" />
     </a-col>
   </a-row>
+  <div class="settings-actions"><Btn /></div>
 </template>
 
 <script setup lang="ts">
@@ -137,7 +123,6 @@
   import { Settings, deleteOrderRecords } from '@/apis/setting';
   import { inject, ref } from 'vue';
   import dayjs from 'dayjs';
-  import { SmileOutlined } from '@ant-design/icons-vue';
 
   const config = ref(inject('config') as Settings);
 

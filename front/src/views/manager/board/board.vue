@@ -1,8 +1,5 @@
 <template>
-  <PageHeader
-    :title="$t('common.board')"
-    :sub-title="$t('common.board.sub')"
-  ></PageHeader>
+  <PageHeader :title="$t('common.board')"></PageHeader>
   <a-card>
     <div id="mavon-editor-id"></div>
   </a-card>
@@ -12,7 +9,7 @@
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import { getBoardContext, updateBoardContext } from '@/apis/board';
   import { onMounted, ref } from 'vue';
-      import { sanitizeHTML } from '@/lib/sanitize';
+  import { sanitizeHTML } from '@/lib/sanitize';
   import { useI18n } from 'vue-i18n';
 
   let instance: any;

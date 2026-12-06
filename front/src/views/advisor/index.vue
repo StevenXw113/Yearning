@@ -1,8 +1,5 @@
 <template>
-  <PageHeader
-    :title="$t('menu.order.advisor')"
-    :sub-title="$t('common.advisor.sub')"
-  ></PageHeader>
+  <PageHeader :title="$t('menu.order.advisor')"></PageHeader>
 
   <a-card>
     <a-tabs v-model:activeKey="activeKey">
@@ -120,7 +117,7 @@
   import { useDebounceFn } from '@vueuse/core';
   import { useSqlCompletion } from '@/components/editor/impl';
   import { FetchSQLAdvisor } from '../../apis/advisor';
-      import { sanitizeHTML } from '@/lib/sanitize';
+  import { sanitizeHTML } from '@/lib/sanitize';
 
   const { t } = useI18n();
 

@@ -1,8 +1,5 @@
 <template>
-  <PageHeader
-    :title="$t('menu.manage.flow')"
-    :sub-title="$t('common.flow.sub')"
-  ></PageHeader>
+  <PageHeader :title="$t('menu.manage.flow')"></PageHeader>
   <a-card>
     <FlowTable></FlowTable>
   </a-card>

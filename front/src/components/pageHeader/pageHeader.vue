@@ -11,8 +11,7 @@
           ><template #icon><ArrowLeftOutlined /></template></a-button
       ></a-tooltip>
       <div class="page-heading"
-        ><h1>{{ title }}</h1
-        ><p v-if="subTitle">{{ subTitle }}</p></div
+        ><h1>{{ title }}</h1></div
       >
     </div>
     <div v-if="$slots.extra" class="page-header-extra"
@@ -23,10 +22,9 @@
 <script lang="ts" setup>
   import { ArrowLeftOutlined } from '@ant-design/icons-vue';
   import { useRouter } from 'vue-router';
-  withDefaults(
-    defineProps<{ title: string; subTitle?: string; back?: boolean }>(),
-    { subTitle: '', back: true },
-  );
+  withDefaults(defineProps<{ title: string; back?: boolean }>(), {
+    back: true,
+  });
   const router = useRouter();
   const goBack = () =>
     window.history.state?.back ? router.back() : router.push('/home/workplace');
@@ -42,7 +40,7 @@
   }
   .page-header-main {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 12px;
     min-width: 0;
     flex: 1;
@@ -58,12 +56,6 @@
     font-weight: 650;
     letter-spacing: -0.5px;
     overflow-wrap: anywhere;
-  }
-  .page-heading p {
-    margin: 6px 0 0;
-    color: var(--ui-text-muted);
-    font-size: 13px;
-    line-height: 1.7;
   }
   .page-back.ant-btn {
     display: grid;

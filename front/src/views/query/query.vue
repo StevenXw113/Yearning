@@ -1,30 +1,30 @@
 <template>
   <a-spin :spinning="spinning">
-    <a-card ref="colsize">
-      <a-row>
-        <a-col :span="5">
-          <a-space>
-            <ArrowLeftOutlined @click="$router.go(-1)" />
-            <a-button size="small" type="primary" @click="() => (hide = !hide)"
-              >{{ $t('common.hide') }}/{{ $t('common.visible') }}</a-button
-            >
-            <a-button size="small" @click="m.turnState()"
-              >{{ $t('common.new') }}{{ $t('common.clip') }}</a-button
-            >
-            <a-button v-if="!isOnly" size="small" @click="ss.turnState()">{{
-              $t('query.query.switch')
-            }}</a-button>
-            <a-popconfirm :title="$t('query.query.end.tips')" @confirm="undo">
-              <a-button size="small">{{ $t('query.query.end') }}</a-button>
-            </a-popconfirm>
-          </a-space>
-        </a-col>
-      </a-row>
-    </a-card>
-    <br />
-    <a-row :gutter="[16, 16]" style="margin-top: 1%">
-      <a-col :span="hide ? 0 : 4">
-        <a-card ref="leftSize" size="small">
+    <div class="query-toolbar">
+      <a-space wrap>
+        <a-button
+          type="text"
+          :aria-label="$t('common.back')"
+          @click="$router.go(-1)"
+          ><template #icon><ArrowLeftOutlined /></template
+        ></a-button>
+        <a-button size="small" type="primary" @click="() => (hide = !hide)">{{
+          hide ? $t('common.visible') : $t('common.hide')
+        }}</a-button>
+        <a-button size="small" @click="m.turnState()"
+          >{{ $t('common.new') }}{{ $t('common.clip') }}</a-button
+        >
+        <a-button v-if="!isOnly" size="small" @click="ss.turnState()">{{
+          $t('query.query.switch')
+        }}</a-button>
+        <a-popconfirm :title="$t('query.query.end.tips')" @confirm="undo">
+          <a-button size="small">{{ $t('query.query.end') }}</a-button>
+        </a-popconfirm>
+      </a-space>
+    </div>
+    <a-row :gutter="[16, 16]">
+      <a-col v-show="!hide" :xs="24" :lg="6" :xl="4">
+        <a-card size="small">
           <a-tabs v-model:activeKey="tool">
             <a-tab-pane key="tree" :tab="$t('common.table.schema')">
               <Tree :height="treeHeight" @show-table-ref="showTableRef"></Tree>
@@ -35,8 +35,8 @@
           </a-tabs>
         </a-card>
       </a-col>
-      <a-col :span="hide ? 24 : 20">
-        <div :style="{ width: width - leftz - 15 + 'px' }">
+      <a-col :xs="24" :lg="hide ? 24 : 18" :xl="hide ? 24 : 20">
+        <div class="query-workspace">
           <a-card ref="rightSize" size="small">
             <a-tabs v-model:activeKey="feat">
               <a-tab-pane key="edit" :tab="$t('query.query')">
@@ -63,13 +63,11 @@
                 :tab="dbType === 3 ? $t('query.keytab') : $t('query.table')"
                 force-render
               >
-                <a-alert
+                <p
                   v-if="dbType === 3 && !tableShown"
-                  type="info"
-                  show-icon
-                  style="margin-bottom: 8px"
-                  :message="$t('query.redis.tips')"
-                />
+                  class="input-format-hint"
+                  >{{ $t('query.redis.tips') }}</p
+                >
                 <Table id="tblInfo" ref="tbl" :height="800"></Table>
               </a-tab-pane>
             </a-tabs>
@@ -110,15 +108,7 @@
 
   const activeKey = ref();
 
-  const colsize = ref();
-
-  const leftSize = ref();
-
-  const leftz = useElementSize(leftSize).width;
-
   const { t } = useI18n();
-
-  const { width } = useElementSize(colsize);
 
   const rightSize = ref();
 
@@ -268,3 +258,12 @@
     disposeCompletion();
   });
 </script>
+
+<style scoped>
+  .query-toolbar {
+    margin-bottom: 20px;
+  }
+  .query-workspace {
+    min-width: 0;
+  }
+</style>

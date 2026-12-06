@@ -1,9 +1,5 @@
 <template>
-  <a-result
-    status="info"
-    :title="$t('query.banner.title')"
-    :sub-title="$t('query.banner.sub')"
-  >
+  <a-result status="info" :title="$t('query.banner.title')">
     <template #extra>
       <a-button key="console" type="primary" @click="go">{{
         $t('common.enter')
@@ -14,23 +10,16 @@
     </template>
 
     <div class="desc">
-      <p style="font-size: 16px">
-        <strong>{{ $t('query.banner.attion') }}</strong>
-      </p>
       <p>
-        <PushpinFilled />
         {{ $t('query.banner.attion.1') }}
       </p>
       <p>
-        <PushpinFilled />
         {{ $t('query.banner.attion.2') }}
       </p>
       <p>
-        <PushpinFilled />
         {{ $t('query.banner.attion.3') }}
       </p>
       <p>
-        <PushpinFilled />
         {{ $t('query.banner.attion.4') }}
       </p>
     </div>
@@ -39,7 +28,6 @@
 
 <script lang="ts" setup>
   import router from '@/router';
-  import { PushpinFilled } from '@ant-design/icons-vue';
 
   defineProps<{
     isExport: boolean;

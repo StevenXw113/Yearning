@@ -1,5 +1,5 @@
 <template>
-  <PageHeader :title="title.title" :sub-title="title.subTitle"></PageHeader>
+  <PageHeader :title="title.title"></PageHeader>
   <a-row :gutter="[16, 16]">
     <a-col :xs="24" :sm="6">
       <a-card :title="$t('user.form.title')">
@@ -29,7 +29,6 @@
 
   const title = {
     title: t('user.title'),
-    subTitle: t('user.desc'),
   };
 </script>
 

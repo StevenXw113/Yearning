@@ -1,9 +1,9 @@
 <template>
-  <a-form layout="inline">
+  <a-form layout="inline" class="query-context">
     <a-form-item :label="$t('common.table.source')">
       <span>{{ commonStore.queryInfo.source }}</span>
     </a-form-item>
-    <a-form-item :label="$t('common.choose') + $t('common.table.schema')">
+    <a-form-item :label="$t('common.table.schema')">
       <a-select
         v-model:value="schema"
         style="width: 200px"
@@ -20,7 +20,6 @@
       </a-select>
     </a-form-item>
   </a-form>
-  <div style="height: 5px"></div>
   <Editor
     ref="query_editor"
     :container-id="props.id"
@@ -68,3 +67,10 @@
     tbl.value.runResults(schema.value, vl);
   };
 </script>
+
+<style scoped>
+  .query-context {
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+</style>

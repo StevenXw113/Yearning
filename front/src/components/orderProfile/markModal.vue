@@ -5,8 +5,8 @@
     :confirm-loading="confirmLoading"
     @ok="postMark"
   >
-    <p style="margin-bottom: 8px">{{ $t('order.mark.tips') }}</p>
     <a-textarea
+      :aria-label="$t('order.mark.tips')"
       v-model:value="content"
       :rows="5"
       :placeholder="$t('order.mark.placeholder')"

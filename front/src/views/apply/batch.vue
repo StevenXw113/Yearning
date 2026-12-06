@@ -1,11 +1,8 @@
 <template>
-  <PageHeader
-    title="项目工单（批量）"
-    sub-title="项目版本迭代场景：一次提交多条 SQL 明细（可跨数据源/库），每条明细生成独立子工单并各自走其数据源的审批流"
-  ></PageHeader>
+  <PageHeader title="项目工单（批量）"></PageHeader>
   <a-row :gutter="24" type="flex" justify="center">
     <a-col :span="24">
-      <a-card title="提交项目工单">
+      <a-card>
         <!-- 标签放控件上方 + 一行多列：原来「标签列 4/24 + 控件列 16/24」左右各留一截空白，
             四个字段还竖向排成四行。现在短字段一行三个、说明独占一行 -->
         <a-form layout="vertical">
@@ -133,9 +130,6 @@
                 </a-form-item>
               </a-form>
               <a-space wrap class="block-upload">
-                <a-typography-text type="secondary">
-                  {{ $t('order.apply.upload.hint') }}
-                </a-typography-text>
                 <span
                   v-if="b.file"
                   style="color: #888; word-break: break-all"
@@ -144,13 +138,9 @@
               </a-space>
             </a-col>
             <a-col :xs="24" :xl="19">
-              <a-alert
-                v-if="isMongoBlock(b)"
-                type="info"
-                show-icon
-                :message="$t('order.apply.mongo.tips')"
-                style="margin-bottom: 8px"
-              />
+              <p v-if="isMongoBlock(b)" class="input-format-hint">{{
+                $t('order.apply.mongo.tips')
+              }}</p>
               <Editor
                 :ref="(el) => setEditorRef(el, b.uid)"
                 :container-id="`batch-editor-${b.uid}`"

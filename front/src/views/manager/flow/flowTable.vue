@@ -1,9 +1,9 @@
 <template>
-  <a-button type="primary" @click="flow.newFlow()"
-    >{{ $t('common.new') }}{{ $t('menu.manage.flow') }}</a-button
-  >
-  <br />
-  <br />
+  <div class="page-toolbar"
+    ><a-button type="primary" @click="flow.newFlow()"
+      >{{ $t('common.new') }}{{ $t('menu.manage.flow') }}</a-button
+    >
+  </div>
   <a-table
     :columns="tblRef.col"
     :data-source="tblRef.data"

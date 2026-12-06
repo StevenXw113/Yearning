@@ -1,5 +1,5 @@
 <template>
-  <PageHeader :title="title.title" :sub-title="title.subTitle"></PageHeader>
+  <PageHeader :title="title.title"></PageHeader>
   <a-card>
     <AutotaskTable></AutotaskTable>
   </a-card>
@@ -14,6 +14,5 @@
 
   const title = {
     title: t('auto.title'),
-    subTitle: t('auto.desc'),
   };
 </script>

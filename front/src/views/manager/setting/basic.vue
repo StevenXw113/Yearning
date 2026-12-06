@@ -1,6 +1,6 @@
 <template>
   <a-row>
-    <a-col :span="12">
+    <a-col :xs="24" :lg="16" :xl="12">
       <a-divider orientation="left">{{ $t('setting.message.push') }}</a-divider>
       <a-form>
         <a-form-item :label="$t('setting.message.hook.addr')">
@@ -37,20 +37,23 @@
         <a-form-item :label="$t('setting.message.hook.switch')">
           <a-switch v-model:checked="config.message.ding"></a-switch>
         </a-form-item>
-        <a-form-item :label="$t('common.action')">
+        <a-form-item>
           <a-space>
             <a-button type="primary" @click="testMessageHook('ding', config)">{{
               $t('setting.message.action.hook')
             }}</a-button>
-            <a-button type="primary" ghost @click="testMessageHook('mail', config)">{{
-              $t('setting.message.action.mail')
-            }}</a-button>
+            <a-button
+              type="primary"
+              ghost
+              @click="testMessageHook('mail', config)"
+              >{{ $t('setting.message.action.mail') }}</a-button
+            >
           </a-space>
         </a-form-item>
       </a-form>
-      <Btn :config="config" />
     </a-col>
   </a-row>
+  <div class="settings-actions"><Btn /></div>
 </template>
 
 <script setup lang="ts">

@@ -30,7 +30,8 @@ import (
 	"strings"
 )
 
-//go:embed dist/*
+// Include generated assets whose filenames begin with an underscore.
+//go:embed all:dist/*
 var f embed.FS
 
 //go:embed dist/index.html

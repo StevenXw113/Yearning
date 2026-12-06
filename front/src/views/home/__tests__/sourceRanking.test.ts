@@ -44,7 +44,6 @@ describe('data source ranking', () => {
     expect(rows[0].text()).toContain('source-11');
     expect(rows[9].text()).toContain('source-2');
     expect(sources[0].count).toBe(1);
-    expect(wrapper.find('.ranking-summary').text()).toContain('75');
     expect(rows[0].find('.ranking-track span').attributes('style')).toContain(
       'scaleX(1)',
     );

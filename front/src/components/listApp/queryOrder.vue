@@ -1,17 +1,6 @@
 <template>
   <a-row type="flex" justify="start" align="middle">
-    <a-col :span="7" :offset="1">
-      <a-alert
-        :message="$t('order.query.audit.title')"
-        type="warning"
-        show-icon
-      >
-        <template #description>
-          <div v-html="$t('order.query.audit.tips')"></div>
-        </template>
-      </a-alert>
-    </a-col>
-    <a-col :span="7" :offset="1">
+    <a-col :xs="24" :md="16" :xl="12">
       <a-form layout="vertical">
         <a-form-item :label="$t('order.query.audit.source')">
           <a-select
@@ -37,7 +26,7 @@
             <a-radio :value="1">{{ $t('common.yes') }}</a-radio>
           </a-radio-group>
         </a-form-item>
-        <a-form-item :label="$t('order.query.audit.remark')">
+        <a-form-item :label="$t('order.query.audit.remark')" required>
           <a-textarea v-model:value="form.text" :rows="5"></a-textarea>
         </a-form-item>
         <a-form-item>

@@ -1,8 +1,5 @@
 <template>
-  <PageHeader
-    :title="$t('menu.manage.policy')"
-    :sub-title="$t('common.policy.sub')"
-  ></PageHeader>
+  <PageHeader :title="$t('menu.manage.policy')"></PageHeader>
   <a-card>
     <RuleTable></RuleTable>
   </a-card>

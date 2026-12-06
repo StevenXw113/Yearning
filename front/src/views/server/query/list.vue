@@ -1,10 +1,6 @@
 <template>
   <div>
-    <PageHeader
-      v-if="!props.isRecord"
-      :title="title.title"
-      :sub-title="title.subTitle"
-    ></PageHeader>
+    <PageHeader v-if="!props.isRecord" :title="title.title"></PageHeader>
     <a-card>
       <QuerySearch
         :key="route.fullPath"
@@ -175,9 +171,5 @@
   });
   const title = computed(() => ({
     title: isMine.value ? t('common.bash.self.query') : t('order.query.title'),
-    subTitle:
-      isMine.value && route.query.days === '30'
-        ? t('common.home.recentDays', { days: 30 })
-        : t('order.query.desc'),
   }));
 </script>

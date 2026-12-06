@@ -1,34 +1,25 @@
 <template>
-  <a-row>
-    <a-col :span="24">
-      <a-form layout="inline">
-        <a-form-item>
-          <a-button
-            type="primary"
-            @click="
-              () => {
-                title = `${$t('common.new') + $t('common.policy.group')}`;
-                p.newPolicy();
-              }
-            "
-          >
-            {{ $t('common.new') }}{{ $t('common.policy.group') }}
-          </a-button>
-        </a-form-item>
-        <a-form-item>
-          <a-input-search
-            :placeholder="$t('common.search') + ' ' + $t('common.policy.group')"
-            enter-button
-            allow-clear
-            style="max-width: 320px"
-            @search="onSearch"
-          />
-        </a-form-item>
-      </a-form>
-    </a-col>
-  </a-row>
-
-  <br />
+  <div class="page-toolbar">
+    <div class="page-toolbar-search"
+      ><a-input-search
+        :placeholder="$t('common.search') + ' ' + $t('common.policy.group')"
+        enter-button
+        allow-clear
+        style="max-width: 320px"
+        @search="onSearch"
+    /></div>
+    <a-button
+      type="primary"
+      @click="
+        () => {
+          title = `${$t('common.new') + $t('common.policy.group')}`;
+          p.newPolicy();
+        }
+      "
+    >
+      {{ $t('common.new') }}{{ $t('common.policy.group') }}
+    </a-button>
+  </div>
   <c-table ref="tbl" :tbl-ref="tblRef">
     <template #bodyCell="{ column, record }">
       <template v-if="column.dataIndex === 'action'">

@@ -1,33 +1,29 @@
 <template>
-  <a-page-header
-    :title="title.title"
-    :ghost="false"
-    :sub-title="title.subTitle"
-  >
+  <PageHeader :title="title.title" />
+  <a-card>
     <div id="app-container">
       <div id="g2-customize-tooltip"></div>
       <div id="g2-container"></div>
     </div>
 
-    <template #footer>
-      <a-tabs v-model:activeKey="current" size="small">
-        <a-tab-pane key="order" :tab="$t('common.order')"
-          ><RecordOrder
-        /></a-tab-pane>
-        <a-tab-pane key="query" :tab="$t('common.query')"
-          ><RecordQuery
-        /></a-tab-pane>
-        <a-tab-pane key="archive" :tab="$t('record.archive.tab')"
-          ><RecordArchive
-        /></a-tab-pane>
-      </a-tabs>
-    </template>
-  </a-page-header>
+    <a-tabs v-model:activeKey="current" size="small">
+      <a-tab-pane key="order" :tab="$t('common.order')"
+        ><RecordOrder
+      /></a-tab-pane>
+      <a-tab-pane key="query" :tab="$t('common.query')"
+        ><RecordQuery
+      /></a-tab-pane>
+      <a-tab-pane key="archive" :tab="$t('record.archive.tab')"
+        ><RecordArchive
+      /></a-tab-pane>
+    </a-tabs>
+  </a-card>
 
   <a-back-top />
 </template>
 
 <script lang="ts" setup>
+  import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import { getRecordAxis } from '@/apis/record';
   import { onMounted, ref } from 'vue';
   import { useI18n } from 'vue-i18n';
@@ -38,7 +34,6 @@
   const { t } = useI18n();
   const title = {
     title: t('record.title'),
-    subTitle: '',
   };
 
   const current = ref<string>('order');

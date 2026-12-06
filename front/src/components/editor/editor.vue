@@ -19,20 +19,20 @@
     @keydown="resizeWithKeyboard"
     @dblclick="editorHeight = DEFAULT_HEIGHT"
   >
-    <span aria-hidden="true">{{ t('query.editor.resize') }}</span>
+    <span aria-hidden="true" class="editor-grip"></span>
   </div>
-  <a-space style="margin-top: 5px">
-    <a-button type="primary" @click="btnGetValue">{{ getValBtnName }}</a-button>
+  <div class="editor-actions">
+    <a-button
+      type="primary"
+      :title="isAdvisor ? t('common.editor.adv') : t('common.editor.tips')"
+      @click="btnGetValue"
+      >{{ getValBtnName }}</a-button
+    >
     <a-button v-if="props.isAdvisor" @click="btnGenSQL">{{
       $t('query.editor.text2sql')
     }}</a-button>
     <a-button @click="btnSetValue">{{ $t('query.editor.beauty') }}</a-button>
-  </a-space>
-  <a-alert
-    :message="isAdvisor ? t('common.editor.adv') : t('common.editor.tips')"
-    type="info"
-    style="margin-top: 1%"
-  />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -273,13 +273,6 @@
     font-size: 12px;
   }
 
-  .editor-resize-handle::before {
-    content: '';
-    width: 24px;
-    height: 5px;
-    border-block: 1px solid currentColor;
-  }
-
   .editor-resize-handle:hover,
   .editor-resize-handle:focus-visible {
     color: v-bind('token.colorPrimary');
@@ -295,5 +288,18 @@
     .editor-resize-handle {
       min-height: 44px;
     }
+  }
+  .editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
+  }
+  .editor-grip {
+    width: 32px;
+    height: 4px;
+    border-radius: 2px;
+    background: currentColor;
+    opacity: 0.5;
   }
 </style>

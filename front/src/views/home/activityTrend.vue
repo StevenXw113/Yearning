@@ -40,6 +40,7 @@
                 type="button"
                 class="trend-day-button"
                 :class="{ 'is-selected': selectedDate === day.date }"
+                :title="t('common.home.selectTrendDay')"
                 :aria-label="dayLabel(day)"
                 :aria-pressed="selectedDate === day.date"
                 @click="selectDay(day.date)"
@@ -78,6 +79,7 @@
         </div>
       </div>
       <div
+        v-if="selectedDay"
         class="trend-selection"
         role="status"
         aria-live="polite"
@@ -96,9 +98,6 @@
             >
           </dl>
         </template>
-        <p v-else class="trend-interaction-hint">{{
-          t('common.home.selectTrendDay')
-        }}</p>
       </div>
       <details class="trend-details">
         <summary>{{ t('common.home.dailyDetails') }}</summary>
@@ -478,11 +477,6 @@
     gap: 8px;
   }
   .trend-selection dt,
-  .trend-interaction-hint {
-    margin: 0;
-    color: var(--ui-text-muted);
-    font-size: 12px;
-  }
   .trend-selection dd {
     margin: 0;
     font-size: 20px;

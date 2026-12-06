@@ -1,8 +1,5 @@
 <template>
-  <PageHeader
-    :title="$t('order.apply.commit.title')"
-    :sub-title="$t('order.apply.commit.desc')"
-  ></PageHeader>
+  <PageHeader :title="$t('order.apply.commit.title')"></PageHeader>
   <SQLFileDropZone
     v-slot="{ selectFile }"
     :show-picker="false"
@@ -168,20 +165,12 @@
             </template>
             <a-tab-pane :key="1" :tab="$t('order.apply.tab.sql')" force-render>
               <a-spin :spinning="spin" :delay="100">
-                <a-alert
-                  v-if="dbType === 2"
-                  type="info"
-                  show-icon
-                  style="margin-bottom: 8px"
-                  :message="$t('order.apply.mongo.tips')"
-                ></a-alert>
-                <a-alert
-                  v-else-if="dbType === 3"
-                  type="info"
-                  show-icon
-                  style="margin-bottom: 8px"
-                  :message="$t('order.apply.redis.tips')"
-                ></a-alert>
+                <p v-if="dbType === 2" class="input-format-hint">{{
+                  $t('order.apply.mongo.tips')
+                }}</p>
+                <p v-else-if="dbType === 3" class="input-format-hint">{{
+                  $t('order.apply.redis.tips')
+                }}</p>
                 <div class="editor_border">
                   <Editor
                     ref="editor"

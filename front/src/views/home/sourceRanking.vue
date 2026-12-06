@@ -7,7 +7,6 @@
         /></span>
         <div>
           <h2>{{ t('common.bash.sourceRanking.title') }}</h2>
-          <p>{{ t('common.bash.sourceRanking.subtitle') }}</p>
         </div>
       </div>
     </template>
@@ -55,18 +54,10 @@
       </div>
 
       <template v-else>
-        <div class="ranking-summary">
-          <div>
-            <span>{{ t('common.bash.sourceRanking.listed') }}</span>
-            <strong>{{ rankings.length }}<small> / 10</small></strong>
-          </div>
-          <div>
-            <span>{{ t('common.bash.sourceRanking.total') }}</span>
-            <strong>{{ formatCount(total) }}</strong>
-          </div>
-        </div>
-
-        <table class="ranking-table">
+        <table
+          class="ranking-table"
+          :title="t('common.bash.sourceRanking.note')"
+        >
           <caption class="ranking-sr-only">{{
             t('common.bash.sourceRanking.subtitle')
           }}</caption>
@@ -108,9 +99,6 @@
             </tr>
           </tbody>
         </table>
-        <p class="ranking-footnote">{{
-          t('common.bash.sourceRanking.note')
-        }}</p>
       </template>
     </section>
   </a-card>
@@ -144,9 +132,6 @@
       .slice(0, 10),
   );
   const maximum = computed(() => rankings.value[0]?.count ?? 0);
-  const total = computed(() =>
-    rankings.value.reduce((sum, item) => sum + item.count, 0),
-  );
   const numberFormat = computed(
     () => new Intl.NumberFormat(locale.value.replace('_', '-')),
   );
@@ -158,7 +143,7 @@
     color: var(--ui-text);
 
     :deep(.ant-card-head) {
-      min-height: 80px;
+      min-height: 64px;
       padding: 0 20px;
       background: var(--ui-surface);
     }
@@ -186,13 +171,6 @@
       line-height: 1.5;
     }
 
-    p {
-      margin: 3px 0 0;
-      color: var(--ui-text-muted);
-      font-size: 12px;
-      font-weight: 400;
-      line-height: 1.5;
-    }
   }
 
   .ranking-icon {
@@ -210,49 +188,11 @@
 
   .ranking-period {
     display: inline-block;
-    padding: 3px 8px;
-    border: 1px solid var(--ui-border);
-    border-radius: 4px;
     color: var(--ui-text-muted);
     font-size: 12px;
     white-space: nowrap;
   }
 
-  .ranking-summary {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--ui-border);
-    background: var(--ui-surface-2);
-
-    > div {
-      display: flex;
-      min-width: 0;
-      flex-direction: column;
-      gap: 3px;
-
-      + div {
-        padding-left: 20px;
-        border-left: 1px solid var(--ui-border);
-      }
-    }
-
-    span,
-    small {
-      color: var(--ui-text-muted);
-      font-size: 12px;
-      font-weight: 400;
-    }
-
-    strong {
-      font-size: 22px;
-      font-weight: 600;
-      line-height: 1.4;
-      font-variant-numeric: tabular-nums;
-      overflow-wrap: anywhere;
-    }
-  }
 
   .ranking-table {
     width: 100%;
@@ -356,15 +296,6 @@
     opacity: 1;
   }
 
-  .ranking-footnote {
-    margin: 6px 0 0;
-    padding: 12px 20px;
-    border-top: 1px solid var(--ui-border);
-    color: var(--ui-text-muted);
-    font-size: 12px;
-    line-height: 1.6;
-  }
-
   .ranking-state {
     display: flex;
     min-height: 312px;
@@ -438,10 +369,6 @@
       padding: 0 16px;
     }
 
-    .ranking-summary {
-      padding: 16px;
-    }
-
     .ranking-table {
       .ranking-position {
         width: 52px;
@@ -452,10 +379,6 @@
         width: 90px;
         padding-right: 16px;
       }
-    }
-
-    .ranking-footnote {
-      padding: 12px 16px;
     }
   }
 </style>

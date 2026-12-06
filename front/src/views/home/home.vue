@@ -2,13 +2,11 @@
   <main class="home-dashboard">
     <header class="workspace-welcome"
       ><div
-        ><span class="workspace-eyebrow">{{ t('common.workspace.title') }}</span
         ><h1>{{
           t('common.home.welcome', {
             name: userStore.account.real_name || userStore.account.user,
           })
-        }}</h1
-        ><p>{{ t('common.home.welcomeHint') }}</p></div
+        }}</h1></div
       ><div class="welcome-actions"
         ><a-button @click="$router.push('/server/order/common/list')">{{
           t('menu.order.self')
@@ -34,7 +32,13 @@
     >
       <article v-for="metric in overview" :key="metric.key" class="metric-card">
         <div class="metric-heading"
-          ><span>{{ metric.label }}</span
+          ><span
+            >{{ metric.label
+            }}<small
+              v-if="metric.key === 'order' || metric.key === 'query'"
+              class="metric-period"
+              >{{ t('common.home.allTime') }}</small
+            ></span
           ><RouterLink
             class="metric-icon"
             :to="metric.to"
@@ -45,7 +49,6 @@
         <strong v-else class="metric-value">{{
           formatCount(metric.value)
         }}</strong>
-        <p>{{ metric.caption }}</p>
       </article>
     </section>
 
@@ -75,41 +78,40 @@
     </section>
 
     <div class="dashboard-grid">
-      <div class="dashboard-main">
-        <section
-          class="dashboard-panel trend-panel"
-          aria-labelledby="trend-heading"
-          :aria-busy="bannerLoading"
-        >
-          <div class="panel-heading"
-            ><div
-              ><h2 id="trend-heading">{{ t('common.home.trend') }}</h2
-              ><p>{{ t('common.home.trendHint') }}</p></div
-            ><button
-              class="trend-expand"
-              type="button"
-              :aria-label="t('common.home.expandTrend')"
-              :title="t('common.home.expandTrend')"
-              aria-haspopup="dialog"
-              :aria-expanded="trendExpanded"
-              :disabled="bannerLoading || bannerError"
-              @click="trendExpanded = true"
-              ><LineChartOutlined class="panel-icon" aria-hidden="true"
-            /></button>
-          </div>
-          <a-skeleton v-if="bannerLoading" active :paragraph="{ rows: 5 }" />
-          <div v-else-if="bannerError" class="panel-state">{{
-            t('common.home.metricsError')
-          }}</div>
-          <ActivityTrend
-            v-else
-            v-model:selected-date="trendSelectedDate"
-            v-model:show-change="showChange"
-            v-model:show-query="showQuery"
-            :activity="banner?.total_order ?? []"
-          />
-        </section>
+      <section
+        class="dashboard-panel trend-panel"
+        aria-labelledby="trend-heading"
+        :aria-busy="bannerLoading"
+      >
+        <div class="panel-heading"
+          ><div
+            ><h2 id="trend-heading">{{ t('common.home.trend') }}</h2></div
+          ><button
+            class="trend-expand"
+            type="button"
+            :aria-label="t('common.home.expandTrend')"
+            :title="t('common.home.expandTrend')"
+            aria-haspopup="dialog"
+            :aria-expanded="trendExpanded"
+            :disabled="bannerLoading || bannerError"
+            @click="trendExpanded = true"
+            ><LineChartOutlined class="panel-icon" aria-hidden="true"
+          /></button>
+        </div>
+        <a-skeleton v-if="bannerLoading" active :paragraph="{ rows: 5 }" />
+        <div v-else-if="bannerError" class="panel-state">{{
+          t('common.home.metricsError')
+        }}</div>
+        <ActivityTrend
+          v-else
+          v-model:selected-date="trendSelectedDate"
+          v-model:show-change="showChange"
+          v-model:show-query="showQuery"
+          :activity="banner?.total_order ?? []"
+        />
+      </section>
 
+      <div class="dashboard-side">
         <section
           class="dashboard-panel board-panel"
           aria-labelledby="board-heading"
@@ -137,13 +139,13 @@
           />
           <p v-else class="board-empty">{{ t('common.home.noBoard') }}</p>
         </section>
+        <SourceRanking
+          :sources="rankedSources"
+          :loading="rankingLoading"
+          :error="rankingError"
+          @retry="getRanking"
+        />
       </div>
-      <SourceRanking
-        :sources="rankedSources"
-        :loading="rankingLoading"
-        :error="rankingError"
-        @retry="getRanking"
-      />
     </div>
     <a-modal
       v-model:open="trendExpanded"
@@ -152,7 +154,6 @@
       :width="960"
       :style="{ top: '8vh', maxWidth: 'calc(100vw - 32px)' }"
     >
-      <p class="trend-modal-hint">{{ t('common.home.trendHint') }}</p>
       <ActivityTrend
         v-model:selected-date="trendSelectedDate"
         v-model:show-change="showChange"
@@ -210,7 +211,6 @@
       key: 'order',
       label: t('common.home.changeOrders'),
       value: banner.value?.order,
-      caption: t('common.home.allTime'),
       icon: FileTextOutlined,
       to: '/server/order/audit/list',
     },
@@ -218,7 +218,6 @@
       key: 'query',
       label: t('common.home.queryOrders'),
       value: banner.value?.query,
-      caption: t('common.home.allTime'),
       icon: SearchOutlined,
       to: '/server/query/list',
     },
@@ -226,7 +225,6 @@
       key: 'source',
       label: t('common.table.source'),
       value: banner.value?.source,
-      caption: t('common.home.configuredSources'),
       icon: DatabaseOutlined,
       to: '/manager/db',
     },
@@ -234,7 +232,6 @@
       key: 'user',
       label: t('menu.manage.user'),
       value: banner.value?.user,
-      caption: t('common.home.platformAccounts'),
       icon: TeamOutlined,
       to: '/manager/user',
     },
@@ -341,22 +338,13 @@
     gap: 20px;
     margin-bottom: 28px;
   }
-  .workspace-eyebrow {
-    font-size: 12px;
-    color: var(--ui-text-muted);
-  }
   .workspace-welcome h1 {
     font-size: 27px;
     font-weight: 650;
     letter-spacing: -0.6px;
     line-height: 1.4;
-    margin: 6px 0 8px;
-    color: var(--ui-text);
-  }
-  .workspace-welcome p {
-    color: var(--ui-text-muted);
-    font-size: 13px;
     margin: 0;
+    color: var(--ui-text);
   }
   .welcome-actions {
     display: flex;
@@ -442,11 +430,6 @@
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
-  .metric-card p {
-    margin: 8px 0 0;
-    color: var(--ui-text-muted);
-    font-size: 12px;
-  }
   .metric-skeleton {
     display: block;
     margin-top: 16px;
@@ -509,7 +492,7 @@
     gap: 20px;
     align-items: start;
   }
-  .dashboard-main {
+  .dashboard-side {
     display: grid;
     gap: 20px;
     min-width: 0;
@@ -527,11 +510,6 @@
     justify-content: space-between;
     gap: 16px;
     margin-bottom: 24px;
-  }
-  .panel-heading p {
-    margin: 4px 0 0;
-    color: var(--ui-text-muted);
-    font-size: 12px;
   }
   .panel-icon {
     color: var(--ui-text-muted);
@@ -592,7 +570,7 @@
   .panel-state .ant-btn {
     min-height: 44px;
   }
-  .dashboard-grid > :deep(.source-ranking) {
+  .dashboard-side > :deep(.source-ranking) {
     border-radius: 10px;
     overflow: hidden;
     min-width: 0;
@@ -676,13 +654,14 @@
     cursor: default;
     opacity: 0.4;
   }
-  .trend-modal-hint {
-    margin: 0 0 24px;
-    color: var(--ui-text-muted);
-  }
   @media (prefers-reduced-motion: reduce) {
     .trend-expand {
       transition: none;
     }
+  }
+  .metric-period {
+    margin-left: 8px;
+    font-size: 12px;
+    font-weight: 400;
   }
 </style>

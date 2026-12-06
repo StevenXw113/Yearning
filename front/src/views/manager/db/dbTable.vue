@@ -1,17 +1,14 @@
 <template>
   <a-card class="source-list-card">
-    <div class="source-list-heading"
-      ><div
-        ><h2
-          >{{ $t('db.list.title') }}
-          <span class="source-count">{{ tblRef.pageCount }}</span></h2
-        ><p>{{ $t('db.list.hint') }}</p></div
-      ><a-button :aria-label="$t('common.refresh')" @click="refresh"
+    <div class="source-list-toolbar">
+      <DBTableSearch @search="search" />
+      <a-button
+        class="source-refresh"
+        :aria-label="$t('common.refresh')"
+        @click="refresh"
         ><template #icon><ReloadOutlined /></template
-        >{{ $t('common.refresh') }}</a-button
-      ></div
-    >
-    <DBTableSearch @search="search"></DBTableSearch>
+      ></a-button>
+    </div>
     <c-table
       ref="tbl"
       :tbl-ref="tblRef"
@@ -49,7 +46,7 @@
           }}</span>
         </template>
         <template v-if="column.dataIndex === 'db_type'">
-          <a-tag>{{ dbTypeLabel(text) }}</a-tag>
+          <span>{{ dbTypeLabel(text) }}</span>
         </template>
         <template v-if="column.dataIndex === 'environment_tag'">
           <a-tag
@@ -162,35 +159,6 @@
 </script>
 
 <style scoped>
-  .source-list-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 24px;
-  }
-  .source-list-heading h2 {
-    margin: 0;
-    color: var(--ui-text);
-    font-size: 16px;
-    font-weight: 600;
-  }
-  .source-list-heading p {
-    margin: 5px 0 0;
-    color: var(--ui-text-muted);
-    font-size: 12px;
-  }
-  .source-count {
-    display: inline-block;
-    padding: 1px 8px;
-    margin-left: 6px;
-    border-radius: 6px;
-    color: var(--ui-focus);
-    background: var(--ui-accent-soft);
-    font-size: 12px;
-    font-weight: 500;
-  }
   .source-name {
     font-weight: 500;
     color: var(--ui-text);
@@ -205,5 +173,19 @@
     color: var(--ui-text-muted);
     font-size: 12px;
     overflow-wrap: anywhere;
+  }
+  .source-list-toolbar {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .source-list-toolbar :deep(.source-filters) {
+    flex: 1;
+    margin-bottom: 0;
+  }
+  .source-refresh {
+    margin-top: 28px;
   }
 </style>
