@@ -18,7 +18,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
 import i18n from '@/lang';
 import rules from '../rules.vue';
-import { rule as ruleList } from '../rules';
+import { rule as ruleList, RULE_CATEGORIES } from '../rules';
 
 // 规则总数随规则集增减，测试用实际条数而不是写死数字
 const total = ruleList.length;
@@ -35,7 +35,7 @@ describe('rules.vue 分类页签', () => {
     const seg = wrapper.findComponent({ name: 'ASegmented' });
     expect(seg.exists()).toBe(true);
     const opts = seg.props('options') as { label: string; value: string }[];
-    expect(opts).toHaveLength(8);
+    expect(opts).toHaveLength(RULE_CATEGORIES.length + 1);
     expect(opts[0].label).toContain('全部');
     expect(opts[0].label).toContain(String(total));
     // i18n 注册失败时 t() 会原样返回 key,这里确保拿到的是翻译文案
@@ -68,6 +68,50 @@ describe('rules.vue 分类页签', () => {
 });
 
 describe('rules.vue engine namespaces', () => {
+  it('PostgreSQL 名称与编号均可搜索，级别和开关按语义标识保存', async () => {
+    const wrapper = mount(rules, {
+      props: { desc: 'PostgreSQL', engine: 'postgres' },
+      global: { plugins: [Antd, i18n] },
+    });
+    const search = wrapper.findComponent({ name: 'AInputSearch' });
+    await search.vm.$emit('search', '通配字段查询检查');
+    let row = wrapper.find('tbody tr.ant-table-row');
+    expect(row.find('td').text()).toContain('通配字段查询检查');
+    expect(row.find('code').text()).toBe('PostgresSelectStar');
+    expect(row.text()).toContain('COUNT(*)');
+    expect(row.findComponent({ name: 'ASwitch' }).props('checked')).toBe(false);
+    await row
+      .findComponent({ name: 'ASwitch' })
+      .vm.$emit('update:checked', false);
+    await row.findComponent({ name: 'ASelect' }).vm.$emit('change', 'observe');
+    await search.vm.$emit('search', 'PostgresSelectStar');
+    row = wrapper.find('tbody tr.ant-table-row');
+    expect(row.find('td').text()).toContain('通配字段查询检查');
+    expect(row.find('code').text()).toBe('PostgresSelectStar');
+    await wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (button) =>
+          button.text().replace(/\s/g, '') ===
+          i18n.global.t('common.save').replace(/\s/g, ''),
+      )!
+      .trigger('click');
+    expect(vi.mocked(updateRules).mock.lastCall?.[0].audit_role).toEqual({
+      postgres: {
+        RuleEnabled: { 'PostgresSelectStar': false },
+        RuleLevel: { 'PostgresSelectStar': 'observe' },
+      },
+    });
+    await search.vm.$emit('search', '破坏性结构变更特批');
+    row = wrapper.find('tbody tr.ant-table-row');
+    expect(row.text()).toContain('DBA 特批');
+    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBe(true);
+    await search.vm.$emit('search', '语句语法与边界检查');
+    row = wrapper.find('tbody tr.ant-table-row');
+    expect(row.findComponent({ name: 'ASelect' }).exists()).toBe(true);
+    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBe(false);
+    wrapper.unmount();
+  });
   it.each([
     { engine: 'mysql' as const, audit: { DDLEnableDropTable: false } },
     { engine: 'postgres' as const, audit: { DDLEnableDropTable: false } },

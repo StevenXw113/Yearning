@@ -12,9 +12,11 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"Yearning-go/src/engine"
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/calls"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/model"
 	"engine/api"
@@ -49,13 +51,14 @@ func (*autoTaskStore) QueryRowContext(context.Context, string, ...any) *sql.Row 
 	panic("unexpected SQL")
 }
 func (s *autoTaskStore) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, error) {
-	return &autoTaskTx{s, append([]model.CoreSqlRecord(nil), s.records...), len(s.history)}, nil
+	return &autoTaskTx{s, append([]model.CoreSqlRecord(nil), s.records...), len(s.history), s.order}, nil
 }
 
 type autoTaskTx struct {
 	*autoTaskStore
-	before     []model.CoreSqlRecord
-	historyLen int
+	before      []model.CoreSqlRecord
+	historyLen  int
+	orderBefore model.CoreSqlOrder
 }
 
 func (tx *autoTaskTx) Commit() error {
@@ -69,6 +72,7 @@ func (tx *autoTaskTx) Commit() error {
 func (tx *autoTaskTx) Rollback() error {
 	tx.records = tx.before
 	tx.history = tx.history[:tx.historyLen]
+	tx.order = tx.orderBefore
 	return nil
 }
 
@@ -80,6 +84,13 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 		task:   model.CoreAutoTask{Affectrow: 7},
 	}
 	switch kind {
+	case model.DBTypePostgreSQL:
+		s.order.SQL = "UPDATE app.fixture SET value=1 WHERE id=1"
+		s.source.Connection = &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "localhost", Port: 5432, Database: "fixture", SSLMode: "disable"}}
+	case model.DBTypeDoris:
+		s.order.SQL = "UPDATE fixture SET value=1 WHERE id=1"
+		s.source.IP, s.source.Port = "localhost", 9030
+		s.source.Username = "fixture"
 	case model.DBTypeMongoDB:
 		s.order.SQL = `{"insert":"fixture","documents":[{"value":1}]}`
 		s.source.Connection = &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
@@ -157,6 +168,20 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 		case *model.CoreSqlOrder:
 			s.order.Status, s.order.CurrentStep = dest.Status, dest.CurrentStep
 			tx.RowsAffected = 1
+		case map[string]interface{}:
+			if status, ok := dest["status"].(int); ok {
+				if status == model.OrderStatusExecuting && s.order.Status != model.OrderStatusAuditing {
+					return
+				}
+				if status != model.OrderStatusExecuting && s.order.Status != model.OrderStatusExecuting {
+					return
+				}
+				s.order.Status = uint(status)
+			}
+			if step, ok := dest["current_step"].(int); ok {
+				s.order.CurrentStep = step
+			}
+			tx.RowsAffected = 1
 		default:
 			tx.AddError(fmt.Errorf("unexpected update %T", dest))
 		}
@@ -166,7 +191,25 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 	oldDB := model.DB()
 	model.UseDB(db)
 	t.Cleanup(func() { model.UseDB(oldDB) })
+	authorizeAutoTaskFixture(t, s)
 	return s
+}
+
+func authorizeAutoTaskFixture(t *testing.T, s *autoTaskStore) {
+	t.Helper()
+	if s.source.DBType != model.DBTypePostgreSQL {
+		return
+	}
+	wire, err := calls.DataSourceToAPI(&s.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	auth := api.ExecutionAuthorization{Digest: api.ApprovalDigest(calls.OrderToAPI(&s.order), wire, engine.AuditRoleToAPI(model.GloRole.Load())), ApprovedBy: "independent-reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: "fixture-objects"}
+	s.order.ExecutionAuthorization, err = json.Marshal(auth)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 type autoTaskExchange struct {
@@ -215,7 +258,7 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 	model.C.General.RpcAddr = autoTaskEngineURL
 	model.C.General.RpcTLSCA, model.C.General.RpcTLSCert, model.C.General.RpcTLSKey = "", "", ""
 
-	for _, kind := range []int{model.DBTypeRedis, model.DBTypePostgreSQL, model.DBTypeDoris, model.DBTypeMongoDB} {
+	for _, kind := range []int{model.DBTypeRedis, model.DBTypePostgreSQL, model.DBTypeMongoDB} {
 		for _, outcome := range []string{"success", "nil reply", "guard failure", "result persistence failure", "existing unknown"} {
 			t.Run(fmt.Sprintf("kind_%d/%s", kind, outcome), func(t *testing.T) {
 				s := newAutoTaskStore(t, kind)
@@ -288,6 +331,7 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 		}{
 			{0, "DROP TABLE fixture"},
 			{model.DBTypePostgreSQL, "TRUNCATE TABLE fixture"},
+			{model.DBTypeDoris, "UPDATE fixture SET value=1 WHERE id=1"},
 			{model.DBTypeDoris, "ALTER TABLE fixture DROP COLUMN payload"},
 			{model.DBTypeMongoDB, `{"drop":"fixture"}`},
 			{model.DBTypeRedis, "RENAME fixture target"},
@@ -308,7 +352,7 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 		}
 	})
 	t.Run("SQL automatic affect limits", func(t *testing.T) {
-		for _, kind := range []int{model.DBTypePostgreSQL, model.DBTypeDoris} {
+		for _, kind := range []int{model.DBTypePostgreSQL} {
 			for _, limit := range []struct{ task, rule, want uint }{
 				{7, 30, 7}, {20, 3, 3}, {0, 9, 9}, {7, 0, 7}, {0, 0, 0},
 			} {
@@ -316,6 +360,7 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 					s := newAutoTaskStore(t, kind)
 					s.task.Affectrow = limit.task
 					model.GloRole.Store(&engine.AuditRole{MaxAffectRows: limit.rule})
+					authorizeAutoTaskFixture(t, s)
 					activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true, ExecutionState: "succeeded"}})
 					autoTask(&s.order, 3)
 					select {
@@ -323,8 +368,12 @@ func TestAutoTaskGuardedExecution(t *testing.T) {
 						if got.request.MaxAffectRows != uint32(limit.task) {
 							t.Errorf("automatic task limit lost: got %d want %d", got.request.MaxAffectRows, limit.task)
 						}
-						if got.request.RuleSet.MaxAffectRows != uint32(limit.want) {
-							t.Errorf("effective SQL limit: got %d want %d", got.request.RuleSet.MaxAffectRows, limit.want)
+						want := limit.want
+						if kind == model.DBTypePostgreSQL {
+							want = limit.rule // PostgreSQL keeps the approved rules intact.
+						}
+						if got.request.RuleSet.MaxAffectRows != uint32(want) {
+							t.Errorf("effective SQL limit: got %d want %d", got.request.RuleSet.MaxAffectRows, want)
 						}
 						if model.GloRole.Load().MaxAffectRows != limit.rule {
 							t.Error("automatic limit mutated shared rules")

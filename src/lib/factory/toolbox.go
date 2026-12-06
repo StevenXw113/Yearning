@@ -158,6 +158,9 @@ func CheckDataSourceRuleSet(source *model.CoreDataSource) (*ruleset.Definition, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("读取数据源规则集 #%d 失败: %w", source.RuleId, err)
 	}
+	if r.Dialect != "" && r.Dialect != string(dbengine.For(source.DBType).RuleDialect()) {
+		return nil, nil, fmt.Errorf("数据源与规则集方言不匹配")
+	}
 
 	if len(r.Definition) > 0 {
 		def, err := ruleset.Decode(r.Definition)

@@ -3,8 +3,11 @@
 // MongoDB / Redis 规则采用各自命名空间；规则统一由 RuleSet 承载。
 package api
 
+import "encoding/json"
+
 // DataSource 数据源连接信息。密码仅用于建立到目标库的连接,绝不落日志。
 type DataSource struct {
+	Production bool              `json:"production"`
 	SourceID   string            `json:"source_id,omitempty"`
 	Connection *ConnectionConfig `json:"connection,omitempty"`
 	Ip         string            `json:"ip"`
@@ -24,6 +27,15 @@ type DataSource struct {
 // MySQL 字段保持顶层；MongoDB / Redis 配置分别存入 mongodb / redis 命名空间。
 // rule_levels 为每条规则的级别覆盖(key=字段名,value=error/warn/observe,缺省 error)。
 type AuditRole struct {
+	DdlCheckColumnNullable         bool   `json:"ddl_check_column_nullable"`
+	DdlPrimaryKeyMust              bool   `json:"ddl_primary_key_must"`
+	DdlEnableAutoIncrement         bool   `json:"ddl_enable_auto_increment"`
+	DdlEnableAcrossDbRename        bool   `json:"ddl_enable_across_db_rename"`
+	DdlEnableNullIndexName         bool   `json:"ddl_enable_null_index_name"`
+	DdlMaxKey                      uint32 `json:"ddl_max_key"`
+	DmlAllowInsertNull             bool   `json:"dml_allow_insert_null"`
+	DdlImplicitTypeConversion      bool   `json:"ddl_implicit_type_conversion"`
+	DmlSelect                      bool   `json:"dml_select"`
 	DmlTransaction                 bool   `json:"dml_transaction"`
 	DmlAllowLimitStmt              bool   `json:"dml_allow_limit_stmt"`
 	DmlInsertColumns               bool   `json:"dml_insert_columns"`
@@ -31,24 +43,17 @@ type AuditRole struct {
 	DmlWhere                       bool   `json:"dml_where"`
 	DmlWhereExprValueIsNull        bool   `json:"dml_where_expr_value_is_null"`
 	DmlOrder                       bool   `json:"dml_order"`
-	DmlSelect                      bool   `json:"dml_select"`
-	DmlAllowInsertNull             bool   `json:"dml_allow_insert_null"`
 	DmlInsertMustExplicitly        bool   `json:"dml_insert_must_explicitly"`
 	DdlEnablePrimaryKey            bool   `json:"ddl_enable_primary_key"`
 	DdlCheckTableComment           bool   `json:"ddl_check_table_comment"`
 	DdlCheckColumnComment          bool   `json:"ddl_check_column_comment"`
-	DdlCheckColumnNullable         bool   `json:"ddl_check_column_nullable"`
 	DdlCheckColumnDefault          bool   `json:"ddl_check_column_default"`
-	DdlEnableAcrossDbRename        bool   `json:"ddl_enable_across_db_rename"`
 	DdlEnableAutoincrementInit     bool   `json:"ddl_enable_autoincrement_init"`
-	DdlEnableAutoIncrement         bool   `json:"ddl_enable_auto_increment"`
 	DdlEnableAutoincrementUnsigned bool   `json:"ddl_enable_autoincrement_unsigned"`
 	DdlEnableDropTable             bool   `json:"ddl_enable_drop_table"`
 	DdlEnableDropDatabase          bool   `json:"ddl_enable_drop_database"`
-	DdlEnableNullIndexName         bool   `json:"ddl_enable_null_index_name"`
 	DdlIndexNameSpec               bool   `json:"ddl_index_name_spec"`
 	DdlMaxKeyParts                 uint32 `json:"ddl_max_key_parts"`
-	DdlMaxKey                      uint32 `json:"ddl_max_key"`
 	DdlMaxCharLength               uint32 `json:"ddl_max_char_length"`
 	MaxTableNameLen                int32  `json:"max_table_name_len"`
 	MaxAffectRows                  uint32 `json:"max_affect_rows"`
@@ -58,9 +63,7 @@ type AuditRole struct {
 	CheckIdentifier                bool   `json:"check_identifier"`
 	MustHaveColumns                string `json:"must_have_columns"`
 	DdlMultiToCommit               bool   `json:"ddl_multi_to_commit"`
-	DdlPrimaryKeyMust              bool   `json:"ddl_primary_key_must"`
 	DdlAllowColumnType             bool   `json:"ddl_allow_column_type"`
-	DdlImplicitTypeConversion      bool   `json:"ddl_implicit_type_conversion"`
 	DdlAllowPriNotInt              bool   `json:"ddl_allow_pri_not_int"`
 	DdlAllowMultiAlter             bool   `json:"ddl_allow_multi_alter"`
 	DdlEnableForeignKey            bool   `json:"ddl_enable_foreign_key"`
@@ -68,9 +71,6 @@ type AuditRole struct {
 	DdlColumnsMustHaveIndex        string `json:"ddl_columns_must_have_index"`
 	DdlAllowChangeColumnPosition   bool   `json:"ddl_allow_change_column_position"`
 	DdlCheckFloatDouble            bool   `json:"ddl_check_float_double"`
-	IsOsc                          bool   `json:"is_osc"`
-	OscExpr                        string `json:"osc_expr"`
-	OscSize                        uint32 `json:"osc_size"`
 	AllowCreateView                bool   `json:"allow_create_view"`
 	AllowCreateViewWithSelectStar  bool   `json:"allow_create_view_with_select_star"`
 	AllowCreatePartition           bool   `json:"allow_create_partition"`
@@ -85,7 +85,8 @@ type AuditRole struct {
 
 	MongoRules `json:"mongodb"`
 
-	RedisRules `json:"redis"`
+	RedisRules    `json:"redis"`
+	PostgresRules `json:"postgres"`
 
 	// ------- Doris 建表审核规则(internal/dorischeck,自研)-------
 	// Doris 兼容 MySQL 协议与查询/DML 语法,但建表 DDL 是自有语法
@@ -240,21 +241,23 @@ type Order struct {
 
 // Record 单条语句审核/执行记录,与 Yearning engine.Record 对齐。
 type Record struct {
-	DorisFindings    []DorisFinding `json:"doris_findings,omitempty"`
-	ExecutionState   string         `json:"execution_state,omitempty"`
-	Affected         uint64         `json:"affected"`
-	AffectedKnown    bool           `json:"affected_known"`
-	AffectUnit       string         `json:"affect_unit,omitempty"`
-	Sql              string         `json:"sql"`
-	AffectRows       uint32         `json:"affect_rows"`
-	Status           string         `json:"status"`
-	Error            string         `json:"error"`
-	Level            uint32         `json:"level"` // critical=0 error=1 warning=2 info=3 debug=4
-	ExecTime         string         `json:"exec_time"`
-	Table            string         `json:"table"`
-	Schema           string         `json:"schema"`
-	IsOsc            bool           `json:"is_osc"`
-	InsulateWordList []string       `json:"insulate_word_list"`
+	Plan             json.RawMessage `json:"plan,omitempty"`
+	Findings         []Finding       `json:"findings,omitempty"`
+	DorisFindings    []DorisFinding  `json:"doris_findings,omitempty"`
+	ExecutionState   string          `json:"execution_state,omitempty"`
+	Affected         uint64          `json:"affected"`
+	AffectedKnown    bool            `json:"affected_known"`
+	AffectUnit       string          `json:"affect_unit,omitempty"`
+	Sql              string          `json:"sql"`
+	AffectRows       uint32          `json:"affect_rows"`
+	Status           string          `json:"status"`
+	Error            string          `json:"error"`
+	Level            uint32          `json:"level"` // critical=0 error=1 warning=2 info=3 debug=4
+	ExecTime         string          `json:"exec_time"`
+	Table            string          `json:"table"`
+	Schema           string          `json:"schema"`
+	IsOsc            bool            `json:"is_osc"`
+	InsulateWordList []string        `json:"insulate_word_list"`
 	// Rollback 该语句的回滚语句(执行前抓取前镜像生成,可能为空)。
 	Rollback string `json:"rollback"`
 	// RuleID / RuleIDs 稳定规则 ID。RuleID 为单命中主 ID，RuleIDs 汇总全部命中。
@@ -325,7 +328,8 @@ type MergeAlterTablesReply struct {
 }
 
 type ExecRequest struct {
-	Order *Order `json:"order"`
+	Authorization *ExecutionAuthorization `json:"authorization,omitempty"`
+	Order         *Order                  `json:"order"`
 	// RuleSet 本次执行使用的规则集，是唯一的规则契约。
 	RuleSet       *AuditRole  `json:"rule_set,omitempty"`
 	Source        *DataSource `json:"source"`
@@ -348,9 +352,10 @@ type ExecReply struct {
 }
 
 type QueryRequest struct {
-	Sql              string `json:"sql"`
-	Limit            uint64 `json:"limit"`
-	InsulateWordList string `json:"insulate_word_list"`
+	RuleSet          *AuditRole `json:"rule_set,omitempty"`
+	Sql              string     `json:"sql"`
+	Limit            uint64     `json:"limit"`
+	InsulateWordList string     `json:"insulate_word_list"`
 	// Kind 数据源方言(mysql / postgres / mongodb / redis)。查询预检据此选原生数据库;
 	// 必须显式指定。
 	Kind   string      `json:"kind"`

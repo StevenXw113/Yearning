@@ -6,7 +6,7 @@ import Rules from '../rules.vue';
 import { RULE_ENGINES } from '../rules';
 
 describe('规则名称与 DBA 提示', () => {
-  it.each(RULE_ENGINES)('$label 名称列只展示规则名称', ({ key }) => {
+  it.each(RULE_ENGINES)('$label 名称列展示中文名称及规则编号', ({ key }) => {
     const wrapper = mount(Rules, {
       props: { desc: '测试', engine: key },
       global: { plugins: [Antd, i18n] },
@@ -16,14 +16,14 @@ describe('规则名称与 DBA 提示', () => {
     for (const row of rows) {
       const nameCell = row.find('td');
       expect(nameCell.find('.ant-tag').exists()).toBe(false);
-      expect(nameCell.text()).toMatch(/^[A-Za-z0-9]+$/);
+      expect(nameCell.find('div').text()).toMatch(/[\u4e00-\u9fff]/);
+      expect(nameCell.find('code').text()).toMatch(/^[A-Za-z0-9-]+$/);
     }
     wrapper.unmount();
   });
 
   it.each([
     { engine: 'mysql' as const, name: 'DDLEnableDropTable' },
-    { engine: 'postgres' as const, name: 'DDLEnableDropDatabase' },
     { engine: 'mongo' as const, name: 'MongoForbidDropCollection' },
     { engine: 'redis' as const, name: 'RedisForbidDangerous' },
     { engine: 'doris' as const, name: 'DDLForbidTruncate' },

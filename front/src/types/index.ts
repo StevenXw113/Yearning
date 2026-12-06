@@ -90,7 +90,26 @@ export interface OrderItem {
   relevant: string[];
 }
 
+export interface AuditFinding {
+  rule_id: string;
+  version: string;
+  category: string;
+  status: 'PASS' | 'HIT' | 'UNKNOWN' | 'NOT_APPLICABLE';
+  action: 'DENY' | 'REQUIRE_APPROVAL' | 'WARN' | 'OBSERVE' | 'ALLOW';
+  reason?: string;
+  message: string;
+  source?: string;
+  evidence?: unknown;
+  evidence_time?: string;
+  actual?: number;
+  threshold?: number;
+  estimated?: boolean;
+  unit?: string;
+}
+
 export interface SQLTesting {
+  findings?: AuditFinding[];
+  plan?: unknown;
   doris_findings?: {
     rule_id: string;
     status: 'PASS' | 'HIT' | 'UNKNOWN' | 'NOT_APPLICABLE';

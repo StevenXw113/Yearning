@@ -316,6 +316,7 @@ func TestDorisConfigCoversAllSwitches(t *testing.T) {
 
 // TestDorisRuleDefaultLevels 核对规则自带的默认级别：取值合法，安全类必须 error。
 func TestDorisRuleDefaultLevels(t *testing.T) {
+	rulesTS := readFile(t, filepath.Join(moduleRoot(t), "..", "front/src/views/manager/rules/rules.ts"))
 	for _, r := range dorischeck.All() {
 		lv := r.DefaultLevel()
 		if !dorischeck.ValidLevel(lv) {
@@ -324,6 +325,10 @@ func TestDorisRuleDefaultLevels(t *testing.T) {
 		}
 		if r.Category() == dorischeck.CategorySecurity && lv != dorischeck.LevelError {
 			t.Errorf("安全类规则 %q 的默认级别是 %q，必须是 error", r.Name(), lv)
+		}
+		block, ok := ruleRowIn(rulesTS, r.Name())
+		if !ok || declaredLevel(block) != string(lv) {
+			t.Errorf("规则 %q 的前端默认级别必须与引擎 %q 一致", r.Name(), lv)
 		}
 	}
 }

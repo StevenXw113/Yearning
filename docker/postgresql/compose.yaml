@@ -1,0 +1,45 @@
+name: yearning-postgres-validation
+services:
+  primary:
+    image: ${POSTGRES_IMAGE:-postgres:19}
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.5
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+      POSTGRES_DB: yearning_pg
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports: ["127.0.0.1:15432:5432"]
+    volumes:
+      - primary:/var/lib/postgresql
+      - ./private/admin:/run/secrets/admin:ro
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=40, -c, wal_level=replica, -c, max_wal_senders=4, -c, max_replication_slots=4, -c, wal_keep_size=128MB, -c, max_slot_wal_keep_size=256MB, -c, log_min_error_statement=panic]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres -d yearning_pg]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+  standby:
+    image: ${POSTGRES_IMAGE:-postgres:19}
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1
+    ports: ["127.0.0.1:15433:5432"]
+    environment:
+      PGDATA: /var/lib/postgresql/19/docker
+    volumes:
+      - standby:/var/lib/postgresql
+      - ./private/replication:/run/secrets/replication:ro
+      - ./standby.sh:/standby.sh:ro
+    entrypoint: [sh, /standby.sh]
+    depends_on:
+      primary:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres -d yearning_pg]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+volumes:
+  primary:
+  standby:

@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/hex"
+	"encoding/json"
 	"engine/api"
 	"engine/queryguard"
 	"errors"
@@ -33,7 +34,8 @@ func bytesToString(b []byte) string {
 }
 
 type QueryDeal struct {
-	Ref struct {
+	Actor string
+	Ref   struct {
 		Type     int    `msgpack:"type"` //0 conn 1 close
 		Sql      string `msgpack:"sql"`
 		Schema   string `msgpack:"schema"`
@@ -44,6 +46,8 @@ type QueryDeal struct {
 }
 
 type MultiSQLRunner struct {
+	Actor            string
+	Rules            *api.AuditRole
 	SQL              string
 	InsulateWordList map[string]struct{}
 }
@@ -66,7 +70,12 @@ func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSour
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	_, rules, err := factory.CheckDataSourceRuleSet(source)
+	if err != nil {
+		return err
+	}
 	rep, err := client.Query(ctx, &api.QueryRequest{
+		RuleSet:          engine.AuditRoleToAPI(rules),
 		Sql:              q.Ref.Sql,
 		Limit:            model.GloOther.Load().Limit,
 		InsulateWordList: insulateWordList,
@@ -78,6 +87,11 @@ func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSour
 		return calls.CombineReplyErr(rep, err)
 	}
 	for _, i := range rep.Records {
+		for _, finding := range i.Findings {
+			if finding.Action == "REQUIRE_APPROVAL" {
+				return errors.New("查询需专项审批，请从受控任务入口提交")
+			}
+		}
 		rec := engine.RecordFromAPI(i)
 		if rec.Error != "" && rec.Level <= 1 {
 			return errors.New(rec.Error)
@@ -88,12 +102,21 @@ func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSour
 			}
 			q.Audit += rec.Error
 		}
-		q.MultiSQLRunner = append(q.MultiSQLRunner, MultiSQLRunner{SQL: rec.SQL, InsulateWordList: factory.MapOn(lowerList(rec.InsulateWordList))})
+		q.MultiSQLRunner = append(q.MultiSQLRunner, MultiSQLRunner{Actor: q.Actor, SQL: rec.SQL, Rules: engine.AuditRoleToAPI(rules), InsulateWordList: factory.MapOn(lowerList(rec.InsulateWordList))})
 	}
 	return nil
 }
 
 func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Query, runErr error) {
+	controls := dbengine.SQLQueryLimits(dbType, m.Rules)
+	budgets := controls.Concurrency > 0
+	if budgets {
+		release, err := acquireQuerySlot(m.Actor, controls.Concurrency)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	defer func(start time.Time) { recordQueryExecution(dbType, start, runErr) }(time.Now())
 	defer func() {
 		if runErr != nil && len(m.InsulateWordList) > 0 {
@@ -110,7 +133,9 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 		return nil, errors.New(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE))
 	}
 	// 会话准备与查询固定在同一连接，事务能力由对应引擎决定。
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancelCause := context.WithCancelCause(context.Background())
+	defer cancelCause(nil)
+	ctx, cancel := context.WithTimeout(ctx, controls.Duration)
 	defer cancel()
 	kind := calls.DataSourceKind(dbType)
 	if err := queryguard.Check(m.SQL, kind); err != nil {
@@ -121,10 +146,15 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 		return nil, err
 	}
 	defer conn.Close()
+	stopObserver, err := dbengine.ObserveSQLQuery(ctx, dbType, db.DB, conn, m.Rules, cancelCause)
+	if err != nil {
+		return nil, err
+	}
+	defer stopObserver()
 	// Rollback does not release session locks or all state changed by a view.
 	// Never return a query connection with unknown session state to the pool.
 	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
-	tx, err := dbengine.For(dbType).BeginSQLQuery(ctx, conn, schema)
+	tx, err := dbengine.For(dbType).BeginSQLQuery(ctx, conn, schema, m.Rules)
 	if err != nil {
 		return nil, err
 	}
@@ -158,8 +188,27 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 	if limit == 0 {
 		limit = 1000
 	}
+	byteLimit := 0
+	if budgets {
+		rowLimit := controls.Rows
+		if rowLimit == 0 {
+			rowLimit = 10000
+		}
+		if uint64(rowLimit) < limit {
+			limit = uint64(rowLimit)
+		}
+		byteLimit = controls.Bytes
+		if byteLimit == 0 {
+			byteLimit = 20 << 20
+		}
+	}
+	resultBytes := 0
 	for rows.Next() {
 		if uint64(len(query.Data)) >= limit {
+			if budgets {
+				cancel()
+				return nil, errors.New("PostgresQueryRuntimeLimit：返回行数超过规则预算，已取消本次查询")
+			}
 			break
 		}
 		results := make(map[string]interface{})
@@ -191,6 +240,17 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 				results[key] = strconv.FormatInt(r, 10)
 			case uint64:
 				results[key] = strconv.FormatUint(r, 10)
+			}
+		}
+		if byteLimit > 0 {
+			b, err := json.Marshal(results)
+			if err != nil {
+				return nil, err
+			}
+			resultBytes += len(b)
+			if resultBytes > byteLimit {
+				cancel()
+				return nil, errors.New("PostgresQueryRuntimeLimit：返回字节数超过规则预算，已取消本次查询")
 			}
 		}
 		query.Data = append(query.Data, results)

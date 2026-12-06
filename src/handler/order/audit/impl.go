@@ -292,7 +292,16 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 		return false, err
 	}
 	wireRules := engine.AuditRoleToAPI(rule)
-	if policy.GlobalRowLimit &&
+	var authorization *api.ExecutionAuthorization
+	if policy.ApprovalBinding {
+		if err := json.Unmarshal(order.ExecutionAuthorization, &authorization); err != nil {
+			return false, errors.New("PostgresApprovalIntegrity：缺少完整内容审批，请重新审批")
+		}
+		if err := api.ValidateAuthorization(calls.OrderToAPI(order), wireSource, wireRules, authorization, time.Now()); err != nil {
+			return false, err
+		}
+	}
+	if policy.GlobalRowLimit && !policy.ApprovalBinding &&
 		maxAffectRows > 0 && (wireRules.MaxAffectRows == 0 || maxAffectRows < wireRules.MaxAffectRows) {
 		wireRules.MaxAffectRows = maxAffectRows
 	}
@@ -315,6 +324,7 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}
 	slog.Info("order_execution_started", "order_id", order.WorkId, "source_id", order.SourceId, "accepted", order.Status == model.OrderStatusExecuting)
 	rep, err := client.Exec(ctx, &api.ExecRequest{
+		Authorization: authorization,
 		Order:         calls.OrderToAPI(order),
 		RuleSet:       wireRules,
 		MaxAffectRows: maxAffectRows,
@@ -406,7 +416,7 @@ func checkMySQLExecutionRecords(records []model.CoreSqlRecord) error {
 
 func normalizedExecutionState(state string) string {
 	switch state {
-	case "not_started", "succeeded", "failed", "partial", "unknown":
+	case "not_started", "succeeded", "failed", "partial", "unknown", "rolled_back":
 		return state
 	default:
 		return "unknown"
@@ -432,6 +442,16 @@ func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep 
 		for _, r := range rep.Records {
 			record := model.CoreSqlRecord{WorkId: order.WorkId, Time: time.Now().Format("2006-01-02 15:04")}
 			if r != nil {
+				if len(r.Findings) > 0 {
+					data, err := json.Marshal(r.Findings)
+					if err != nil {
+						return err
+					}
+					record.Findings = data
+				}
+				if len(r.Plan) > 0 {
+					record.Plan = append(model.JSON(nil), r.Plan...)
+				}
 				record.SQL, record.State, record.Affectrow, record.Error = r.Sql, r.Status, uint(r.AffectRows), r.Error
 				record.ExecutionState, record.Affected, record.AffectedKnown, record.AffectUnit = r.ExecutionState, r.Affected, r.AffectedKnown, r.AffectUnit
 				if r.Status == "已执行" && r.Rollback != "" {
@@ -471,7 +491,7 @@ func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep 
 			if execErr != nil && result.Error == "" {
 				result.Error = execErr.Error()
 			}
-			saved := tx.Model(marker).Select("sql", "state", "affectrow", "time", "error", "execution_state", "affected", "affected_known", "affect_unit", "attempt_state", "rule_version", "rules_snapshot").Updates(&result)
+			saved := tx.Model(marker).Select("sql", "state", "affectrow", "time", "error", "execution_state", "affected", "affected_known", "affect_unit", "attempt_state", "rule_version", "rules_snapshot", "findings", "plan").Updates(&result)
 			if saved.Error != nil {
 				return saved.Error
 			}
@@ -764,6 +784,9 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 			model.DB().Model(model.CoreSqlOrder{}).Where("work_id =?", req.WorkId).First(&od)
 			if od.WorkId == "" {
 				return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
+			}
+			if err := bindOrderApproval(&od, user, req.Flag); err != nil {
+				return common.ERR_COMMON_MESSAGE(err)
 			}
 			// 项目级工单（批量）不默认自动执行：末级审批通过后统一停在「等待执行」(status=5)，
 			// 由人工逐条执行或在批次页手动批量执行，避免审批通过瞬间多条子工单同时压向数据库

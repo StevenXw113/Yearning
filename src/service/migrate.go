@@ -251,6 +251,9 @@ func Migrate() {
 func UpdateData() {
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_CHECKING_UPDATE))
 	autoMigrate(coreModels...)
+	if err := migratePostgresRuleIDs(); err != nil {
+		panic(fmt.Errorf("PostgreSQL 规则编号迁移失败: %w", err))
+	}
 	// 统一契约后数据源模型不再使用这些历史列，但旧库里它们仍是 NOT NULL 且无默认值，
 	// GORM 插入不再写这些列会报 Field xxx doesn't have a default value。
 	// 这里按列名幂等补默认值，只处理实际存在的列，避免影响新库。

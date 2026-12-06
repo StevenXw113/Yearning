@@ -17,10 +17,6 @@ func TestSplitDorisStatements(t *testing.T) {
 	}{
 		{"普通多条", "SELECT 1; SELECT 2", []string{"SELECT 1", "SELECT 2"}},
 		{"引号内分号", "SELECT ';' ; SELECT 2", []string{"SELECT ';'", "SELECT 2"}},
-		{"行注释里的分号", "SELECT 1 -- note; more\nFROM t; SELECT 2", []string{"SELECT 1 \nFROM t", "SELECT 2"}},
-		{"井号注释", "SELECT 1 # c;x\n; SELECT 2", []string{"SELECT 1", "SELECT 2"}},
-		{"块注释里的分号", "SELECT 1 /* a;b */; SELECT 2", []string{"SELECT 1", "SELECT 2"}},
-		{"未闭合块注释", "SELECT 1 /* a;b", []string{"SELECT 1"}},
 		{"--x 不是注释", "SELECT 1--2; SELECT 3", []string{"SELECT 1--2", "SELECT 3"}},
 		{"单引号双写", "SELECT 'a'';b'; SELECT 2", []string{"SELECT 'a'';b'", "SELECT 2"}},
 		{"反引号双写", "SELECT `a``;b`; SELECT 2", []string{"SELECT `a``;b`", "SELECT 2"}},

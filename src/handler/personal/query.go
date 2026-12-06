@@ -238,6 +238,7 @@ func SocketQueryResults(c yee.Context) (err error) {
 
 		if token.Valid {
 			msg := new(QueryDeal)
+			msg.Actor = user
 			core := new(queryCore)
 			var u model.CoreDataSource
 			model.DB().Where("source_id =?", args.SourceId).First(&u)

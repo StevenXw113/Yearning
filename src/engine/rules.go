@@ -12,7 +12,7 @@ func (r *AuditRole) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &next); err != nil {
 		return err
 	}
-	if err := api.DecodeRuleNamespaces(data, &next.MongoRules, &next.RedisRules); err != nil {
+	if err := api.DecodeRuleNamespaces(data, &next.MongoRules, &next.RedisRules, &next.PostgresRules); err != nil {
 		return err
 	}
 	*r = AuditRole(next)

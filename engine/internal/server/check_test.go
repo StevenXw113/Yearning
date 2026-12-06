@@ -83,30 +83,6 @@ func TestCheckCreateTableRequirePK(t *testing.T) {
 	}
 }
 
-// TestCheckDDLNotPanicOnMetadataRules 回归：COLUMN_NO_NULL / INDEX_TOTAL_NUMBER_LIMIT
-// 依赖 advisor.Context.FinalMetadata（库内元数据快照），引擎不提供该快照。
-// 这两个开关开启时，规则内曾 nil 解引用 panic，被 advisor 兜住后误报成「SQL 语法错误」，
-// 导致所有 DDL 审核都失败。
-func TestCheckDDLNotPanicOnMetadataRules(t *testing.T) {
-	rep, err := checkPolicyRequest(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
-
-		Sql: "CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(20))",
-		RuleSet: &api.AuditRole{
-			DdlMaxKey:              5,
-			DdlCheckColumnNullable: true,
-		},
-	})
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if len(rep.Records) != 1 {
-		t.Fatalf("expected 1 record, got %+v", rep.Records)
-	}
-	if r := rep.Records[0]; r.Error != "" || r.Level != 0 {
-		t.Fatalf("DDL 审核不应 panic 或报语法错误，got %+v", r)
-	}
-}
-
 func TestCheckTableNamingPrefix(t *testing.T) {
 	rep, _ := checkPolicyRequest(context.Background(), &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
 

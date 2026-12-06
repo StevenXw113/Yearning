@@ -1,34 +1,40 @@
 package engine
 
-import "engine/api"
+import (
+	"encoding/json"
+	"engine/api"
+)
 
 type AuditRole struct {
+	DDLCheckColumnNullable         bool `json:"DDLCheckColumnNullable"`
+	DDLPrimaryKeyMust              bool `json:"DDLPrimaryKeyMust"`
+	DDLEnableAutoIncrement         bool `json:"DDLEnableAutoIncrement"`
+	DDLEnableAcrossDBRename        bool `json:"DDLEnableAcrossDBRename"`
+	DDLEnableNullIndexName         bool `json:"DDLEnableNullIndexName"`
+	DDLMaxKey                      uint `json:"DDLMaxKey"`
+	DMLAllowInsertNull             bool `json:"DMLAllowInsertNull"`
+	DDLImplicitTypeConversion      bool `json:"DDLImplicitTypeConversion"`
+	DMLSelect                      bool `json:"DMLSelect"`
+	api.PostgresRules              `json:"postgres"`
 	DMLTransaction                 bool   `json:"DMLTransaction"`    // DML语句采用事务机制执行
-	DMLAllowLimitSTMT              bool   `json:"DMLAllowLimitSTMT"` // 是否允许update/insert 语句使用limit关键字
-	DMLInsertColumns               bool   `json:"DMLInsertColumns"`  //是否检查插入语句存在列名
-	DMLMaxInsertRows               int    `json:"DMLMaxInsertRows"`  //inert语句最大多少个字段
+	DMLAllowLimitSTMT              bool   `json:"DMLAllowLimitSTMT"` // 是否允许 UPDATE、DELETE 使用 LIMIT
+	DMLInsertColumns               bool   `json:"DMLInsertColumns"`  // 是否要求显式插入列清单
+	DMLMaxInsertRows               int    `json:"DMLMaxInsertRows"`  // 单条 INSERT、REPLACE 的 VALUES 行数上限
 	DMLWhere                       bool   `json:"DMLWhere"`          //是否检查dml语句where条件
 	DMLWhereExprValueIsNull        bool   //是否检查dml语句where条件值为null
 	DMLOrder                       bool   // 是否检查dml语句order条件
-	DMLSelect                      bool   //是否检查dml语句有select语句
-	DMLAllowInsertNull             bool   // 允许insert语句插入Null值
 	DMLInsertMustExplicitly        bool   //是否检查insert语句必须显式声明字段
 	DDLEnablePrimaryKey            bool   // 是否检查必须拥有主键
 	DDLCheckTableComment           bool   //是否检查表注释
 	DDlCheckColumnComment          bool   //是否检查列注释
-	DDLCheckColumnNullable         bool   //是否检查ddl语句有null值
 	DDLCheckColumnDefault          bool   //是否检查列默认值
-	DDLEnableAcrossDBRename        bool   //是否允许跨库表迁移
 	DDLEnableAutoincrementInit     bool   //是否强制自增列初始值为1
-	DDLEnableAutoIncrement         bool   //是否强制主键为自增列
 	DDLEnableAutoincrementUnsigned bool   //是否检查自增列设置无符号标志unsigned
 	DDLEnableDropTable             bool   //是否允许删除表
 	DDLEnableDropDatabase          bool   //是否允许drop db
-	DDLEnableNullIndexName         bool   //是否允许索引名为空
 	DDLIndexNameSpec               bool   //是否开启索引名称规范  如开启 索引前缀必须以uniq/idx命名
 	DDLMaxKeyParts                 uint   // 单个索引最多可以指定多少个字段
-	DDLMaxKey                      uint   //单表最多可以指定索引数
-	DDLMaxCharLength               uint   //char字段最大长度
+	DDLMaxCharLength               uint   // CHAR、VARCHAR 等字符字段的声明长度上限
 	MaxTableNameLen                int    //表名最大长度
 	MaxAffectRows                  uint   //最大影响行数
 	MaxDDLAffectRows               uint   //最大影响行数
@@ -37,19 +43,14 @@ type AuditRole struct {
 	CheckIdentifier                bool   //是否检查关键词
 	MustHaveColumns                string // 建表时必须拥有哪些字段以逗号分隔，值为空时不限制！
 	DDLMultiToCommit               bool   //是否允许一个工单内有多条DDL语句
-	DDLPrimaryKeyMust              bool   //是否强制主键名为id
 	DDLAllowColumnType             bool   // ddl语句允许更改字段类型
-	DDLImplicitTypeConversion      bool
 	DDLAllowPRINotInt              bool
 	DDLAllowMultiAlter             bool   // DDL单个工单允许多alter语句提交
 	DDLEnableForeignKey            bool   // 允许外键
 	DDLTablePrefix                 string // 指定表名前缀
 	DDLColumnsMustHaveIndex        string // 如果表包含以下列，列必须有索引。可指定多个列,以逗号分隔.列类型可选.   格式: 列名 [列类型,可选],...
 	DDLAllowChangeColumnPosition   bool   // ddl语句允许使用after/first
-	DDLCheckFloatDouble            bool   //float/double 类型 强制变更为decimal类型
-	IsOSC                          bool
-	OSCExpr                        string
-	OscSize                        uint
+	DDLCheckFloatDouble            bool   // 检查 FLOAT、DOUBLE，不自动转换字段类型
 	AllowCreateView                bool
 	AllowCrateViewWithSelectStar   bool
 	AllowCreatePartition           bool
@@ -176,6 +177,8 @@ type RedisRules struct {
 }
 
 type Record struct {
+	Plan                json.RawMessage    `json:"plan,omitempty"`
+	Findings            []api.Finding      `json:"findings,omitempty"`
 	DorisFindings       []api.DorisFinding `json:"doris_findings,omitempty"`
 	ExecutionState      string             `json:"execution_state,omitempty"`
 	Affected            uint64             `json:"affected"`

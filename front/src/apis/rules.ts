@@ -5,7 +5,9 @@ import { dbTypeDialect } from './db';
 export type RuleValue = string | number | boolean;
 
 export interface EngineRuleConfig {
-  [key: string]: RuleValue | Record<string, string> | undefined;
+  [key: string]:
+    RuleValue | Record<string, string> | Record<string, boolean> | undefined;
+  RuleEnabled?: Record<string, boolean>;
   RuleLevel?: Record<string, string>;
 }
 
@@ -15,6 +17,7 @@ export interface Rules {
   RuleLevel?: Record<string, string>;
   mongodb?: EngineRuleConfig;
   redis?: EngineRuleConfig;
+  postgres?: EngineRuleConfig;
 }
 
 export type RuleSetLevel = 'error' | 'warn' | 'observe';
@@ -215,7 +218,11 @@ const MONGO_RULE_META: MongoRuleMeta[] = [
     level: 'error',
   },
   { id: 'mongo.upsert', auditRoleField: 'MongoForbidUpsert', level: 'error' },
-  { id: 'mongo.multi_write', auditRoleField: 'MongoForbidMultiWrite', level: 'error' },
+  {
+    id: 'mongo.multi_write',
+    auditRoleField: 'MongoForbidMultiWrite',
+    level: 'error',
+  },
   {
     id: 'mongo.capped_convert',
     auditRoleField: 'MongoForbidCappedConvert',
@@ -389,11 +396,7 @@ export function updateMongoRuleSetDefinition(
     const existing = existingIndex >= 0 ? base.rules[existingIndex] : null;
     const params = { ...(existing?.params || {}) };
     if (meta.paramKey && meta.paramType) {
-      if (
-        meta.paramType === 'number' &&
-        typeof raw === 'number' &&
-        raw > 0
-      ) {
+      if (meta.paramType === 'number' && typeof raw === 'number' && raw > 0) {
         params[meta.paramKey] = raw;
       } else if (
         meta.paramType === 'string' &&
@@ -423,22 +426,28 @@ export function updateMongoRuleSetDefinition(
 }
 
 // 数据源绑定前按方言预过滤。未声明 dialect 的规则集按内容推断方言；MongoDB 只允许纯 Mongo 规则集。
-type RuleDialect = 'sql' | 'mongodb' | 'redis' | 'doris';
+type RuleDialect = 'sql' | 'postgres' | 'mongodb' | 'redis' | 'doris';
 
-const inferRuleDialect = (
-  audit: Rules,
-): RuleDialect | '' => {
+const inferRuleDialect = (audit: Rules): RuleDialect | '' => {
   const detected = new Set<RuleDialect>();
   const add = (key: string, value: unknown) => {
+    if (key === 'postgres' && typeof value === 'object' && value !== null) {
+      if (Object.values(value).some(isConfiguredValue))
+        detected.add('postgres');
+      return;
+    }
     if (!isConfiguredValue(value)) return;
-    if (key.startsWith('Mongo')) detected.add('mongodb');
+    if (key === 'postgres' || key.startsWith('Postgres'))
+      detected.add('postgres');
+    else if (key.startsWith('Mongo')) detected.add('mongodb');
     else if (key.startsWith('Redis')) detected.add('redis');
     else if (key.startsWith('Doris')) detected.add('doris');
     else detected.add('sql');
   };
   for (const [key, value] of Object.entries(audit)) {
     if (key === 'RuleLevel') {
-      const levels = (audit as { RuleLevel?: Record<string, string> }).RuleLevel;
+      const levels = (audit as { RuleLevel?: Record<string, string> })
+        .RuleLevel;
       for (const [levelKey, levelValue] of Object.entries(levels || {})) {
         add(levelKey, levelValue);
       }
@@ -450,7 +459,13 @@ const inferRuleDialect = (
   const hasMongo = detected.has('mongodb');
   const hasRedis = detected.has('redis');
   const hasDoris = detected.has('doris');
-  if ((hasMongo && (hasSQL || hasRedis || hasDoris)) || (hasRedis && hasDoris)) {
+  const hasPostgres = detected.has('postgres');
+  if (hasPostgres && (hasMongo || hasRedis || hasDoris)) return '';
+  if (hasPostgres) return 'postgres';
+  if (
+    (hasMongo && (hasSQL || hasRedis || hasDoris)) ||
+    (hasRedis && hasDoris)
+  ) {
     return '';
   }
   if (hasMongo) return 'mongodb';
@@ -460,8 +475,7 @@ const inferRuleDialect = (
   return '';
 };
 
-// 数据源绑定前按方言预过滤。SQL 规则集无法区分 MySQL/PostgreSQL，保留双向兼容；
-// MongoDB / Redis / Doris 必须绑定各自专用规则集。
+// PostgreSQL 专有规则不再推荐给 MySQL；历史未声明方言的 SQL 配置保留可选性。
 export function isRuleSetCompatibleWithDBType(
   ruleSet: Pick<CustomRule, 'dialect' | 'audit_role' | 'definition'>,
   dbType: number,
@@ -471,7 +485,7 @@ export function isRuleSetCompatibleWithDBType(
   const inferred = inferRuleDialect(ruleSet.audit_role || {});
   const inferredCompatible =
     expected === 'mysql' || expected === 'postgres'
-      ? inferred === 'sql' || inferred === ''
+      ? inferred === 'sql' || inferred === '' || inferred === expected
       : inferred === expected;
   if (dialect) return dialect === expected && inferredCompatible;
   return inferredCompatible;

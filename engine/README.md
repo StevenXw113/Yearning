@@ -20,7 +20,7 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 - 同一工单中新建表后立即写入该表，可能因审核时对象尚不存在而被原生检查拒绝，应拆为建表与后续变更工单。审核不会为了让后续语句通过而创建模拟对象。
 - SET、USE、动态执行、过程、函数、触发器和事件正文暂不提供完整审核，明确拒绝。MySQL 可执行注释也会被拒绝，需展开为普通 SQL 后提交。普通字符串、注释、PostgreSQL dollar quote 与嵌套块注释按方言处理。
 - PostgreSQL 表/列注释使用同工单的 `COMMENT ON TABLE/COLUMN ... IS ...` 检查；MySQL 使用定义内 COMMENT。保留字检查从目标数据库目录读取。
-- `DDLCheckColumnNullable`、`DDLMaxKey` 等原先未启用的元数据模拟规则仍未启用。项目当前 SQL 规则映射见 [RULES.md](./RULES.md)。
+- 原先缺少消费者的 9 项规则已补齐，只有废弃的 3 个 OSC 参数删除；当前范围见[规则补齐与参数说明](../docs/engine-refactor/rule-completion-and-postgres-parameters.md)。当前 SQL 规则映射见 [RULES.md](./RULES.md)。
 - Doris 的建表策略保留在 `internal/dorischeck`；MongoDB、Redis 分别使用各自规则包与驱动。
 
 ## 接口

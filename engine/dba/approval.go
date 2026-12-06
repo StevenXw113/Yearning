@@ -54,7 +54,7 @@ func Check(kind, command string) (Requirement, error) {
 			if err != nil {
 				return Requirement{}, err
 			}
-			if r := SQLRequirement(tokens); r.Required && !result.Required {
+			if r := sqlRequirementForKind(kind, tokens); r.Required && !result.Required {
 				result = r
 			}
 			if strings.EqualFold(strings.TrimSpace(kind), "doris") && !result.Required {
@@ -71,7 +71,7 @@ func Check(kind, command string) (Requirement, error) {
 		if statements, err := sqltext.Split(command, alternate); err == nil {
 			for _, stmt := range statements {
 				if tokens, err := sqltext.Scan(stmt, alternate); err == nil {
-					if r := SQLRequirement(tokens); r.Required && !result.Required {
+					if r := sqlRequirementForKind(kind, tokens); r.Required && !result.Required {
 						result = r
 					}
 					if strings.EqualFold(strings.TrimSpace(kind), "doris") && !result.Required {
@@ -91,6 +91,16 @@ func Check(kind, command string) (Requirement, error) {
 
 // SQLRequirement also accepts tokens scanned with the actual database session's
 // lexical settings, so execution can recheck the exact statement boundaries.
+func sqlRequirementForKind(kind string, tokens []sqltext.Token) Requirement {
+	if strings.EqualFold(strings.TrimSpace(kind), "postgres") {
+		switch sqltext.Command(tokens) {
+		case "CREATE", "ALTER", "DROP", "TRUNCATE", "COMMENT":
+			return required("PostgresTableRewrite", "PostgreSQL 结构变更需确认锁、依赖、窗口及恢复方案")
+		}
+	}
+	return SQLRequirement(tokens)
+}
+
 func SQLRequirement(tokens []sqltext.Token) Requirement {
 	if len(tokens) == 0 {
 		return Requirement{}

@@ -117,7 +117,16 @@ func violated(r *Rule, t []sqltext.Token, d sqltext.Dialect) bool {
 		}
 	case "COLUMN_REQUIRE_DEFAULT":
 		for _, c := range cols {
+			if len(c) > 1 && (c[1].Is("TEXT") || c[1].Is("TINYTEXT") || c[1].Is("MEDIUMTEXT") || c[1].Is("LONGTEXT") || c[1].Is("BLOB") || c[1].Is("TINYBLOB") || c[1].Is("MEDIUMBLOB") || c[1].Is("LONGBLOB") || c[1].Is("JSON") || c[1].Is("TIMESTAMP")) {
+				continue
+			}
 			if !sqltext.Has(c, "DEFAULT") && !sqltext.Has(c, "AUTO_INCREMENT") && !sqltext.Has(c, "IDENTITY") && !sqltext.Has(c, "GENERATED") && !sqltext.Has(c, "PRIMARY", "KEY") && !sqltext.Has(c, "SERIAL") && !sqltext.Has(c, "BIGSERIAL") {
+				return true
+			}
+		}
+	case "COLUMN_REQUIRE_NOT_NULL":
+		for _, c := range cols {
+			if len(c) > 1 && !c[1].Is("TIMESTAMP") && !sqltext.Has(c, "NOT", "NULL") {
 				return true
 			}
 		}

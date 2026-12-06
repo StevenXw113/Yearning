@@ -207,6 +207,15 @@ func prepare(ctx context.Context, db Queryer, text, schema, kind string, audit b
 		return "", errUnsafe
 	}
 	for _, ref := range refs {
+		if kind == "postgres" && audit {
+			namespace := ref.Schema
+			if namespace == "" {
+				namespace = schema
+			}
+			if namespace == "pg_catalog" || namespace == "information_schema" || strings.HasPrefix(namespace, "pg_") {
+				return "", errUnsafe
+			}
+		}
 		if ref.declaration {
 			continue
 		}
@@ -217,8 +226,13 @@ func prepare(ctx context.Context, db Queryer, text, schema, kind string, audit b
 			var safe bool
 			qualified := `"` + strings.ReplaceAll(ref.Schema, `"`, `""`) + `"."` + strings.ReplaceAll(ref.Name, `"`, `""`) + `"`
 			err = db.QueryRowContext(ctx, `SELECT c.relkind = 'r' AND NOT c.relrowsecurity AND c.relpersistence <> 't'
-AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid)
+AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid OR i.inhrelid = c.oid)
 AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_rewrite r WHERE r.ev_class=c.oid)
+AND (NOT $2 OR (
+ NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tr WHERE tr.tgrelid=c.oid AND NOT tr.tgisinternal)
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint co WHERE co.contype='f' AND (co.conrelid=c.oid OR co.confrelid=c.oid))
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend sd JOIN pg_catalog.pg_class seq ON seq.oid=sd.objid AND sd.classid='pg_catalog.pg_class'::pg_catalog.regclass WHERE sd.refobjid=c.oid AND seq.relkind='S')
+))
 AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i CROSS JOIN LATERAL pg_catalog.unnest(i.indclass) cl(oid)
  JOIN pg_catalog.pg_opclass oc ON oc.oid=cl.oid WHERE i.indrelid=c.oid AND oc.opcnamespace <> 'pg_catalog'::pg_catalog.regnamespace)
 AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
@@ -232,7 +246,7 @@ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
  OR (d.classid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND d.objid IN (SELECT oid FROM pg_catalog.pg_constraint WHERE conrelid=c.oid))
  OR (d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.objid IN (SELECT oid FROM pg_catalog.pg_rewrite WHERE ev_class=c.oid))
  OR (d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid IN (SELECT indexrelid FROM pg_catalog.pg_index WHERE indrelid=c.oid))))
-FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass($1)`, qualified).Scan(&safe)
+FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass($1)`, qualified, audit).Scan(&safe)
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", fmt.Errorf("%w：%q.%q", ErrRelationUnavailable, ref.Schema, ref.Name)
 			}
@@ -287,6 +301,27 @@ func relations(t []sqltext.Token) ([]reference, error) {
 func relationReferences(t []sqltext.Token, audit bool) ([]reference, error) {
 	if len(t) == 0 {
 		return nil, errUnsafe
+	}
+	if audit && sqltext.Match(t, 0, "COMMENT", "ON", "COLUMN") {
+		var names []sqltext.Token
+		i := 3
+		for i < len(t) && sqltext.Identifier(t[i]) {
+			names = append(names, t[i])
+			i++
+			if i < len(t) && t[i].Is(".") {
+				i++
+				continue
+			}
+			break
+		}
+		if len(names) < 2 || len(names) > 3 || i >= len(t) || !t[i].Is("IS") {
+			return nil, errUnsafe
+		}
+		tbl := sqltext.Table{Name: sqltext.Name(names[len(names)-2])}
+		if len(names) == 3 {
+			tbl.Schema = sqltext.Name(names[0])
+		}
+		return []reference{{Table: tbl, start: names[0].Start, end: names[len(names)-2].End}}, nil
 	}
 	ctes := make(map[string]bool)
 	if t[0].Is("WITH") {
@@ -349,7 +384,7 @@ func relationReferences(t []sqltext.Token, audit bool) ([]reference, error) {
 		if ref.Schema == "" && ctes[ref.Name] {
 			continue
 		}
-		declaration := audit && (tok.Is("TABLE") && (t[0].Is("CREATE") || t[0].Is("COMMENT")))
+		declaration := audit && tok.Is("TABLE") && t[0].Is("CREATE")
 		out = append(out, reference{Table: *ref, start: t[start].Start, end: t[end-1].End, declaration: declaration})
 		if audit && (tok.Is("TABLE") || tok.Is("INTO") || tok.Is("REFERENCES") || tok.Is("ON")) {
 			from[tok.Depth] = false

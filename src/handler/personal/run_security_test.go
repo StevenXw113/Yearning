@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"engine/api"
 	"errors"
 	"io"
 	"log/slog"
@@ -53,7 +54,10 @@ func (c *runConn) ExecContext(context.Context, string, []driver.NamedValue) (dri
 	}
 	return driver.RowsAffected(0), nil
 }
-func (c *runConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+func (c *runConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "pg_stat_activity") {
+		return nil, errors.New("monitoring evidence unavailable")
+	}
 	if c.fixture.stage == "query" {
 		return nil, errors.New("query failed")
 	}
@@ -88,7 +92,7 @@ func runTestDB(f *runFixture) *sqlx.DB {
 }
 
 func TestQueryReadOnlyAndFailures(t *testing.T) {
-	for _, dbType := range []int{0, model.DBTypePostgreSQL} {
+	for _, dbType := range []int{0} {
 		for _, stage := range []string{"ok", "begin", "schema", "query", "rows"} {
 			f := &runFixture{stage: stage}
 			db := runTestDB(f)
@@ -103,6 +107,30 @@ func TestQueryReadOnlyAndFailures(t *testing.T) {
 			if stage != "begin" && f.rollbacks.Load() != 1 {
 				t.Fatalf("stage=%s transaction not released", stage)
 			}
+		}
+	}
+}
+
+func TestPostgresQueryRequiresMonitoringBeforeExecution(t *testing.T) {
+	f := &runFixture{stage: "ok"}
+	db := runTestDB(f)
+	defer db.Close()
+	rules := &api.AuditRole{PostgresRules: api.PostgresRules{RuleEnabled: map[string]bool{"PostgresInstanceHealth": true}}}
+	_, err := (&MultiSQLRunner{SQL: "SELECT 1", Rules: rules}).Run(db, "public", model.DBTypePostgreSQL)
+	if err == nil || !strings.Contains(err.Error(), "monitoring evidence unavailable") || f.readOnly.Load() {
+		t.Fatalf("query started without monitoring: err=%v started=%v", err, f.readOnly.Load())
+	}
+}
+
+func TestPostgresQueryMonitoringFollowsRuleLevel(t *testing.T) {
+	for _, level := range []string{"warn", "observe"} {
+		f := &runFixture{stage: "ok"}
+		db := runTestDB(f)
+		rules := &api.AuditRole{PostgresRules: api.PostgresRules{RuleEnabled: map[string]bool{"PostgresInstanceHealth": true}, RuleLevel: map[string]string{"PostgresInstanceHealth": level}}}
+		_, err := (&MultiSQLRunner{SQL: "SELECT 1", Rules: rules}).Run(db, "public", model.DBTypePostgreSQL)
+		_ = db.Close()
+		if err != nil || !f.readOnly.Load() {
+			t.Fatalf("nonblocking monitoring level %s prevented query: %v", level, err)
 		}
 	}
 }

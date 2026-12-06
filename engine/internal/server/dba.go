@@ -24,7 +24,7 @@ func dbaAuditRules(kind string, role *api.AuditRole) *api.AuditRole {
 		copy = *role
 	}
 	switch kind {
-	case "mysql", "postgres":
+	case "mysql":
 		copy.DdlEnableDropTable = true
 		copy.DdlEnableDropDatabase = true
 		copy.DdlForbidTruncate = false

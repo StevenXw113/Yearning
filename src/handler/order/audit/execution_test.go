@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"Yearning-go/src/engine"
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/calls"
+	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 
 	yeelogger "github.com/cookieY/yee/logger"
@@ -76,6 +79,12 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 		order:  model.CoreSqlOrder{ID: 1, WorkId: "order", SourceId: "source", Status: model.OrderStatusWaiting, Type: 1, SQL: "command one; command two;"},
 	}
 	switch kind {
+	case model.DBTypePostgreSQL:
+		s.order.SQL = "UPDATE app.fixture SET value=1 WHERE id=1"
+		s.source.Connection = &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "localhost", Port: 5432, Database: "fixture", SSLMode: "disable"}}
+	case model.DBTypeDoris:
+		s.source.IP, s.source.Port = "localhost", 9030
+		s.source.Username = "fixture"
 	case model.DBTypeMongoDB:
 		s.order.SQL = `{"insert":"fixture","documents":[{"value":1}]}`
 		s.source.Connection = &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
@@ -198,7 +207,29 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 	workOrderDB = func() *gorm.DB { return db }
 	workOrderClient = func() (workOrderExecutor, error) { return rpc, nil }
 	t.Cleanup(func() { workOrderDB, workOrderClient = oldDB, oldClient })
+	authorizeExecutionFixture(t, s)
 	return s
+}
+
+func authorizeExecutionFixture(t *testing.T, s *executionStore) {
+	t.Helper()
+	if s.source.DBType != model.DBTypePostgreSQL {
+		return
+	}
+	wire, err := calls.DataSourceToAPI(&s.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, role, err := factory.CheckDataSourceRuleSet(&s.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	auth := api.ExecutionAuthorization{Digest: api.ApprovalDigest(calls.OrderToAPI(&s.order), wire, engine.AuditRoleToAPI(withTxMode(role, s.order.TxMode))), ApprovedBy: "independent-reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: "fixture-objects"}
+	s.order.ExecutionAuthorization, err = json.Marshal(auth)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 type executionRPC func(context.Context, *api.ExecRequest) (*api.ExecReply, error)
@@ -648,7 +679,14 @@ func TestExecuteWorkOrderForwardsTypedConnection(t *testing.T) {
 			store.source.Connection = tt.connection
 			store.source.IP = "legacy-unused.example"
 			store.source.Port = 1234
-			if _, err := ExecuteWorkOrder(&store.order, "tester"); err != nil {
+			_, err := ExecuteWorkOrder(&store.order, "tester")
+			if tt.connection == nil {
+				if err == nil || calls != 0 {
+					t.Fatalf("missing typed connection dispatched: calls=%d err=%v", calls, err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			if calls != 1 {
@@ -679,6 +717,7 @@ func TestExecuteWorkOrderForwardsSourceID(t *testing.T) {
 			}))
 			store.source.SourceId = "recovery-bound-source"
 			store.order.SourceId = store.source.SourceId
+			authorizeExecutionFixture(t, store)
 			if _, err := ExecuteWorkOrder(&store.order, "tester"); err != nil {
 				t.Fatal(err)
 			}

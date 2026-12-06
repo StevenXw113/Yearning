@@ -38,6 +38,7 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 		return &api.CheckReply{Error: "Doris SQL 拆分失败"}
 	}
 	records := make([]*api.Record, 0, len(statements))
+	sharedPlan := dorisSharedSQLRules(req.RuleSet)
 	for _, text := range statements {
 		tokens, err := sqltext.Scan(text, options)
 		if err != nil {
@@ -51,6 +52,8 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 			continue
 		}
 		cmd := sqltext.Command(tokens)
+		checkDorisSharedPolicies(rec, req.RuleSet, tokens, sharedPlan)
+		checkAdditionalSQLPolicies(ctx, conn, text, req.Schema, options, req.RuleSet, rec, true, nil)
 		switch cmd {
 		case "CREATE":
 			stmt, err := dorischeck.ParseWithOptions(text, options)
@@ -69,6 +72,8 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 				action := "WARN"
 				if f.Level == dorischeck.LevelError {
 					action = "DENY"
+				} else if f.Level == dorischeck.LevelObserve {
+					action = "OBSERVE"
 				}
 				addDorisFinding(rec, dorisHit(f.Rule, "MEDIUM", action, f.Message))
 			}
@@ -207,6 +212,10 @@ func addDorisFinding(rec *api.Record, f api.DorisFinding) {
 	rec.Error += "[" + f.RuleID + " " + f.Status + "] " + f.Message
 	if f.Action == "DENY" {
 		rec.Level, rec.Status = 1, "审核不通过"
+	} else if f.Action == "OBSERVE" {
+		if rec.Level == 0 || rec.Level == 3 {
+			rec.Level, rec.Status = 3, "观察"
+		}
 	} else if rec.Level != 1 {
 		rec.Level, rec.Status = 2, "警告"
 	}

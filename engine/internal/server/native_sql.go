@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"engine/api"
 	"engine/internal/sqlcheck"
@@ -22,6 +23,9 @@ type nativeSQLSession struct {
 }
 
 func (s *nativeSQLSession) Close() {
+	if s.options.Dialect == sqltext.Postgres {
+		_ = s.conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
 	s.conn.Close()
 	s.pool.Close()
 }
@@ -214,12 +218,14 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 		return &api.CheckReply{Error: err.Error()}
 	}
 	recs := make([]*api.Record, 0, len(stmts))
+	additionalPolicies := map[string]*sqlPolicyShape{}
 	for _, text := range stmts {
 		tokens, err := sqltext.Scan(text, s.options)
 		if err != nil {
 			return &api.CheckReply{Error: err.Error()}
 		}
 		rec := auditTokens(tokens, d, text, req.Schema, req.RuleSet, plan)
+		checkAdditionalSQLPolicies(ctx, s.conn, text, req.Schema, s.options, req.RuleSet, rec, false, additionalPolicies)
 		if err := nativeAuditSupported(tokens); err != nil {
 			rec.Status, rec.Level, rec.Error = "不支持原生审核", 1, err.Error()
 			recs = append(recs, rec)

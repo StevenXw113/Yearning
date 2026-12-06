@@ -30,6 +30,10 @@ export default function () {
       dataIndex: 'affect_rows',
       width: 180,
       customRender: ({ record }: { record: SQLTesting }) => {
+        if (
+          record.findings?.some((finding) => finding.rule_id.startsWith('Postgres'))
+        )
+          return '未执行（计划仅为估算）';
         if (record.affect_unit !== 'key') return record.affect_rows;
         if (record.affected === undefined) return '未知';
         return `${record.affected_known === true ? '' : '预计影响 '}${record.affected} 个键`;

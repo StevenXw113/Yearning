@@ -3,6 +3,8 @@ package dbengine
 import (
 	"context"
 	"database/sql"
+	"engine/api"
+	"engine/postgresconn"
 	"errors"
 
 	"Yearning-go/src/lib/enc"
@@ -35,7 +37,7 @@ func (e sqlEngine) OpenSQLQuery(ctx context.Context, src *model.CoreDataSource) 
 	return db, nil
 }
 
-func (e sqlEngine) BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string) (*sql.Tx, error) {
+func (e sqlEngine) BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string, _ ...*api.AuditRole) (*sql.Tx, error) {
 	setup, err := e.SchemaSwitchSQL(schema)
 	if err != nil {
 		return nil, err
@@ -50,7 +52,7 @@ func (e dorisEngine) OpenSQLQuery(ctx context.Context, src *model.CoreDataSource
 	return e.sqlEngine.OpenSQLQuery(ctx, src)
 }
 
-func (e dorisEngine) BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string) (*sql.Tx, error) {
+func (e dorisEngine) BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string, _ ...*api.AuditRole) (*sql.Tx, error) {
 	setup, err := e.SchemaSwitchSQL(schema)
 	if err != nil {
 		return nil, err
@@ -67,12 +69,28 @@ func (e postgresqlEngine) OpenSQLQuery(ctx context.Context, src *model.CoreDataS
 	return src.ConnectPostgreSQL(ctx, "")
 }
 
-func (postgresqlEngine) BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string) (*sql.Tx, error) {
+func (postgresqlEngine) BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string, rules ...*api.AuditRole) (*sql.Tx, error) {
 	if !IsValidIdentifier(schema) {
 		return nil, errors.New("invalid schema name")
 	}
 	// queryguard qualifies business relations; keep implicit routine lookup in pg_catalog.
-	return beginReadOnlyQuery(ctx, conn, "SET LOCAL search_path TO pg_catalog")
+	tx, err := beginReadOnlyQuery(ctx, conn, "SET LOCAL search_path TO pg_catalog")
+	if err != nil {
+		return nil, err
+	}
+	cfg := api.PostgresRules{}
+	if len(rules) > 0 && rules[0] != nil {
+		cfg = rules[0].PostgresRules
+	}
+	if err := postgresconn.Configure(ctx, tx, cfg, true); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if err := postgresconn.ValidateContext(ctx, tx, cfg); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
 }
 
 func beginReadOnlyQuery(ctx context.Context, conn *sql.Conn, setup string) (*sql.Tx, error) {
@@ -90,18 +108,18 @@ func beginReadOnlyQuery(ctx context.Context, conn *sql.Conn, setup string) (*sql
 func (mongoEngine) OpenSQLQuery(context.Context, *model.CoreDataSource) (*sql.DB, error) {
 	return nil, errors.New("MongoDB 不支持 SQL 查询连接")
 }
-func (mongoEngine) BeginSQLQuery(context.Context, *sql.Conn, string) (*sql.Tx, error) {
+func (mongoEngine) BeginSQLQuery(context.Context, *sql.Conn, string, ...*api.AuditRole) (*sql.Tx, error) {
 	return nil, errors.New("MongoDB 不支持 SQL 查询会话")
 }
 func (redisEngine) OpenSQLQuery(context.Context, *model.CoreDataSource) (*sql.DB, error) {
 	return nil, errors.New("Redis 不支持 SQL 查询连接")
 }
-func (redisEngine) BeginSQLQuery(context.Context, *sql.Conn, string) (*sql.Tx, error) {
+func (redisEngine) BeginSQLQuery(context.Context, *sql.Conn, string, ...*api.AuditRole) (*sql.Tx, error) {
 	return nil, errors.New("Redis 不支持 SQL 查询会话")
 }
 func (rejected) OpenSQLQuery(context.Context, *model.CoreDataSource) (*sql.DB, error) {
 	return nil, errors.New("dbengine: 未注册的数据源类型")
 }
-func (rejected) BeginSQLQuery(context.Context, *sql.Conn, string) (*sql.Tx, error) {
+func (rejected) BeginSQLQuery(context.Context, *sql.Conn, string, ...*api.AuditRole) (*sql.Tx, error) {
 	return nil, errors.New("dbengine: 未注册的数据源类型")
 }

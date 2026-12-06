@@ -15,7 +15,7 @@ func TestAuditRoleRoundTrip(t *testing.T) {
 		MaxTableNameLen: 64, MaxAffectRows: 5000, MaxDdlAffectRows: 10000,
 		SupportCharset: "utf8mb4", SupportCollation: "utf8mb4_general_ci",
 		MustHaveColumns: "id,created_at", DdlTablePrefix: "t_",
-		DdlColumnsMustHaveIndex: "phone", OscExpr: "pt-osc", OscSize: 1024,
+		DdlColumnsMustHaveIndex:  "phone",
 		RuleLevels:               map[string]string{"dml_where": "warn", "ddl_enable_drop_table": "error"},
 		DdlForbidTruncate:        true,
 		MongoRules:               MongoRules{MongoForbidEmptyFilter: true, MongoMaxAffectRows: 1000, MongoIndexNameSpec: "idx_.*"},

@@ -27,7 +27,7 @@ DDL 数据源列表与计数统一取 `DDLTypes` 的能力集合；列表地址�
 | 平台规则 JSON | 既有顶层字段及 `RuleLevel` | `mongodb.Mongo…`、`mongodb.RuleLevel` | `redis.Redis…`、`redis.RuleLevel` |
 | 内部引擎规则 JSON | 既有顶层 snake_case 字段及 `rule_levels` | `mongodb.mongo_…`、`mongodb.rule_levels` | `redis.redis_…`、`redis.rule_levels` |
 
-使用类型映射转换每个引擎配置，不恢复逐字段扁平兼容映射。MongoDB / Redis 旧配置需重配，不做双格式读取。PostgreSQL 目前复用 SQL 规则，Doris 保持现有字段，不在此扩展独立命名空间。Go 字段访问可使用 promoted member；composite literal 必须显式写 `MongoRules: …` / `RedisRules: …`。
+使用类型映射转换每个引擎配置，不恢复逐字段扁平兼容映射。PostgreSQL 使用 `postgres` 命名空间和内部 `postgrescheck` 审核模块，不套用 MySQL 规则与执行骨架；旧 SQL 开关需按 PostgreSQL 新分类重新配置，执行保留通用自动任务行数上限的更严格约束。MongoDB / Redis 旧配置需重配，不做双格式读取。Doris 保持现有字段。Go 字段访问可使用 promoted member；composite literal 必须显式写对应命名空间结构。
 
 高危分类统一调用 `engine/dba.Check`，提交时清除客户端审批凭据，执行前重新识别存量工单；缺失或不完整特批在连接执行数据源前阻断。普通规则级别独立保留，执行前复检不能豁免普通 error。完整约定见 [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)。
 

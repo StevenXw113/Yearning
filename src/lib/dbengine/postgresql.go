@@ -9,6 +9,7 @@ import (
 
 	"engine/api"
 	"engine/dba"
+	"engine/postgresconn"
 	"engine/ruleset"
 )
 
@@ -27,10 +28,11 @@ func (postgresqlEngine) DBType() int { return model.DBTypePostgreSQL }
 
 func (postgresqlEngine) Policy() Policy {
 	return Policy{
-		SupportsDDL:    true,
-		GlobalRowLimit: true,
-		Retry:          RetryByEvidence,
-		Query:          FlavorSQL,
+		ApprovalBinding: true,
+		SupportsDDL:     true,
+		GlobalRowLimit:  true,
+		Retry:           RetryByEvidence,
+		Query:           FlavorSQL,
 	}
 }
 
@@ -227,8 +229,10 @@ func (e postgresqlEngine) Highlight(src *model.CoreDataSource, isField bool, sch
 	return out
 }
 
-// ValidateChange SQL 不做提交硬保底：解析与审核都由引擎完成。
-func (postgresqlEngine) ValidateChange(*model.CoreDataSource, string) error { return nil }
+// ValidateChange delegates PostgreSQL policy and native semantic review to the engine.
+func (postgresqlEngine) ValidateChange(_ *model.CoreDataSource, text string) error {
+	return postgresconn.CheckSubmission(text)
+}
 
 func (postgresqlEngine) RequiresDBAApproval(command string) (bool, error) {
 	requirement, err := dba.Check("postgres", command)

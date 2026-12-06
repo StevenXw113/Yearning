@@ -1,27 +1,24 @@
 <template>
   <a-card ref="card">
-    <a-row>
-      <a-col :span="15">
+    <div class="page-toolbar">
+      <div class="page-toolbar-search">
         <a-input-search
           :placeholder="$t('ruleSearchTips')"
           enter-button
           style="max-width: 320px"
           @search="onSearch"
         />
-      </a-col>
-      <a-col :span="9" style="text-align: right">
-        <a-space>
-          <a-button @click="openManifest">
-            {{ $t('ruleManifest') }}
-          </a-button>
-          <a-button @click="openImport">{{ $t('ruleSetImport') }}</a-button>
-          <a-button type="primary" @click="openCreate">
-            {{ $t('common.add') }}
-          </a-button>
-        </a-space>
-      </a-col>
-    </a-row>
-    <br />
+      </div>
+      <a-space wrap>
+        <a-button @click="openManifest">
+          {{ $t('ruleManifest') }}
+        </a-button>
+        <a-button @click="openImport">{{ $t('ruleSetImport') }}</a-button>
+        <a-button type="primary" @click="openCreate">
+          {{ $t('common.add') }}
+        </a-button>
+      </a-space>
+    </div>
     <a-table bordered :columns="col" :data-source="list">
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'ref_sources'">
@@ -29,19 +26,13 @@
           <span v-if="!record.ref_count">{{ $t('ruleRefNone') }}</span>
         </template>
         <template v-if="column.dataIndex === 'dialect'">
-          <a-tag :color="record.dialect ? 'blue' : 'default'">
-            {{ record.dialect || '—' }}
-          </a-tag>
+          <span>{{ record.dialect || '—' }}</span>
         </template>
         <template v-if="column.dataIndex === 'rule_ids'">
           <a-space wrap size="small">
-            <a-tag
-              v-for="id in ruleSetStableIds(record)"
-              :key="id"
-              color="geekblue"
-            >
-              {{ id }}
-            </a-tag>
+            <code v-for="id in ruleSetStableIds(record)" :key="id">{{
+              id
+            }}</code>
             <span v-if="!ruleSetStableIds(record).length">—</span>
           </a-space>
         </template>
@@ -69,20 +60,12 @@
 
   <!-- 自定义审核规则：内置规则编译在引擎里，这里补文本层正则检查 -->
   <a-card style="margin-top: 16px">
-    <a-row>
-      <a-col :span="17">
-        <b>{{ $t('customRule') }}</b>
-        <div style="color: #8c8c8c; font-size: 12px">
-          {{ $t('customRuleHelp') }}
-        </div>
-      </a-col>
-      <a-col :span="6" offset="1" style="text-align: right">
-        <a-button type="primary" @click="openRule()">{{
-          $t('customRuleAdd')
-        }}</a-button>
-      </a-col>
-    </a-row>
-    <br />
+    <div class="page-toolbar"
+      ><h2 class="section-title">{{ $t('customRule') }}</h2>
+      <a-button type="primary" @click="openRule()">{{
+        $t('customRuleAdd')
+      }}</a-button>
+    </div>
     <a-table
       bordered
       size="small"
@@ -139,7 +122,11 @@
       <a-form-item :label="$t('customRuleName')" required>
         <a-input v-model:value="ruleForm.name" />
       </a-form-item>
-      <a-form-item :label="$t('customRulePattern')" required>
+      <a-form-item
+        :label="$t('customRulePattern')"
+        :tooltip="$t('customRuleHelp')"
+        required
+      >
         <a-input
           v-model:value="ruleForm.pattern"
           :placeholder="'\\bdrop\\s+table\\b'"
@@ -177,9 +164,6 @@
           :disabled="!ist_add && !!currentRecord"
           :options="ruleSetTypeOptions"
         />
-        <div style="color: #8c8c8c; font-size: 12px; margin-top: 4px">
-          {{ $t('ruleSetTypeTips') }}
-        </div>
       </a-form-item>
     </a-form>
     <rules
@@ -418,9 +402,9 @@
     const payload = importPayload.value;
     return Boolean(
       payload &&
-        isCanonicalRuleSetImport(payload) &&
-        payload.dialect === 'sql' &&
-        'audit_role' in payload,
+      isCanonicalRuleSetImport(payload) &&
+      payload.dialect === 'sql' &&
+      'audit_role' in payload,
     );
   });
 
@@ -470,7 +454,11 @@
     { title: t('ruleStableId'), dataIndex: 'id', width: 230 },
     { title: t('common.table.name'), dataIndex: 'name', width: 160 },
     { title: t('common.desc'), dataIndex: 'desc' },
-    { title: t('ruleAuditRoleField'), dataIndex: 'audit_role_field', width: 220 },
+    {
+      title: t('ruleAuditRoleField'),
+      dataIndex: 'audit_role_field',
+      width: 220,
+    },
     { title: t('ruleLevelTitle'), dataIndex: 'default_level', width: 100 },
     { title: t('ruleParam'), dataIndex: 'param_type', width: 150 },
     {

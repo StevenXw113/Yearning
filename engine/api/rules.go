@@ -16,7 +16,7 @@ func (r *AuditRole) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &next); err != nil {
 		return err
 	}
-	if err := DecodeRuleNamespaces(data, &next.MongoRules, &next.RedisRules); err != nil {
+	if err := DecodeRuleNamespaces(data, &next.MongoRules, &next.RedisRules, &next.PostgresRules); err != nil {
 		return err
 	}
 	*r = AuditRole(next)
@@ -25,7 +25,7 @@ func (r *AuditRole) UnmarshalJSON(data []byte) error {
 
 // DecodeRuleNamespaces is shared by wire and persisted rules. Namespace fields use
 // exact JSON tags.
-func DecodeRuleNamespaces(data []byte, mongo, redis any) error {
+func DecodeRuleNamespaces(data []byte, mongo, redis any, postgres ...any) error {
 	seen := map[string]bool{}
 	return ruleObject(data, func(key string, raw json.RawMessage) error {
 		name := strings.ToLower(key)
@@ -35,6 +35,11 @@ func DecodeRuleNamespaces(data []byte, mongo, redis any) error {
 			target = mongo
 		case "redis":
 			target = redis
+		case "postgres":
+			if len(postgres) == 0 {
+				return fmt.Errorf("PostgreSQL rule namespace is not supported by this decoder")
+			}
+			target = postgres[0]
 		default:
 			return nil
 		}
@@ -44,6 +49,9 @@ func DecodeRuleNamespaces(data []byte, mongo, redis any) error {
 		seen[name] = true
 		if err := decodeRuleNamespace(raw, target); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+		if cfg, ok := target.(*PostgresRules); ok {
+			return ValidatePostgresRules(*cfg)
 		}
 		return nil
 	})
@@ -55,13 +63,18 @@ func decodeRuleNamespace(data []byte, target any) error {
 	}
 	typ := reflect.TypeOf(target).Elem()
 	fields, ruleNames, levelKey := ruleNamespaceSchema(typ)
+	if typ == reflect.TypeOf(PostgresRules{}) {
+		for _, r := range PostgresCatalog() {
+			ruleNames[r.ID] = true
+		}
+	}
 	seen := map[string]bool{}
 	if err := ruleObject(data, func(key string, raw json.RawMessage) error {
 		if !fields[key] || seen[key] {
 			return fmt.Errorf("unknown or duplicate rule field %q", key)
 		}
 		seen[key] = true
-		if key != levelKey || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if (key != levelKey && key != "RuleEnabled") || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return nil
 		}
 		levels := map[string]bool{}
@@ -150,6 +163,11 @@ func ValidateRules(kind string, r *AuditRole) error {
 		namespace = r.MongoRules
 	case "redis":
 		namespace = r.RedisRules
+	case "postgres":
+		if err := ValidatePostgresRules(r.PostgresRules); err != nil {
+			return err
+		}
+		namespace = r.PostgresRules
 	default:
 		return nil
 	}
@@ -159,6 +177,13 @@ func ValidateRules(kind string, r *AuditRole) error {
 // Namespace limits use zero for the existing unset/unlimited semantics.
 func validateRuleNamespaceValue(value reflect.Value) error {
 	_, names, _ := ruleNamespaceSchema(value.Type())
+	postgresIDs := map[string]bool{}
+	if value.Type() == reflect.TypeOf(PostgresRules{}) {
+		for _, r := range PostgresCatalog() {
+			names[r.ID] = true
+			postgresIDs[r.ID] = true
+		}
+	}
 	for i := 0; i < value.NumField(); i++ {
 		field, schema := value.Field(i), value.Type().Field(i)
 		switch field.Kind() {
@@ -169,6 +194,12 @@ func validateRuleNamespaceValue(value reflect.Value) error {
 		case reflect.Map:
 			levels := field.MapRange()
 			for levels.Next() {
+				if schema.Name == "RuleEnabled" {
+					if !postgresIDs[levels.Key().String()] {
+						return fmt.Errorf("unknown PostgreSQL rule %q", levels.Key().String())
+					}
+					continue
+				}
 				name, level := levels.Key().String(), levels.Value().String()
 				if !names[name] {
 					return fmt.Errorf("unknown rule level key %q", name)

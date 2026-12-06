@@ -75,6 +75,7 @@ const (
 
 // Policy 描述引擎在主程序侧的行为策略（取代散落在各 handler 的 db_type 分支）。
 type Policy struct {
+	ApprovalBinding bool
 	// SupportsDDL 该引擎出现在「DDL 工单」入口（Redis 只有变更入口）。
 	SupportsDDL bool
 	// OnlineSchemaChange 支持 gh-ost 在线变更（仅 MySQL）。
@@ -154,5 +155,5 @@ type Engine interface {
 	OpenSQLQuery(ctx context.Context, src *model.CoreDataSource) (*sql.DB, error)
 	// BeginSQLQuery 在固定连接上准备查询环境。返回 nil 事务时直接使用该连接；
 	// 返回事务时调用方必须 Rollback，并在查询结束后丢弃固定连接。
-	BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string) (*sql.Tx, error)
+	BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string, rules ...*api.AuditRole) (*sql.Tx, error)
 }

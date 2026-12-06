@@ -1,41 +1,32 @@
 <template>
-  <a-row>
-    <a-col :span="14">
+  <div class="page-toolbar">
+    <div class="page-toolbar-search">
       <a-input-search
         :placeholder="$t('ruleSearchTips')"
         enter-button
         style="max-width: 320px"
         @search="onSearch"
       />
-    </a-col>
-    <a-col :span="9" offset="1" style="text-align: right">
-      <a-button style="margin-right: 8px" @click="helpOpen = true">{{
-        $t('ruleHelp')
-      }}</a-button>
-      <a-button v-if="!isAdd" style="margin-right: 8px" @click="onHistory">{{
+    </div>
+    <a-space wrap>
+      <a-button @click="helpOpen = true">{{ $t('ruleHelp') }}</a-button>
+      <a-button v-if="!isAdd" @click="onHistory">{{
         $t('ruleHistory')
       }}</a-button>
       <a-button type="primary" @click="onSave">{{
         $t('common.save')
       }}</a-button>
-    </a-col>
-  </a-row>
-  <a-alert
-    style="margin: 12px 0"
-    type="info"
-    show-icon
-    :message="$t('ruleDBAApprovalPolicy')"
-    :description="$t('ruleDBAApprovalPolicyDesc')"
-  />
+    </a-space>
+  </div>
   <a-segmented
     class="rule-categories"
     v-model:value="activeCat"
     :options="catOptions"
   />
-  <br />
   <a-table
     bordered
     :columns="col"
+    :scroll="{ x: 1000 }"
     :data-source="rules"
     :pagination="{
       pageSize: 20,
@@ -45,10 +36,12 @@
   >
     <template #bodyCell="{ column, record }">
       <template v-if="column.dataIndex === 'name'">
-        {{ record.name }}
+        <div>{{ record.displayName }}</div>
+        <code class="rule-id">{{ record.name }}</code>
       </template>
       <template v-if="column.dataIndex === 'level'">
-        <span v-if="isDBAApprovalRule(record)">{{
+        <span v-if="record.fixedLevel" :aria-label="record.fixedLevel">—</span>
+        <span v-else-if="isDBAApprovalRule(record)">{{
           $t('ruleDBAApprovalLevel')
         }}</span>
         <a-select
@@ -56,8 +49,10 @@
           size="small"
           style="width: 100%"
           :value="
-            ruleConfig(engine, record.name).RuleLevel?.[record.name] || ''
+            ruleConfig(engine, record.name, false).RuleLevel?.[record.name] ||
+            ''
           "
+          :aria-label="`${record.displayName} ${t('ruleLevelTitle')}`"
           :options="levelOptions(record)"
           @change="(v: string) => setLevel(record.name, v)"
         />
@@ -65,30 +60,37 @@
       <template v-if="column.dataIndex === 'action'">
         <a-space v-if="record.tp === 0" wrap>
           <a-switch
-            :checked="
-              isDBAApprovalRule(record)
-                ? true
-                : Boolean(ruleConfig(engine, record.name)[record.name])
-            "
+            :aria-label="record.displayName"
+            :checked="isRuleEnabled(record)"
             :disabled="isDBAApprovalRule(record)"
             @update:checked="(v: boolean) => setEngineValue(record, v)"
           ></a-switch>
-          <span v-if="record.dbaApproval">{{
-            $t('ruleDBAApprovalRequired')
-          }}</span>
         </a-space>
         <a-input-number
           v-if="record.tp === 1"
-          v-model:value="ruleConfig(engine, record.name)[record.name]"
+          :min="record.minValue ?? 0"
+          :max="record.maxValue ?? Number.MAX_SAFE_INTEGER"
+          :precision="0"
+          :aria-label="record.displayName"
+          :value="ruleConfig(engine, record.name, false)[record.name]"
+          @update:value="
+            (v: string | number | null) => setEngineValue(record, v)
+          "
         >
         </a-input-number>
         <a-input
           v-if="record.tp === 2"
-          v-model:value="ruleConfig(engine, record.name)[record.name]"
+          :value="ruleConfig(engine, record.name, false)[record.name]"
+          @update:value="
+            (v: string | number | null) => setEngineValue(record, v)
+          "
         ></a-input>
         <a-textarea
           v-if="record.tp === 3"
-          v-model:value="ruleConfig(engine, record.name)[record.name]"
+          :value="ruleConfig(engine, record.name, false)[record.name]"
+          @update:value="
+            (v: string | number | null) => setEngineValue(record, v)
+          "
           :rows="6"
         >
         </a-textarea>
@@ -103,6 +105,7 @@
     :width="680"
   >
     <p>{{ $t('ruleHelpIntro') }}</p>
+    <p>{{ $t('ruleDBAApprovalPolicyDesc') }}</p>
     <ul style="padding-left: 18px">
       <li>{{ $t('ruleHelpAdd') }}</li>
       <li>{{ $t('ruleHelpEnable') }}</li>
@@ -182,41 +185,48 @@
 
   const emit = defineEmits(['ok']);
 
-  const col = [
-    {
-      title: t('common.table.name'),
-      dataIndex: 'name',
-      width: 50,
-    },
-    {
-      title: t('common.table.type'),
-      dataIndex: 'type',
-      width: 80,
-      filters: [
-        { text: 'DDL', value: 'DDL' },
-        { text: 'DML', value: 'DML' },
-        { text: 'Online-DDL', value: 'Online-DDL' },
-        { text: 'MongoDB', value: 'Mongo' },
-        { text: 'Redis', value: 'Redis' },
-      ],
-      onFilter: (value: string, record: any) => record.type.includes(value),
-    },
-    {
-      title: t('common.desc'),
-      dataIndex: 'desc',
-    },
-    {
-      // 规则级别：拦截(错误) / 提示(警告) / 观察。后两者不拦提交，用于新规则灰度上线。
-      title: t('ruleLevelTitle'),
-      dataIndex: 'level',
-      width: 130,
-    },
-    {
-      title: t('common.action'),
-      dataIndex: 'action',
-      width: 300,
-    },
-  ];
+  const col = computed(() =>
+    [
+      {
+        title: t('common.table.name'),
+        dataIndex: 'name',
+        width: 220,
+      },
+      {
+        title: t('common.table.type'),
+        dataIndex: 'type',
+        width: 80,
+        filters: [
+          { text: 'DDL', value: 'DDL' },
+          { text: 'DML', value: 'DML' },
+          { text: 'MongoDB', value: 'MongoDB' },
+          { text: 'Redis', value: 'Redis' },
+          { text: 'Doris', value: 'Doris' },
+          { text: 'PostgreSQL', value: 'PostgreSQL' },
+        ],
+        onFilter: (value: string, record: any) => record.type.includes(value),
+      },
+      {
+        title: t('common.desc'),
+        dataIndex: 'desc',
+      },
+      {
+        // 规则级别：拦截(错误) / 提示(警告) / 观察。后两者不拦提交，用于新规则灰度上线。
+        title: t('ruleLevelTitle'),
+        dataIndex: 'level',
+        width: 130,
+      },
+      {
+        title: t('common.action'),
+        dataIndex: 'action',
+        width: 180,
+      },
+    ].filter(
+      (column) =>
+        column.dataIndex !== 'type' ||
+        new Set(pool.value.map((r) => r.type)).size > 1,
+    ),
+  );
 
   // 未配置时显示「默认(拦截)」这种直白写法：括号里是这条规则自带的默认级别
   // （rules.ts 的 level，由 archguard 核对与引擎 DefaultLevel 一致；SQL 规则缺省一律 error）。
@@ -246,8 +256,22 @@
 
   const isDBAApprovalRule = (r: Rule) => Boolean(r.dbaApproval);
 
-  const setEngineValue = (r: Rule, v: boolean) => {
+  const isRuleEnabled = (r: Rule) => {
+    if (isDBAApprovalRule(r)) return true;
+    const config = ruleConfig(engine.value, r.name, false);
+    return r.catalogRule
+      ? config.RuleEnabled?.[r.name] === true
+      : Boolean(config[r.name]);
+  };
+
+  const setEngineValue = (r: Rule, v: boolean | string | number | null) => {
+    if (v === null) v = 0;
     if (isDBAApprovalRule(r)) return;
+    if (r.catalogRule) {
+      (ruleConfig(engine.value, r.name).RuleEnabled ??= {})[r.name] =
+        v === true;
+      return;
+    }
     ruleConfig(engine.value, r.name)[r.name] = v;
   };
 
@@ -271,7 +295,11 @@
   ]);
   const rules = computed(() =>
     filterRules(pool.value, activeCat.value, props.engine).filter(
-      (item) => keyword.value === '' || item.desc.indexOf(keyword.value) !== -1,
+      (item) =>
+        keyword.value === '' ||
+        [item.name, item.displayName, item.desc].some((value) =>
+          value?.toLowerCase().includes(keyword.value.toLowerCase()),
+        ),
     ),
   );
 
@@ -312,7 +340,8 @@
   // （安全类 error、结构与性能类 warn）。这里必须把键删掉而不是写空串，
   // 否则页面会把「没人配过」显示成「配了某个值」。
   const setLevel = (name: string, v: string) => {
-    if (rule.find((item) => item.name === name)?.dbaApproval) return;
+    const target = rule.find((item) => item.name === name);
+    if (target?.dbaApproval) return;
     const levels = (ruleConfig(engine.value, name).RuleLevel ??= {});
     if (v === '') {
       delete levels[name];
@@ -350,6 +379,9 @@
       await addRules({
         desc: props.desc,
         audit_role: audit,
+        ...(props.engine === 'postgres'
+          ? { dialect: 'postgres', scope: 'data_source' }
+          : {}),
         ...(isMongoRuleSet.value
           ? {
               definition: buildMongoRuleSetDefinition(definitionAudit),
@@ -376,6 +408,9 @@
       await updateRules({
         desc: props.desc,
         audit_role: audit,
+        ...(props.engine === 'postgres'
+          ? { dialect: 'postgres', scope: 'data_source' }
+          : {}),
         id: id.value,
       });
     }
@@ -420,9 +455,15 @@
 </script>
 
 <style scoped>
+  .rule-id {
+    color: var(--ant-color-text-secondary, #737373);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
   .rule-categories {
     max-width: 100%;
-    margin-bottom: 8px;
+    margin-bottom: 16px;
   }
 
   .rule-categories :deep(.ant-segmented-group) {

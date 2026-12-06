@@ -60,7 +60,7 @@ func TestMarkDBAApprovalAcrossEngines(t *testing.T) {
 		{model.DBTypeDoris, "ALTER TABLE orders DROP COLUMN amount", true},
 		{model.DBTypeRedis, "RENAME source target", true},
 		{0, "ALTER TABLE orders ADD INDEX idx_amount(amount)", false},
-		{model.DBTypePostgreSQL, "COMMENT ON TABLE orders IS 'orders'", false},
+		{model.DBTypePostgreSQL, "COMMENT ON TABLE orders IS 'orders'", true},
 		{model.DBTypeMongoDB, `{"createIndexes":"orders","indexes":[{"key":{"id":1},"name":"idx_id"}]}`, false},
 		{model.DBTypeRedis, "SET orders:1 value EX 60", false},
 	} {

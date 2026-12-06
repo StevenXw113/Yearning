@@ -21,6 +21,9 @@ describe('规则分类契约', () => {
       'naming',
       'system',
       'engine',
+      'security',
+      'write',
+      'query',
     ]);
   });
 
@@ -52,7 +55,11 @@ describe('规则分类契约', () => {
   });
 
   it('各引擎高危规则固定特批，普通命名注释索引规范保留审核级别', () => {
-    expect(rules.filter((r) => r.dbaApproval).map((r) => r.name)).toEqual([
+    expect(
+      rules
+        .filter((r) => r.dbaApproval && r.type !== 'PostgreSQL')
+        .map((r) => r.name),
+    ).toEqual([
       'DDLEnableDropTable',
       'DDLEnableDropDatabase',
       'DDLForbidTruncate',
@@ -81,6 +88,23 @@ describe('规则分类契约', () => {
     }
   });
 
+  it('所有引擎使用清晰名称和说明，规则编号独立于展示文案', () => {
+    const postgres = rules.filter((r) => r.catalogRule);
+    expect(postgres).toHaveLength(84);
+    expect(new Set(postgres.map((r) => r.displayName)).size).toBe(84);
+    for (const r of rules) {
+      expect(r.displayName).toMatch(/[\u4e00-\u9fff]/);
+      expect(r.displayName).not.toBe(r.name);
+      expect(r.desc).not.toMatch(/\.desc$/);
+      expect(r.desc).not.toMatch(/A\/M|M\/G|R\/M|；[AMGR]；/);
+      expect(r.desc).toMatch(/[\u4e00-\u9fff]/);
+    }
+    expect(postgres.find((r) => r.name === 'PostgresSelectStar')).toMatchObject({
+      displayName: '通配字段查询检查',
+      desc: expect.stringContaining('COUNT(*)'),
+    });
+  });
+
   it('filterRules:all 返回全量,分类只含该类', () => {
     expect(filterRules(rules, 'all')).toEqual(rules);
     for (const c of RULE_CATEGORIES) {
@@ -103,7 +127,6 @@ describe('规则分类契约', () => {
       MongoCollectionPrefix: 'naming',
       DorisKeyModel: 'table',
       RedisRequireTtl: 'system',
-      OscSize: 'engine',
     };
     for (const [name, cat] of Object.entries(want)) {
       const r = rules.find((x) => x.name === name);

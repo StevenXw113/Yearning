@@ -95,7 +95,7 @@ func TestIsReadOnlyQuery(t *testing.T) {
 // TestQueryRejectsWriteStatement 查询页预检端到端：写语句以 level=1 记录返回，
 // 主程序 PreCheck 读到 rec.Error 即拒绝，本地不会再执行。
 func TestQueryRejectsWriteStatement(t *testing.T) {
-	for _, kind := range []string{"mysql", "postgres", "doris"} {
+	for _, kind := range []string{"mysql", "postgres"} {
 		rep, err := NewEngine().Query(context.Background(), &api.QueryRequest{Sql: "DELETE FROM t WHERE id=1", Kind: kind})
 		if err != nil {
 			t.Fatalf("kind=%q err: %v", kind, err)

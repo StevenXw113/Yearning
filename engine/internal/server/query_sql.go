@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"engine/api"
+	"engine/internal/postgrescheck"
 	"engine/internal/sqltext"
 	"engine/queryguard"
 	"fmt"
@@ -96,13 +97,40 @@ func querySQL(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
 	return queryDialect(ctx, sqltext.MySQL, r)
 }
 func queryPostgreSQL(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
-	return queryDialect(ctx, sqltext.Postgres, r)
+	if texts, err := sqltext.Split(r.Sql, sqltext.Options{Dialect: sqltext.Postgres}); err == nil {
+		for _, text := range texts {
+			if queryguard.Check(text, "postgres") != nil {
+				return &api.QueryReply{Ok: true, Records: []*api.Record{{Sql: text, Level: 1, Error: "查询页仅允许只读语句，变更请走工单申请"}}}
+			}
+			tokens, _ := sqltext.Scan(text, sqltext.Options{Dialect: sqltext.Postgres})
+			rec := &api.Record{Sql: text}
+			for _, f := range postgrescheck.Review(tokens, postgresConfigRules(r.RuleSet), true).Findings {
+				addPostgresFinding(rec, f)
+			}
+			if rec.Level == 1 {
+				return &api.QueryReply{Ok: true, Records: []*api.Record{rec}}
+			}
+		}
+	}
+	if r.Source == nil || normalizeKind(r.Source.Kind) != "postgres" || normalizeKind(r.Kind) != "postgres" {
+		return &api.QueryReply{Error: "PostgreSQL 查询需要匹配的数据源"}
+	}
+	if r.RuleSet != nil {
+		if err := api.ValidateRules("postgres", r.RuleSet); err != nil {
+			return &api.QueryReply{Error: err.Error()}
+		}
+	}
+	reply := checkPostgreSQL(ctx, &api.CheckRequest{Sql: r.Sql, Schema: r.Schema, Source: r.Source, RuleSet: r.RuleSet, Mode: "query"})
+	for _, rec := range reply.Records {
+		rec.InsulateWordList = splitList(r.InsulateWordList)
+	}
+	return &api.QueryReply{Ok: reply.Ok, Error: reply.Error, Records: reply.Records}
 }
 func queryDoris(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
 	if r.Source == nil || normalizeKind(r.Source.Kind) != "doris" || normalizeKind(r.Kind) != "doris" {
 		return &api.QueryReply{Error: "Doris 查询需要匹配的数据源"}
 	}
-	reply := checkDoris(ctx, &api.CheckRequest{Sql: r.Sql, Schema: r.Schema, Source: r.Source, Mode: "query"})
+	reply := checkDoris(ctx, &api.CheckRequest{Sql: r.Sql, Schema: r.Schema, Source: r.Source, RuleSet: r.RuleSet, Mode: "query"})
 	for _, record := range reply.Records {
 		record.InsulateWordList = splitList(r.InsulateWordList)
 	}

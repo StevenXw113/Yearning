@@ -34,6 +34,7 @@ func TestCrossEngineDBAExecutionGates(t *testing.T) {
 					return nil, errors.New("fixture engine reached")
 				}))
 				store.order.SQL = tc.sql
+				authorizeExecutionFixture(t, store)
 				if status != "legacy" {
 					store.order.RequiresDBAApproval = true
 					store.order.DBAApprovalStatus = status

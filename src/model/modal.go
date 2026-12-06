@@ -77,6 +77,8 @@ type CoreGlobalConfiguration struct {
 }
 
 type CoreSqlRecord struct {
+	Findings      JSON `gorm:"type:json" json:"findings,omitempty"`
+	Plan          JSON `gorm:"type:json" json:"plan,omitempty"`
 	RuleVersion   int  `gorm:"not null;default 0" json:"rule_version"`
 	RulesSnapshot JSON `gorm:"type:json" json:"rules_snapshot,omitempty"`
 	// AttemptState keeps aggregate retry evidence on the first detail, without a display row.
@@ -104,9 +106,10 @@ type CoreOrderRelevant struct {
 }
 
 type CoreSqlOrder struct {
-	ID       uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	WorkId   string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
-	Username string `gorm:"type:varchar(50);not null;index:query_idx" json:"username"`
+	ExecutionAuthorization JSON   `gorm:"type:json" json:"-"`
+	ID                     uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	WorkId                 string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
+	Username               string `gorm:"type:varchar(50);not null;index:query_idx" json:"username"`
 	// 组合索引供每分钟 cron 的(status,delay)/(status,execute_time)扫描:
 	// 表上挂着 SQL/Text/OSCInfo 三个 longtext,没索引时每次都是全表聚类扫描。
 	Status   uint   `gorm:"type:tinyint(2);not null;index:idx_order_status_delay,priority:1;index:idx_order_status_exectime,priority:1" json:"status"`

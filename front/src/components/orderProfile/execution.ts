@@ -6,6 +6,7 @@ const states = {
   failed: '执行失败',
   partial: '部分完成',
   unknown: '结果未知',
+  rolled_back: '事务已回滚',
 };
 const units = { row: '行', document: '个文档', key: '个键' };
 
@@ -26,9 +27,7 @@ export function affectedText(record: ExecutionRecord): string {
   if (record.affected_known !== true || record.affected === undefined)
     return '未知';
   const unit = record.affect_unit && units[record.affect_unit];
-  return unit
-    ? record.affected + ' ' + unit
-    : record.affected + '（单位未知）';
+  return unit ? record.affected + ' ' + unit : record.affected + '（单位未知）';
 }
 
 export function executionStateColor(record: ExecutionRecord): string {
