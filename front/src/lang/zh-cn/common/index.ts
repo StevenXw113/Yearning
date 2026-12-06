@@ -1,4 +1,5 @@
 export default {
+  'common.policy.dbaApproval': '高危工单特批',
   'db.list.failed': '数据源加载失败，请重试。',
   'db.connection.failed': '连接检查未完成，请检查网络后重试。',
   'common.workspace.title': '工作空间',

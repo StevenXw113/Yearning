@@ -22,10 +22,10 @@ func checkSourcePerm(c yee.Context, sourceId string) bool {
 	return common.HasAnySourcePermission(user, sourceId)
 }
 
-// checkOrderPerm 校验当前登录用户是否与工单相关（提交人、审批人或历史审批人）
+// checkOrderPerm allows related users and authorized high-risk reviewers to view order details.
 func checkOrderPerm(c yee.Context, workId string) bool {
 	user := new(factory.Token).JwtParse(c).Username
-	return common.IsOrderRelated(workId, user)
+	return common.CanViewOrder(workId, user)
 }
 
 // deny 数据源权限不足。ER_USER_NO_PERMISSION 文案里有两个 %s，

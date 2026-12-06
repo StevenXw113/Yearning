@@ -24,6 +24,7 @@ export interface checkList {
 }
 
 export interface PolicyPost extends line {
+  dba_approval: boolean;
   dml_source: string[];
   ddl_source: string[];
   query_source: string[];

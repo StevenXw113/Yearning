@@ -43,6 +43,18 @@ func IsOrderRelated(workId, user string) bool {
 	return false
 }
 
+// CanViewOrder grants special reviewers access to high-risk orders without execution rights.
+func CanViewOrder(workId, user string) bool {
+	if IsOrderRelated(workId, user) {
+		return true
+	}
+	if !permission.NewPermissionService(model.DB()).CanApproveDBA(user) {
+		return false
+	}
+	var order model.CoreSqlOrder
+	return model.DB().Select("requires_dba_approval").Where("work_id = ?", workId).First(&order).Error == nil && order.RequiresDBAApproval
+}
+
 // HasSourcePermission 判断用户对数据源是否具备指定类型（vars.DDL/DML/QUERY）的权限
 func HasSourcePermission(user, sourceId string, kind int) bool {
 	return permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: kind, SourceId: sourceId})

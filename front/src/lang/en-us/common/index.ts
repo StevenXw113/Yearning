@@ -1,4 +1,5 @@
 export default {
+  'common.policy.dbaApproval': 'High-risk order approval',
   'db.list.failed': 'Unable to load data sources. Please try again.',
   'db.connection.failed':
     'Connection check failed. Check your network and try again.',

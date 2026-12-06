@@ -53,6 +53,7 @@ type Message struct {
 }
 
 type PermissionList struct {
+	DBAApproval bool     `json:"dba_approval"`
 	DDLSource   []string `json:"ddl_source"`
 	DMLSource   []string `json:"dml_source"`
 	QuerySource []string `json:"query_source"`

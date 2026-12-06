@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"errors"
 	"testing"
 )
 
@@ -41,14 +40,4 @@ func TestDBAApprovalUpdates(t *testing.T) {
 	if reject["dba_approval_status"] != "rejected" || reject["status"] != 0 {
 		t.Fatalf("reject updates = %#v", reject)
 	}
-}
-
-func TestDBADepartmentAllowed(t *testing.T) {
-	if !dbaDepartmentAllowed(" DBA ") || !dbaDepartmentAllowed("dba") {
-		t.Fatal("DBA 部门应允许特批")
-	}
-	if dbaDepartmentAllowed("开发") {
-		t.Fatal("非 DBA 部门不应允许特批")
-	}
-	_ = errors.New
 }

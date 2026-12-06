@@ -36,27 +36,27 @@ describe('各引擎 DBA 特批 UI 逻辑', () => {
       status: OrderState.AUDIT,
       dba_approval_status: 'none' as const,
     };
-    expect(canReviewDBAApproval('audit', order)).toBe(true);
-    expect(canReviewDBAApproval('common', order)).toBe(false);
+    expect(canReviewDBAApproval('audit', order, true)).toBe(true);
+    expect(canReviewDBAApproval('common', order, true)).toBe(false);
     expect(
       canReviewDBAApproval('audit', {
         ...order,
         status: OrderState.WAIT,
         dba_approval_status: 'pending' as const,
-      }),
+      }, true),
     ).toBe(true);
     expect(
       canReviewDBAApproval('audit', {
         ...order,
         status: OrderState.ERROR,
         dba_approval_status: 'pending' as const,
-      }),
+      }, true),
     ).toBe(true);
     expect(
       canReviewDBAApproval('audit', {
         ...order,
         dba_approval_status: 'approved' as const,
-      }),
+      }, true),
     ).toBe(false);
   });
 });

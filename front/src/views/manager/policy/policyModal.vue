@@ -9,6 +9,11 @@
       <a-form-item :label="$t('common.policy.group') + $t('common.table.name')">
         <a-input v-model:value="selfRuse.name" :disabled="isEdit"></a-input>
       </a-form-item>
+      <a-form-item>
+        <a-checkbox v-model:checked="selfRuse.dba_approval">
+          {{ $t('common.policy.dbaApproval') }}
+        </a-checkbox>
+      </a-form-item>
       <template v-for="i in ranges" :key="i">
         <a-transfer
           v-model:target-keys="selfRuse[`${i}_source`]"
@@ -66,6 +71,7 @@
     ddl_source: [],
     dml_source: [],
     query_source: [],
+    dba_approval: false,
     name: '',
     id: 0,
   });
@@ -105,6 +111,7 @@
     selfRuse.query_source = p.query_source ?? [];
     selfRuse.dml_source = p.dml_source ?? [];
     selfRuse.ddl_source = p.ddl_source ?? [];
+    selfRuse.dba_approval = p.dba_approval === true;
     turnState();
   };
 

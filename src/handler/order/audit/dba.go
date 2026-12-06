@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"Yearning-go/src/handler/common"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
@@ -28,8 +29,8 @@ func DBAApprovalOrder(c yee.Context) error {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("DBA 特批请求非法"))
 	}
 	user := new(factory.Token).JwtParse(c).Username
-	if !canApproveDBA(user) {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅超级管理员或 DBA 部门可执行特批"))
+	if !permission.NewPermissionService(model.DB()).CanApproveDBA(user) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("需要高危工单特批权限"))
 	}
 	action, err := normalizeDBAAction(req.Action)
 	if err != nil {
@@ -56,6 +57,13 @@ func DBAApprovalOrder(c yee.Context) error {
 	}
 	if !order.RequiresDBAApproval {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该工单不需要 DBA 特批"))
+	}
+	var source model.CoreDataSource
+	if err := model.DB().Where("source_id = ?", order.SourceId).First(&source).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
+	if dbengine.For(source.DBType).Policy().ApprovalBinding && strings.TrimSpace(user) == strings.TrimSpace(order.Username) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("申请人不能审批自己的 PostgreSQL 高危工单"))
 	}
 	if order.DBAApprovalStatus == "approved" || order.DBAApprovalStatus == "rejected" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该工单 DBA 特批已完成，不能重复操作"))
@@ -88,22 +96,6 @@ func saveDBAApproval(db *gorm.DB, order *model.CoreSqlOrder, action, user, reaso
 			Action: fmt.Sprintf("高危操作 DBA %s：%s", action, reason),
 		}).Error
 	})
-}
-
-func canApproveDBA(user string) bool {
-	if permission.IsSuperUser(user) {
-		return true
-	}
-	var account model.CoreAccount
-	if err := model.DB().Model(model.CoreAccount{}).Select("department").
-		Where("username =?", user).First(&account).Error; err != nil {
-		return false
-	}
-	return dbaDepartmentAllowed(account.Department)
-}
-
-func dbaDepartmentAllowed(department string) bool {
-	return strings.EqualFold(strings.TrimSpace(department), "DBA")
 }
 
 func normalizeDBAAction(action string) (string, error) {

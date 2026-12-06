@@ -45,7 +45,7 @@ func SuperGroup(c yee.Context) (err error) {
 
 func SuperGroupUpdate(c yee.Context) (err error) {
 	user := new(factory.Token).JwtParse(c)
-	if user.Username == "admin" {
+	if permission.IsSuperUser(user.Username) {
 		u := new(policy)
 		if err = c.Bind(u); err != nil {
 			c.Logger().Error(err.Error())

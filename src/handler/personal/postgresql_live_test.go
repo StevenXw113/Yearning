@@ -184,11 +184,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	rule := model.CoreRules{Desc: "FT-PostgreSQL-" + suffix, Dialect: "postgres", Scope: "data_source", AuditRole: factory.JsonStringify(engine.AuditRole{DMLWhere: true})}
 	if err = model.DB().Transaction(func(tx *gorm.DB) error {
 		for _, user := range []string{dev, dba, other} {
-			department := "PostgresFT"
-			if user == dba {
-				department = "DBA"
-			}
-			if e := tx.Create(&model.CoreAccount{Username: user, RealName: user, Password: factory.DjangoEncrypt(accounts.Password, string(factory.GetRandom())), Department: department, IsRecorder: 2}).Error; e != nil {
+			if e := tx.Create(&model.CoreAccount{Username: user, RealName: user, Password: factory.DjangoEncrypt(accounts.Password, string(factory.GetRandom())), Department: "PostgresFT", IsRecorder: 2}).Error; e != nil {
 				return e
 			}
 		}
@@ -239,7 +235,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	check("password encrypted at rest", saved.Password != "" && saved.Password != sourcePassword)
 	check("connection round trip", saved.Connection.Postgres.Database == database)
 	for _, user := range []string{dev, dba, other} {
-		permissions := model.PermissionList{}
+		permissions := model.PermissionList{DBAApproval: user == dba}
 		if user != other {
 			permissions.DDLSource = []string{src.SourceId}
 			permissions.DMLSource = []string{src.SourceId}

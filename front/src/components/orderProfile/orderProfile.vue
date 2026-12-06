@@ -52,7 +52,7 @@
           </a-popconfirm>
         </template>
         <!-- 人工执行：审批已通过但停在「等待执行」的工单，由相关人点这里落地执行 -->
-        <template v-if="order.status === 5">
+        <template v-if="canOperateOrder && order.status === 5">
           <a-popconfirm
             :title="$t('order.execute.tips')"
             placement="bottomLeft"
@@ -64,13 +64,13 @@
           </a-popconfirm>
         </template>
         <!-- 失败重试：先看预览（失败明细 + 将重跑的剩余语句）再确认，不需要再建一个工单 -->
-        <template v-if="order.status === 4">
+        <template v-if="canOperateOrder && order.status === 4">
           <a-button key="2" type="primary" @click="turnRetry">{{
             $t('order.retry')
           }}</a-button>
         </template>
         <!-- 手动标记完成：SQL 已在平台外人工处理（特殊库等场景），由当前审批人/管理员回填状态 -->
-        <template v-if="[2, 4, 5].includes(order.status)">
+        <template v-if="canOperateOrder && [2, 4, 5].includes(order.status)">
           <a-button key="3" @click="turnMark">{{ $t('order.mark') }}</a-button>
         </template>
       </template>
@@ -191,12 +191,6 @@
                   >
                   </Step>
                 </a-card>
-                <br />
-                <a-alert message="Info" type="info" show-icon>
-                  <template #description>{{
-                    $t('order.profile.tips')
-                  }}</template>
-                </a-alert>
               </a-col>
               <a-col :xs="24" :sm="19">
                 <a-spin :spinning="spin" :delay="100">
@@ -348,11 +342,17 @@
 
   const order = computed(() => orderStore.order);
 
+  const canApproveDBA = ref(false);
+  const canOperateOrder = ref(false);
   const canReviewDBA = computed(() =>
-    canReviewDBAApproval(String(route.params.tp || ''), {
-      ...order.value,
-      dba_approval_status: order.value.dba_approval_status as DBAApprovalStatus,
-    }),
+    canReviewDBAApproval(
+      String(route.params.tp || ''),
+      {
+        ...order.value,
+        dba_approval_status: order.value.dba_approval_status as DBAApprovalStatus,
+      },
+      canApproveDBA.value,
+    ),
   );
 
   const { fetchProfileSQL, orderProfileArch } = FetchMixins();
@@ -481,6 +481,8 @@
       }
     }
     const sql = await fetchProfileSQL(order.value.work_id);
+    canApproveDBA.value = sql.data.payload.can_approve_dba === true;
+    canOperateOrder.value = sql.data.payload.can_operate_order === true;
     orderEditor.value.ChangeEditorText(sql.data.payload.sqls);
 
     sqls.value = sql.data.payload.sqls;

@@ -154,9 +154,15 @@ func FetchAuditOrder(c yee.Context) (err error) {
 			common.AccordingToAllOrderState(u.Expr.Status),
 			common.AccordingToAllOrderType(u.Expr.Type),
 		}
-		// 超级管理员拥有所有权限：可审所有工单，不按「相关人」过滤
+		// Special reviewers can also discover high-risk orders outside their ordinary workflow.
 		if !permission.IsSuperUser(user) {
-			scopes = append(scopes, common.AccordingToRelevant(user))
+			if permission.NewPermissionService(model.DB()).CanApproveDBA(user) {
+				scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+					return db.Where("(work_id IN (SELECT work_id FROM core_order_relevants WHERE username = ?) OR requires_dba_approval = ?)", user, true)
+				})
+			} else {
+				scopes = append(scopes, common.AccordingToRelevant(user))
+			}
 		}
 		scopes = append(scopes,
 			common.AccordingToText(u.Expr.Text),

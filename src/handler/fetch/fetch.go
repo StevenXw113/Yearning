@@ -358,7 +358,12 @@ func FetchSQLInfo(c yee.Context) (err error) {
 	}
 	var sql model.CoreSqlOrder
 	model.DB().Select("`sql`").Where("work_id =?", workId).First(&sql)
-	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"sqls": sql.SQL}))
+	user := new(factory.Token).JwtParse(c).Username
+	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
+		"sqls":              sql.SQL,
+		"can_approve_dba":   permission.NewPermissionService(model.DB()).CanApproveDBA(user),
+		"can_operate_order": common.IsOrderRelated(workId, user),
+	}))
 }
 
 func FetchStepsProfile(c yee.Context) (err error) {

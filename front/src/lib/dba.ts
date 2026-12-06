@@ -40,8 +40,10 @@ export function shouldShowDBAStatus(order: DBAStatusInput): boolean {
 export function canReviewDBAApproval(
   routeType: string,
   order: DBAStatusInput & { status?: number },
+  canApprove: boolean,
 ): boolean {
   return (
+    canApprove === true &&
     routeType === 'audit' &&
     order.requires_dba_approval === true &&
     (order.status === OrderState.AUDIT ||

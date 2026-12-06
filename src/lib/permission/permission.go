@@ -109,7 +109,7 @@ func (service *PermissionService) loadPermissionList(user string) *model.Permiss
 			slog.Warn("permission_read_failed", "stage", "sources")
 			return new(model.PermissionList)
 		}
-		return &model.PermissionList{DDLSource: ids, DMLSource: ids, QuerySource: ids}
+		return &model.PermissionList{DDLSource: ids, DMLSource: ids, QuerySource: ids, DBAApproval: true}
 	}
 	var grained model.CoreGrained
 	var roleGroups []string
@@ -129,6 +129,11 @@ func (service *PermissionService) loadPermissionList(user string) *model.Permiss
 // CreatePermissionList reads current datasource grants without process-local caching.
 func (service *PermissionService) CreatePermissionList(user string) *model.PermissionList {
 	return service.loadPermissionList(user)
+}
+
+// CanApproveDBA uses administrator-controlled group grants, never profile fields.
+func (service *PermissionService) CanApproveDBA(user string) bool {
+	return user != "" && (IsSuperUser(user) || service.CreatePermissionList(user).DBAApproval)
 }
 
 // Equal 检查用户对资源的权限
@@ -152,6 +157,7 @@ func (service *PermissionService) Equal(control *Control) bool {
 
 // appendPermissions 将源权限列表中的权限追加到目标权限列表中
 func appendPermissions(target, source *model.PermissionList) {
+	target.DBAApproval = target.DBAApproval || source.DBAApproval
 	target.DDLSource = append(target.DDLSource, source.DDLSource...)
 	target.DMLSource = append(target.DMLSource, source.DMLSource...)
 	target.QuerySource = append(target.QuerySource, source.QuerySource...)
