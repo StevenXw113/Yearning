@@ -53,7 +53,15 @@ export interface AI {
   protocol: string;
 }
 
+export interface Brand {
+  logo: string;
+  favicon: string;
+  product_name: string;
+  login_description: string;
+}
+
 export interface Settings {
+  brand: Brand;
   message: Message;
   other: Other;
   ai: AI;
@@ -74,6 +82,16 @@ export function testMessageHook(tp: string, testArgs: Settings) {
 
 export function updateSettingInfo(params: Settings) {
   return request.post(`${COMMON_URI}/manage/setting`, params);
+}
+
+export function updateBrand(params: Brand) {
+  return request.post<Res<Brand>>(
+    `${COMMON_URI}/manage/setting/brand`,
+    params,
+    {
+      feedback: 'local',
+    },
+  );
 }
 
 export function deleteOrderRecords(args: DeleteOrder) {

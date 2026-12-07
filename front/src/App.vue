@@ -13,16 +13,27 @@
   import { locale } from 'dayjs';
   import 'dayjs/locale';
   import { onMounted, ref } from 'vue';
-  import { systemLang } from './apis/loginApi';
+  import { systemLang, systemRegisterState } from './apis/loginApi';
   import i18n from '@/lang';
   import { themeConfig, applyTheme, isDark } from '@/style/theme';
   import AntdAppBridge from '@/config/antdAppBridge.vue';
+
+  import { applyBranding } from '@/config/branding';
 
   const lang = ref();
 
   onMounted(() => {
     // 主题在渲染前就位（data-theme 驱动 base.less 的 CSS 变量），避免闪烁
     applyTheme(isDark.value);
+  });
+
+  onMounted(async () => {
+    try {
+      const { data } = await systemRegisterState();
+      if (data.code === 1200) applyBranding(data.payload.brand);
+    } catch {
+      // Keep the default branding when the public configuration is unavailable.
+    }
   });
 
   onMounted(async () => {

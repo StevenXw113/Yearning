@@ -16,7 +16,11 @@
             to="/home/workplace"
             :aria-label="t('menu.home')"
           >
-            <img :src="logoUrl" alt="" /><span v-if="!collapsed">Yearning</span>
+            <img :src="branding.logo || defaultBrandIcon" alt="" /><span
+              v-if="!collapsed"
+              :title="branding.product_name"
+              >{{ branding.product_name }}</span
+            >
           </RouterLink>
         </div>
         <nav id="sidebar-navigation" :aria-label="t('common.navigation')"
@@ -45,7 +49,7 @@
         v-model:open="mobileOpen"
         placement="left"
         :width="272"
-        :title="'Yearning'"
+        :title="branding.product_name"
         :body-style="{
           padding: '12px 8px 0',
           display: 'flex',
@@ -85,6 +89,7 @@
   import { MenuUnfoldOutlined, MenuFoldOutlined } from '@ant-design/icons-vue';
   import Menu from '@/components/menu/menu.vue';
   import NavigationActions from './navigationActions.vue';
+  import { branding, defaultBrandIcon } from '@/config/branding';
   import { useUserStore } from '@/store';
 
   const { t } = useI18n();
@@ -92,7 +97,6 @@
   const collapsed = ref(false);
   const mobileOpen = ref(false);
   const isMobile = useMediaQuery('(max-width: 991px)');
-  const logoUrl = import.meta.env.BASE_URL + 'icon.png';
   const toggleNavigation = () =>
     isMobile.value
       ? (mobileOpen.value = !mobileOpen.value)
@@ -144,7 +148,12 @@
     letter-spacing: -0.6px;
     white-space: nowrap;
   }
+  .app-brand span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .app-brand img {
+    object-fit: contain;
     width: 32px;
     height: 32px;
     flex-shrink: 0;

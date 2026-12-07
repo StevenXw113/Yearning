@@ -10,8 +10,13 @@
     </div>
     <section class="login-card" aria-labelledby="login-heading">
       <div class="login-brand"
-        ><img :src="logoUrl" alt="" /><span>Yearning</span></div
+        ><img :src="branding.logo || defaultBrandIcon" alt="" /><span>{{
+          branding.product_name
+        }}</span></div
       >
+      <p v-if="branding.login_description" class="login-description">{{
+        branding.login_description
+      }}</p>
       <h1 id="login-heading">{{ $t('common.signin') }}</h1>
       <LoginForm />
     </section>
@@ -31,8 +36,8 @@
   import { Version } from '@/config/vars';
   import Register from '@/components/user/registerForm.vue';
   import { systemRegisterState } from '@/apis/loginApi';
+  import { branding, defaultBrandIcon } from '@/config/branding';
   import { isDark, toggleTheme } from '@/style/theme';
-  const logoUrl = import.meta.env.BASE_URL + 'icon.png';
   const is_register = ref(false);
   const is_open = ref(false);
   onMounted(async () => {
@@ -72,7 +77,20 @@
     font-weight: 650;
     margin-bottom: 32px;
   }
+  .login-brand span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .login-description {
+    margin: -16px 0 28px;
+    color: var(--ui-text-muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+  }
   .login-brand img {
+    flex-shrink: 0;
+    object-fit: contain;
     width: 36px;
     height: 36px;
   }

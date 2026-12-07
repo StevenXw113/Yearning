@@ -145,6 +145,7 @@ func AddRouter(e *yee.Core) {
 
 	setting := manager.Group("/setting")
 	setting.Restful("", settings.SettingsApis())
+	setting.POST("/brand", settings.SuperSaveBrand)
 
 	roles := manager.Group("/roles/:tp")
 	roles.Restful("", roles2.RolesApis())

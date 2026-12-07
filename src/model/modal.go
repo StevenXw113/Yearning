@@ -74,6 +74,7 @@ type CoreGlobalConfiguration struct {
 	AuditRole     JSON   `gorm:"type:json;" json:"audit_role"`
 	Board         string `gorm:"type:longtext" json:"board"`
 	AI            JSON   `gorm:"type:json;" json:"ai"`
+	Brand         JSON   `gorm:"type:json;" json:"brand"`
 }
 
 type CoreSqlRecord struct {

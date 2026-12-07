@@ -77,9 +77,9 @@ type general struct {
 	// 以及早于 N 天的查询审计日志，由每日归档 cron 迁移到同构 *_archive 表。
 	// 列表因此只保留活跃数据；归档数据经审计记录的归档接口查询。
 	ArchiveDays int
-	// GhOstPath gh-ost 可执行文件路径；留空则从 PATH 中查找 gh-ost
+	// GhOstPath Deprecated: retained for old config files; embedded gh-ost ignores it.
 	GhOstPath string
-	// GhOstArgs gh-ost 附加参数（空格分隔），用于适配环境差异。
+	// GhOstArgs 内嵌 gh-ost 参数（空格分隔），通过白名单映射到迁移上下文。
 	// 例如数据源账号没有 performance_schema 权限时需加 "--skip-metadata-lock-check"
 	GhOstArgs string
 }
@@ -118,6 +118,7 @@ var (
 	GloOther   atomic.Pointer[Other]
 	GloMessage atomic.Pointer[Message]
 	GloRole    atomic.Pointer[engine.AuditRole]
+	GloBrand   atomic.Pointer[Brand]
 )
 
 func init() {
@@ -125,6 +126,7 @@ func init() {
 	GloOther.Store(&Other{})
 	GloMessage.Store(&Message{})
 	GloRole.Store(&engine.AuditRole{})
+	GloBrand.Store(&Brand{ProductName: DefaultProductName})
 }
 
 // JwtSigningKey 派生专用于 JWT 签名的密钥。

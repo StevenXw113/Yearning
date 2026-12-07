@@ -8,7 +8,10 @@ import (
 )
 
 func UserReqSwitch(c yee.Context) (err error) {
-	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"reg": model.GloOther.Load().Register}))
+	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
+		"reg":   model.GloOther.Load().Register,
+		"brand": model.GloBrand.Load(),
+	}))
 }
 
 func SystemLang(context yee.Context) (err error) {

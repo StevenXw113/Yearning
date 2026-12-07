@@ -1,4 +1,46 @@
 export default {
+  'setting.brand.assets':
+    '图片随品牌设置保存。选择图片后点击“保存”生效，恢复默认也需要保存。',
+  'setting.brand.logo': 'Logo',
+  'setting.brand.favicon': 'Favicon',
+  'setting.brand.upload': '选择图片',
+  'setting.brand.reset': '恢复默认',
+  'setting.brand.logoHelp':
+    '支持 PNG、JPG，最大 256 KB，边长不超过 2048 像素。显示在登录页和侧栏。',
+  'setting.brand.faviconHelp':
+    '支持 PNG、ICO，最大 64 KB；PNG 边长不超过 512 像素。建议使用正方形图标。',
+  'setting.brand.imageError': '图片格式不支持或文件过大，请按说明重新选择。',
+  'setting.brand.imageReadError': '无法读取图片，请重新选择。',
+  'setting.brand.logoLocations': '登录页、侧栏 Logo',
+  'setting.brand.faviconLocation': '浏览器标签页图标',
+  'setting.brand.logoPreview': 'Logo 预览',
+  'setting.brand.faviconPreview': 'Favicon 预览',
+
+  'setting.brand': '品牌设置',
+  'setting.brand.productName': '产品名',
+  'setting.brand.loginDescription': '登录页描述',
+  'setting.brand.nameHelp':
+    '显示在登录页、侧栏和浏览器标签页，最多 64 个字符。',
+  'setting.brand.descriptionHelp':
+    '显示在登录表单上方，最多 256 个字符，可留空。',
+
+  'setting.brand.impact': '评估影响',
+  'setting.brand.impactHelp':
+    '保存后当前页面立即生效；其他已打开的页面在刷新后生效。',
+  'setting.brand.current': '当前配置',
+  'setting.brand.draft': '保存后',
+  'setting.brand.location': '显示位置',
+  'setting.brand.nameLocations': '登录页、侧栏、移动端菜单、浏览器标签页',
+  'setting.brand.descriptionLocation': '登录页描述',
+  'setting.brand.empty': '未设置',
+  'setting.brand.nameInvalid':
+    '请输入 1–64 个字符的产品名，不能包含换行或控制字符。',
+  'setting.brand.descriptionInvalid': '登录页描述最多 256 个字符。',
+  'setting.brand.saved': '品牌设置已保存。',
+  'setting.brand.saveError': '保存失败，请稍后重试。',
+  'setting.brand.loadError': '设置加载失败，请重试后再保存。',
+  'setting.brand.retry': '重新加载',
+
   'setting.title': '平台设置',
   'setting.desc': '配置平台参数',
   'setting.basic': '基础设置',

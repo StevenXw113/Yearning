@@ -1,4 +1,51 @@
 export default {
+  'setting.brand.assets':
+    'Images are stored with brand settings. Click Save to apply uploads or restore defaults.',
+  'setting.brand.logo': 'Logo',
+  'setting.brand.favicon': 'Favicon',
+  'setting.brand.upload': 'Choose image',
+  'setting.brand.reset': 'Restore default',
+  'setting.brand.logoHelp':
+    'PNG or JPG, up to 256 KB and 2048 pixels per side. Shown on the login page and sidebar.',
+  'setting.brand.faviconHelp':
+    'PNG or ICO, up to 64 KB. PNG dimensions: up to 512 pixels per side. Square icons recommended.',
+  'setting.brand.imageError':
+    'Unsupported image format or file too large. Choose an image within the limits.',
+  'setting.brand.imageReadError':
+    'Could not read the image. Please select it again.',
+  'setting.brand.logoLocations': 'Login page and sidebar logo',
+  'setting.brand.faviconLocation': 'Browser tab icon',
+  'setting.brand.logoPreview': 'Logo preview',
+  'setting.brand.faviconPreview': 'Favicon preview',
+
+  'setting.brand': 'Branding',
+  'setting.brand.productName': 'Product name',
+  'setting.brand.loginDescription': 'Login page description',
+  'setting.brand.nameHelp':
+    'Shown on the login page, sidebar and browser tab. Up to 64 characters.',
+  'setting.brand.descriptionHelp':
+    'Shown above the login form. Optional, up to 256 characters.',
+
+  'setting.brand.impact': 'Preview impact',
+  'setting.brand.impactHelp':
+    'Saving applies immediately on this page. Other open pages update on refresh.',
+  'setting.brand.current': 'Current',
+  'setting.brand.draft': 'After saving',
+  'setting.brand.location': 'Location',
+  'setting.brand.nameLocations':
+    'Login page, sidebar, mobile menu, browser tab',
+  'setting.brand.descriptionLocation': 'Login description',
+  'setting.brand.empty': 'Not set',
+  'setting.brand.nameInvalid':
+    'Enter a product name of 1–64 characters without line breaks or control characters.',
+  'setting.brand.descriptionInvalid':
+    'The login description allows up to 256 characters.',
+  'setting.brand.saved': 'Brand settings saved.',
+  'setting.brand.saveError': 'Save failed. Please try again.',
+  'setting.brand.loadError':
+    'Settings could not be loaded. Reload before saving.',
+  'setting.brand.retry': 'Reload',
+
   'setting.title': 'Settings',
   'setting.desc': 'Configuring Platform Parameters',
   'setting.basic': 'Basic',

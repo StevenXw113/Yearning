@@ -27,6 +27,7 @@ type set struct {
 	Message model.Message `json:"message"`
 	Other   model.Other   `json:"other"`
 	AI      model.AI      `json:"ai"`
+	Brand   model.Brand   `json:"brand"`
 }
 
 type delOrder struct {
@@ -45,12 +46,23 @@ func SuperFetchSetting(c yee.Context) (err error) {
 
 	var k model.CoreGlobalConfiguration
 
-	model.DB().Select("message,other,ai").First(&k)
+	if err := model.DB().Select("message,other,ai,brand").First(&k).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 
 	s := set{Message: model.Message{}, Other: model.Other{}, AI: model.AI{}}
 	_ = k.Message.UnmarshalToJSON(&s.Message)
 	_ = k.Other.UnmarshalToJSON(&s.Other)
 	_ = k.AI.UnmarshalToJSON(&s.AI)
+	s.Brand = model.Brand{ProductName: model.DefaultProductName}
+	if k.Brand != nil {
+		if err := k.Brand.UnmarshalToJSON(&s.Brand); err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
+	}
+	if s.Brand.ProductName == "" {
+		s.Brand.ProductName = model.DefaultProductName
+	}
 	maskSensitive(&s)
 
 	return c.JSON(http.StatusOK, common.SuccessPayload(s))

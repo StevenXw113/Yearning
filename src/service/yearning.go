@@ -31,6 +31,7 @@ import (
 )
 
 // Include generated assets whose filenames begin with an underscore.
+//
 //go:embed all:dist/*
 var f embed.FS
 
@@ -47,6 +48,15 @@ func loadDBInit() error {
 	var other model.Other
 	var role engine.AuditRole
 	var ai model.AI
+	brand := model.Brand{ProductName: model.DefaultProductName}
+	if model.GloPer.Brand != nil {
+		if err := json.Unmarshal(model.GloPer.Brand, &brand); err != nil {
+			return fmt.Errorf("load brand configuration: %w", err)
+		}
+	}
+	if strings.TrimSpace(brand.ProductName) == "" {
+		brand.ProductName = model.DefaultProductName
+	}
 	if model.GloPer.Message != nil {
 		if err := json.Unmarshal(model.GloPer.Message, &message); err != nil {
 			return err
@@ -71,6 +81,7 @@ func loadDBInit() error {
 	model.GloOther.Store(&other)
 	model.GloRole.Store(&role)
 	model.GloAI.Store(&ai)
+	model.GloBrand.Store(&brand)
 	return nil
 }
 
