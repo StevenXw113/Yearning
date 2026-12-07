@@ -55,9 +55,8 @@ func TestOSCGhostLiveTLS(t *testing.T) {
 }
 
 func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) {
-	path := os.Getenv("YEARNING_OSC_TEST_BINARY")
-	if path == "" || dsn == "" {
-		t.Skip("set YEARNING_OSC_TEST_BINARY and YEARNING_NATIVE_MYSQL_DSN for actual gh-ost/MySQL validation")
+	if dsn == "" {
+		t.Skip("set YEARNING_NATIVE_MYSQL_DSN for actual gh-ost/MySQL validation")
 	}
 	config, err := mysqldriver.ParseDSN(dsn)
 	if err != nil {
@@ -107,8 +106,23 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 		t.Fatal(err)
 	}
 	suffix := hex.EncodeToString(nonce[:])
+	sourceSchema := config.DBName
 	name, meta, user := "osc_probe_"+suffix, "yearning_osc_"+suffix, "osc_"+suffix
 	password := `OSC_CANARY_` + suffix + ` #;"""\tail`
+	defer func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		for _, table := range []string{name, "_" + name + "_gho", "_" + name + "_ghc", "_" + name + "_del", name + "_c", "_" + name + "_c_gho", "_" + name + "_c_ghc", "_" + name + "_c_del"} {
+			if _, err := db.ExecContext(cleanupCtx, "DROP TABLE IF EXISTS `"+sourceSchema+"`.`"+table+"`"); err != nil {
+				t.Error("cannot clean isolated OSC table")
+			}
+		}
+		for _, query := range []string{"DROP DATABASE IF EXISTS `" + meta + "`", "DROP USER IF EXISTS '" + user + "'@'127.0.0.1'", "DROP USER IF EXISTS '" + user + "_ro'@'127.0.0.1'"} {
+			if _, err := db.ExecContext(cleanupCtx, query); err != nil {
+				t.Error("cannot clean isolated OSC metadata/account")
+			}
+		}
+	}()
 	for _, query := range []string{
 		"CREATE DATABASE `" + meta + "`",
 		"CREATE TABLE `" + config.DBName + "`.`" + name + "` (id INT PRIMARY KEY, payload VARCHAR(50))",
@@ -125,7 +139,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 	if _, err := db.ExecContext(ctx, "CREATE USER '"+user+"'@'127.0.0.1' IDENTIFIED BY ?"+requireTLS, password); err != nil {
 		t.Fatal("cannot prepare isolated OSC test account")
 	}
-	for _, grant := range []string{"GRANT ALL PRIVILEGES ON `" + config.DBName + "`.* TO '" + user + "'@'127.0.0.1'", "GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '" + user + "'@'127.0.0.1'"} {
+	for _, grant := range []string{"GRANT ALL PRIVILEGES ON `" + config.DBName + "`.* TO '" + user + "'@'127.0.0.1'", "GRANT SELECT ON performance_schema.* TO '" + user + "'@'127.0.0.1'", "GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '" + user + "'@'127.0.0.1'"} {
 		if _, err := db.ExecContext(ctx, grant); err != nil {
 			t.Fatal("cannot grant isolated OSC test permissions")
 		}
@@ -134,6 +148,16 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 	if err != nil {
 		t.Fatal("cannot retain private OSC test account")
 	}
+	defer func() {
+		for _, file := range []string{"retained-test-account.json", "retained-readonly-username"} {
+			if err := os.Remove(filepath.Join(privateDir, file)); err != nil && !os.IsNotExist(err) {
+				t.Error("cannot remove private fixture credential")
+			}
+		}
+		if err := os.Remove(privateDir); err != nil {
+			t.Error("cannot remove empty private fixture directory")
+		}
+	}()
 	account, _ := json.Marshal(map[string]string{"username": user, "password": password, "host": host, "port": portText, "database": config.DBName, "table": name, "metadata": meta})
 	if err := os.WriteFile(filepath.Join(privateDir, "retained-test-account.json"), account, 0600); err != nil {
 		t.Fatal(err)
@@ -154,7 +178,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 	}
 	previousDB, previousArgs := workOrderDB, model.C.General.GhOstArgs
 	workOrderDB = func() *gorm.DB { return metaDB }
-	model.C.General.GhOstArgs = "--skip-foreign-key-checks --skip-metadata-lock-check --chunk-size=100"
+	model.C.General.GhOstArgs = "--skip-port-validation --chunk-size=100"
 	t.Cleanup(func() { workOrderDB = previousDB; model.C.General.GhOstArgs = previousArgs })
 	i18n.MakeBuild(i18n.CN)
 	order := model.CoreSqlOrder{WorkId: "osc_" + suffix, DataBase: sourceDB, SQL: "ALTER TABLE `" + name + "` ADD COLUMN verified INT NULL", Status: model.OrderStatusExecuting}
@@ -167,7 +191,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 	}
 	timeout := time.AfterFunc(75*time.Second, func() { KillOSC(order.WorkId) })
 	defer timeout.Stop()
-	if err := runOSCGhost(&order, &source, password, "osc-security-test", path, name, "ADD COLUMN verified INT NULL"); err != nil {
+	if err := runOSCGhostFixture(&order, &source, password, "osc-security-test", name, "ADD COLUMN verified INT NULL"); err != nil {
 		t.Fatalf("actual gh-ost migration failed: %v", err)
 	}
 	var count int
@@ -193,7 +217,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 			t.Fatal("cannot retain rejected literal test order")
 		}
 		const secret = "OSC_DDL_LITERAL_CANARY"
-		err := runOSCGhost(&badOrder, &source, password, "osc-security-test", path, name, "ADD COLUMN rejected TEXT COMMENT '"+secret+"'")
+		err := runOSCGhostFixture(&badOrder, &source, password, "osc-security-test", name, "ADD COLUMN rejected TEXT COMMENT '"+secret+"'")
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Fatal("literal was dispatched or rejection leaked it")
 		}
@@ -209,7 +233,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 		if err := metaDB.Create(&badOrder).Error; err != nil {
 			t.Fatal("cannot retain rejected OSC order")
 		}
-		err := runOSCGhost(&badOrder, &source, password+"_wrong", "osc-security-test", path, name, "ADD COLUMN never_added int")
+		err := runOSCGhostFixture(&badOrder, &source, password+"_wrong", "osc-security-test", name, "ADD COLUMN never_added int")
 		if err == nil || strings.Contains(err.Error(), password) {
 			t.Fatal("real credential rejection failed or leaked")
 		}
@@ -280,7 +304,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 				if err := metaDB.Create(&badOrder).Error; err != nil {
 					t.Fatal("cannot retain rejected TLS test order")
 				}
-				if err := runOSCGhost(&badOrder, &rejected, password, "osc-security-test", path, name, "ADD COLUMN never_added INT"); err == nil {
+				if err := runOSCGhostFixture(&badOrder, &rejected, password, "osc-security-test", name, "ADD COLUMN never_added INT"); err == nil {
 					t.Fatal("actual gh-ost accepted invalid mutual-TLS configuration")
 				}
 			}
@@ -306,7 +330,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 		if err := metaDB.Create(&limitedOrder).Error; err != nil {
 			t.Fatal("cannot retain read-only OSC order")
 		}
-		if err := runOSCGhost(&limitedOrder, &limitedSource, password, "osc-security-test", path, name, "ADD COLUMN unauthorized INT"); err == nil {
+		if err := runOSCGhostFixture(&limitedOrder, &limitedSource, password, "osc-security-test", name, "ADD COLUMN unauthorized INT"); err == nil {
 			t.Fatal("read-only source account migrated schema")
 		}
 		var added int
@@ -332,7 +356,7 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				results <- runOSCGhost(&concurrentOrder, &source, password, "osc-security-test", path, concurrentTable, "ADD COLUMN verified INT")
+				results <- runOSCGhostFixture(&concurrentOrder, &source, password, "osc-security-test", concurrentTable, "ADD COLUMN verified INT")
 			}()
 		}
 		wg.Wait()
@@ -353,5 +377,5 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 			t.Fatal("concurrent dispatch created duplicate audit records")
 		}
 	})
-	t.Logf("actual gh-ost migration preserved 3 rows; retained table=%s metadata=%s; test account stored in private directory %s", name, meta, filepath.Base(privateDir))
+	t.Logf("actual gh-ost migration preserved 3 rows; cleaned table=%s metadata=%s; private evidence directory %s", name, meta, filepath.Base(privateDir))
 }

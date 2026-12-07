@@ -1,20 +1,14 @@
 package audit
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"Yearning-go/src/model"
 )
 
 func TestOSCMethodValidation(t *testing.T) {
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	previous := model.C.General.GhOstPath
-	model.C.General.GhOstPath = binary
+	model.C.General.GhOstPath = "nonexistent-legacy-path"
 	t.Cleanup(func() { model.C.General.GhOstPath = previous })
 	for _, tc := range []struct {
 		name, method, sql string
@@ -41,9 +35,5 @@ func TestOSCMethodValidation(t *testing.T) {
 				t.Fatalf("selection allowed=%t, want %t: %v", err == nil, tc.allowed, err)
 			}
 		})
-	}
-	model.C.General.GhOstPath = filepath.Join(t.TempDir(), "missing-gh-ost")
-	if err := ValidateDDLMethod(&model.CoreSqlOrder{DDLMethod: "gh-ost", SQL: "ALTER TABLE t ADD a INT"}, &model.CoreDataSource{}); err == nil {
-		t.Fatal("missing executable was accepted")
 	}
 }

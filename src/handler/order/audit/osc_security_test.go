@@ -2,15 +2,17 @@ package audit
 
 import (
 	"bytes"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"github.com/github/gh-ost/go/base"
+	"io"
 	"log/slog"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"Yearning-go/src/lib/metrics"
@@ -19,99 +21,74 @@ import (
 	"gorm.io/gorm"
 )
 
-// A real child process exercises argv, config lifecycle and untrusted output.
-func TestMain(m *testing.M) {
-	if mode := os.Getenv("YEARNING_OSC_TEST_CHILD"); mode != "" {
-		var configPath string
-		for i, arg := range os.Args {
-			if arg == "--conf" && i+1 < len(os.Args) {
-				configPath = os.Args[i+1]
-			}
-			if strings.Contains(arg, "OSC_CANARY") || arg == "--password" {
-				os.Exit(20)
-			}
-		}
-		data, err := os.ReadFile(configPath)
-		if err != nil || !bytes.Contains(data, []byte("OSC_CANARY")) {
-			os.Exit(21)
-		}
-		_ = os.WriteFile(os.Getenv("YEARNING_OSC_TEST_CONFIG_PATH"), []byte(configPath), 0600)
-		fmt.Println("password=OSC_CANARY token=OSC_CANARY sql=OSC_CANARY")
-		fmt.Println("Copy: 1/2 50.0%; Applied: 3; Backlog: 0/1000; OSC_CANARY")
-		fmt.Println("Copy: 2/2 100.0%; Applied: 4; Backlog: 0/1000; Time: 1s; streamer: OSC_CANARY")
-		if mode == "oversize" {
-			fmt.Println(strings.Repeat("OSC_CANARY", 120000))
-		}
-		if mode == "fail" {
-			os.Exit(1)
-		}
-		os.Exit(0)
+// Existing subprocess fixtures now exercise the in-process migration boundary.
+func runOSCGhostFixture(order *model.CoreSqlOrder, source *model.CoreDataSource, password, actor, table, alter string) error {
+	migration, err := newOSCMigration(order, source, password, table, alter, model.C.General.GhOstArgs)
+	if err != nil {
+		return err
 	}
-	os.Exit(m.Run())
+	if _, loaded := oscRunning.LoadOrStore(order.WorkId, migration); loaded {
+		migration.close()
+		return fmt.Errorf("already running")
+	}
+	return runOSCGhost(order, actor, migration)
 }
 
-func TestOSCArgumentsDoNotExposeOrOverrideCredentials(t *testing.T) {
+func TestOSCOptionsDoNotOverrideCredentials(t *testing.T) {
 	source := &model.CoreDataSource{IP: "127.0.0.1", Port: 3306, Username: "tester"}
 	order := &model.CoreSqlOrder{DataBase: "fixture"}
 	for _, extra := range []string{"--password=OSC_CANARY", "--conf=/tmp/other", "--host attacker", "--hooks-path=/tmp/hook", "--serve-tcp-port=4444", "--execute=false", "--tls-allow-insecure", "--throttle-query=select"} {
-		if _, err := ghostArguments(order, source, "private.ini", "fixture", "ADD COLUMN safe int", extra); err == nil {
+		if migration, err := newOSCMigration(order, source, "OSC_CANARY", "fixture", "ADD COLUMN safe int", extra); err == nil {
+			migration.close()
 			t.Errorf("accepted unsafe extra option %q", extra)
 		}
 	}
-	args, err := ghostArguments(order, source, "private.ini", "fixture", "ADD COLUMN safe int", "--chunk-size=100 --max-load=Threads_running=20 --skip-foreign-key-checks --skip-port-validation")
+	migration, err := newOSCMigration(order, source, "OSC_CANARY", "fixture", "ADD COLUMN safe int", "--chunk-size=100 --max-load=Threads_running=20 --skip-foreign-key-checks --skip-port-validation")
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(args, " ")
-	if strings.Contains(joined, "--password") || !strings.Contains(joined, "--conf private.ini") {
-		t.Fatal("credentials must be provided only by the private config")
+	defer migration.close()
+	ctx := migration.context
+	if ctx.AlterStatementOptions != "ADD COLUMN safe int" || ctx.ThrottleHTTPIntervalMillis != 100 || ctx.ThrottleHTTPTimeoutMillis != 1000 || ctx.HooksStatusIntervalSec != 60 || ctx.ExponentialBackoffMaxInterval < 2 || !ctx.ConcurrentCountTableRows {
+		t.Fatal("embedded migration omitted required upstream CLI initialization")
 	}
-	if !strings.Contains(joined, "--skip-port-validation") {
-		t.Fatal("explicit mapped-port option was lost")
+	if ctx.InspectorConnectionConfig.Password != "OSC_CANARY" || ctx.ChunkSize != 100 || !ctx.SkipPortValidation || ctx.ServeSocketFile != "" || ctx.ServeTCPPort != 0 {
+		t.Fatal("embedded configuration lost credentials, options, or exposed a control listener")
 	}
 }
 
-func TestOSCConfigValidatesAndCleansPrivateCredentials(t *testing.T) {
-	for _, password := range []string{"value\n[osc]\nmax_load=bad", "\x00bad", "value\rsecret", "${PATH}", "prefix${PATH}suffix"} {
-		if path, cleanup, err := createGhostConfig("user", password); err == nil {
-			cleanup()
-			t.Errorf("unsafe INI credential accepted at %s", filepath.Base(path))
+func TestOSCCredentialsStayInMigrationContext(t *testing.T) {
+	for _, password := range []string{"value\n[osc]\nmax_load=bad", "${PATH}", ` spaces;#"""quotes\tail `} {
+		migration, err := newOSCMigration(&model.CoreSqlOrder{}, &model.CoreDataSource{Username: "tester"}, password, "fixture", "ADD safe INT", "")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	path, cleanup, err := createGhostConfig("user", ` spaces;#"""quotes\tail `)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatal("config absent before child execution")
-	}
-	cleanup()
-	cleanup()
-	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
-		t.Fatal("credential directory survived cleanup")
+		if migration.context.InspectorConnectionConfig.Password != password {
+			t.Fatal("in-memory credentials changed")
+		}
+		migration.close()
 	}
 }
 
-func TestOSCConfigsAreIsolatedUnderConcurrency(t *testing.T) {
+func TestOSCContextsAreIsolatedUnderConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
-	var paths sync.Map
+	var contexts sync.Map
 	for i := 0; i < 32; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			password := fmt.Sprintf("OSC_CANARY_%d", i)
-			path, cleanup, err := createGhostConfig("tester", password)
+			migration, err := newOSCMigration(&model.CoreSqlOrder{}, &model.CoreDataSource{}, password, "fixture", "ADD safe INT", "")
 			if err != nil {
-				t.Error("private config creation failed")
+				t.Error(err)
 				return
 			}
-			defer cleanup()
-			if _, duplicate := paths.LoadOrStore(path, true); duplicate {
-				t.Error("concurrent migrations shared credentials")
+			defer migration.close()
+			if _, duplicate := contexts.LoadOrStore(migration.context.Uuid, true); duplicate {
+				t.Error("shared migration context")
 			}
-			body, err := os.ReadFile(path)
-			if err != nil || !bytes.Contains(body, []byte(`"""`+password+`"""`)) {
-				t.Error("private config content did not match this migration")
+			if migration.context.InspectorConnectionConfig.Password != password {
+				t.Error("shared credentials")
 			}
 		}(i)
 	}
@@ -130,15 +107,9 @@ func TestOSCProgressAllowsOnlyValidatedNumericFields(t *testing.T) {
 	}
 }
 
-func TestOSCTLSFilesArePrivateAndInvalidConfigurationsFailClosed(t *testing.T) {
-	path, cleanup, err := createGhostConfig("tester", "canary")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	dir := filepath.Dir(path)
+func TestOSCTLSRemainsStrictAndInvalidConfigurationsFailClosed(t *testing.T) {
 	for _, source := range []*model.CoreDataSource{{Cert: "cert"}, {KeyFile: "key"}, {CAFile: "invalid"}, {Cert: "invalid", KeyFile: "invalid"}} {
-		if err := writeGhostTLS(dir, source); err == nil {
+		if _, err := ghostTLSConfig(source); err == nil {
 			t.Fatal("invalid OSC TLS configuration accepted")
 		}
 	}
@@ -152,25 +123,18 @@ func TestOSCTLSFilesArePrivateAndInvalidConfigurationsFailClosed(t *testing.T) {
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	source := &model.CoreDataSource{IP: "127.0.0.1", Port: 3306, CAFile: string(certPEM), Cert: string(certPEM), KeyFile: string(keyPEM)}
-	if err := writeGhostTLS(dir, source); err != nil {
-		t.Fatal(err)
-	}
-	for _, filename := range []string{"ca.pem", "cert.pem", "key.pem"} {
-		if data, err := os.ReadFile(filepath.Join(dir, filename)); err != nil || len(data) == 0 {
-			t.Fatal("private TLS file missing")
-		}
-	}
-	args, err := ghostArguments(&model.CoreSqlOrder{DataBase: "fixture"}, source, path, "fixture", "ADD COLUMN safe INT", "")
+	migration, err := newOSCMigration(&model.CoreSqlOrder{DataBase: "fixture"}, source, "canary", "fixture", "ADD safe INT", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--ssl ") || strings.Contains(joined, "BEGIN ") || !strings.Contains(joined, filepath.Join(dir, "key.pem")) {
-		t.Fatal("OSC TLS flags exposed PEM or omitted strict TLS")
+	defer migration.close()
+	config := migration.context.InspectorConnectionConfig.TLSConfig()
+	if config == nil || config.InsecureSkipVerify || config.MinVersion < tls.VersionTLS12 || config.ServerName != source.IP || len(config.Certificates) != 1 {
+		t.Fatal("embedded TLS is incomplete or insecure")
 	}
 }
 
-func TestOSCChildOutputAndPersistenceAreSafe(t *testing.T) {
+func TestOSCEmbeddedOutputAndPersistenceAreSafe(t *testing.T) {
 	for _, scenario := range []string{"success", "fail", "oversize", "progress persistence failure", "progress persistence failure after start", "result persistence failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			store := executionHarness(t, 0, nil)
@@ -202,20 +166,23 @@ func TestOSCChildOutputAndPersistenceAreSafe(t *testing.T) {
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
-			mode := "success"
-			if scenario == "fail" || scenario == "oversize" {
-				mode = scenario
+			previousMigration := migrateGhost
+			migrateGhost = func(ctx *base.MigrationContext, writer io.Writer) error {
+				fmt.Fprintln(writer, "password=OSC_CANARY token=OSC_CANARY sql=OSC_CANARY")
+				fmt.Fprintln(writer, "Copy: 1/2 50.0%; Applied: 3; Backlog: 0/1000; OSC_CANARY")
+				if scenario == "oversize" {
+					fmt.Fprintln(writer, strings.Repeat("OSC_CANARY", 120000))
+				}
+				if scenario == "fail" {
+					return fmt.Errorf("OSC_CANARY")
+				}
+				atomic.StoreInt64(&ctx.CutOverCompleteFlag, 1)
+				return nil
 			}
-			t.Setenv("YEARNING_OSC_TEST_CHILD", mode)
-			marker := filepath.Join(t.TempDir(), "config-path")
-			t.Setenv("YEARNING_OSC_TEST_CONFIG_PATH", marker)
-			path, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
+			t.Cleanup(func() { migrateGhost = previousMigration })
 			before := metrics.AuditPersistenceFailuresTotal.Value()
-			err = runOSCGhost(&store.order, &store.source, "OSC_CANARY", "tester", path, "fixture", "ADD COLUMN safe int")
-			if (err == nil) != (scenario == "success") {
+			err := runOSCGhostFixture(&store.order, &store.source, "OSC_CANARY", "tester", "fixture", "ADD COLUMN safe int")
+			if (err == nil) != (scenario == "success" || scenario == "oversize") {
 				t.Fatalf("unexpected result: %v", err)
 			}
 			if err != nil && strings.Contains(err.Error(), "OSC_CANARY") {
@@ -224,11 +191,6 @@ func TestOSCChildOutputAndPersistenceAreSafe(t *testing.T) {
 			if strings.Contains(logs.String()+strings.Join(progress, "\n"), "OSC_CANARY") {
 				t.Fatal("child output leaked to logs or panel")
 			}
-			if configPath, readErr := os.ReadFile(marker); readErr == nil {
-				if _, statErr := os.Stat(string(configPath)); !os.IsNotExist(statErr) {
-					t.Fatal("credentials survived process exit")
-				}
-			}
 			if strings.Contains(scenario, "persistence failure") && metrics.AuditPersistenceFailuresTotal.Value() <= before {
 				t.Fatal("persistence failure was not counted")
 			}
@@ -236,13 +198,13 @@ func TestOSCChildOutputAndPersistenceAreSafe(t *testing.T) {
 				t.Fatal("OSC pre-dispatch guard missing")
 			}
 			want := "unknown"
-			if scenario == "success" {
+			if scenario == "success" || scenario == "oversize" {
 				want = "succeeded"
 			}
 			if store.records[0].AttemptState != want {
 				t.Fatal("OSC outcome did not preserve execution certainty")
 			}
-			if err := runOSCGhost(&store.order, &store.source, "OSC_CANARY", "tester", path, "fixture", "ADD COLUMN safe int"); err == nil {
+			if err := runOSCGhostFixture(&store.order, &store.source, "OSC_CANARY", "tester", "fixture", "ADD COLUMN safe int"); err == nil {
 				t.Fatal("OSC replay was not blocked")
 			}
 		})
@@ -270,7 +232,7 @@ func TestOSCReplicaIDsAreUniqueWhileConcurrentMigrationsRun(t *testing.T) {
 	wg.Wait()
 }
 
-func TestOSCChildCleansCredentialsAndWaitsAfterPanic(t *testing.T) {
+func TestOSCEmbeddedWaitsAfterPersistencePanic(t *testing.T) {
 	store := executionHarness(t, 0, nil)
 	updates := 0
 	_ = workOrderDB().Callback().Update().Replace("gorm:update", func(tx *gorm.DB) {
@@ -280,29 +242,29 @@ func TestOSCChildCleansCredentialsAndWaitsAfterPanic(t *testing.T) {
 		}
 		tx.RowsAffected = 1
 	})
-	t.Setenv("YEARNING_OSC_TEST_CHILD", "success")
-	marker := filepath.Join(t.TempDir(), "config-path")
-	t.Setenv("YEARNING_OSC_TEST_CONFIG_PATH", marker)
-	path, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	stopped := make(chan struct{})
+	previousMigration := migrateGhost
+	migrateGhost = func(ctx *base.MigrationContext, writer io.Writer) error {
+		defer close(stopped)
+		fmt.Fprintln(writer, "Copy: 1/2 50.0%; Applied: 3; Backlog: 0/1000;")
+		<-ctx.GetContext().Done()
+		return ctx.GetContext().Err()
 	}
+	t.Cleanup(func() { migrateGhost = previousMigration })
 	panicked := false
 	func() {
 		defer func() { panicked = recover() != nil }()
-		_ = runOSCGhost(&store.order, &store.source, "OSC_CANARY", "tester", path, "fixture", "ADD COLUMN safe int")
+		_ = runOSCGhostFixture(&store.order, &store.source, "OSC_CANARY", "tester", "fixture", "ADD safe INT")
 	}()
 	if !panicked {
-		t.Fatal("test did not inject its persistence panic")
+		t.Fatal("fixture did not inject persistence panic")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("migration survived persistence panic")
 	}
 	if IsOSCRunning(store.order.WorkId) {
-		t.Fatal("child process survived panic cleanup")
-	}
-	configPath, err := os.ReadFile(marker)
-	if err != nil {
-		t.Fatal("child did not read private config before panic")
-	}
-	if _, err := os.Stat(string(configPath)); !os.IsNotExist(err) {
-		t.Fatal("private config survived panic")
+		t.Fatal("migration remained registered")
 	}
 }

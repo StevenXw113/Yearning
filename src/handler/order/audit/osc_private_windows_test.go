@@ -1,7 +1,7 @@
 package audit
 
 import (
-	"path/filepath"
+	"os"
 	"strings"
 	"testing"
 
@@ -9,12 +9,12 @@ import (
 )
 
 func TestOSCWindowsCredentialsDACL(t *testing.T) {
-	path, cleanup, err := createGhostConfig("tester", "canary")
+	path, err := privateOSCDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
-	for _, target := range []string{filepath.Dir(path), path} {
+	defer os.RemoveAll(path)
+	for _, target := range []string{path} {
 		sd, err := windows.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
 			t.Fatal(err)
@@ -26,7 +26,7 @@ func TestOSCWindowsCredentialsDACL(t *testing.T) {
 		if strings.Count(text, "(A;") != 2 {
 			t.Fatal("credential DACL must contain only current user and SYSTEM")
 		}
-		if target == filepath.Dir(path) {
+		if target == path {
 			control, _, err := sd.Control()
 			if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
 				t.Fatal("credential directory inherits parent ACL")

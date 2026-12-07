@@ -8,32 +8,23 @@ import (
 	"Yearning-go/src/lib/metrics"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
-	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/binary"
 	"engine/api"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"gorm.io/gorm"
 )
 
-// oscRunning 记录正在执行的 gh-ost 进程（key=work_id），供「中止」使用
+// oscRunning owns embedded migrations by work_id, including their shutdown.
 var oscRunning sync.Map
 
 // Concurrent migrations must not reuse gh-ost's default replication client ID.
@@ -43,21 +34,17 @@ var oscReplicaIDs sync.Map
 // gh-ost 一次只迁移一张表，其他 DDL 应选择原生执行。
 var alterStmt = regexp.MustCompile("(?is)^alter\\s+table\\s+(?:`([\\w$]+)`|([\\w$]+))\\s+(.+)$")
 
-// KillOSC 停止 gh-ost：Unix 发 SIGTERM，Windows 终止进程；结果必须人工核对。
-// 返回是否确实存在运行中的 OSC。
+// KillOSC requests cancellation; the worker remains registered until it has stopped.
 func KillOSC(workId string) bool {
-	v, ok := oscRunning.Load(workId)
+	value, ok := oscRunning.Load(workId)
 	if !ok {
 		return false
 	}
-	cmd, ok := v.(*exec.Cmd)
-	if !ok || cmd.Process == nil {
+	migration, ok := value.(*oscMigration)
+	if !ok {
 		return false
 	}
-	if runtime.GOOS == "windows" {
-		return cmd.Process.Kill() == nil
-	}
-	return cmd.Process.Signal(syscall.SIGTERM) == nil
+	return migration.abort()
 }
 
 // IsOSCRunning 判断工单的 gh-ost 是否仍在本进程执行（单实例互斥保证本进程
@@ -67,25 +54,13 @@ func IsOSCRunning(workId string) bool {
 	return ok
 }
 
-// resolveGhOst 返回 gh-ost 可执行文件路径：优先取配置，其次从 PATH 查找，都没有则返回空
-func resolveGhOst() string {
-	name := strings.TrimSpace(model.C.General.GhOstPath)
-	if name == "" {
-		name = "gh-ost"
-	}
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	return ""
-}
-
 // ValidateDDLMethod 同时用于提交和派发，执行方式不随表行数自动切换。
 func ValidateDDLMethod(order *model.CoreSqlOrder, source *model.CoreDataSource) error {
 	switch order.DDLMethod {
 	case "", model.DDLMethodNative:
 		return nil
 	case model.DDLMethodGhost:
-		if _, _, _, reason, ok := oscPlan(order, source); !ok {
+		if _, _, reason, ok := oscPlan(order, source); !ok {
 			return fmt.Errorf("gh-ost 无法执行：%s", reason)
 		}
 		return nil
@@ -95,32 +70,28 @@ func ValidateDDLMethod(order *model.CoreSqlOrder, source *model.CoreDataSource) 
 }
 
 // oscPlan 校验显式选择的 gh-ost 工单，不满足条件时直接拒绝。
-func oscPlan(order *model.CoreSqlOrder, source *model.CoreDataSource) (path, table, alter, reason string, ok bool) {
+func oscPlan(order *model.CoreSqlOrder, source *model.CoreDataSource) (table, alter, reason string, ok bool) {
 	if source == nil || !dbengine.For(source.DBType).Policy().OnlineSchemaChange {
-		return "", "", "", "该数据源不支持 gh-ost", false
+		return "", "", "该数据源不支持 gh-ost", false
 	}
 	if order.Type != vars.DDL {
-		return "", "", "", "非 DDL 工单", false
+		return "", "", "非 DDL 工单", false
 	}
 	statement := strings.TrimSpace(order.SQL)
 	statement = strings.TrimSpace(strings.TrimSuffix(statement, ";"))
 	m := alterStmt.FindStringSubmatch(statement)
 	if m == nil {
-		return "", "", "", "SQL 不是单条 ALTER TABLE 语句", false
-	}
-	path = resolveGhOst()
-	if path == "" {
-		return "", "", "", "未找到 gh-ost 可执行文件，请配置 [General].GhOstPath", false
+		return "", "", "SQL 不是单条 ALTER TABLE 语句", false
 	}
 	table, alter = m[1]+m[2], strings.TrimSpace(m[3])
 	// 只移除语句末尾的一个分号，内部或重复分号仍拒绝。
 	if alter == "" || strings.Contains(alter, ";") {
-		return "", "", "", "SQL 不是单条 ALTER TABLE 语句", false
+		return "", "", "SQL 不是单条 ALTER TABLE 语句", false
 	}
 	if !safeOSCAlter(alter) {
-		return "", "", "", "OSC 仅支持不含字面量和表达式的列及索引定义", false
+		return "", "", "OSC 仅支持不含字面量和表达式的列及索引定义", false
 	}
-	return path, table, alter, "", true
+	return table, alter, "", true
 }
 
 // checkAlter 用审核引擎对 ALTER 做静态审核。
@@ -170,7 +141,7 @@ func checkAlterRecords(order *model.CoreSqlOrder, records []*api.Record) (bool, 
 // RunOSC 异步执行明确选择的 gh-ost 工单。handled=true 表示后台负责收尾；
 // 启动前失败返回 false,error，由调用方收尾，禁止改用原生执行。
 func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, password, actor string, rule *engine.AuditRole) (handled bool, err error) {
-	path, table, alter, reason, ok := oscPlan(order, source)
+	table, alter, reason, ok := oscPlan(order, source)
 	if !ok {
 		return false, fmt.Errorf("gh-ost 无法执行：%s", reason)
 	}
@@ -180,6 +151,14 @@ func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, password, a
 
 	// goroutine 生命周期长于本次请求，按值拷贝工单与数据源，避免引用请求作用域内被复用的对象
 	o, src := *order, *source
+	migration, err := newOSCMigration(&o, &src, password, table, alter, model.C.General.GhOstArgs)
+	if err != nil {
+		return false, err
+	}
+	if _, loaded := oscRunning.LoadOrStore(o.WorkId, migration); loaded {
+		migration.close()
+		return false, errors.New("该工单已有运行中的 OSC")
+	}
 	go func() {
 		start := time.Now()
 		var execErr error
@@ -198,92 +177,63 @@ func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, password, a
 			FinalizeExecution(o.WorkId, execErr)
 		}()
 		slog.Info("osc_execution_started", "order_id", o.WorkId, "source_id", src.SourceId)
-		execErr = runOSCGhost(&o, &src, password, actor, path, table, alter)
+		execErr = runOSCGhost(&o, actor, migration)
 	}()
 	return true, nil
 }
 
-// runOSCGhost keeps credentials private until the child exits and persists only numeric progress.
-func runOSCGhost(order *model.CoreSqlOrder, source *model.CoreDataSource, password, actor, path, table, alter string) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	configPath, cleanup, err := createGhostConfig(source.Username, password)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	if err := writeGhostTLS(filepath.Dir(configPath), source); err != nil {
-		return err
-	}
-	argv, err := ghostArguments(order, source, configPath, table, alter, model.C.General.GhOstArgs)
-	if err != nil {
-		return err
-	}
-	replicaID, releaseReplicaID, err := reserveOSCReplicaID()
-	if err != nil {
-		return err
-	}
-	defer releaseReplicaID()
-	argv = append(argv, "--replica-server-id="+strconv.FormatUint(uint64(replicaID), 10))
-	cmd := exec.CommandContext(ctx, path, argv...)
-	pr, pw := io.Pipe()
-	defer pr.Close()
-	defer pw.Close()
-	cmd.Stdout, cmd.Stderr = pw, pw
+// runOSCGhost persists execution evidence before the library can touch the target DB.
+func runOSCGhost(order *model.CoreSqlOrder, actor string, migration *oscMigration) error {
+	defer oscRunning.Delete(order.WorkId)
+	defer migration.close()
 	marker, err := prepareExecution(workOrderDB(), order, 0, nil)
 	if err != nil {
 		return errors.New("OSC 执行保护校验失败，禁止重复执行，请核对工单记录")
 	}
-	if err := oscUpdate(order.WorkId, "OSC(gh-ost) 已启动"); err != nil {
+	if err := oscUpdate(order.WorkId, "OSC(gh-ost，进程内嵌) 已启动"); err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
-		return errors.New("OSC 进程启动失败")
+	if migration.context.GetContext().Err() != nil {
+		return errOSCAborted
 	}
-	oscRunning.Store(order.WorkId, cmd)
-	defer oscRunning.Delete(order.WorkId)
-	// Cancellation must also run when a persistence callback panics.
-	defer cancel()
-	waitErr := make(chan error, 1)
-	go func() {
-		waitErr <- cmd.Wait()
-		_ = pw.Close()
-	}()
+	done := make(chan error, 1)
+	go func() { done <- migration.migrate() }()
 	waited := false
 	defer func() {
-		cancel()
-		_ = pr.Close()
 		if !waited {
-			<-waitErr
+			migration.abort()
+			<-done
 		}
 	}()
-
-	lastFlush := time.Time{}
-	var progressErr error
-	scanner := bufio.NewScanner(pr)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		if progress := safeOSCProgress(scanner.Text()); progress != "" && time.Since(lastFlush) >= time.Second {
-			lastFlush = time.Now()
-			if progressErr = oscUpdate(order.WorkId, progress); progressErr != nil {
-				cancel()
-				_ = pr.Close()
-				break
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	last := ""
+	flush := func() error {
+		progress := migration.progress.latest()
+		if progress == "" || progress == last {
+			return nil
+		}
+		if err := oscUpdate(order.WorkId, progress); err != nil {
+			return err
+		}
+		last = progress
+		return nil
+	}
+	for !waited {
+		select {
+		case err := <-done:
+			waited = true
+			if err != nil {
+				return err
+			}
+		case <-ticker.C:
+			if err := flush(); err != nil {
+				return err
 			}
 		}
 	}
-	if scanner.Err() != nil {
-		cancel()
-		_ = pr.Close()
-	}
-	werr := <-waitErr
-	waited = true
-	if progressErr != nil {
-		return progressErr
-	}
-	if werr != nil || scanner.Err() != nil {
-		_ = oscUpdate(order.WorkId, "OSC 执行失败，请人工核对执行状态")
-		return errors.New("OSC 执行失败，请人工核对执行状态，禁止自动重试")
+	if err := flush(); err != nil {
+		return err
 	}
 	if err := workOrderDB().Transaction(func(tx *gorm.DB) error {
 		completed := *marker
@@ -303,63 +253,6 @@ func runOSCGhost(order *model.CoreSqlOrder, source *model.CoreDataSource, passwo
 		return oscPersistenceFailure(order.WorkId, "result")
 	}
 	return oscUpdate(order.WorkId, "OSC 执行完成")
-}
-
-func ghostArguments(order *model.CoreSqlOrder, source *model.CoreDataSource, configPath, table, alter, extra string) ([]string, error) {
-	if !safeOSCAlter(alter) {
-		return nil, errors.New("OSC 仅支持不含字面量和表达式的列及索引定义")
-	}
-	argv := []string{
-		"--host", source.IP,
-		"--port", strconv.Itoa(source.Port),
-		"--conf", configPath,
-		"--serve-socket-file", filepath.Join(filepath.Dir(configPath), "control.sock"),
-		"--database", order.DataBase,
-		"--table", table,
-		"--alter", alter,
-		"--allow-on-master", // 数据源通常直连主库，需显式允许
-		"--assume-rbr",      // 假定 binlog_format=ROW（非 ROW 时 gh-ost 无法迁移）
-		"--execute",
-	}
-	if source.CAFile != "" || source.Cert != "" || source.KeyFile != "" {
-		argv = append(argv, "--ssl")
-		for _, entry := range [][2]string{{"--ssl-ca", "ca.pem"}, {"--ssl-cert", "cert.pem"}, {"--ssl-key", "key.pem"}} {
-			if entry[0] == "--ssl-ca" && source.CAFile == "" || entry[0] != "--ssl-ca" && source.Cert == "" {
-				continue
-			}
-			argv = append(argv, entry[0], filepath.Join(filepath.Dir(configPath), entry[1]))
-		}
-	}
-	parts := strings.Fields(extra)
-	for i := 0; i < len(parts); i++ {
-		option, value, hasValue := strings.Cut(parts[i], "=")
-		switch option {
-		case "--skip-port-validation", "--skip-foreign-key-checks", "--skip-metadata-lock-check", "--exact-rowcount", "--concurrent-rowcount", "--panic-on-warnings":
-			if hasValue && value != "true" && value != "false" {
-				return nil, errors.New("OSC 附加参数无效")
-			}
-			argv = append(argv, parts[i])
-		case "--chunk-size", "--dml-batch-size", "--max-lag-millis", "--default-retries", "--cut-over-lock-timeout-seconds", "--max-load", "--critical-load":
-			if !hasValue {
-				i++
-				if i >= len(parts) {
-					return nil, errors.New("OSC 附加参数缺少值")
-				}
-				value = parts[i]
-			}
-			if option == "--max-load" || option == "--critical-load" {
-				if !ghostLoadPattern.MatchString(value) {
-					return nil, errors.New("OSC 负载参数无效")
-				}
-			} else if n, err := strconv.ParseUint(value, 10, 32); err != nil || n == 0 {
-				return nil, errors.New("OSC 数值参数无效")
-			}
-			argv = append(argv, option+"="+value)
-		default:
-			return nil, errors.New("OSC 附加参数不在安全白名单中")
-		}
-	}
-	return argv, nil
 }
 
 // oscUpdate 更新工单的 OSC 面板内容（工单详情的 osc 面板通过 WS 轮询该字段）
@@ -404,53 +297,6 @@ func safeOSCProgress(line string) string {
 		return ""
 	}
 	return fmt.Sprintf("Copy: %d/%d %.1f%%; Applied: %d; Backlog: %d/%d", values[0], values[1], percent, values[2], values[3], values[4])
-}
-
-func createGhostConfig(username, password string) (string, func(), error) {
-	for _, value := range []string{username, password} {
-		if strings.ContainsAny(value, "\r\n\x00") || strings.Contains(value, "${") {
-			return "", nil, errors.New("OSC 凭据包含配置文件不支持的字符")
-		}
-	}
-	dir, err := privateOSCDir()
-	if err != nil {
-		return "", nil, errors.New("OSC 私有凭据目录创建失败")
-	}
-	cleanup := func() {
-		if err := os.RemoveAll(dir); err != nil {
-			slog.Error("osc_credentials_cleanup_failed")
-		}
-	}
-	path := filepath.Join(dir, "client.ini")
-	// gh-ost v1.1.11 uses go-ini: triple quotes preserve punctuation and whitespace.
-	data := "[client]\nuser = \"\"\"" + username + "\"\"\"\npassword = \"\"\"" + password + "\"\"\"\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		cleanup()
-		return "", nil, errors.New("OSC 私有凭据写入失败")
-	}
-	return path, cleanup, nil
-}
-
-func writeGhostTLS(dir string, source *model.CoreDataSource) error {
-	if (source.Cert == "") != (source.KeyFile == "") {
-		return errors.New("OSC TLS 客户端证书配置不完整")
-	}
-	if source.CAFile != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(source.CAFile)) {
-		return errors.New("OSC TLS CA 无效")
-	}
-	if source.Cert != "" {
-		if _, err := tls.X509KeyPair([]byte(source.Cert), []byte(source.KeyFile)); err != nil {
-			return errors.New("OSC TLS 客户端证书无效")
-		}
-	}
-	for _, entry := range [][2]string{{"ca.pem", source.CAFile}, {"cert.pem", source.Cert}, {"key.pem", source.KeyFile}} {
-		if entry[1] != "" {
-			if err := os.WriteFile(filepath.Join(dir, entry[0]), []byte(entry[1]), 0600); err != nil {
-				return errors.New("OSC TLS 私有文件写入失败")
-			}
-		}
-	}
-	return nil
 }
 
 func reserveOSCReplicaID() (uint32, func(), error) {

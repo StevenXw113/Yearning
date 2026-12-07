@@ -43,7 +43,7 @@ docker compose up -d frontend
 - 前端容器启动时把 `yearning` 解析成 IP，后端重建换 IP 后要 `docker compose restart frontend`，否则 502。
 - 引擎与后端同网络，地址由 `RPC_ADDR` 环境变量给（默认 `yearning-engine:13307`），容器名必须一致。
 - 引擎默认不认证；跨不信任网络时设 `RPC_TOKEN`（后端）与 `ENGINE_AUTH_TOKEN`（引擎）为同一随机串。
-- 后端镜像已内置 `gh-ost`。DDL 默认原生执行，MySQL 工单可明确选择 gh-ost，执行方式随工单保存。
+- `gh-ost` 已作为 Go 库编入后端，无需安装外部可执行文件。DDL 默认原生执行，MySQL 工单可明确选择 gh-ost，执行方式随工单保存。
 - 前端构建用 pnpm（`front/pnpm-lock.yaml`）；镜像加速走 `/etc/docker/daemon.json` 的 `registry-mirrors`。
 - 生产建议前置 Nginx + HTTPS 指向 `127.0.0.1:8000`，并把 `FRONT_BIND_ADDR` 改为 `127.0.0.1`。
 

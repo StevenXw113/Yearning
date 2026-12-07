@@ -134,12 +134,12 @@ func DelayKill(c yee.Context) (err error) {
 	}
 	// 终止两类目标：
 	//  - 审核中/等待执行(2/5)的延迟工单：直接置为失败(4)
-	//  - 正在执行的 OSC(gh-ost)：停止进程，保留结果未知保护；工单状态由执行链路
+	//  - 正在执行的 OSC(gh-ost)：取消迁移上下文，保留结果未知保护；工单状态由执行链路
 	//    的 FinalizeExecution 落到 4，这里不抢写
 	msg, killed := delayKill(u.WorkId)
 	if KillOSC(u.WorkId) {
 		killed = true
-		msg = "已向 gh-ost 发送中止指令，gh-ost 退出后工单将标记为执行失败"
+		msg = "已向 gh-ost 发送中止指令，迁移停止后工单将标记为执行失败"
 	}
 	if !killed {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_TERMINABLE)))

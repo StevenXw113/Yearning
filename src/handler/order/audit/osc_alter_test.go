@@ -31,12 +31,15 @@ func TestOSCAlterArgumentsRejectValuesAndExpressions(t *testing.T) {
 		"",
 	} {
 		t.Run(strings.ReplaceAll(alter, "\x00", "NUL"), func(t *testing.T) {
-			args, err := ghostArguments(&model.CoreSqlOrder{DataBase: "fixture"}, &model.CoreDataSource{}, "private.ini", "fixture", alter, "")
+			args, err := newOSCMigration(&model.CoreSqlOrder{DataBase: "fixture"}, &model.CoreDataSource{}, "password", "fixture", alter, "")
 			if err == nil || args != nil {
-				t.Fatal("unsafe ALTER reached process arguments")
+				t.Fatal("unsafe ALTER reached embedded migration")
 			}
 			if strings.Contains(err.Error(), "SECRET_CANARY") || strings.Contains(err.Error(), "123456") {
 				t.Fatal("rejection exposed an ALTER value")
+			}
+			if args != nil {
+				args.close()
 			}
 		})
 	}
@@ -59,9 +62,12 @@ func TestOSCAlterArgumentsRetainOrdinaryColumnAndIndexDDL(t *testing.T) {
 		"ALTER INDEX idx_payload INVISIBLE",
 	} {
 		t.Run(alter, func(t *testing.T) {
-			args, err := ghostArguments(&model.CoreSqlOrder{DataBase: "fixture"}, &model.CoreDataSource{}, "private.ini", "fixture", alter, "")
-			if err != nil || len(args) == 0 {
+			args, err := newOSCMigration(&model.CoreSqlOrder{DataBase: "fixture"}, &model.CoreDataSource{}, "password", "fixture", alter, "")
+			if err != nil || args == nil {
 				t.Fatalf("ordinary metadata-only ALTER rejected: %v", err)
+			}
+			if args != nil {
+				args.close()
 			}
 		})
 	}

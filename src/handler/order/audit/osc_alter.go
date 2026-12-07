@@ -21,8 +21,8 @@ var oscMetadataAlter = regexp.MustCompile(`(?i)^(?:` +
 	`rename\s+(?:index|key)\s+` + oscIdentifier + `\s+to\s+` + oscIdentifier + `|` +
 	`alter\s+index\s+` + oscIdentifier + `\s+(?:visible|invisible)` + `)$`)
 
-// gh-ost exposes --alter to process observers. Only metadata-only forms may cross that boundary.
-// Definitions containing values, comments or expressions use the ordinary engine instead.
+// Preserve the existing OSC statement scope when embedding gh-ost.
+// Definitions with literals or expressions require an explicitly native order.
 func safeOSCAlter(alter string) bool {
 	if len(alter) == 0 || len(alter) > 16384 {
 		return false

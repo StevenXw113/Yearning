@@ -91,7 +91,7 @@ docker build -f engine/Dockerfile          -t yearning-engine:1.0.0 ./engine   #
 ```
 
 - 前端：`node:24-alpine` 用 pnpm 构建（`pnpm-lock.yaml`，Vite 8 要求 Node ≥20.19/22.12）→ `nginx:1.27-alpine` 托管，`EXPOSE 80`。
-- 后端：`golang:1.27` 编译 → `alpine:3.20`；`go:embed` 目录只放占位页，页面由前端镜像提供；镜像内附带 `gh-ost`（OSC 用）。
+- 后端：`golang:1.27` 编译 → `alpine:3.20`；`go:embed` 目录只放占位页，页面由前端镜像提供；`gh-ost` 作为 Go 库编入后端（OSC 用）。
 - 引擎：`golang:1.27` 编译 → distroless，`EXPOSE 13307`，**无 shell，只能看日志**。
 - 构建加速：`--build-arg NPM_REGISTRY=https://registry.npmmirror.com`、`--build-arg GOPROXY_URL=https://goproxy.cn,direct`（默认已开启）。
 - ARM64：三个镜像都加 `--platform linux/arm64`（用 `docker buildx build`）。
@@ -154,7 +154,7 @@ cp /path/to/Yearning/docker/conf.toml ./conf.toml && chmod 644 ./conf.toml
 [General]
 LogLevel = "info"
 RpcToken = ""            # 与 ENGINE_AUTH_TOKEN 一致才启用引擎认证
-GhOstPath = ""          # MySQL 工单可选 gh-ost；留空从 PATH 查找（镜像已内置）
+GhOstArgs = ""          # MySQL 工单可选内嵌 gh-ost；只接受白名单参数
 ArchiveDays = 0          # >0 时归档终态工单与查询日志
 ```
 
