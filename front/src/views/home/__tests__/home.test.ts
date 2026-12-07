@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
@@ -20,7 +21,7 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
 });
-const plugins = [Antd, i18n, router];
+const plugins = [Antd, i18n, router, createPinia()];
 const banner: DashboardBanner = {
   order: 12345,
   query: 500,

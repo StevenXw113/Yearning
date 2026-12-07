@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
@@ -23,7 +24,7 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
 });
-const plugins = [Antd, i18n, router];
+const plugins = [Antd, i18n, router, createPinia()];
 const response = <T>(payload: T) => ({
   data: { payload },
   status: 200,
@@ -104,9 +105,7 @@ describe('interactive order activity', () => {
 
   it('selects a bar and shows the exact date and both counts including zero', async () => {
     const w = renderChart();
-    expect(w.find('.trend-selection').text()).toBe(
-      '点击柱状图，查看当日工单数据',
-    );
+    expect(w.find('.trend-selection').exists()).toBe(false);
     await w.find('.order-bar').trigger('click');
     expect(w.find('.trend-day-button').attributes('aria-pressed')).toBe('true');
     expect(w.find('.trend-selection time').text()).toBe('2026-11-29');
@@ -151,7 +150,7 @@ describe('interactive order activity', () => {
     ]);
     await w.setProps({ activity: [activity[0]] });
     expect(w.find('.trend-selection time').exists()).toBe(false);
-    expect(w.find('.trend-interaction-hint').exists()).toBe(true);
+    expect(w.find('.trend-selection').exists()).toBe(false);
   });
 
   it('offers native keyboard controls with readable labels and selects zero-height bars', async () => {

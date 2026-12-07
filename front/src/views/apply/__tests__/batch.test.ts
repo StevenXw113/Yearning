@@ -14,7 +14,10 @@ import {
   checkSQLS,
 } from '@/apis/orderPostApis';
 
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }));
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => ({ query: {} }),
+}));
 vi.mock('@/apis/engines', () => ({ getEngines: vi.fn() }));
 vi.mock('@/apis/source', () => ({
   querySourceList: vi.fn(),
@@ -26,6 +29,8 @@ vi.mock('@/apis/orderPostApis', () => ({
   executeBatchOrder: vi.fn(),
   checkSQLS: vi.fn(),
 }));
+vi.mock('@/components/objectInspector/objectInspector.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/components/objectInspector/executionPlan.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/components/editor/editor.vue', () => ({
   default: defineComponent({
     name: 'Editor',

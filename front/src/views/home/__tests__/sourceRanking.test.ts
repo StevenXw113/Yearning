@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
@@ -27,7 +28,7 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
 });
-const plugins = [Antd, i18n, router];
+const plugins = [Antd, i18n, router, createPinia()];
 
 describe('data source ranking', () => {
   it('shows the ten highest counts without mutating API data; bars use the leader as baseline', () => {

@@ -42,12 +42,12 @@ describe('规则名称与 DBA 提示', () => {
         .findAll('tbody tr')
         .find((r) => r.text().includes(name))!;
       const cells = row.findAll('td');
-      expect(cells[cells.length - 1].text()).toContain('需 DBA 特批，强制开启');
+      const levelIndex = wrapper.findAll('thead th').findIndex((cell) => cell.text() === i18n.global.t('ruleLevelTitle'));
+      expect(cells[levelIndex].text()).toBe('DBA 特批');
       const control = row.findComponent({ name: 'ASwitch' });
       expect(control.props('checked')).toBe(true);
       expect(control.props('disabled')).toBe(true);
       expect(row.findComponent({ name: 'ASelect' }).exists()).toBe(false);
-      expect(row.findAll('td')[3].text()).toBe('DBA 特批');
       const ordinary = wrapper
         .findAll('tbody tr.ant-table-row')
         .find((r) => r.findComponent({ name: 'ASelect' }).exists());

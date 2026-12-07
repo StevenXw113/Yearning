@@ -202,8 +202,8 @@ describe('execution results', () => {
       dbType,
     );
     const cells = wrapper.find('tbody tr').findAll('td');
-    expect(cells[1].text()).toBe(state);
-    expect(cells[2].text()).toBe(count);
+    expect(cells[2].text()).toBe(state);
+    expect(cells[3].text()).toBe(count);
     wrapper.unmount();
   });
 
