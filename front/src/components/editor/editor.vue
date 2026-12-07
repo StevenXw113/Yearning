@@ -32,6 +32,7 @@
       $t('query.editor.text2sql')
     }}</a-button>
     <a-button @click="btnSetValue">{{ $t('query.editor.beauty') }}</a-button>
+    <slot name="actions" />
   </div>
 </template>
 

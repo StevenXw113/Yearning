@@ -51,6 +51,12 @@ func BatchExecute(c yee.Context) (err error) {
 			results = append(results, r)
 			break
 		}
+		if err := checkPreparedSQL(o); err != nil {
+			r.Ok = false
+			r.Msg = "批次已停止：" + err.Error()
+			results = append(results, r)
+			break
+		}
 		if o.Status == model.OrderStatusFailed || o.Status == model.OrderStatusExecuting {
 			r.Ok = false
 			r.Msg = "批次已停止：该工单执行失败或仍在执行，请处理后再继续"
@@ -93,7 +99,7 @@ func BatchExecute(c yee.Context) (err error) {
 			FinalizeExecution(o.WorkId, nil)
 		} else {
 			// OSC 在后台跑，等其完成后再触发批次，避免后续明细先于变更完成。
-			r.Msg = "OSC(gh-ost) 已在后台启动，进度见该工单详情「OSC」面板"
+			r.Msg = "gh-ost 已在后台启动，进度见该工单详情「执行进度」页签；完成后可继续执行批次"
 			results = append(results, r)
 			break
 		}

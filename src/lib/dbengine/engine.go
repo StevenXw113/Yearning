@@ -121,6 +121,8 @@ type Engine interface {
 	RoleToDefinition(role *api.AuditRole) (*ruleset.Definition, error)
 
 	// ---- 元数据 ----
+	ObjectTabs() []string
+	InspectObject(ctx context.Context, src *model.CoreDataSource, request ObjectRequest) (*ObjectDetail, error)
 	// ListDatabases 列出库。hideExcluded 为真时按数据源的排除库列表过滤。
 	ListDatabases(ctx context.Context, src *model.CoreDataSource, hideExcluded bool) ([]string, error)
 	// ListCollections 列出某库下的表/集合/键。

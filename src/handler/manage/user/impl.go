@@ -57,12 +57,22 @@ func SuperUserEdit(u *CommonUserPost) common.Resp {
 
 func SuperUserRegister(u *CommonUserPost) common.Resp {
 	var unique model.CoreAccount
-	if err := model.DB().Where("username = ?", u.Username).Select("username").First(&unique).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
-		return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ER_USER_REGUSTER))
+	err := model.DB().Where("username = ?", u.Username).Select("username").First(&unique).Error
+	if err == nil {
+		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_USER_REGUSTER))
 	}
-	u.Password = factory.DjangoEncrypt(u.Password, string(factory.GetRandom()))
-	u.CoreAccount.IsRecorder = 2
-	model.DB().Create(&u.CoreAccount)
-	model.DB().Create(&model.CoreGrained{Username: u.Username, Group: factory.EmptyGroup()})
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
+	account := model.CoreAccount{
+		Username: u.Username, Password: factory.DjangoEncrypt(u.Password, string(factory.GetRandom())),
+		RealName: u.RealName, Department: u.Department, Email: u.Email, IsRecorder: 2,
+	}
+	if u.Password == "" {
+		return common.ERR_COMMON_TEXT_MESSAGE("密码不能为空")
+	}
+	if err := model.CreateAccount(&account); err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.USER_REGUSTER_SUCCESS))
 }

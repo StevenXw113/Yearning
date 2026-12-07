@@ -13,6 +13,9 @@ export interface EngineDescriptor {
   indexes: boolean;
   recovery: string;
   affect_unit: string;
+  online_schema_change: boolean;
+  object_tabs: string[];
+  explain: boolean;
 }
 
 export function getEngines() {

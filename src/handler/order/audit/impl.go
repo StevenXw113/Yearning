@@ -36,14 +36,15 @@ var (
 )
 
 type Confirm struct {
-	WorkId   string `json:"work_id"`
-	BatchId  string `json:"batch_id"`
-	Page     int    `json:"page"`
-	Flag     int    `json:"flag"`
-	Text     string `json:"text"`
-	Tp       string `json:"tp"`
-	SourceId string `json:"source_id"`
-	Delay    string `json:"delay"`
+	SQLRevision *uint  `json:"sql_revision"`
+	WorkId      string `json:"work_id"`
+	BatchId     string `json:"batch_id"`
+	Page        int    `json:"page"`
+	Flag        int    `json:"flag"`
+	Text        string `json:"text"`
+	Tp          string `json:"tp"`
+	SourceId    string `json:"source_id"`
+	Delay       string `json:"delay"`
 }
 
 func (e *Confirm) GetTPL() []flow.Tpl {
@@ -68,12 +69,16 @@ func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
 	if order == nil || order.WorkId == "" || len(from) == 0 {
 		return false
 	}
+	if checkPreparedSQL(order) != nil {
+		return false
+	}
 	if err := ensureOrderDBARequirement(order); err != nil || !dbaApprovalSatisfied(order) {
 		return false
 	}
 	// DBA 特批条件同时写进 UPDATE 谓词，避免内存快照过期导致审批与执行竞态。
 	res := workOrderDB().Model(&model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", order.WorkId, from).
+		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", order.SQLRevision).
 		Updates(map[string]interface{}{
 			"status":       model.OrderStatusExecuting,
 			"execute_time": time.Now().Format("2006-01-02 15:04"),
@@ -119,6 +124,9 @@ func FinalizeExecution(workId string, execErr error) {
 // 返回 oscAsync=true 表示 gh-ost 已在后台启动（此时 err 必为 nil），调用方不得再动
 // 工单状态（收尾由 OSC 的后台 goroutine 完成），应向用户返回「已启动」类文案。
 func executeClaimedOrder(order *model.CoreSqlOrder, actor string, from ...int) (oscAsync bool, err error) {
+	if err := checkPreparedSQL(order); err != nil {
+		return false, err
+	}
 	if err := ensureOrderDBARequirement(order); err != nil {
 		return false, err
 	}
@@ -153,6 +161,9 @@ func ExecuteOrder(u *Confirm, user string) common.Resp {
 
 	if order.WorkId == "" {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
+	}
+	if order.NeedsDBAInput && (u.SQLRevision == nil || *u.SQLRevision != order.SQLRevision) {
+		return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本已变化，请刷新并核对当前 SQL 后执行")
 	}
 	// 对外执行入口只受理「已审批通过、等待执行」(status=5)的工单。
 	// 不允许 status=2（审核中）从这里执行——那等于让申请人绕过审批直接执行；
@@ -217,6 +228,21 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	if order == nil || order.WorkId == "" {
 		return false, errors.New(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
+	if err := checkPreparedSQL(order); err != nil {
+		return false, err
+	}
+	if order.NeedsDBAInput {
+		var current model.CoreSqlOrder
+		if err := workOrderDB().Where("work_id = ?", order.WorkId).First(&current).Error; err != nil {
+			return false, errors.New("无法核实当前 SQL 修订版本，禁止派发")
+		}
+		if err := checkPreparedSQL(&current); err != nil {
+			return false, err
+		}
+		if current.Status != model.OrderStatusExecuting || current.SQLRevision != order.SQLRevision {
+			return false, errors.New("工单未获得当前 SQL 版本的执行权")
+		}
+	}
 	start := time.Now()
 	defer func() {
 		panicked := recover()
@@ -241,6 +267,14 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}()
 	if err := workOrderDB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
 		return false, fmt.Errorf("读取工单数据源失败: %w", err)
+	}
+	if err := ValidateDDLMethod(order, &source); err != nil {
+		return false, err
+	}
+	if order.NeedsDBAInput {
+		if err := dba.ValidateSQLOrderType(dbengine.For(source.DBType).Kind(), order.SQL, order.Type); err != nil {
+			return false, err
+		}
 	}
 	// Recheck the actual content before gh-ost, engine connections or dispatch.
 	if err := syncDBARequirement(order, &source); err != nil {
@@ -280,11 +314,9 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	default:
 		return false, errors.New("数据源引擎未声明执行保护策略，禁止派发")
 	}
-	// gh-ost 接管后在后台执行和收尾，其余变更交给引擎。
-	if policy.OnlineSchemaChange {
-		if handled, oscErr := RunOSC(order, &source, wireSource.Password, actor, rule); handled {
-			return true, oscErr
-		}
+	// gh-ost 仅按工单明确选择执行，失败时禁止改用原生执行。
+	if order.DDLMethod == model.DDLMethodGhost {
+		return RunOSC(order, &source, wireSource.Password, actor, rule)
 	}
 
 	client, err := workOrderClient()
@@ -359,7 +391,8 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 // marker must commit before dispatch, and survives any failure to store the reply.
 func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *api.AuditRole) (*model.CoreSqlRecord, error) {
 	marker := &model.CoreSqlRecord{
-		WorkId: order.WorkId, SQL: order.SQL, State: "unknown", ExecutionState: "unknown", AttemptState: "unknown",
+		SQLRevision: order.SQLRevision,
+		WorkId:      order.WorkId, SQL: order.SQL, State: "unknown", ExecutionState: "unknown", AttemptState: "unknown",
 		Time: time.Now().Format("2006-01-02 15:04"),
 	}
 	version, namespace := dbengine.RuleSnapshot(dbengine.For(kind), rules)
@@ -440,7 +473,7 @@ func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep 
 	rollbacks := make([]model.CoreRollback, 0)
 	if rep != nil {
 		for _, r := range rep.Records {
-			record := model.CoreSqlRecord{WorkId: order.WorkId, Time: time.Now().Format("2006-01-02 15:04")}
+			record := model.CoreSqlRecord{WorkId: order.WorkId, SQLRevision: order.SQLRevision, Time: time.Now().Format("2006-01-02 15:04")}
 			if r != nil {
 				if len(r.Findings) > 0 {
 					data, err := json.Marshal(r.Findings)
@@ -491,7 +524,7 @@ func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep 
 			if execErr != nil && result.Error == "" {
 				result.Error = execErr.Error()
 			}
-			saved := tx.Model(marker).Select("sql", "state", "affectrow", "time", "error", "execution_state", "affected", "affected_known", "affect_unit", "attempt_state", "rule_version", "rules_snapshot", "findings", "plan").Updates(&result)
+			saved := tx.Model(marker).Select("sql", "sql_revision", "state", "affectrow", "time", "error", "execution_state", "affected", "affected_known", "affect_unit", "attempt_state", "rule_version", "rules_snapshot", "findings", "plan").Updates(&result)
 			if saved.Error != nil {
 				return saved.Error
 			}
@@ -728,6 +761,12 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 	if od.WorkId == "" {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
+	if od.NeedsDBAInput && (u.SQLRevision == nil || *u.SQLRevision != od.SQLRevision) {
+		return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本已变化，请刷新并核对当前 SQL 后标记完成")
+	}
+	if err := checkPreparedSQL(&od); err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
 	if err := ensureOrderDBARequirement(&od); err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
@@ -745,6 +784,7 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 	// 状态迁移带原状态守卫，与撤销/执行等并发操作互斥
 	res := model.DB().Model(model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", u.WorkId, []int{model.OrderStatusAuditing, model.OrderStatusFailed, model.OrderStatusWaiting}).
+		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", od.SQLRevision).
 		Updates(map[string]interface{}{"status": model.OrderStatusFinished, "execute_time": time.Now().Format("2006-01-02 15:04")})
 	if res.Error != nil || res.RowsAffected != 1 {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_MARKABLE))
@@ -776,6 +816,13 @@ func moveToWaiting(workId string) bool {
 }
 
 func MultiAuditOrder(req *Confirm, user string) common.Resp {
+	var reviewed model.CoreSqlOrder
+	if err := workOrderDB().Where("work_id = ?", req.WorkId).First(&reviewed).Error; err != nil {
+		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
+	}
+	if reviewed.NeedsDBAInput && (req.SQLRevision == nil || *req.SQLRevision != reviewed.SQLRevision || reviewed.Status != model.OrderStatusAuditing || reviewed.CurrentStep != req.Flag) {
+		return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本或审批层级已变化，请刷新并核对当前 SQL 后重新审批")
+	}
 	if assigned, isExecute, ok := isNotIdempotent(req, user); ok {
 		if isExecute {
 			// 末级审批通过：带延迟执行时间(delay!='none')的工单进入"等待延迟执行"(status=5)，
@@ -785,8 +832,20 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 			if od.WorkId == "" {
 				return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 			}
+			if od.NeedsDBAInput && (req.SQLRevision == nil || *req.SQLRevision != od.SQLRevision) {
+				return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本已变化，请刷新并核对当前 SQL 后重新审批")
+			}
+			if od.NeedsDBAInput && !od.SQLReady {
+				return finishExampleApproval(&od, user, req.Flag)
+			}
+			if od.NeedsDBAInput && od.SQLPreparedBy == user {
+				return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订人不能进行最终审批，请由审批链中的其他审批人确认")
+			}
 			if err := bindOrderApproval(&od, user, req.Flag); err != nil {
 				return common.ERR_COMMON_MESSAGE(err)
+			}
+			if od.NeedsDBAInput {
+				return finishExampleApproval(&od, user, req.Flag)
 			}
 			// 项目级工单（批量）不默认自动执行：末级审批通过后统一停在「等待执行」(status=5)，
 			// 由人工逐条执行或在批次页手动批量执行，避免审批通过瞬间多条子工单同时压向数据库
@@ -824,6 +883,7 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 		// （审批层级与请求一致），重放已通过的层级、推进已终结的工单都会命中 0 行
 		res := model.DB().Model(model.CoreSqlOrder{}).
 			Where("work_id =? AND `status` =? AND current_step =?", req.WorkId, model.OrderStatusAuditing, req.Flag).
+			Where("sql_revision = ?", reviewed.SQLRevision).
 			Updates(&model.CoreSqlOrder{CurrentStep: req.Flag + 1, Assigned: strings.Join(assigned, ",")})
 		if res.Error != nil || res.RowsAffected != 1 {
 			return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))

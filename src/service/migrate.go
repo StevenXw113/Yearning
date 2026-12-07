@@ -250,6 +250,15 @@ func Migrate() {
 
 func UpdateData() {
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_CHECKING_UPDATE))
+	// Permissions now live in role groups; the obsolete required column blocks new accounts.
+	if model.DB().Migrator().HasColumn(&model.CoreAccount{}, "role") {
+		if err := model.DB().Migrator().DropColumn(&model.CoreAccount{}, "role"); err != nil {
+			panic(fmt.Errorf("删除账户废弃 role 字段失败: %w", err))
+		}
+	}
+	if err := model.DB().AutoMigrate(&model.CoreAccount{}); err != nil {
+		panic(fmt.Errorf("账户结构升级失败: %w", err))
+	}
 	autoMigrate(coreModels...)
 	if err := migratePostgresRuleIDs(); err != nil {
 		panic(fmt.Errorf("PostgreSQL 规则编号迁移失败: %w", err))
@@ -351,7 +360,7 @@ var coreModels = []any{
 	&model.CoreCustomRule{},
 	&model.CoreWorkflowDetail{}, &model.CoreOrderComment{}, &model.CoreRules{},
 	&model.CoreTotalTickets{}, &model.CoreRuleSetHistory{},
-	&model.CoreOrderRelevant{},
+	&model.CoreOrderRelevant{}, &model.CoreSqlRevision{},
 	// Archive tables must gain the same columns on install and startup upgrades.
 	&model.CoreSqlOrderArchive{}, &model.CoreSqlRecordArchive{}, &model.CoreRollbackArchive{},
 	&model.CoreOrderCommentArchive{}, &model.CoreWorkflowDetailArchive{}, &model.CoreQueryRecordArchive{},

@@ -357,10 +357,13 @@ func FetchSQLInfo(c yee.Context) (err error) {
 		return denyOrder(c)
 	}
 	var sql model.CoreSqlOrder
-	model.DB().Select("`sql`").Where("work_id =?", workId).First(&sql)
+	if err := model.DB().Where("work_id =?", workId).First(&sql).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	user := new(factory.Token).JwtParse(c).Username
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
 		"sqls":              sql.SQL,
+		"order":             sql,
 		"can_approve_dba":   permission.NewPermissionService(model.DB()).CanApproveDBA(user),
 		"can_operate_order": common.IsOrderRelated(workId, user),
 	}))

@@ -308,6 +308,13 @@ func runRedisCommandWithContextBudget(getClient func(context.Context, int) (mode
 		return nil, err
 	}
 	q := redisQueryWithLimit(c.Name, args, res, insulateWordList, b.MaxRows+1)
+	if c.Name == "XRANGE" {
+		if entries, ok := res.([]interface{}); ok && len(entries) > 0 {
+			if entry, ok := entries[len(entries)-1].([]interface{}); ok && len(entry) > 0 {
+				q.NextCursor = fmt.Sprint(entry[0])
+			}
+		}
+	}
 	if uint64(len(q.Data)) > b.MaxRows {
 		return nil, errors.New("Redis query reply exceeds row budget")
 	}

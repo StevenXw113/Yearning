@@ -44,13 +44,13 @@ ArchiveDays = 0
 LogLevel = "info"  # debug,info,warn,error
 Lang = "en_US"  # en_US,zh_CN
 
-# 在线表结构变更(OSC)：表行数估算 >= OscMinRows 的大表 ALTER 改由 gh-ost 执行，
-# 迁移进度实时显示在工单详情的「OSC」面板。OscMinRows <= 0 表示关闭（走引擎原生执行）。
-OscMinRows = 0
+# 默认使用数据源原生执行；MySQL DDL 工单可明确选择 gh-ost 在线变更。
+# gh-ost 的实际复制进度显示于工单详情「执行进度」，不可用或校验失败时拒绝执行。
 # gh-ost 可执行文件路径；留空则从 PATH 中查找 gh-ost
 GhOstPath = ""
 # gh-ost 附加参数（空格分隔），按环境补充。例如数据源账号无 performance_schema 权限时：
-#   GhOstArgs = "--skip-metadata-lock-check"
+# 通过端口映射连接时，MySQL @@port 与连接端口可能不同，可显式设置：
+#   GhOstArgs = "--skip-port-validation"
 GhOstArgs = ""
 
 [Oidc]

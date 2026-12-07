@@ -47,7 +47,7 @@ func cronTabDelayOrder() {
 		// delay 为 'YYYY-MM-DD HH:MM' 到点即执行；delay='manual' 是人工执行、
 		// 'handled' 是人工处理模式（DBA 自行处理），都必须排除
 		model.DB().Model(model.CoreSqlOrder{}).
-			Where("`status` =? AND `delay` != 'none' AND `delay` != 'manual' AND `delay` != 'handled' AND `delay` <= ?", model.OrderStatusWaiting, now).
+			Where("`status` =? AND needs_dba_input = false AND `delay` != 'none' AND `delay` != 'manual' AND `delay` != 'handled' AND `delay` <= ?", model.OrderStatusWaiting, now).
 			Find(&orders)
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, 4)

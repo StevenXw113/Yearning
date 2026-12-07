@@ -16,6 +16,9 @@ const autoTaskActor = "AutoTask Robot"
 // goAutoTask 自动任务后台执行:DML 提交请求不再同步等引擎 Exec(最长 5 分钟),
 // 提交响应本就不依赖执行结果。goroutine 内兜 recover,panic 不至拖垮进程。
 func goAutoTask(order *model.CoreSqlOrder, length int) {
+	if order == nil || order.NeedsDBAInput {
+		return
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -27,6 +30,9 @@ func goAutoTask(order *model.CoreSqlOrder, length int) {
 }
 
 func autoTask(order *model.CoreSqlOrder, length int) {
+	if order == nil || order.NeedsDBAInput {
+		return
+	}
 	var autoTask model.CoreAutoTask
 	var source model.CoreDataSource
 	if err := model.DB().Model(model.CoreAutoTask{}).

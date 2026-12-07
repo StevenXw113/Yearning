@@ -62,8 +62,13 @@ export function querySchemaList(source_id: string, hide?: boolean) {
   });
 }
 
-export function queryTableList(source_id: string, schema: string) {
+export function queryTableList(
+  source_id: string,
+  schema: string,
+  local = false,
+) {
   return request.get<Res<string[]>>(`${COMMON_URI}/fetch/table`, {
+    feedback: local ? 'local' : undefined,
     params: {
       source_id: source_id,
       data_base: schema,

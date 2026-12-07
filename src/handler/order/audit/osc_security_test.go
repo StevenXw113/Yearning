@@ -58,13 +58,16 @@ func TestOSCArgumentsDoNotExposeOrOverrideCredentials(t *testing.T) {
 			t.Errorf("accepted unsafe extra option %q", extra)
 		}
 	}
-	args, err := ghostArguments(order, source, "private.ini", "fixture", "ADD COLUMN safe int", "--chunk-size=100 --max-load=Threads_running=20 --skip-foreign-key-checks")
+	args, err := ghostArguments(order, source, "private.ini", "fixture", "ADD COLUMN safe int", "--chunk-size=100 --max-load=Threads_running=20 --skip-foreign-key-checks --skip-port-validation")
 	if err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
 	if strings.Contains(joined, "--password") || !strings.Contains(joined, "--conf private.ini") {
 		t.Fatal("credentials must be provided only by the private config")
+	}
+	if !strings.Contains(joined, "--skip-port-validation") {
+		t.Fatal("explicit mapped-port option was lost")
 	}
 }
 

@@ -50,6 +50,12 @@ export interface OrderTableData {
   source_id?: string;
   // 工单级事务模式（1=开启）：执行时强制 DML 走事务
   tx_mode?: number;
+  ddl_method?: 'native' | 'gh-ost';
+  needs_dba_input?: boolean;
+  sql_ready?: boolean;
+  sql_revision?: number;
+  sql_prepared_by?: string;
+  sql_approved_revision?: number;
   // 各引擎高危操作的 DBA 特批记录。
   requires_dba_approval?: boolean;
   dba_approval_status?: 'none' | 'pending' | 'approved' | 'rejected';
@@ -78,6 +84,12 @@ export interface OrderItem {
   backup: number;
   // 工单级事务模式（1=开启）：仅对 SQL 类数据源的 DML 生效，执行时强制走事务
   tx_mode?: number;
+  ddl_method?: 'native' | 'gh-ost';
+  needs_dba_input?: boolean;
+  sql_ready?: boolean;
+  sql_revision?: number;
+  sql_prepared_by?: string;
+  sql_approved_revision?: number;
   // 各引擎高危操作的 DBA 特批记录。
   requires_dba_approval?: boolean;
   dba_approval_status?: 'none' | 'pending' | 'approved' | 'rejected';

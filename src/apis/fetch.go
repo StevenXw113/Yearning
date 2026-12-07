@@ -52,6 +52,8 @@ func FetchResourceForGet(y yee.Context) (err error) {
 func FetchResourceForPut(y yee.Context) (err error) {
 	tp := y.Params("tp")
 	switch tp {
+	case "object":
+		return fetch.FetchObjectInfo(y)
 	case "test":
 		return fetch.FetchSQLTest(y)
 	case "merge":

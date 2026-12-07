@@ -18,9 +18,10 @@ import (
 )
 
 type DBAApprovalRequest struct {
-	WorkId string `json:"work_id"`
-	Action string `json:"action"`
-	Reason string `json:"reason"`
+	SQLRevision *uint  `json:"sql_revision"`
+	WorkId      string `json:"work_id"`
+	Action      string `json:"action"`
+	Reason      string `json:"reason"`
 }
 
 func DBAApprovalOrder(c yee.Context) error {
@@ -51,6 +52,12 @@ func DBAApprovalOrder(c yee.Context) error {
 	}
 	if order.Status != model.OrderStatusAuditing && order.Status != model.OrderStatusWaiting && order.Status != model.OrderStatusFailed {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅审核中、待执行或失败工单可进行 DBA 特批"))
+	}
+	if order.NeedsDBAInput && !order.SQLReady {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("请先补充真实 SQL，再对当前版本进行 DBA 特批"))
+	}
+	if order.NeedsDBAInput && (req.SQLRevision == nil || *req.SQLRevision != order.SQLRevision) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本已变化，请刷新并核对当前 SQL 后进行 DBA 特批"))
 	}
 	if err := ensureOrderDBARequirement(&order); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
@@ -84,6 +91,7 @@ func saveDBAApproval(db *gorm.DB, order *model.CoreSqlOrder, action, user, reaso
 	return db.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(model.CoreSqlOrder{}).
 			Where("work_id =? AND source_id =? AND `sql` =? AND `status` =? AND requires_dba_approval =? AND dba_approval_status IN ?", order.WorkId, order.SourceId, order.SQL, order.Status, true, []string{"none", "pending"}).
+			Where("sql_revision = ?", order.SQLRevision).
 			Updates(dbaApprovalUpdates(action, user, reason, now))
 		if res.Error != nil {
 			return res.Error

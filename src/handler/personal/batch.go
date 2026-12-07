@@ -17,10 +17,12 @@ import (
 )
 
 type batchItem struct {
-	SourceId string `json:"source_id"`
-	DataBase string `json:"data_base"`
-	File     string `json:"file"`
-	SQL      string `json:"sql"`
+	NeedsDBAInput bool   `json:"needs_dba_input"`
+	DDLMethod     string `json:"ddl_method"`
+	SourceId      string `json:"source_id"`
+	DataBase      string `json:"data_base"`
+	File          string `json:"file"`
+	SQL           string `json:"sql"`
 	// Table 目标表/集合：SQL 侧按需填写；MongoDB 由前端从命令里提取集合名，
 	// 落进子工单的 table 字段，便于详情页与审计日志辨识（此前所有引擎都留空）。
 	Table string `json:"table"`
@@ -71,16 +73,18 @@ func BatchOrderPost(c yee.Context) (err error) {
 
 		}
 		order := &model.CoreSqlOrder{
-			Type:     req.Type,
-			Backup:   req.Backup,
-			TxMode:   req.TxMode,
-			Delay:    req.Delay,
-			Text:     req.Text,
-			SourceId: item.SourceId,
-			DataBase: item.DataBase,
-			Table:    item.Table,
-			File:     item.File,
-			SQL:      item.SQL,
+			NeedsDBAInput: item.NeedsDBAInput,
+			DDLMethod:     item.DDLMethod,
+			Type:          req.Type,
+			Backup:        req.Backup,
+			TxMode:        req.TxMode,
+			Delay:         req.Delay,
+			Text:          req.Text,
+			SourceId:      item.SourceId,
+			DataBase:      item.DataBase,
+			Table:         item.Table,
+			File:          item.File,
+			SQL:           item.SQL,
 		}
 
 		if req.Type == vars.DML || req.Type == vars.DDL {
@@ -124,6 +128,9 @@ func BatchOrderPost(c yee.Context) (err error) {
 			}).Error; err != nil {
 				return err
 			}
+			if err := insertExampleSQLRevision(tx, order); err != nil {
+				return err
+			}
 			if err := insertOrderRelevants(tx, order.WorkId, order.Relevant); err != nil {
 				return err
 			}
@@ -160,7 +167,7 @@ func BatchOrders(c yee.Context) (err error) {
 	user := new(factory.Token).JwtParse(c).Username
 	var orders []model.CoreSqlOrder
 	model.DB().
-		Select("work_id, username, real_name, text, assigned, current_step, `status`, `type`, `source`, `source_id`, `data_base`, `date`, `execute_time`, `delay`, batch_id, tx_mode").
+		Select("work_id, username, real_name, text, assigned, current_step, `status`, `type`, `source`, `source_id`, `data_base`, `date`, `execute_time`, `delay`, batch_id, tx_mode,ddl_method,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision").
 		Where("batch_id =?", batchId).Order("id").Find(&orders)
 	if len(orders) == 0 {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH)))

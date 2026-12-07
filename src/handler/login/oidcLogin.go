@@ -174,12 +174,13 @@ func getAccount(code string) (ac *model.CoreAccount, err error) {
 			Email:      email,
 			IsRecorder: 2,
 		}
-		model.DB().Create(&coreAccount)
-		ix, _ := json.Marshal([]string{})
-		model.DB().Create(&model.CoreGrained{Username: username, Group: ix})
+		if err := model.CreateAccount(&coreAccount); err != nil {
+			return nil, err
+		}
 	}
-	model.DB().Where("username = ?", username).First(&account)
-
+	if err := model.DB().Where("username = ?", username).First(&account).Error; err != nil {
+		return nil, err
+	}
 	return account, nil
 }
 

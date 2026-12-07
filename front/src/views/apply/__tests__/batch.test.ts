@@ -5,6 +5,7 @@ import { defineComponent, h, ref, type PropType } from 'vue';
 import Antd, { App } from 'ant-design-vue';
 import i18n from '@/lang';
 import Batch from '../batch.vue';
+import { getEngines } from '@/apis/engines';
 import { querySourceList, querySchemaList } from '@/apis/source';
 import {
   userPostBatchOrder,
@@ -14,6 +15,7 @@ import {
 } from '@/apis/orderPostApis';
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }));
+vi.mock('@/apis/engines', () => ({ getEngines: vi.fn() }));
 vi.mock('@/apis/source', () => ({
   querySourceList: vi.fn(),
   querySchemaList: vi.fn(),
@@ -102,6 +104,9 @@ beforeEach(() => {
   vi.mocked(querySourceList).mockResolvedValue(
     reply([{ source_id: 'source', source: 'Test source', db_type: 0 }]),
   );
+  vi.mocked(getEngines).mockResolvedValue(
+    reply([{ kind: 'mysql', db_type: 0, online_schema_change: true }]),
+  );
   vi.mocked(querySchemaList).mockResolvedValue(reply(['test']));
   vi.mocked(checkSQLS).mockResolvedValue(reply([]));
   vi.mocked(userPostBatchOrder).mockResolvedValue(reply('123'));
@@ -183,6 +188,38 @@ describe('batch work orders', () => {
     );
     expect(getBatchOrders).toHaveBeenCalledWith('123');
     expect(w.find('.test-table').text()).toContain('等待执行');
+  });
+  it('submits explicit gh-ost selection and resets it when changing order type', async () => {
+    const w = render();
+    await flushPromises();
+    const kind = w.findAllComponents({ name: 'ARadioGroup' })[0];
+    kind.vm.$emit('update:value', 0);
+    await flushPromises();
+    await fill(w, 'ALTER TABLE test ADD COLUMN extra INT;');
+    const methods = w.findAllComponents({ name: 'ASelect' });
+    expect(methods).toHaveLength(3);
+    expect(methods[2].props('value')).toBe('native');
+    methods[2].vm.$emit('update:value', 'gh-ost');
+    await button(w, '提交项目工单').trigger('click');
+    await flushPromises();
+    expect(userPostBatchOrder).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 0,
+        items: [expect.objectContaining({ ddl_method: 'gh-ost' })],
+      }),
+    );
+    kind.vm.$emit('update:value', 1);
+    await flushPromises();
+    await fill(w);
+    await button(w, '提交项目工单').trigger('click');
+    await flushPromises();
+    expect(w.findAllComponents({ name: 'ASelect' })).toHaveLength(2);
+    expect(userPostBatchOrder).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 1,
+        items: [expect.objectContaining({ ddl_method: 'native' })],
+      }),
+    );
   });
   it('does not report rejected submissions as successful', async () => {
     vi.mocked(userPostBatchOrder).mockResolvedValue(

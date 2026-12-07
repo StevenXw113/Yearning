@@ -51,6 +51,11 @@
             <a-empty v-if="!detail?.records.length" />
             <div v-for="(r, i) in detail?.records" :key="i" class="arch-item">
               <div class="arch-meta">
+                <a-tag v-if="(r.sql_revision ?? 0) > 0">
+                  {{
+                    $t('order.revision.version', { version: r.sql_revision })
+                  }}
+                </a-tag>
                 <a-tag :color="executionStateColor(r)">{{
                   executionStateText(r)
                 }}</a-tag>
@@ -101,6 +106,16 @@
               <div>{{ c.content }}</div>
             </div>
           </a-tab-pane>
+          <a-tab-pane
+            v-if="detail?.revisions?.length"
+            key="revisions"
+            :tab="$t('order.revision.tab')"
+          >
+            <SQLRevision
+              :work-id="detailWorkId"
+              :revisions="detail.revisions"
+            />
+          </a-tab-pane>
         </a-tabs>
       </a-spin>
     </a-drawer>
@@ -111,6 +126,7 @@
   import { onMounted, reactive, ref } from 'vue';
   import { useI18n } from 'vue-i18n';
   import { OrderState } from '@/types';
+  import SQLRevision from '@/components/orderProfile/sqlRevision.vue';
   import {
     affectedText,
     executionStateText,

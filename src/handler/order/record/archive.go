@@ -58,12 +58,17 @@ func ArchiveOrderDetail(c yee.Context) (err error) {
 	model.DB().Where("work_id =?", wid).Order("id asc").Find(&comments)
 	var details []model.CoreWorkflowDetailArchive
 	model.DB().Where("work_id =?", wid).Order("id asc").Find(&details)
+	var revisions []model.CoreSqlRevision
+	if err := model.DB().Where("work_id =?", wid).Order("version asc").Find(&revisions).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
 		"order":     order,
 		"records":   records,
 		"rollbacks": rollbacks,
 		"comments":  comments,
 		"details":   details,
+		"revisions": revisions,
 	}))
 }
 

@@ -17,7 +17,7 @@ import (
 
 // QueryField 审批列表字段。id 用于把项目的子工单按创建顺序排列；
 // batch_id 供前端按项目（批次）聚合展示：先看项目，展开后逐条审核。
-const QueryField = "id, work_id, username, text, backup, date, real_name, `status`, `type`, `delay`, `source`, `source_id`,`id_c`,`data_base`,`table`,`execute_time`,assigned,current_step,relevant,batch_id,tx_mode,requires_dba_approval,dba_approval_status,dba_approver,dba_approval_reason,dba_approval_time"
+const QueryField = "id, work_id, username, text, backup, date, real_name, `status`, `type`, `delay`, `source`, `source_id`,`id_c`,`data_base`,`table`,`execute_time`,assigned,current_step,relevant,batch_id,tx_mode,ddl_method,requires_dba_approval,dba_approval_status,dba_approver,dba_approval_reason,dba_approval_time,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision"
 
 func AuditOrderState(c yee.Context) (err error) {
 	u := new(Confirm)
@@ -88,11 +88,17 @@ func ScheduledChange(c yee.Context) (err error) {
 	if od.WorkId == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH)))
 	}
+	if od.NeedsDBAInput && (u.SQLRevision == nil || *u.SQLRevision != od.SQLRevision) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本已变化，请刷新并核对当前 SQL 后操作"))
+	}
 	// 仅「等待执行」(status=5，已审批通过)的工单可改期/立即执行。
 	// 审核中或已终结的工单一律拒绝——立即执行分支会直接落库执行，不设状态门禁
 	// 等于允许任何工单相关人绕过审批触发执行。
 	if od.Status != 5 {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_EXECUTABLE)))
+	}
+	if od.NeedsDBAInput && u.Delay != "" && u.Delay != "none" && u.Delay != "manual" {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("示例 SQL 工单须补充、审批后人工执行，不能改为定时执行"))
 	}
 	// 延迟调度在 Yearning 侧完成：'none'/空 表示立即执行，否则重排到新时间点由 cron 到点触发。
 	if u.Delay == "" || u.Delay == "none" {
@@ -128,7 +134,7 @@ func DelayKill(c yee.Context) (err error) {
 	}
 	// 终止两类目标：
 	//  - 审核中/等待执行(2/5)的延迟工单：直接置为失败(4)
-	//  - 正在执行的 OSC(gh-ost)：发 SIGTERM，gh-ost 自行清理影子表；工单状态由执行链路
+	//  - 正在执行的 OSC(gh-ost)：停止进程，保留结果未知保护；工单状态由执行链路
 	//    的 FinalizeExecution 落到 4，这里不抢写
 	msg, killed := delayKill(u.WorkId)
 	if KillOSC(u.WorkId) {
@@ -154,11 +160,13 @@ func FetchAuditOrder(c yee.Context) (err error) {
 			common.AccordingToAllOrderState(u.Expr.Status),
 			common.AccordingToAllOrderType(u.Expr.Type),
 		}
-		// Special reviewers can also discover high-risk orders outside their ordinary workflow.
+		// DBA reviewers can discover sample orders only for sources they may change.
 		if !permission.IsSuperUser(user) {
 			if permission.NewPermissionService(model.DB()).CanApproveDBA(user) {
+				grants := permission.NewPermissionService(model.DB()).CreatePermissionList(user)
 				scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
-					return db.Where("(work_id IN (SELECT work_id FROM core_order_relevants WHERE username = ?) OR requires_dba_approval = ?)", user, true)
+					return db.Where("(work_id IN (SELECT work_id FROM core_order_relevants WHERE username = ?) OR requires_dba_approval = ? OR (needs_dba_input = ? AND ((`type` = 0 AND source_id IN ?) OR (`type` = 1 AND source_id IN ?))))",
+						user, true, true, grants.DDLSource, grants.DMLSource)
 				})
 			} else {
 				scopes = append(scopes, common.AccordingToRelevant(user))
@@ -175,23 +183,35 @@ func FetchAuditOrder(c yee.Context) (err error) {
 	})
 	return nil
 }
-func FetchOSCAPI(c yee.Context) (err error) {
+func FetchExecutionProgressAPI(c yee.Context) (err error) {
 	workId := c.QueryParam("work_id")
-	if !common.IsOrderRelated(workId, new(factory.Token).JwtParse(c).Username) {
+	user := new(factory.Token).JwtParse(c).Username
+	if !common.CanViewOrder(workId, user) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RELATED)))
 	}
 	websocket.Handler(func(ws *websocket.Conn) {
 		defer ws.Close()
 		var msg string
 		for {
-			if workId != "" {
-				var osc model.CoreSqlOrder
-				model.DB().Model(model.CoreSqlOrder{}).Where("work_id =?", workId).Find(&osc)
-				err := websocket.Message.Send(ws, osc.OSCInfo)
-				if err != nil {
-					c.Logger().Error(err)
-					break
-				}
+			if !common.CanViewOrder(workId, user) {
+				break
+			}
+			var order model.CoreSqlOrder
+			if err := model.DB().Select("status, ddl_method, osc_info").Where("work_id =?", workId).First(&order).Error; err != nil {
+				break
+			}
+			method := order.DDLMethod
+			if method == "" {
+				method = model.DDLMethodNative
+			}
+			detail := ""
+			if method == model.DDLMethodGhost {
+				detail = order.OSCInfo
+			}
+			if err := websocket.JSON.Send(ws, map[string]interface{}{
+				"status": order.Status, "ddl_method": method, "detail": detail,
+			}); err != nil {
+				break
 			}
 			if err := websocket.Message.Receive(ws, &msg); err != nil {
 				break
@@ -232,9 +252,9 @@ func FetchRetryPreview(c yee.Context) (err error) {
 			failed = append(failed, r)
 		}
 	}
-	remain, remainErr := remainingSQL(od.SQL, executed)
-	// 「跳过并继续」视图：失败语句视为已人工处理，取其后的剩余语句（remainingSQLAfter）
-	skipRemain, skipErr := remainingSQLAfter(od.SQL, records)
+	remain, remainErr := retryExecutionSQL(model.DB(), &od, false)
+	// 与实际重试、跳过使用同一保护，结果未知时预览也必须禁用操作。
+	skipRemain, skipErr := retryExecutionSQL(model.DB(), &od, true)
 	payload := map[string]interface{}{
 		"remaining":      remain,
 		"remaining_skip": skipRemain,
@@ -263,6 +283,8 @@ func AuditOrderApis(c yee.Context) (err error) {
 		return ScheduledChange(c)
 	case "dba":
 		return DBAApprovalOrder(c)
+	case "revision":
+		return SaveSQLRevision(c)
 	case "batch":
 		return BatchExecute(c)
 	default:
@@ -272,14 +294,16 @@ func AuditOrderApis(c yee.Context) (err error) {
 
 func AuditFetchApis(c yee.Context) (err error) {
 	switch c.Params("tp") {
-	case "osc":
-		return FetchOSCAPI(c)
+	case "progress":
+		return FetchExecutionProgressAPI(c)
 	case "kill":
 		return nil
 	case "list":
 		return FetchAuditOrder(c)
 	case "retry_preview":
 		return FetchRetryPreview(c)
+	case "revision":
+		return FetchSQLRevisions(c)
 	default:
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}

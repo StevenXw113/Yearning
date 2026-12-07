@@ -40,7 +40,11 @@
                   : text
           }}</template>
           <template v-if="column.dataIndex === 'status'">
-            <state-tags :state="text"></state-tags>
+            <state-tags
+              :state="text"
+              :needs-dba-input="record.needs_dba_input"
+              :sql-ready="record.sql_ready"
+            ></state-tags>
           </template>
           <template v-if="column.dataIndex === 'dba_approval_status'">
             <a-tag
@@ -59,6 +63,7 @@
               <a-button
                 v-if="
                   !props.disabledBtn &&
+                  !record.needs_dba_input &&
                   record.status === OrderState.PROCESS &&
                   record.delay !== 'none'
                 "

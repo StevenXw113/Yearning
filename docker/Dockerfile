@@ -27,7 +27,7 @@ RUN mkdir -p src/service/dist \
 
 RUN go build -trimpath -ldflags "-s -w" -o /out/Yearning .
 
-# gh-ost：OSC（OscMinRows>0 时启用）的运行期依赖
+# gh-ost：MySQL DDL 工单明确选择在线变更时的运行期依赖
 ARG GH_OST_VERSION=v1.1.11
 RUN GOBIN=/out go install github.com/github/gh-ost/go/cmd/gh-ost@${GH_OST_VERSION}
 

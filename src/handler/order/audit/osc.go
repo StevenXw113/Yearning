@@ -40,8 +40,8 @@ var oscRunning sync.Map
 var oscReplicaIDs sync.Map
 
 // alterStmt 匹配单条 ALTER TABLE 语句，捕获表名与变更表达式。
-// gh-ost 只支持 ALTER，且一次只迁移一张表，因此非单条 ALTER 的 DDL 一律交回引擎。
-var alterStmt = regexp.MustCompile("(?is)^\\s*alter\\s+table\\s+`?([\\w$]+)`?\\s+(.+?)\\s*;?\\s*$")
+// gh-ost 一次只迁移一张表，其他 DDL 应选择原生执行。
+var alterStmt = regexp.MustCompile("(?is)^alter\\s+table\\s+(?:`([\\w$]+)`|([\\w$]+))\\s+(.+)$")
 
 // KillOSC 停止 gh-ost：Unix 发 SIGTERM，Windows 终止进程；结果必须人工核对。
 // 返回是否确实存在运行中的 OSC。
@@ -69,29 +69,42 @@ func IsOSCRunning(workId string) bool {
 
 // resolveGhOst 返回 gh-ost 可执行文件路径：优先取配置，其次从 PATH 查找，都没有则返回空
 func resolveGhOst() string {
-	if p := strings.TrimSpace(model.C.General.GhOstPath); p != "" {
-		return p
+	name := strings.TrimSpace(model.C.General.GhOstPath)
+	if name == "" {
+		name = "gh-ost"
 	}
-	if p, err := exec.LookPath("gh-ost"); err == nil {
+	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
 	return ""
 }
 
-// oscPlan 判断该工单是否满足走 OSC 的条件：
-// DDL + 单条 ALTER TABLE + 表行数估算达到阈值 + gh-ost 可用。
-// reason 为不满足时的原因，用于日志——静默回退到引擎会让运维以为 OSC 生效了。
+// ValidateDDLMethod 同时用于提交和派发，执行方式不随表行数自动切换。
+func ValidateDDLMethod(order *model.CoreSqlOrder, source *model.CoreDataSource) error {
+	switch order.DDLMethod {
+	case "", model.DDLMethodNative:
+		return nil
+	case model.DDLMethodGhost:
+		if _, _, _, reason, ok := oscPlan(order, source); !ok {
+			return fmt.Errorf("gh-ost 无法执行：%s", reason)
+		}
+		return nil
+	default:
+		return errors.New("不支持的 DDL 执行方式")
+	}
+}
+
+// oscPlan 校验显式选择的 gh-ost 工单，不满足条件时直接拒绝。
 func oscPlan(order *model.CoreSqlOrder, source *model.CoreDataSource) (path, table, alter, reason string, ok bool) {
 	if source == nil || !dbengine.For(source.DBType).Policy().OnlineSchemaChange {
-		return "", "", "", "数据源引擎不支持 OSC", false
+		return "", "", "", "该数据源不支持 gh-ost", false
 	}
 	if order.Type != vars.DDL {
 		return "", "", "", "非 DDL 工单", false
 	}
-	if model.C.General.OscMinRows <= 0 {
-		return "", "", "", "OSC 未启用(OscMinRows<=0)", false
-	}
-	m := alterStmt.FindStringSubmatch(order.SQL)
+	statement := strings.TrimSpace(order.SQL)
+	statement = strings.TrimSpace(strings.TrimSuffix(statement, ";"))
+	m := alterStmt.FindStringSubmatch(statement)
 	if m == nil {
 		return "", "", "", "SQL 不是单条 ALTER TABLE 语句", false
 	}
@@ -99,40 +112,19 @@ func oscPlan(order *model.CoreSqlOrder, source *model.CoreDataSource) (path, tab
 	if path == "" {
 		return "", "", "", "未找到 gh-ost 可执行文件，请配置 [General].GhOstPath", false
 	}
-	table, alter = m[1], strings.TrimSpace(m[2])
-	// 多条语句会被上面的正则在同一条里吞掉，含分号即判为非单条，交回引擎
+	table, alter = m[1]+m[2], strings.TrimSpace(m[3])
+	// 只移除语句末尾的一个分号，内部或重复分号仍拒绝。
 	if alter == "" || strings.Contains(alter, ";") {
 		return "", "", "", "SQL 不是单条 ALTER TABLE 语句", false
 	}
 	if !safeOSCAlter(alter) {
 		return "", "", "", "OSC 仅支持不含字面量和表达式的列及索引定义", false
 	}
-	if !tableReachesThreshold(order.DataBase, table, source) {
-		return "", "", "", fmt.Sprintf("表 %s.%s 行数估算未达到阈值 %d", order.DataBase, table, model.C.General.OscMinRows), false
-	}
 	return path, table, alter, "", true
 }
 
-// tableReachesThreshold 用 information_schema 的行数估算（非精确 count，避免全表扫描）
-// 判断表是否达到 OSC 阈值
-func tableReachesThreshold(database, table string, source *model.CoreDataSource) bool {
-	db, err := source.ConnectDB(database)
-	if err != nil {
-		return false
-	}
-	defer func() {
-		_ = model.Close(db)
-	}()
-	var est int64
-	if err := db.Raw("select coalesce(table_rows,0) as est from information_schema.tables where table_schema =? and table_name =?", database, table).Scan(&est).Error; err != nil {
-		return false
-	}
-	return est >= model.C.General.OscMinRows
-}
-
 // checkAlter 用审核引擎对 ALTER 做静态审核。
-// gh-ost 绕开了引擎的执行路径，规则校验不能一并绕过：存在错误级(critical/error)问题时返回 false，
-// 交回引擎执行链路，由引擎按既有逻辑拒绝。
+// gh-ost 不经过引擎 Exec，仍须通过公共审核接口检查。
 func checkAlter(order *model.CoreSqlOrder, source *model.CoreDataSource, rule *engine.AuditRole) (ok bool, reason string) {
 	wireSource, err := calls.DataSourceToAPI(source)
 	if err != nil {
@@ -175,26 +167,15 @@ func checkAlterRecords(order *model.CoreSqlOrder, records []*api.Record) (bool, 
 	return true, ""
 }
 
-// RunOSC 让 gh-ost 接管大表 ALTER 的在线变更，执行进度实时写入 core_sql_orders.osc_info，
-// 工单详情页的「OSC」面板通过 WebSocket 读取该字段展示。
-// gh-ost 是小时级任务，这里在后台 goroutine 里执行并负责收尾（结果经 FinalizeExecution
-// 落工单状态），HTTP 调用方立即返回，不再同步等完整个迁移：
-//   - handled=true 且 err=nil：OSC 已在后台启动，调用方不得再动工单状态；
-//   - handled=true 且 err!=nil：接管后同步失败（目前仅 checkAlter 后启动前的错误路径），按普通失败收尾；
-//   - handled=false：不满足接管条件，交回引擎执行链路。
-//
-// 派发前持久化 unknown 保护记录；进程崩溃或结果不明时禁止重放，等待人工核对。
+// RunOSC 异步执行明确选择的 gh-ost 工单。handled=true 表示后台负责收尾；
+// 启动前失败返回 false,error，由调用方收尾，禁止改用原生执行。
 func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, password, actor string, rule *engine.AuditRole) (handled bool, err error) {
-	path, table, alter, _, ok := oscPlan(order, source)
+	path, table, alter, reason, ok := oscPlan(order, source)
 	if !ok {
-		if order.Type == vars.DDL {
-			slog.Info("osc_delegated_to_engine", "order_id", order.WorkId, "reason", "preconditions")
-		}
-		return false, nil
+		return false, fmt.Errorf("gh-ost 无法执行：%s", reason)
 	}
-	if ok, _ := checkAlter(order, source, rule); !ok {
-		slog.Info("osc_delegated_to_engine", "order_id", order.WorkId, "reason", "audit_rejected")
-		return false, nil
+	if ok, reason := checkAlter(order, source, rule); !ok {
+		return false, fmt.Errorf("gh-ost 审核未通过：%s", reason)
 	}
 
 	// goroutine 生命周期长于本次请求，按值拷贝工单与数据源，避免引用请求作用域内被复用的对象
@@ -209,6 +190,7 @@ func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, password, a
 			result := "success"
 			if execErr != nil {
 				result = "failed"
+				_ = oscUpdate(o.WorkId, "gh-ost 执行失败，请人工核对执行状态")
 			}
 			metrics.OrdersTotal.With("ddl", result).Inc()
 			metrics.OrderExecDuration.Observe(time.Since(start))
@@ -352,7 +334,7 @@ func ghostArguments(order *model.CoreSqlOrder, source *model.CoreDataSource, con
 	for i := 0; i < len(parts); i++ {
 		option, value, hasValue := strings.Cut(parts[i], "=")
 		switch option {
-		case "--skip-foreign-key-checks", "--skip-metadata-lock-check", "--exact-rowcount", "--concurrent-rowcount", "--panic-on-warnings":
+		case "--skip-port-validation", "--skip-foreign-key-checks", "--skip-metadata-lock-check", "--exact-rowcount", "--concurrent-rowcount", "--panic-on-warnings":
 			if hasValue && value != "true" && value != "false" {
 				return nil, errors.New("OSC 附加参数无效")
 			}

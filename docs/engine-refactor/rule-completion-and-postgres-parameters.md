@@ -14,7 +14,7 @@
 
 9 项有效规则已恢复配置并补齐实际检查：字段非空、id 主键、自增主键、跨库改名、索引命名、索引数量、插入 NULL、隐式类型族转换、写入子查询。索引数量检查累计同工单的表结构变更；删除字段同步去掉失去全部索引列的索引。Doris 接入适用的公共字段、命名及写入检查，不套用 MySQL 自增主键及 B-tree 假设。
 
-只删除 IsOSC、OscSize、OSCExpr 三个废弃参数；现有在线变更使用 General.GhOstPath/OscMinRows。
+只删除 IsOSC、OscSize、OSCExpr 三个废弃规则参数。在线变更由 MySQL DDL 工单明确选择 gh-ost，工具位置通过 General.GhOstPath 或 PATH 提供；不再按表行数自动切换执行方式。
 
 ## PostgreSQL 配置约定
 

@@ -1,0 +1,631 @@
+{
+  "date": "2026-12-07T10:15:44+08:00",
+  "metadata_database": "yearning_revision_20261207_101541_8cc3a7",
+  "business_database": "yr_revision_20261207_101541_8cc3a7",
+  "cases": [
+    {
+      "name": "mysql full revision submitted",
+      "passed": true
+    },
+    {
+      "name": "mysql submission normalizes forged readiness and forces manual",
+      "passed": true
+    },
+    {
+      "name": "mysql preparation before initial approval denied",
+      "passed": true
+    },
+    {
+      "name": "1 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "1 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "mysql initial approval never executes example",
+      "passed": true
+    },
+    {
+      "name": "mysql unprepared execute denied",
+      "passed": true
+    },
+    {
+      "name": "mysql unprepared mark denied",
+      "passed": true
+    },
+    {
+      "name": "mysql unprepared retry denied",
+      "passed": true
+    },
+    {
+      "name": "mysql unprepared skip denied",
+      "passed": true
+    },
+    {
+      "name": "mysql scheduled execution denied",
+      "passed": true
+    },
+    {
+      "name": "mysql revision permission denied for rev_dev",
+      "passed": true
+    },
+    {
+      "name": "mysql revision permission denied for rev_other",
+      "passed": true
+    },
+    {
+      "name": "mysql revision permission denied for rev_nosource",
+      "passed": true
+    },
+    {
+      "name": "mysql unrelated revision history denied",
+      "passed": true
+    },
+    {
+      "name": "mysql unchanged SQL denied",
+      "passed": true
+    },
+    {
+      "name": "mysql blank reason denied",
+      "passed": true
+    },
+    {
+      "name": "mysql invalid or mismatched revision denied: ALTER TABLE probe ADD bypass int",
+      "passed": true
+    },
+    {
+      "name": "mysql invalid or mismatched revision denied: UPDATE probe SET v=3 WHERE id=1; DROP TABLE probe",
+      "passed": true
+    },
+    {
+      "name": "mysql invalid or mismatched revision denied: SELECT 1",
+      "passed": true
+    },
+    {
+      "name": "mysql invalid or mismatched revision denied: UPDATE probe SET missing_column=1 WHERE id=1",
+      "passed": true
+    },
+    {
+      "name": "mysql invalid or mismatched revision denied: UPDATE probe SET v=10",
+      "passed": true
+    },
+    {
+      "name": "mysql rejected revision leaves original intact",
+      "passed": true
+    },
+    {
+      "name": "mysql real SQL checked and saved",
+      "passed": true
+    },
+    {
+      "name": "mysql save restarts approval with no approval evidence",
+      "passed": true
+    },
+    {
+      "name": "mysql audit preflight does not write business data",
+      "passed": true
+    },
+    {
+      "name": "mysql stale version agree denied",
+      "passed": true
+    },
+    {
+      "name": "mysql stale version execute denied",
+      "passed": true
+    },
+    {
+      "name": "mysql stale version mark denied",
+      "passed": true
+    },
+    {
+      "name": "mysql unapproved real SQL execution denied",
+      "passed": true
+    },
+    {
+      "name": "mysql unapproved real SQL cannot be marked complete",
+      "passed": true
+    },
+    {
+      "name": "mysql missing expected revision agree denied",
+      "passed": true
+    },
+    {
+      "name": "mysql missing expected revision execute denied",
+      "passed": true
+    },
+    {
+      "name": "mysql missing expected revision mark denied",
+      "passed": true
+    },
+    {
+      "name": "mysql current version first approval",
+      "passed": true
+    },
+    {
+      "name": "mysql preparer final approval denied",
+      "passed": true
+    },
+    {
+      "name": "mysql revision during reapproval restarts at step one",
+      "passed": true
+    },
+    {
+      "name": "mysql old final approval cannot approve new SQL",
+      "passed": true
+    },
+    {
+      "name": "1 v2 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "1 v2 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "mysql current approved revision waits for manual execution",
+      "passed": true
+    },
+    {
+      "name": "mysql concurrent execute dispatches once",
+      "passed": true
+    },
+    {
+      "name": "mysql execution evidence records approved revision",
+      "passed": true
+    },
+    {
+      "name": "mysql executed order cannot be revised",
+      "passed": true
+    },
+    {
+      "name": "mysql original and every revision retained",
+      "passed": true
+    },
+    {
+      "name": "mysql real archival migrates versioned order",
+      "passed": true
+    },
+    {
+      "name": "mysql archive detail preserves original revision and execution version",
+      "passed": true
+    },
+    {
+      "name": "mysql archived history is read only",
+      "passed": true
+    },
+    {
+      "name": "mysql execution failure submitted",
+      "passed": true
+    },
+    {
+      "name": "2 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "2 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "mysql constraint failure SQL passes preflight without writes",
+      "passed": true
+    },
+    {
+      "name": "2 v1 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "2 v1 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "mysql actual constraint failure records failed status without changing rows",
+      "passed": true
+    },
+    {
+      "name": "mysql failed execution evidence retains revision",
+      "passed": true
+    },
+    {
+      "name": "mysql failed execution cannot rewrite approved SQL",
+      "passed": true
+    },
+    {
+      "name": "mysql concurrent preparation submitted",
+      "passed": true
+    },
+    {
+      "name": "3 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "3 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "mysql simultaneous revisions save exactly one version",
+      "passed": true
+    },
+    {
+      "name": "3 v1 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "3 v1 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "mysql external real execution can be marked complete after approval",
+      "passed": true
+    },
+    {
+      "name": "postgres full revision submitted",
+      "passed": true
+    },
+    {
+      "name": "postgres submission normalizes forged readiness and forces manual",
+      "passed": true
+    },
+    {
+      "name": "postgres preparation before initial approval denied",
+      "passed": true
+    },
+    {
+      "name": "4 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "4 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "postgres initial approval never executes example",
+      "passed": true
+    },
+    {
+      "name": "postgres unprepared execute denied",
+      "passed": true
+    },
+    {
+      "name": "postgres unprepared mark denied",
+      "passed": true
+    },
+    {
+      "name": "postgres unprepared retry denied",
+      "passed": true
+    },
+    {
+      "name": "postgres unprepared skip denied",
+      "passed": true
+    },
+    {
+      "name": "postgres scheduled execution denied",
+      "passed": true
+    },
+    {
+      "name": "postgres revision permission denied for rev_dev",
+      "passed": true
+    },
+    {
+      "name": "postgres revision permission denied for rev_other",
+      "passed": true
+    },
+    {
+      "name": "postgres revision permission denied for rev_nosource",
+      "passed": true
+    },
+    {
+      "name": "postgres unrelated revision history denied",
+      "passed": true
+    },
+    {
+      "name": "postgres unchanged SQL denied",
+      "passed": true
+    },
+    {
+      "name": "postgres blank reason denied",
+      "passed": true
+    },
+    {
+      "name": "postgres invalid or mismatched revision denied: ALTER TABLE probe ADD bypass int",
+      "passed": true
+    },
+    {
+      "name": "postgres invalid or mismatched revision denied: UPDATE probe SET v=3 WHERE id=1; DROP TABLE probe",
+      "passed": true
+    },
+    {
+      "name": "postgres invalid or mismatched revision denied: SELECT 1",
+      "passed": true
+    },
+    {
+      "name": "postgres invalid or mismatched revision denied: UPDATE probe SET missing_column=1 WHERE id=1",
+      "passed": true
+    },
+    {
+      "name": "postgres invalid or mismatched revision denied: UPDATE probe SET v=10",
+      "passed": true
+    },
+    {
+      "name": "postgres rejected revision leaves original intact",
+      "passed": true
+    },
+    {
+      "name": "postgres real SQL checked and saved",
+      "passed": true
+    },
+    {
+      "name": "postgres save restarts approval with no approval evidence",
+      "passed": true
+    },
+    {
+      "name": "postgres audit preflight does not write business data",
+      "passed": true
+    },
+    {
+      "name": "postgres stale version agree denied",
+      "passed": true
+    },
+    {
+      "name": "postgres stale version execute denied",
+      "passed": true
+    },
+    {
+      "name": "postgres stale version mark denied",
+      "passed": true
+    },
+    {
+      "name": "postgres unapproved real SQL execution denied",
+      "passed": true
+    },
+    {
+      "name": "postgres unapproved real SQL cannot be marked complete",
+      "passed": true
+    },
+    {
+      "name": "postgres missing expected revision agree denied",
+      "passed": true
+    },
+    {
+      "name": "postgres missing expected revision execute denied",
+      "passed": true
+    },
+    {
+      "name": "postgres missing expected revision mark denied",
+      "passed": true
+    },
+    {
+      "name": "postgres current version first approval",
+      "passed": true
+    },
+    {
+      "name": "postgres preparer final approval denied",
+      "passed": true
+    },
+    {
+      "name": "postgres revision during reapproval restarts at step one",
+      "passed": true
+    },
+    {
+      "name": "postgres old final approval cannot approve new SQL",
+      "passed": true
+    },
+    {
+      "name": "4 v2 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "4 v2 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "postgres current approved revision waits for manual execution",
+      "passed": true
+    },
+    {
+      "name": "postgres authorization binds real SQL",
+      "passed": true
+    },
+    {
+      "name": "postgres concurrent execute dispatches once",
+      "passed": true
+    },
+    {
+      "name": "postgres execution evidence records approved revision",
+      "passed": true
+    },
+    {
+      "name": "postgres executed order cannot be revised",
+      "passed": true
+    },
+    {
+      "name": "postgres original and every revision retained",
+      "passed": true
+    },
+    {
+      "name": "postgres real archival migrates versioned order",
+      "passed": true
+    },
+    {
+      "name": "postgres archive detail preserves original revision and execution version",
+      "passed": true
+    },
+    {
+      "name": "postgres archived history is read only",
+      "passed": true
+    },
+    {
+      "name": "postgres execution failure submitted",
+      "passed": true
+    },
+    {
+      "name": "5 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "5 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "postgres constraint failure SQL passes preflight without writes",
+      "passed": true
+    },
+    {
+      "name": "5 v1 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "5 v1 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "postgres actual constraint failure records failed status without changing rows",
+      "passed": true
+    },
+    {
+      "name": "postgres failed execution evidence retains revision",
+      "passed": true
+    },
+    {
+      "name": "postgres failed execution cannot rewrite approved SQL",
+      "passed": true
+    },
+    {
+      "name": "postgres concurrent preparation submitted",
+      "passed": true
+    },
+    {
+      "name": "6 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "6 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "postgres simultaneous revisions save exactly one version",
+      "passed": true
+    },
+    {
+      "name": "6 v1 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "6 v1 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "postgres external real execution can be marked complete after approval",
+      "passed": true
+    },
+    {
+      "name": "mixed batch submitted atomically",
+      "passed": true
+    },
+    {
+      "name": "7-1 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "7-1 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "7-2 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "7-2 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "mixed batch stops before unprepared sample and later writes",
+      "passed": true
+    },
+    {
+      "name": "batch sample can be revised",
+      "passed": true
+    },
+    {
+      "name": "7-1 v1 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "7-1 v1 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "prepared batch executes in order with ordinary item",
+      "passed": true
+    },
+    {
+      "name": "mysql DDL revision submitted",
+      "passed": true
+    },
+    {
+      "name": "9 v0 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "9 v0 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "DML-only DBA cannot revise DDL order",
+      "passed": true
+    },
+    {
+      "name": "high risk real SQL saved pending special approval",
+      "passed": true
+    },
+    {
+      "name": "high risk approval bound to first real version",
+      "passed": true
+    },
+    {
+      "name": "new revision clears prior special approval",
+      "passed": true
+    },
+    {
+      "name": "stale high risk approval denied",
+      "passed": true
+    },
+    {
+      "name": "9 v2 approval step 1",
+      "passed": true
+    },
+    {
+      "name": "9 v2 approval step 2",
+      "passed": true
+    },
+    {
+      "name": "ordinary final approval cannot replace mandatory special approval",
+      "passed": true
+    },
+    {
+      "name": "current high risk approval accepted",
+      "passed": true
+    },
+    {
+      "name": "approved DDL version executes on real isolated table",
+      "passed": true
+    }
+  ],
+  "orders": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7-1",
+    "7-2",
+    "9"
+  ],
+  "complete": true,
+  "database_versions": {
+    "mysql": "8.0.29",
+    "postgres": "PostgreSQL 17.4 on x86_64-windows, compiled by msvc-19.42.34436, 64-bit"
+  }
+}

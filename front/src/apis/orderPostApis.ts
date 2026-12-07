@@ -25,6 +25,7 @@ export interface SQLAuditOrder {
   flag?: number;
   tp?: string;
   text?: string;
+  sql_revision?: number;
 }
 
 export interface OrderExpr {
@@ -78,18 +79,24 @@ export function getNextOrderState(args: SQLAuditOrder) {
   return request.post(`${COMMON_URI}/audit/order/state`, args);
 }
 
-export function scheduledChange(work_id: string, delay: string) {
+export function scheduledChange(
+  work_id: string,
+  delay: string,
+  sql_revision?: number,
+) {
   return request.post(`${COMMON_URI}/audit/order/scheduled`, {
     work_id,
     delay,
+    sql_revision,
   });
 }
 
 // 人工执行：把已通过、停在「等待执行」(status=5) 的工单落到引擎执行
-export function executeOrder(work_id: string) {
+export function executeOrder(work_id: string, sql_revision?: number) {
   return request.post(`${COMMON_URI}/audit/order/state`, {
     tp: 'execute',
     work_id,
+    sql_revision,
   });
 }
 
@@ -118,11 +125,16 @@ export function skipAndContinue(work_id: string) {
 }
 
 // 手动标记完成：SQL 在平台外人工处理（如引擎不支持的特殊库）后回填状态，text 为处理说明
-export function markOrderFinished(work_id: string, text: string) {
+export function markOrderFinished(
+  work_id: string,
+  text: string,
+  sql_revision?: number,
+) {
   return request.post(`${COMMON_URI}/audit/order/state`, {
     tp: 'mark',
     work_id,
     text,
+    sql_revision,
   });
 }
 
@@ -130,6 +142,7 @@ export function reviewDBAApproval(args: {
   work_id: string;
   action: 'approve' | 'reject';
   reason: string;
+  sql_revision?: number;
 }) {
   return request.post(`${COMMON_URI}/audit/order/dba`, args);
 }
@@ -144,6 +157,8 @@ export function userPostOrder(args: OrderItem) {
 
 // 项目级工单（批量提交）：一次提交多条明细，每条明细一个子工单，共享批次号
 export interface BatchOrderItem {
+  needs_dba_input?: boolean;
+  ddl_method?: 'native' | 'gh-ost';
   source_id: string;
   data_base: string;
   file?: string;
@@ -231,4 +246,46 @@ export function getOrderRollSQLS(work_id: string, page: number) {
 
 export function postOrderComment(args: Comment) {
   return request.post(`${COMMON_URI}/fetch/comment`, args);
+}
+
+export interface SQLRevision {
+  id: number;
+  work_id: string;
+  version: number;
+  sql: string;
+  username: string;
+  reason: string;
+  time: string;
+}
+
+export interface SQLRevisionProfile {
+  revisions: SQLRevision[];
+  can_revise: boolean;
+  revision: number;
+  needs_dba_input: boolean;
+  sql_ready: boolean;
+  sql_prepared_by: string;
+  sql_approved_revision: number;
+}
+
+export function getSQLRevisions(work_id: string) {
+  return request.get<Res<SQLRevisionProfile>>(
+    `${COMMON_URI}/audit/order/revision`,
+    { params: { work_id }, feedback: 'local' },
+  );
+}
+
+export function reviseOrderSQL(args: {
+  work_id: string;
+  base_revision: number;
+  sql: string;
+  reason: string;
+}) {
+  return request.post<Res<unknown>>(
+    `${COMMON_URI}/audit/order/revision`,
+    args,
+    {
+      feedback: 'local',
+    },
+  );
 }

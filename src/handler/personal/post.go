@@ -16,6 +16,7 @@ package personal
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/handler/manage/flow"
+	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
@@ -89,6 +90,9 @@ func sqlOrderPost(c yee.Context) (err error) {
 		}).Error; err != nil {
 			return err
 		}
+		if err := insertExampleSQLRevision(tx, order); err != nil {
+			return err
+		}
 		if err := tx.Create(&model.CoreWorkflowDetail{
 			WorkId:   order.WorkId,
 			Username: user,
@@ -117,7 +121,19 @@ func wrapperPostOrderInfo(order *model.CoreSqlOrder, y yee.Context) (length int,
 	var from model.CoreWorkflowTpl
 	var flowId model.CoreDataSource
 	var step []flow.Tpl
-	model.DB().Model(model.CoreDataSource{}).Where("source_id = ?", order.SourceId).First(&flowId)
+	if err := model.DB().Where("source_id = ?", order.SourceId).First(&flowId).Error; err != nil {
+		return 0, errors.New("工单数据源不存在或读取失败")
+	}
+	if err := initializeSQLPreparation(order, &flowId); err != nil {
+		return 0, err
+	}
+	if err := audit.ValidateDDLMethod(order, &flowId); err != nil {
+		return 0, err
+	}
+	if order.DDLMethod == "" {
+		order.DDLMethod = model.DDLMethodNative
+	}
+	order.OSCInfo = ""
 	model.DB().Model(model.CoreWorkflowTpl{}).Where("id =?", flowId.FlowID).Find(&from)
 	err = json.Unmarshal(from.Steps, &step)
 	if err != nil {

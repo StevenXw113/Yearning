@@ -12,9 +12,6 @@ import (
 )
 
 func TestOSCStructuredEvidenceCannotFallbackToMySQLEngine(t *testing.T) {
-	previousThreshold := model.C.General.OscMinRows
-	model.C.General.OscMinRows = 0
-	t.Cleanup(func() { model.C.General.OscMinRows = previousThreshold })
 	for _, state := range []string{"unknown", "partial", "succeeded", "failed", "unrecognized"} {
 		for _, field := range []string{"command", "attempt"} {
 			t.Run(state+"/"+field, func(t *testing.T) {

@@ -53,8 +53,9 @@ type MultiSQLRunner struct {
 }
 
 type Query struct {
-	Field []map[string]interface{} `msgpack:"field"`
-	Data  []map[string]interface{} `msgpack:"data"`
+	Field      []map[string]interface{} `msgpack:"field"`
+	Data       []map[string]interface{} `msgpack:"data"`
+	NextCursor string                   `msgpack:"-" json:"-"`
 }
 
 func (q *QueryDeal) PreCheck(insulateWordList string, source *model.CoreDataSource) error {

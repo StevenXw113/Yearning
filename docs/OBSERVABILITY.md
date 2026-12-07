@@ -17,7 +17,7 @@ GORM 日志只记录固定事件和耗时，SQL formatter 不被调用，包括 
 | HTTP 请求 | `yearning_http_requests_total{route,method,result}`、`yearning_http_request_duration_seconds` | 固定模板和有限标签；HTTP 200 业务拒绝不能按状态区分 |
 | HTTP 401/403 | `yearning_http_auth_denied_total` | 不代表每种业务越权拒绝或 WS 消息 |
 | MySQL/PostgreSQL/MongoDB/Redis/Doris 查询执行 | `yearning_query_executions_total{engine,result}`、`yearning_query_execution_duration_seconds` | 记录进入执行器的尝试；审核前拒绝由引擎指标补充 |
-| 工单执行 | `yearning_orders_total{type,result}`、`yearning_order_exec_duration_seconds` | 含同步失败出口与 gh-ost 异步迁移完成；异步进度查 OSC 日志和工单状态 |
+| 工单执行 | `yearning_orders_total{type,result}`、`yearning_order_exec_duration_seconds` | 含同步失败出口与 gh-ost 异步迁移完成；工单详情「执行进度」显示真实状态及 gh-ost 复制进度 |
 | 引擎通道 | `yearning_engine_rpc_total{method,result}`、`yearning_engine_rpc_duration_seconds`、`yearning_engine_unavailable_total` | 主应用视角的传输成败 |
 | 引擎业务接口 | `engine_rpc_total{method,result}`、`engine_rpc_duration_seconds`、`engine_active_execs` | 含 400/401 和业务失败；历史 rpc 指标名保留兼容，实际为 HTTP |
 | 审计写入 | `yearning_query_audit_failures_total`、`yearning_audit_persistence_failures_total` | 查询和工单结果持久化失败分别计数 |

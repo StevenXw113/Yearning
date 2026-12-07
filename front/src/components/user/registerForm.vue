@@ -31,7 +31,7 @@
       <a-input v-model:value="registerForm.email"></a-input>
     </a-form-item>
     <a-form-item :label="$t('common.action')">
-      <a-button type="primary" @click="registered">{{
+      <a-button type="primary" :loading="registering" @click="registered">{{
         $t('user.form.title')
       }}</a-button>
     </a-form-item>
@@ -116,12 +116,26 @@
 
   const formRef = ref();
 
-  const registered = (): boolean =>
-    formRef.value.validate().then(async () => {
-      await signUpUser(registerForm, isManager);
+  const registering = ref(false);
+  const registered = async () => {
+    if (registering.value) return;
+    try {
+      await formRef.value.validate();
+    } catch {
+      return;
+    }
+    registering.value = true;
+    try {
+      const { data } = await signUpUser(registerForm, isManager);
+      if (data.code !== 1200) return;
       resetFields();
       emit('registered');
-    });
+    } catch {
+      // Request interceptor displays connection and session errors.
+    } finally {
+      registering.value = false;
+    }
+  };
 
   const resetFields = () => {
     formRef.value.resetFields();

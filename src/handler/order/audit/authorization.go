@@ -58,7 +58,9 @@ func bindOrderApproval(order *model.CoreSqlOrder, approver string, step int) err
 	if err != nil {
 		return err
 	}
-	saved := model.DB().Model(&model.CoreSqlOrder{}).Where("work_id = ? AND status = ? AND current_step = ? AND `sql` = ? AND source_id = ?", order.WorkId, model.OrderStatusAuditing, step, order.SQL, order.SourceId).Update("execution_authorization", model.JSON(b))
+	saved := model.DB().Model(&model.CoreSqlOrder{}).
+		Where("work_id = ? AND status = ? AND current_step = ? AND `sql` = ? AND source_id = ? AND sql_revision = ?", order.WorkId, model.OrderStatusAuditing, step, order.SQL, order.SourceId, order.SQLRevision).
+		Update("execution_authorization", model.JSON(b))
 	if saved.Error != nil {
 		return saved.Error
 	}

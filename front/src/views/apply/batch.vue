@@ -128,6 +128,30 @@
                     }}</a-select-option>
                   </a-select>
                 </a-form-item>
+                <a-form-item
+                  v-if="supportsGhost(b)"
+                  :label="$t('order.ddl.method')"
+                >
+                  <a-select v-model:value="b.ddl_method" class="block-select">
+                    <a-select-option value="native">{{
+                      $t('order.ddl.native')
+                    }}</a-select-option>
+                    <a-select-option value="gh-ost">gh-ost</a-select-option>
+                  </a-select>
+                </a-form-item>
+                <a-form-item v-if="blockEngine(b)?.language === 'sql'">
+                  <a-checkbox
+                    v-model:checked="b.needs_dba_input"
+                    @change="() => recheckBlock(b)"
+                    >{{ $t('order.example.label') }}</a-checkbox
+                  >
+                  <a-typography-paragraph
+                    v-if="b.needs_dba_input"
+                    type="secondary"
+                  >
+                    {{ $t('order.example.tips') }}
+                  </a-typography-paragraph>
+                </a-form-item>
               </a-form>
               <a-space wrap class="block-upload">
                 <span
@@ -145,9 +169,39 @@
                 :ref="(el) => setEditorRef(el, b.uid)"
                 :container-id="`batch-editor-${b.uid}`"
                 @get-values="(sql) => checkBlock(b.uid, sql as string)"
-              ></Editor>
+                @change-content="
+                  () => {
+                    b.auditVersion++;
+                    b.auditRecords = [];
+                    planRefs[b.uid]?.clear();
+                  }
+                "
+              >
+                <template #actions>
+                  <a-button
+                    v-if="blockEngine(b)?.explain"
+                    :disabled="!b.data_base"
+                    @click="
+                      planRefs[b.uid]?.show(editorRefs[b.uid]?.GetValue() || '')
+                    "
+                    >{{ $t('order.objects.plan') }}</a-button
+                  >
+                </template>
+              </Editor>
+              <AuditResults :records="b.auditRecords" />
+              <ExecutionPlan
+                :ref="(el) => setPlanRef(el, b.uid)"
+                :source-id="b.source_id"
+                :database="b.data_base"
+              />
+              <ObjectInspector
+                v-model="b.table"
+                :source-id="b.source_id"
+                :database="b.data_base"
+                :engine="blockEngine(b)"
+              />
               <a-alert
-                v-if="b.errCount > 0"
+                v-if="b.errCount > 0 && !b.needs_dba_input"
                 type="error"
                 :message="`存在 ${b.errCount} 条错误级规则未通过，请修正后再提交`"
                 style="margin-top: 8px"
@@ -163,7 +217,7 @@
         <a-button
           type="primary"
           :loading="posting"
-          :disabled="blocks.some((b) => b.errCount > 0)"
+          :disabled="blocks.some((b) => b.errCount > 0 && !b.needs_dba_input)"
           @click="postBatch"
           >提交项目工单</a-button
         >
@@ -201,7 +255,11 @@
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'status'">
               <a-tag :color="statusMap[record.status]?.color">{{
-                statusMap[record.status]?.txt ?? record.status
+                record.needs_dba_input &&
+                !record.sql_ready &&
+                record.status === 5
+                  ? $t('order.example.waiting')
+                  : (statusMap[record.status]?.txt ?? record.status)
               }}</a-tag>
             </template>
           </template>
@@ -241,10 +299,14 @@
   const { message } = App.useApp();
   import dayjs, { Dayjs } from 'dayjs';
   import Editor from '@/components/editor/editor.vue';
+  import AuditResults from '@/components/objectInspector/auditResults.vue';
+  import ObjectInspector from '@/components/objectInspector/objectInspector.vue';
+  import ExecutionPlan from '@/components/objectInspector/executionPlan.vue';
   import SQLFileDropZone from '@/components/sqlFileDropZone/sqlFileDropZone.vue';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import { querySourceList, querySchemaList } from '@/apis/source';
   import { readSQLFile } from '@/lib';
+  import { getEngines, type EngineDescriptor } from '@/apis/engines';
   import { isBlockingAuditRecord } from '@/lib/dba';
   import {
     userPostBatchOrder,
@@ -255,12 +317,17 @@
   } from '@/apis/orderPostApis';
 
   interface Block {
+    auditRecords: import('@/types').SQLTesting[];
+    auditVersion: number;
+    needs_dba_input: boolean;
     // 稳定 id：列表 key / 编辑器 ref / container-id 都用它。
     // 原来用数组下标，删中间一条明细时 Vue 会就地复用组件（keys 0,1,2 → 0,1），
     // monaco 实例（onMounted 时按当时的 id 建好、之后不再重建）就跟着错位，SQL 会串台。
     uid: number;
+    ddl_method: 'native' | 'gh-ost';
     source_id: string;
     data_base: string;
+    table: string;
     errCount: number;
     dbList: string[];
     file: string;
@@ -270,8 +337,13 @@
 
   const newBlock = (): Block => ({
     uid: blockSeq++,
+    auditRecords: [],
+    auditVersion: 0,
+    needs_dba_input: false,
+    ddl_method: 'native',
     source_id: '',
     data_base: '',
+    table: '',
     errCount: 0,
     dbList: [],
     file: '',
@@ -307,9 +379,28 @@
   const editorRefs = ref<Record<number, any>>({});
   const setEditorRef = (el: any, uid: number) => {
     if (el) editorRefs.value[uid] = el;
+    else delete editorRefs.value[uid];
   };
 
   const findBlock = (uid: number) => blocks.value.find((b) => b.uid === uid);
+
+  const planRefs = ref<Record<number, InstanceType<typeof ExecutionPlan>>>({});
+  const setPlanRef = (el: any, uid: number) => {
+    if (el) planRefs.value[uid] = el;
+    else delete planRefs.value[uid];
+  };
+  const engines = ref<EngineDescriptor[]>([]);
+  const blockEngine = (b: Block) =>
+    engines.value.find(
+      (engine) => engine.db_type === dbTypeMap.value[b.source_id],
+    );
+  const supportsGhost = (b: Block) =>
+    type.value === 0 &&
+    engines.value.some(
+      (engine) =>
+        engine.db_type === dbTypeMap.value[b.source_id] &&
+        engine.online_schema_change,
+    );
 
   const sourceOptions = ref<{ label: string; value: string }[]>([]);
   // source_id → db_type，供判断该明细是不是 MongoDB（决定提示条与 table 提取）
@@ -362,6 +453,8 @@
     fetchSources();
     blocks.value.forEach((b) => {
       b.source_id = '';
+      b.needs_dba_input = false;
+      b.ddl_method = 'native';
       b.data_base = '';
       b.dbList = [];
       b.errCount = 0;
@@ -383,10 +476,18 @@
   };
 
   const onSourceChange = async (b: Block) => {
+    b.ddl_method = 'native';
+    b.needs_dba_input = false;
+    b.errCount = 0;
     b.data_base = '';
+    b.dbList = [];
+    b.auditVersion++;
+    b.auditRecords = [];
     if (!b.source_id) return;
+    const source = b.source_id;
     const { data } = await querySchemaList(b.source_id, true);
-    b.dbList = data.payload as string[];
+    if (source === b.source_id && data.code === 1200)
+      b.dbList = data.payload as string[];
   };
 
   // 上传 SQL 文件：浏览器端读入该条明细的编辑器，文件名随子工单保存。
@@ -412,20 +513,45 @@
   // 与单工单一致：错误级规则（level===1）阻断提交
   const checkBlock = async (uid: number, sql: string) => {
     const b = findBlock(uid);
-    if (!b || !sql || sql.replace(/\s/g, '').length == 0) return;
-    const { data } = await checkSQLS({
-      source_id: b.source_id,
-      data_base: b.data_base,
-      kind: type.value,
-      sql: sql,
-    });
-    b.errCount = (data.payload || []).filter(isBlockingAuditRecord).length;
+    if (!b || b.needs_dba_input || !sql.trim()) return;
+    const source = b.source_id,
+      database = b.data_base,
+      kind = type.value;
+    const content = editorRefs.value[uid]?.GetValue();
+    const version = ++b.auditVersion;
+    try {
+      const { data } = await checkSQLS({
+        source_id: source,
+        data_base: database,
+        kind,
+        sql,
+      });
+      if (
+        version !== b.auditVersion ||
+        source !== b.source_id ||
+        database !== b.data_base ||
+        kind !== type.value ||
+        content !== editorRefs.value[uid]?.GetValue()
+      )
+        return;
+      if (data.code !== 1200) {
+        b.errCount = 1;
+        return;
+      }
+      b.auditRecords = data.payload || [];
+      b.errCount = b.auditRecords.filter(isBlockingAuditRecord).length;
+    } catch {
+      if (version === b.auditVersion) b.errCount = 1;
+    }
   };
 
   // 换目标库后对已有 SQL 重新检测：审核/影响行数估算是按库算的，
   // 先写 SQL 再选库的场景此前会带着空检测结论直接放行
   const recheckBlock = (b: Block) => {
-    if (!b.source_id || !b.data_base) return;
+    b.auditVersion++;
+    b.auditRecords = [];
+    b.errCount = 0;
+    if (b.needs_dba_input || !b.source_id || !b.data_base) return;
     const sql = editorRefs.value[b.uid]?.GetValue() || '';
     if (sql.trim()) checkBlock(b.uid, sql);
   };
@@ -439,11 +565,14 @@
       const sql = editorRefs.value[b.uid]?.GetValue() || '';
       return {
         source_id: b.source_id,
+        needs_dba_input:
+          blockEngine(b)?.language === 'sql' && b.needs_dba_input,
+        ddl_method: b.ddl_method,
         data_base: b.data_base,
         file: b.file,
         sql,
         // MongoDB：工单的「表」字段用命令里的集合名，便于详情页与审计日志辨识
-        table: isMongoBlock(b) ? mongoCollection(sql) : '',
+        table: b.table || (isMongoBlock(b) ? mongoCollection(sql) : ''),
       };
     });
     if (items.some((it) => it.sql.trim() === '')) {
@@ -529,7 +658,12 @@
     delay.value = date.format('YYYY-MM-DD HH:mm');
   };
 
-  onMounted(fetchSources);
+  onMounted(() => {
+    fetchSources();
+    getEngines().then(({ data }) => {
+      engines.value = data.payload;
+    });
+  });
 </script>
 
 <style scoped>

@@ -26,6 +26,7 @@
 
   const props = defineProps<{
     workId: string;
+    sqlRevision?: number;
   }>();
 
   const { t } = useI18n();
@@ -41,7 +42,11 @@
       return;
     }
     confirmLoading.value = true;
-    const { data } = await markOrderFinished(props.workId, content.value);
+    const { data } = await markOrderFinished(
+      props.workId,
+      content.value,
+      expectedRevision.value,
+    );
     confirmLoading.value = false;
     if (data.code === 1200) {
       message.success(data.text);
@@ -50,7 +55,12 @@
     }
   };
 
-  const { is_open, turnState } = CommonMixins();
+  const { is_open, turnState: toggleState } = CommonMixins();
+  const expectedRevision = ref<number>();
+  const turnState = () => {
+    if (!is_open.value) expectedRevision.value = props.sqlRevision;
+    toggleState();
+  };
 
   defineExpose({
     turnState,

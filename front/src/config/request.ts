@@ -9,6 +9,12 @@ const userStore = () => useUserStore(pinia);
 import router from '@/router';
 import i18n from '@/lang';
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    feedback?: 'local';
+  }
+}
+
 interface Res<T> {
   code: number;
   text: string;
@@ -40,6 +46,7 @@ const resetSession = () => {
 
 const errorHandler = (error: {
   response: { data: { message: string }; status: number };
+  config?: { feedback?: string };
 }) => {
   if (error.response) {
     if (error.response.status === 401) {
@@ -56,6 +63,7 @@ const errorHandler = (error: {
       }
       return Promise.reject(error);
     }
+    if (error.config?.feedback === 'local') return Promise.reject(error);
     const data = error.response.data;
     antdFeedback.notification.error({
       message: t('common.session.state') + `:${error.response.status}`,
@@ -93,7 +101,7 @@ request.interceptors.request.use((config) => {
 }, errorHandler);
 
 request.interceptors.response.use((response) => {
-  responseInject(response.data);
+  if (response.config.feedback !== 'local') responseInject(response.data);
   return response;
 }, errorHandler);
 

@@ -18,7 +18,6 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
-	"encoding/json"
 	"errors"
 	"github.com/cookieY/yee"
 	"gorm.io/gorm"
@@ -96,19 +95,25 @@ func UserRegister(c yee.Context) (err error) {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 		}
 		var unique model.CoreAccount
-		ix, _ := json.Marshal([]string{})
-		if model.DB().Where("username = ?", u.Username).Select("username").First(&unique).Error == gorm.ErrRecordNotFound {
-			model.DB().Create(&model.CoreAccount{
-				Username:   u.Username,
-				RealName:   u.RealName,
-				Password:   factory.DjangoEncrypt(u.Password, string(factory.GetRandom())),
-				Department: u.Department,
-				Email:      u.Email,
-			})
-			model.DB().Create(&model.CoreGrained{Username: u.Username, Group: ix})
-			return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_REGISTRATION_SUCCESS)))
+		lookupErr := model.DB().Where("username = ?", u.Username).Select("username").First(&unique).Error
+		if lookupErr == nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_USER_ALREADY_EXISTS)))
 		}
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_USER_ALREADY_EXISTS)))
+		if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(lookupErr))
+		}
+		if u.Password == "" {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("密码不能为空"))
+		}
+		account := model.CoreAccount{
+			Username: u.Username, RealName: u.RealName,
+			Password:   factory.DjangoEncrypt(u.Password, string(factory.GetRandom())),
+			Department: u.Department, Email: u.Email, IsRecorder: 2,
+		}
+		if err := model.CreateAccount(&account); err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
+		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_REGISTRATION_SUCCESS)))
 	}
 	return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New(i18n.DefaultLang.Load(i18n.ER_REGISTER))))
 

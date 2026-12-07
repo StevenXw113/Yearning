@@ -21,6 +21,8 @@ import (
 
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/model"
+	"github.com/cookieY/yee"
+	jwt "github.com/golang-jwt/jwt/v5"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
@@ -224,12 +226,39 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 			t.Fatal("cannot retain OSC source metadata")
 		}
 		badOrder.SourceId = storedSource.SourceId
+		badOrder.Status = model.OrderStatusFailed
+		if err := metaDB.Model(&badOrder).Updates(map[string]interface{}{"source_id": badOrder.SourceId, "status": badOrder.Status}).Error; err != nil {
+			t.Fatal("cannot retain failed OSC order for preview")
+		}
 		for _, skip := range []bool{false, true} {
 			if _, err := retryExecutionSQL(metaDB, &badOrder, skip); err == nil {
 				t.Fatal("persisted unknown OSC result permitted ordinary MySQL retry or skip")
 			}
 		}
 		var added int
+		t.Run("retry preview blocks unknown result", func(t *testing.T) {
+			previous := model.DB()
+			model.UseDB(metaDB)
+			t.Cleanup(func() { model.UseDB(previous) })
+			router := yee.New()
+			router.GET("/preview", func(c yee.Context) error {
+				c.Put("auth", &jwt.Token{Valid: true, Claims: jwt.MapClaims{"name": "admin"}})
+				return FetchRetryPreview(c)
+			})
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest("GET", "/preview?work_id="+badOrder.WorkId, nil))
+			var reply struct {
+				Code    int `json:"code"`
+				Payload struct {
+					Error         string `json:"error"`
+					Remaining     string `json:"remaining"`
+					SkipAvailable bool   `json:"skip_available"`
+				} `json:"payload"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || reply.Code != 1200 || reply.Payload.Error == "" || reply.Payload.Remaining != "" || reply.Payload.SkipAvailable {
+				t.Fatal("preview allowed replay of unknown OSC outcome")
+			}
+		})
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name='never_added'", sourceDB, name).Scan(&added); err != nil || added != 0 {
 			t.Fatal("rejected OSC work changed the source table")
 		}
@@ -257,6 +286,34 @@ func runOSCGhostLive(t *testing.T, dsn string, tlsSource *model.CoreDataSource) 
 			}
 		})
 	}
+	t.Run("insufficient source privileges", func(t *testing.T) {
+		limitedUser := user + "_ro"
+		if _, err := db.ExecContext(ctx, "CREATE USER '"+limitedUser+"'@'127.0.0.1' IDENTIFIED BY ?"+requireTLS, password); err != nil {
+			t.Fatal("cannot prepare read-only OSC test account")
+		}
+		if _, err := db.ExecContext(ctx, "GRANT SELECT ON `"+sourceDB+"`.* TO '"+limitedUser+"'@'127.0.0.1'"); err != nil {
+			t.Fatal("cannot grant read-only fixture access")
+		}
+		// Credentials are already retained privately; this file records the additional account name.
+		if err := os.WriteFile(filepath.Join(privateDir, "retained-readonly-username"), []byte(limitedUser), 0600); err != nil {
+			t.Fatal("cannot retain read-only fixture identity")
+		}
+		limitedSource := source
+		limitedSource.Username = limitedUser
+		limitedOrder := order
+		limitedOrder.ID = 0
+		limitedOrder.WorkId += "_readonly"
+		if err := metaDB.Create(&limitedOrder).Error; err != nil {
+			t.Fatal("cannot retain read-only OSC order")
+		}
+		if err := runOSCGhost(&limitedOrder, &limitedSource, password, "osc-security-test", path, name, "ADD COLUMN unauthorized INT"); err == nil {
+			t.Fatal("read-only source account migrated schema")
+		}
+		var added int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name='unauthorized'", sourceDB, name).Scan(&added); err != nil || added != 0 {
+			t.Fatal("permission denial changed source schema")
+		}
+	})
 	t.Run("concurrent duplicate dispatch", func(t *testing.T) {
 		concurrentTable := name + "_c"
 		if _, err := db.ExecContext(ctx, "CREATE TABLE `"+sourceDB+"`.`"+concurrentTable+"` (id INT PRIMARY KEY)"); err != nil {

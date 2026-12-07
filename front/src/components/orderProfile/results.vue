@@ -102,6 +102,11 @@
         dataIndex: 'sql',
       },
       {
+        title: t('order.revision.executed'),
+        dataIndex: 'sql_revision',
+        customRender: ({ text }) => (Number(text) > 0 ? `v${text}` : '—'),
+      },
+      {
         title: t('common.table.result'),
         dataIndex: 'state',
         customRender: ({ record }) => executionStateText(record),

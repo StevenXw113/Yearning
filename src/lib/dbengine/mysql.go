@@ -138,7 +138,7 @@ func (e sqlEngine) QueryTreeDatabases(ctx context.Context, src *model.CoreDataSo
 }
 
 // QueryTreeCollections 查询页左树的「表」层节点：key 带库名前缀，
-// 前端据此生成 `select * from `db`.`table``（见 front/src/views/query/tree.vue）。
+// 前端据此生成 `select * from `db`.`table“（见 front/src/views/query/tree.vue）。
 func (e sqlEngine) QueryTreeCollections(ctx context.Context, src *model.CoreDataSource, dbName string) ([]map[string]any, error) {
 	names, err := e.ListCollections(ctx, src, dbName)
 	if err != nil {
@@ -148,7 +148,7 @@ func (e sqlEngine) QueryTreeCollections(ctx context.Context, src *model.CoreData
 }
 
 // TableFields 列出表字段详情（前端「表结构」契约）。
-func (e sqlEngine) TableFields(_ context.Context, src *model.CoreDataSource, dbName, table string) ([]FieldInfo, error) {
+func (e sqlEngine) TableFields(ctx context.Context, src *model.CoreDataSource, dbName, table string) ([]FieldInfo, error) {
 	if !IsValidIdentifier(dbName) || !IsValidIdentifier(table) {
 		return nil, errors.New("invalid database or table name")
 	}
@@ -157,12 +157,12 @@ func (e sqlEngine) TableFields(_ context.Context, src *model.CoreDataSource, dbN
 		return nil, err
 	}
 	defer model.Close(db)
-	return scanRows[FieldInfo](db, fmt.Sprintf("SHOW FULL FIELDS FROM `%s`.`%s`",
+	return scanRows[FieldInfo](db.WithContext(ctx), fmt.Sprintf("SHOW FULL FIELDS FROM `%s`.`%s`",
 		EscapeIdentifier(dbName), EscapeIdentifier(table)))
 }
 
 // TableIndexes 列出索引行（前端「索引」契约，一个索引多行）。
-func (e sqlEngine) TableIndexes(_ context.Context, src *model.CoreDataSource, dbName, table string) ([]IndexInfo, error) {
+func (e sqlEngine) TableIndexes(ctx context.Context, src *model.CoreDataSource, dbName, table string) ([]IndexInfo, error) {
 	if !IsValidIdentifier(dbName) || !IsValidIdentifier(table) {
 		return nil, errors.New("invalid database or table name")
 	}
@@ -171,7 +171,7 @@ func (e sqlEngine) TableIndexes(_ context.Context, src *model.CoreDataSource, db
 		return nil, err
 	}
 	defer model.Close(db)
-	return scanRows[IndexInfo](db, fmt.Sprintf("SHOW INDEX FROM `%s`.`%s`",
+	return scanRows[IndexInfo](db.WithContext(ctx), fmt.Sprintf("SHOW INDEX FROM `%s`.`%s`",
 		EscapeIdentifier(dbName), EscapeIdentifier(table)))
 }
 
@@ -238,7 +238,7 @@ func (e sqlEngine) RequiresDBAApproval(command string) (bool, error) {
 	return requirement.Required, err
 }
 
-// SchemaSwitchSQL 会话切库语句：`use `db``。
+// SchemaSwitchSQL 会话切库语句：`use `db“。
 func (e sqlEngine) SchemaSwitchSQL(schema string) (string, error) {
 	if !IsValidIdentifier(schema) {
 		return "", errors.New("invalid schema name")

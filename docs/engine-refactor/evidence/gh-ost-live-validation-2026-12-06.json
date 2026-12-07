@@ -1,0 +1,2045 @@
+{
+  "date": "2026-12-06",
+  "timezone": "Asia/Shanghai",
+  "instance": "146.56.205.86",
+  "mysql_version": "8.4.13",
+  "gh_ost_version": "v1.1.9 (git commit: unknown)",
+  "gh_ost_build": "user supplied Windows build",
+  "runtime": {
+    "source_id": "maG3",
+    "database": "yr_ghost_202752",
+    "mapped_port": 13306,
+    "mysql_reported_port": 3306,
+    "gh_ost_args": "--skip-port-validation",
+    "application": "http://127.0.0.1:8000/front/"
+  },
+  "summary": {
+    "platform_unique_checks": 120,
+    "passed": 120,
+    "failed": 0,
+    "skipped": 0,
+    "backend_race": {
+      "mode": "race",
+      "exit_code": 0,
+      "seconds": 22.66,
+      "passed": 89,
+      "failed": [],
+      "skipped": [],
+      "race_warning": false,
+      "executable": "C:/Users/Administrator/bin/gh-ost.exe",
+      "command": [
+        "go",
+        "test",
+        "-race",
+        "-mod=readonly",
+        "./src/handler/order/audit",
+        "-run",
+        "^TestOSC",
+        "-json",
+        "-count=1",
+        "-timeout=8m"
+      ]
+    },
+    "frontend": {
+      "files": 3,
+      "passed": 28,
+      "failed": 0
+    },
+    "builds": {
+      "frontend_typecheck": true,
+      "frontend_release": true,
+      "application": true
+    }
+  },
+  "cases": [
+    {
+      "name": "remote_mysql_binlog_prerequisites",
+      "passed": true,
+      "detail": [
+        {
+          "format": "ROW",
+          "log_bin": "1",
+          "version": "8.4.13"
+        }
+      ]
+    },
+    {
+      "name": "dedicated_source_connection",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "explicit_ghost_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "explicit_ghost_method_persisted",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "",
+        "requires_dba_approval": "0",
+        "status": "2",
+        "work_id": "20"
+      }
+    },
+    {
+      "name": "ordinary_ghost_dispatch",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "OSC(gh-ost) 已在后台启动，工单进入「执行中」，进度与结果请在工单详情「OSC」面板查看"
+      }
+    },
+    {
+      "name": "ordinary_ghost_real_completion",
+      "passed": true,
+      "detail": {
+        "order": {
+          "batch_id": "",
+          "current_step": "1",
+          "dba_approval_status": "",
+          "ddl_method": "gh-ost",
+          "osc_info": "OSC 执行完成",
+          "requires_dba_approval": "0",
+          "status": "1",
+          "work_id": "20"
+        },
+        "detail": {
+          "count": 1,
+          "record": [
+            {
+              "rule_version": 0,
+              "execution_state": "succeeded",
+              "affected": 0,
+              "affected_known": false,
+              "affect_unit": "",
+              "id": 21,
+              "work_id": "20",
+              "sql": "ALTER TABLE orders ADD COLUMN extra_3670900 INT NULL;",
+              "state": "已执行",
+              "affect_row": 0,
+              "time": "2026-12-06 20:39",
+              "error": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "ordinary_ghost_rows_preserved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "ordinary_ghost_column_created",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "ordinary_ghost_progress",
+      "passed": true,
+      "detail": {
+        "samples": [
+          {
+            "at": 1796560778399,
+            "payload": {
+              "ddl_method": "gh-ost",
+              "detail": "",
+              "status": 5
+            }
+          },
+          {
+            "at": 1796560778822,
+            "payload": {
+              "ddl_method": "gh-ost",
+              "detail": "",
+              "status": 3
+            }
+          },
+          {
+            "at": 1796560779854,
+            "payload": {
+              "ddl_method": "gh-ost",
+              "detail": "OSC(gh-ost) 已启动",
+              "status": 3
+            }
+          },
+          {
+            "at": 1796560782753,
+            "payload": {
+              "ddl_method": "gh-ost",
+              "detail": "Copy: 0/3 0.0%; Applied: 0; Backlog: 0/1000",
+              "status": 3
+            }
+          },
+          {
+            "at": 1796560783798,
+            "payload": {
+              "ddl_method": "gh-ost",
+              "detail": "Copy: 3/3 100.0%; Applied: 0; Backlog: 1/1000",
+              "status": 3
+            }
+          },
+          {
+            "at": 1796560785677,
+            "payload": {
+              "ddl_method": "gh-ost",
+              "detail": "OSC 执行完成",
+              "status": 3
+            }
+          },
+          {
+            "at": 1796560785877,
+            "payload": {
+              "ddl_method": "gh-ost",
+              "detail": "OSC 执行完成",
+              "status": 1
+            }
+          }
+        ],
+        "terminal": true
+      }
+    },
+    {
+      "name": "unknown_method_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "不支持的 DDL 执行方式"
+      }
+    },
+    {
+      "name": "ghost_dml_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：非 DDL 工单"
+      }
+    },
+    {
+      "name": "ghost_create_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：SQL 不是单条 ALTER TABLE 语句"
+      }
+    },
+    {
+      "name": "ghost_multi_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：SQL 不是单条 ALTER TABLE 语句"
+      }
+    },
+    {
+      "name": "ghost_literal_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：OSC 仅支持不含字面量和表达式的列及索引定义"
+      }
+    },
+    {
+      "name": "ghost_repeat_semicolon_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：SQL 不是单条 ALTER TABLE 语句"
+      }
+    },
+    {
+      "name": "ghost_comment_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：OSC 仅支持不含字面量和表达式的列及索引定义"
+      }
+    },
+    {
+      "name": "omitted_method_defaults_native",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "native_order_completes",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "native",
+        "osc_info": "",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "21"
+      }
+    },
+    {
+      "name": "native_column_created",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "engine_1_ghost_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：该数据源不支持 gh-ost"
+      }
+    },
+    {
+      "name": "batch_invalid_selection_atomic_rejection",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "第 2 条明细: 不支持的 DDL 执行方式"
+      }
+    },
+    {
+      "name": "batch_methods_preserved",
+      "passed": true,
+      "detail": [
+        {
+          "id": 0,
+          "work_id": "22-1",
+          "username": "admin",
+          "status": 2,
+          "type": 0,
+          "backup": 0,
+          "idc": "",
+          "source": "yr_ghost_202752",
+          "source_id": "maG3",
+          "data_base": "yr_ghost_202752",
+          "table": "",
+          "date": "2026-12-06 20:41",
+          "sql": "",
+          "text": "yr_ghost_202752:mixed_batch",
+          "assigned": "admin",
+          "delay": "manual",
+          "real_name": "超级管理员",
+          "execute_time": "",
+          "current_step": 1,
+          "relevant": null,
+          "osc_info": "",
+          "file": "",
+          "batch_id": "22",
+          "group_key": "",
+          "tx_mode": 0,
+          "ddl_method": "gh-ost",
+          "requires_dba_approval": false,
+          "dba_approval_status": "",
+          "dba_approver": "",
+          "dba_approval_reason": "",
+          "dba_approval_time": ""
+        },
+        {
+          "id": 0,
+          "work_id": "22-2",
+          "username": "admin",
+          "status": 2,
+          "type": 0,
+          "backup": 0,
+          "idc": "",
+          "source": "yr_ghost_202752",
+          "source_id": "maG3",
+          "data_base": "yr_ghost_202752",
+          "table": "",
+          "date": "2026-12-06 20:41",
+          "sql": "",
+          "text": "yr_ghost_202752:mixed_batch",
+          "assigned": "admin",
+          "delay": "manual",
+          "real_name": "超级管理员",
+          "execute_time": "",
+          "current_step": 1,
+          "relevant": null,
+          "osc_info": "",
+          "file": "",
+          "batch_id": "22",
+          "group_key": "",
+          "tx_mode": 0,
+          "ddl_method": "native",
+          "requires_dba_approval": false,
+          "dba_approval_status": "",
+          "dba_approver": "",
+          "dba_approval_reason": "",
+          "dba_approval_time": ""
+        }
+      ]
+    },
+    {
+      "name": "mixed_batch_dispatch",
+      "passed": true,
+      "detail": {
+        "payload": [
+          {
+            "work_id": "22-1",
+            "source": "yr_ghost_202752",
+            "data_base": "yr_ghost_202752",
+            "ok": true,
+            "msg": "OSC(gh-ost) 已在后台启动，进度见该工单详情「OSC」面板"
+          }
+        ],
+        "code": 1200,
+        "text": ""
+      }
+    },
+    {
+      "name": "engine_2_ghost_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "请填写 MongoDB 命令的 JSON，例如 {\"update\":\"users\",\"updates\":[...]}：命令必须是单个完整的 JSON 文档"
+      }
+    },
+    {
+      "name": "engine_3_ghost_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "ALTER: command is not supported"
+      }
+    },
+    {
+      "name": "engine_4_ghost_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "gh-ost 无法执行：该数据源不支持 gh-ost"
+      }
+    },
+    {
+      "name": "rejected_submissions_no_column",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "batch_waits_for_ghost_before_next_child",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "batch_resume_after_ghost",
+      "passed": true,
+      "detail": {
+        "payload": [
+          {
+            "work_id": "22-1",
+            "source": "yr_ghost_202752",
+            "data_base": "yr_ghost_202752",
+            "ok": true,
+            "msg": "已跳过（未到执行阶段或已终结）"
+          },
+          {
+            "work_id": "22-2",
+            "source": "yr_ghost_202752",
+            "data_base": "yr_ghost_202752",
+            "ok": true,
+            "msg": ""
+          }
+        ],
+        "code": 1200,
+        "text": ""
+      }
+    },
+    {
+      "name": "mixed_batch_completes",
+      "passed": true,
+      "detail": [
+        {
+          "batch_id": "22",
+          "current_step": "1",
+          "dba_approval_status": "",
+          "ddl_method": "gh-ost",
+          "osc_info": "OSC 执行完成",
+          "requires_dba_approval": "0",
+          "status": "1",
+          "work_id": "22-1"
+        },
+        {
+          "batch_id": "22",
+          "current_step": "1",
+          "dba_approval_status": "",
+          "ddl_method": "native",
+          "osc_info": "",
+          "requires_dba_approval": "0",
+          "status": "1",
+          "work_id": "22-2"
+        }
+      ]
+    },
+    {
+      "name": "batch_data_preserved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "unrelated_user_progress_denied",
+      "passed": true,
+      "detail": {
+        "samples": [],
+        "http_status": 200
+      }
+    },
+    {
+      "name": "unrelated_user_execute_denied",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "你不是该工单的相关人（申请人或审批人），无法执行该操作"
+      }
+    },
+    {
+      "name": "invalid_token_progress_denied",
+      "passed": true,
+      "detail": {
+        "samples": [],
+        "http_status": 401
+      }
+    },
+    {
+      "name": "workload_50000_seeded",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "workload_ghost_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "workload_dispatch",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "workload_migration_completed",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "24"
+      }
+    },
+    {
+      "name": "concurrent_writes_no_errors",
+      "passed": true,
+      "detail": {
+        "acknowledged_transactions": 115,
+        "errors": []
+      }
+    },
+    {
+      "name": "concurrent_insert_update_delete_integrity",
+      "passed": true,
+      "detail": {
+        "expected": {
+          "n": "50000",
+          "ids": "1363875000",
+          "amount": "3746686410",
+          "bytes": "25600000",
+          "ascii_sum": "6000115"
+        },
+        "actual": {
+          "amount": "3746686410",
+          "ascii_sum": "6000115",
+          "bytes": "25600000",
+          "ids": "1363875000",
+          "n": "50000"
+        },
+        "transactions": 115,
+        "table": "load_783600"
+      }
+    },
+    {
+      "name": "numeric_progress_during_real_writes",
+      "passed": true,
+      "detail": {
+        "samples": {
+          "samples": [
+            {
+              "at": 1796561279698,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "",
+                "status": 5
+              }
+            },
+            {
+              "at": 1796561280121,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561280945,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "OSC(gh-ost) 已启动",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561283646,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 0/50000 0.0%; Applied: 0; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561284699,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 1000/50000 2.0%; Applied: 34; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561285762,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 2000/50000 4.0%; Applied: 60; Backlog: 12/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561287645,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 6000/50000 12.0%; Applied: 120; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561288707,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 7000/50000 14.0%; Applied: 156; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561290829,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 10000/50000 20.0%; Applied: 216; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561292713,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 10000/50000 20.0%; Applied: 216; Backlog: 72/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561294628,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 10000/50000 20.0%; Applied: 216; Backlog: 132/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561296748,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 10999/50000 22.0%; Applied: 216; Backlog: 182/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561297817,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 10999/50000 22.0%; Applied: 296; Backlog: 138/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561298650,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 10999/50000 22.0%; Applied: 366; Backlog: 92/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561300733,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 10999/50000 22.0%; Applied: 526; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561301776,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 12999/50000 26.0%; Applied: 552; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561303675,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 16999/50000 34.0%; Applied: 612; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561304705,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 17999/50000 36.0%; Applied: 648; Backlog: 12/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561306814,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 22999/50000 46.0%; Applied: 708; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561308735,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 26999/50000 54.0%; Applied: 768; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561310647,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 29999/50000 60.0%; Applied: 838; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561311691,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 31999/50000 64.0%; Applied: 864; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561313794,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 34999/50000 70.0%; Applied: 934; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561314632,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 35999/50000 72.0%; Applied: 960; Backlog: 12/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561316720,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 39999/50000 80.0%; Applied: 1030; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561317762,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 41999/50000 84.0%; Applied: 1056; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561319650,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 44999/50000 90.0%; Applied: 1116; Backlog: 12/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561321752,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 48999/50000 98.0%; Applied: 1176; Backlog: 2/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561323650,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 49966/49966 100.0%; Applied: 1212; Backlog: 3/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561324719,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "OSC 执行完成",
+                "status": 1
+              }
+            }
+          ],
+          "terminal": true
+        },
+        "writes_during_copy": 104
+      }
+    },
+    {
+      "name": "workload_added_column",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "port_failure_unknown_record",
+      "passed": true,
+      "detail": {
+        "count": 1,
+        "record": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 20,
+            "work_id": "19",
+            "sql": "ALTER TABLE orders ADD COLUMN extra INT NULL;",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 20:28",
+            "error": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_failure_retry_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "port_failure_skip_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "port_failure_preview_disables_replay",
+      "passed": true,
+      "detail": {
+        "error": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过",
+        "executed": null,
+        "failed": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 20,
+            "work_id": "19",
+            "sql": "ALTER TABLE orders ADD COLUMN extra INT NULL;",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 20:28",
+            "error": ""
+          }
+        ],
+        "remaining": "",
+        "remaining_skip": "",
+        "skip_available": false
+      }
+    },
+    {
+      "name": "add_index_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "add_index_completed",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "25"
+      }
+    },
+    {
+      "name": "add_index_source_schema",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "add_index_data_preserved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "modify_column_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "modify_column_completed",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "28"
+      }
+    },
+    {
+      "name": "kill_test_submits",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "concurrent_platform_execute_claims_once",
+      "passed": true,
+      "detail": [
+        {
+          "payload": null,
+          "code": 1200,
+          "text": "OSC(gh-ost) 已在后台启动，工单进入「执行中」，进度与结果请在工单详情「OSC」面板查看"
+        },
+        {
+          "payload": null,
+          "code": 5555,
+          "text": "操作冲突：工单正在被其他会话执行或状态已变化，请刷新后重试"
+        },
+        {
+          "payload": null,
+          "code": 5555,
+          "text": "操作冲突：工单正在被其他会话执行或状态已变化，请刷新后重试"
+        }
+      ]
+    },
+    {
+      "name": "modify_column_source_schema",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "modify_column_data_preserved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "rename_index_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "rename_index_completed",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "29"
+      }
+    },
+    {
+      "name": "rename_index_source_schema",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "rename_index_data_preserved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "drop_index_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "drop_index_completed",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "30"
+      }
+    },
+    {
+      "name": "drop_index_source_schema",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "drop_index_data_preserved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "add_drop_columns_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "add_drop_columns_completed",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "approved",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "1",
+        "status": "1",
+        "work_id": "31"
+      }
+    },
+    {
+      "name": "add_drop_columns_source_schema",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "add_drop_columns_data_preserved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "audit_block_order_submits",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "execution_reaudits_before_child",
+      "passed": true,
+      "detail": {
+        "response": {
+          "payload": null,
+          "code": 5555,
+          "text": "gh-ost 审核未通过：引擎审核存在阻断级问题: [COLUMN_COMMENT] 语句不符合审核规则 DDlCheckColumnComment"
+        },
+        "order": {
+          "batch_id": "",
+          "current_step": "1",
+          "dba_approval_status": "",
+          "ddl_method": "gh-ost",
+          "osc_info": "",
+          "requires_dba_approval": "0",
+          "status": "4",
+          "work_id": "32"
+        }
+      }
+    },
+    {
+      "name": "audit_denial_no_source_effect",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "kill_during_copy",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "Copy: 0/48100 0.0%; Applied: 0; Backlog: 0/1000",
+        "requires_dba_approval": "0",
+        "status": "3",
+        "work_id": "33"
+      }
+    },
+    {
+      "name": "child_argv_no_credentials",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "private_credential_present_while_running",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "running_ghost_kill_acknowledged",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "已向 gh-ost 发送中止指令，gh-ost 退出后工单将标记为执行失败"
+      }
+    },
+    {
+      "name": "killed_order_terminal_failed",
+      "passed": true,
+      "detail": {
+        "order": {
+          "batch_id": "",
+          "current_step": "1",
+          "dba_approval_status": "",
+          "ddl_method": "gh-ost",
+          "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+          "requires_dba_approval": "0",
+          "status": "4",
+          "work_id": "33"
+        },
+        "progress": {
+          "samples": [
+            {
+              "at": 1796561865834,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561866670,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "OSC(gh-ost) 已启动",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561869644,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 0/48100 0.0%; Applied: 0; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561870731,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "Copy: 5000/48100 10.4%; Applied: 0; Backlog: 0/1000",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561870930,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "OSC 执行失败，请人工核对执行状态",
+                "status": 3
+              }
+            },
+            {
+              "at": 1796561871126,
+              "payload": {
+                "ddl_method": "gh-ost",
+                "detail": "gh-ost 执行失败，请人工核对执行状态",
+                "status": 4
+              }
+            }
+          ],
+          "terminal": true
+        }
+      }
+    },
+    {
+      "name": "killed_original_data_unchanged",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "killed_credentials_removed",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "killed_unknown_record",
+      "passed": true,
+      "detail": {
+        "count": 1,
+        "record": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 32,
+            "work_id": "33",
+            "sql": "ALTER TABLE load_783600 ADD COLUMN aborted INT NULL",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 20:57",
+            "error": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "killed_retry_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "killed_skip_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "killed_preview_disables_replay",
+      "passed": true,
+      "detail": {
+        "error": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过",
+        "executed": null,
+        "failed": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 32,
+            "work_id": "33",
+            "sql": "ALTER TABLE load_783600 ADD COLUMN aborted INT NULL",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 20:57",
+            "error": ""
+          }
+        ],
+        "remaining": "",
+        "remaining_skip": "",
+        "skip_available": false
+      }
+    },
+    {
+      "name": "no_unique_key_submits",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "no_unique_key_async_dispatch",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "unsupported_table_fails_without_native_fallback",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+        "requires_dba_approval": "0",
+        "status": "4",
+        "work_id": "34"
+      }
+    },
+    {
+      "name": "failed_migration_preserves_source",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "no_key_unknown_record",
+      "passed": true,
+      "detail": {
+        "count": 1,
+        "record": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 33,
+            "work_id": "34",
+            "sql": "ALTER TABLE no_key ADD COLUMN forbidden INT",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 21:00",
+            "error": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "no_key_retry_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "no_key_skip_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "no_key_preview_disables_replay",
+      "passed": true,
+      "detail": {
+        "error": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过",
+        "executed": null,
+        "failed": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 33,
+            "work_id": "34",
+            "sql": "ALTER TABLE no_key ADD COLUMN forbidden INT",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 21:00",
+            "error": ""
+          }
+        ],
+        "remaining": "",
+        "remaining_skip": "",
+        "skip_available": false
+      }
+    },
+    {
+      "name": "repeat_kill_rejected",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单当前状态不可终止（仅审核中或等待执行的工单可终止）"
+      }
+    },
+    {
+      "name": "scheduled_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "scheduled_waiting_before_due",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "",
+        "requires_dba_approval": "0",
+        "status": "5",
+        "work_id": "35"
+      }
+    },
+    {
+      "name": "distinct_orders_parallel_dispatch",
+      "passed": true,
+      "detail": [
+        {
+          "payload": null,
+          "code": 1200,
+          "text": "OSC(gh-ost) 已在后台启动，工单进入「执行中」，进度与结果请在工单详情「OSC」面板查看"
+        },
+        {
+          "payload": null,
+          "code": 1200,
+          "text": "OSC(gh-ost) 已在后台启动，工单进入「执行中」，进度与结果请在工单详情「OSC」面板查看"
+        }
+      ]
+    },
+    {
+      "name": "distinct_orders_parallel_complete",
+      "passed": true,
+      "detail": [
+        {
+          "batch_id": "",
+          "current_step": "1",
+          "dba_approval_status": "",
+          "ddl_method": "gh-ost",
+          "osc_info": "OSC 执行完成",
+          "requires_dba_approval": "0",
+          "status": "1",
+          "work_id": "36"
+        },
+        {
+          "batch_id": "",
+          "current_step": "1",
+          "dba_approval_status": "",
+          "ddl_method": "gh-ost",
+          "osc_info": "OSC 执行完成",
+          "requires_dba_approval": "0",
+          "status": "1",
+          "work_id": "37"
+        }
+      ]
+    },
+    {
+      "name": "real_scheduler_completes_ghost",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "35"
+      }
+    },
+    {
+      "name": "scheduler_actor_audited",
+      "passed": true,
+      "detail": [
+        {
+          "action": "已提交",
+          "username": "admin"
+        },
+        {
+          "action": "审核通过并执行！",
+          "username": "DelayScheduler"
+        }
+      ]
+    },
+    {
+      "name": "immediate_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "immediate_mode_completes",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "38"
+      }
+    },
+    {
+      "name": "schedule_a_result",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "parallel_a_result",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "parallel_b_result",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "immediate_a_result",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "foreign_key_order_submits",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "foreign_key_unsupported_migration_rejected",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+        "requires_dba_approval": "0",
+        "status": "4",
+        "work_id": "39"
+      }
+    },
+    {
+      "name": "foreign_key_no_fallback_or_data_change",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "foreign_key_unknown_record",
+      "passed": true,
+      "detail": {
+        "count": 1,
+        "record": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 38,
+            "work_id": "39",
+            "sql": "ALTER TABLE foreign_child ADD COLUMN forbidden INT",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 21:13",
+            "error": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "foreign_key_retry_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "foreign_key_skip_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "foreign_key_preview_disables_replay",
+      "passed": true,
+      "detail": {
+        "error": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过",
+        "executed": null,
+        "failed": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 38,
+            "work_id": "39",
+            "sql": "ALTER TABLE foreign_child ADD COLUMN forbidden INT",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 21:13",
+            "error": ""
+          }
+        ],
+        "remaining": "",
+        "remaining_skip": "",
+        "skip_available": false
+      }
+    },
+    {
+      "name": "trigger_order_submits",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "trigger_unsupported_migration_rejected",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+        "requires_dba_approval": "0",
+        "status": "4",
+        "work_id": "40"
+      }
+    },
+    {
+      "name": "trigger_no_fallback_or_data_change",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "trigger_unknown_record",
+      "passed": true,
+      "detail": {
+        "count": 1,
+        "record": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 39,
+            "work_id": "40",
+            "sql": "ALTER TABLE triggered ADD COLUMN forbidden INT",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 21:13",
+            "error": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "trigger_retry_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "trigger_skip_blocked",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 5555,
+        "text": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过"
+      }
+    },
+    {
+      "name": "trigger_preview_disables_replay",
+      "passed": true,
+      "detail": {
+        "error": "工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过",
+        "executed": null,
+        "failed": [
+          {
+            "rule_version": 0,
+            "execution_state": "unknown",
+            "affected": 0,
+            "affected_known": false,
+            "affect_unit": "",
+            "id": 39,
+            "work_id": "40",
+            "sql": "ALTER TABLE triggered ADD COLUMN forbidden INT",
+            "state": "unknown",
+            "affect_row": 0,
+            "time": "2026-12-06 21:13",
+            "error": ""
+          }
+        ],
+        "remaining": "",
+        "remaining_skip": "",
+        "skip_available": false
+      }
+    },
+    {
+      "name": "unique_index_submission",
+      "passed": true,
+      "detail": {
+        "payload": null,
+        "code": 1200,
+        "text": "工单已提交,请等待审核人审核！"
+      }
+    },
+    {
+      "name": "unique_index_migration_completes",
+      "passed": true,
+      "detail": {
+        "batch_id": "",
+        "current_step": "1",
+        "dba_approval_status": "",
+        "ddl_method": "gh-ost",
+        "osc_info": "OSC 执行完成",
+        "requires_dba_approval": "0",
+        "status": "1",
+        "work_id": "41"
+      }
+    },
+    {
+      "name": "unique_index_real_definition",
+      "passed": true,
+      "detail": null
+    }
+  ],
+  "orders": [
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+      "status": "4",
+      "text": "yr_ghost_202752:ordinary_ghost:1796560076993865700",
+      "work_id": "19"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:ordinary_ghost:1796560775413675500",
+      "work_id": "20"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "native",
+      "osc_info": "",
+      "status": "1",
+      "text": "yr_ghost_202752:default_native:1796560840659632700",
+      "work_id": "21"
+    },
+    {
+      "batch_id": "22",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:mixed_batch",
+      "work_id": "22-1"
+    },
+    {
+      "batch_id": "22",
+      "ddl_method": "native",
+      "osc_info": "",
+      "status": "1",
+      "text": "yr_ghost_202752:mixed_batch",
+      "work_id": "22-2"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:continuous_writes:1796561277321300700",
+      "work_id": "24"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:add_index:1796561482016451200",
+      "work_id": "25"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "",
+      "status": "4",
+      "text": "yr_ghost_202752:modify_column:1796561493012431600",
+      "work_id": "26"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+      "status": "4",
+      "text": "yr_ghost_202752:kill_running:1796561621561763800",
+      "work_id": "27"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:modify_column:1796561813837521600",
+      "work_id": "28"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:rename_index:1796561824241162100",
+      "work_id": "29"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:drop_index:1796561835799522900",
+      "work_id": "30"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:add_drop_columns:1796561845859019900",
+      "work_id": "31"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "",
+      "status": "4",
+      "text": "yr_ghost_202752:audit_denied:1796561858062917900",
+      "work_id": "32"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+      "status": "4",
+      "text": "yr_ghost_202752:kill_running:1796561863366194700",
+      "work_id": "33"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+      "status": "4",
+      "text": "yr_ghost_202752:no_unique_key:1796562043942102400",
+      "work_id": "34"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:scheduled_ghost:1796562536796628900",
+      "work_id": "35"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:parallel_a:1796562539281095600",
+      "work_id": "36"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:parallel_b:1796562541231806600",
+      "work_id": "37"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:immediate_ghost:1796562552822780400",
+      "work_id": "38"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+      "status": "4",
+      "text": "yr_ghost_202752:foreign_key_rejected:1796562819485051900",
+      "work_id": "39"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "gh-ost 执行失败，请人工核对执行状态",
+      "status": "4",
+      "text": "yr_ghost_202752:trigger_rejected:1796562825812788700",
+      "work_id": "40"
+    },
+    {
+      "batch_id": "",
+      "ddl_method": "gh-ost",
+      "osc_info": "OSC 执行完成",
+      "status": "1",
+      "text": "yr_ghost_202752:add_unique_key:1796562832210347500",
+      "work_id": "41"
+    }
+  ],
+  "resolved_findings": [
+    {
+      "name": "mapped MySQL port rejected by gh-ost",
+      "failed_order": "19",
+      "fix": "Allow explicit --skip-port-validation; retain validation by default",
+      "verification_order": "20"
+    },
+    {
+      "name": "retry preview offered unknown-outcome SQL",
+      "fix": "Reuse retryExecutionSQL in preview for both retry and skip",
+      "verified_orders": [
+        "19",
+        "33",
+        "34"
+      ]
+    },
+    {
+      "name": "batch execution notice referenced removed OSC tab",
+      "fix": "Point to execution progress and explain continuing the batch"
+    },
+    {
+      "name": "frontend capability request missing test fixture",
+      "fix": "Mock public engine catalog and assert explicit gh-ost selection/reset"
+    }
+  ],
+  "expected_rejections": [
+    {
+      "work_id": "26",
+      "reason": "column type changes disabled in isolated rule set",
+      "verification_work_id": "28"
+    },
+    {
+      "work_id": "32",
+      "reason": "missing column comment rejected by configured audit rule"
+    },
+    {
+      "work_id": "27",
+      "reason": "retained gh-ost old table blocked repeat migration; no fallback"
+    },
+    {
+      "work_id": "33",
+      "reason": "intentional process termination"
+    },
+    {
+      "work_id": "34",
+      "reason": "no primary or unique key"
+    }
+  ],
+  "limits": [
+    "50,000 rows and 115 acknowledged write transactions; not a production capacity benchmark",
+    "TLS and read-only source account checks use additional real local MySQL fixtures on 13308 and 13309",
+    "No Linux process-signal, replica failover, multi-Pod or distributed execution tests",
+    "No pause/resume or manual cutover controls exposed by current product",
+    "Native defaults, explicit gh-ost support and restricted ALTER syntax are intentional",
+    "Retained metadata has legacy required role/MFA columns without defaults; ordinary test-user provisioning failed. Permission checks used an isolated explicit fixture account, then deleted it. User provisioning is outside this OSC acceptance."
+  ],
+  "retained_fixtures": {
+    "source": "maG3",
+    "database": "yr_ghost_202752",
+    "test_orders_retained": true,
+    "temporary_platform_users_remaining": 0,
+    "executing_orders": 0,
+    "note": "Old/ghost tables retained after failed or killed migrations for manual inspection; no automatic replay."
+  },
+  "deployed_executable_sha256": "9a66ca495618341f00dcf000a21d541a26b84e4c590abb5848c1fb2127daec4f",
+  "updated_at": "2026-12-06T21:16:56.031989+08:00"
+}

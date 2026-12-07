@@ -40,6 +40,7 @@
 
   const props = defineProps<{
     workId: string;
+    sqlRevision?: number;
   }>();
 
   const { message } = App.useApp();
@@ -60,6 +61,7 @@
       work_id: props.workId,
       action: action.value,
       reason: reason.value.trim(),
+      sql_revision: expectedRevision.value,
     });
     confirmLoading.value = false;
     if (data.code !== 1200) return;
@@ -70,7 +72,12 @@
     emit('close');
   };
 
-  const { is_open, turnState } = CommonMixins();
+  const { is_open, turnState: toggleState } = CommonMixins();
+  const expectedRevision = ref<number>();
+  const turnState = () => {
+    if (!is_open.value) expectedRevision.value = props.sqlRevision;
+    toggleState();
+  };
 
   defineExpose({
     turnState,

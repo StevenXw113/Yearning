@@ -35,7 +35,7 @@
             @confirm="next"
             @open-change="handleVisibleChange"
           >
-            <a-button key="1" type="primary" :disabled="enabled">{{
+            <a-button key="1" type="primary" :disabled="approvalDisabled">{{
               $t('order.agree')
             }}</a-button>
           </a-popconfirm>
@@ -52,7 +52,9 @@
           </a-popconfirm>
         </template>
         <!-- 人工执行：审批已通过但停在「等待执行」的工单，由相关人点这里落地执行 -->
-        <template v-if="canOperateOrder && order.status === 5">
+        <template
+          v-if="canOperateOrder && preparedForExecution && order.status === 5"
+        >
           <a-popconfirm
             :title="$t('order.execute.tips')"
             placement="bottomLeft"
@@ -64,17 +66,32 @@
           </a-popconfirm>
         </template>
         <!-- 失败重试：先看预览（失败明细 + 将重跑的剩余语句）再确认，不需要再建一个工单 -->
-        <template v-if="canOperateOrder && order.status === 4">
+        <template
+          v-if="canOperateOrder && preparedForExecution && order.status === 4"
+        >
           <a-button key="2" type="primary" @click="turnRetry">{{
             $t('order.retry')
           }}</a-button>
         </template>
         <!-- 手动标记完成：SQL 已在平台外人工处理（特殊库等场景），由当前审批人/管理员回填状态 -->
-        <template v-if="canOperateOrder && [2, 4, 5].includes(order.status)">
+        <template
+          v-if="
+            canOperateOrder &&
+            preparedForExecution &&
+            [2, 4, 5].includes(order.status)
+          "
+        >
           <a-button key="3" @click="turnMark">{{ $t('order.mark') }}</a-button>
         </template>
       </template>
 
+      <a-alert
+        v-if="revisionNotice"
+        type="info"
+        show-icon
+        :message="revisionNotice"
+        style="margin-bottom: 16px"
+      />
       <a-row type="flex" justify="center" align="middle">
         <a-col :span="16">
           <a-descriptions :column="2">
@@ -89,6 +106,16 @@
             </a-descriptions-item>
             <a-descriptions-item :label="$t('common.table.schema')"
               >{{ order.data_base }}
+            </a-descriptions-item>
+            <a-descriptions-item
+              v-if="order.type === 0"
+              :label="$t('order.ddl.method')"
+            >
+              {{
+                order.ddl_method === 'gh-ost'
+                  ? 'gh-ost'
+                  : $t('order.ddl.native')
+              }}
             </a-descriptions-item>
             <a-descriptions-item :label="$t('order.profile.roll')">{{
               order.backup ? $t('common.yes') : $t('common.no')
@@ -166,7 +193,9 @@
           >
             <template #format>
               <span class="state_color">{{
-                StateUsage(order.status).title
+                order.needs_dba_input && !order.sql_ready && order.status === 5
+                  ? $t('order.example.waiting')
+                  : StateUsage(order.status).title
               }}</span>
             </template>
           </a-progress>
@@ -225,15 +254,26 @@
             <Results :work-id="order.work_id" :status="order.status"></Results>
           </a-tab-pane>
 
-          <a-tab-pane
-            v-if="order.type === 0"
-            key="4"
-            :tab="$t('order.profile.osc')"
-          >
+          <a-tab-pane key="4" :tab="$t('order.execution.progress')">
             <br />
             <a-card size="small">
-              <OSC :work-id="order.work_id"></OSC>
+              <ExecutionProgress
+                :work-id="order.work_id"
+                :initial-status="order.status"
+                :initial-method="order.ddl_method"
+              />
             </a-card>
+          </a-tab-pane>
+          <a-tab-pane
+            v-if="order.needs_dba_input"
+            key="revisions"
+            :tab="$t('order.revision.tab')"
+          >
+            <SQLRevision
+              ref="revisionRef"
+              :work-id="order.work_id"
+              @saved="loadProfile"
+            />
           </a-tab-pane>
         </a-tabs>
       </template>
@@ -250,6 +290,9 @@
   <MarkModal
     ref="m"
     :work-id="order.work_id"
+    :sql-revision="
+      order.needs_dba_input ? (order.sql_revision ?? 0) : undefined
+    "
     @close="() => emit('close')"
   ></MarkModal>
 
@@ -262,6 +305,9 @@
   <DBAModal
     ref="dba"
     :work-id="order.work_id"
+    :sql-revision="
+      order.needs_dba_input ? (order.sql_revision ?? 0) : undefined
+    "
     @close="() => emit('close')"
   ></DBAModal>
 </template>
@@ -276,7 +322,9 @@
   import Results from './results.vue';
   import Step from '@/components/steps/steps.vue';
   import router from '@/router';
-  import OSC from './osc.vue';
+  import ExecutionProgress from './executionProgress.vue';
+  import SQLRevision from './sqlRevision.vue';
+  import { useI18n } from 'vue-i18n';
   import { useUserStore, useOrderStore, useCommonStore } from '@/store';
   import { computed, reactive, ref, onMounted } from 'vue';
   import { tableRef } from '@/components/table';
@@ -306,6 +354,8 @@
   import editor from '@/components/editor/editor.vue';
 
   const emit = defineEmits(['close']);
+  const { t } = useI18n();
+  const revisionRef = ref<InstanceType<typeof SQLRevision>>();
 
   const spinning = ref(false);
 
@@ -344,25 +394,63 @@
 
   const canApproveDBA = ref(false);
   const canOperateOrder = ref(false);
-  const canReviewDBA = computed(() =>
-    canReviewDBAApproval(
-      String(route.params.tp || ''),
-      {
-        ...order.value,
-        dba_approval_status: order.value.dba_approval_status as DBAApprovalStatus,
-      },
-      canApproveDBA.value,
-    ),
+  const canReviewDBA = computed(
+    () =>
+      (!order.value.needs_dba_input || order.value.sql_ready) &&
+      canReviewDBAApproval(
+        String(route.params.tp || ''),
+        {
+          ...order.value,
+          dba_approval_status: order.value
+            .dba_approval_status as DBAApprovalStatus,
+        },
+        canApproveDBA.value,
+      ),
   );
 
   const { fetchProfileSQL, orderProfileArch } = FetchMixins();
 
   const isCurrent = ref(-1);
+  const preparedForExecution = computed(
+    () =>
+      !order.value.needs_dba_input ||
+      (order.value.sql_ready &&
+        (order.value.sql_revision || 0) > 0 &&
+        order.value.sql_approved_revision === order.value.sql_revision),
+  );
+  const approvalDisabled = computed(() => {
+    if (order.value.needs_dba_input && !order.value.sql_ready) return false;
+    if (
+      order.value.needs_dba_input &&
+      order.value.sql_prepared_by === userStore.account.user &&
+      order.value.current_step === orderProfileArch.timeline.length - 1
+    )
+      return true;
+    return enabled.value;
+  });
+  const revisionNotice = computed(() => {
+    if (!order.value.needs_dba_input || ![2, 5].includes(order.value.status))
+      return '';
+    if (!order.value.sql_ready)
+      return t(
+        order.value.status === 5
+          ? 'order.example.waiting'
+          : 'order.example.review',
+      );
+    return t(
+      preparedForExecution.value
+        ? 'order.example.approved'
+        : 'order.example.reapproval',
+      {
+        version: order.value.sql_revision,
+      },
+    );
+  });
 
   const condition = ref(false);
 
   const handleVisibleChange = (bool: boolean) => {
-    if (enabled.value) {
+    if (approvalDisabled.value) {
       condition.value = false;
       return;
     }
@@ -370,6 +458,10 @@
   };
 
   const checkSQL = async (sql: string) => {
+    if (order.value.needs_dba_input && !order.value.sql_ready) {
+      enabled.value = false;
+      return;
+    }
     spin.value = !spin.value;
 
     const { data } = await checkSQLS({
@@ -397,13 +489,17 @@
   const next = useDebounceFn(async () => {
     enabled.value = true;
     spinning.value = !spinning.value;
-    emit('close');
-    await getNextOrderState({
+    const request = getNextOrderState({
       work_id: order.value.work_id as string,
       flag: order.value.current_step as number,
       tp: 'agree',
       source_id: order.value.source_id,
+      sql_revision: order.value.needs_dba_input
+        ? (order.value.sql_revision ?? 0)
+        : undefined,
     });
+    emit('close');
+    await request;
     spinning.value = !spinning.value;
   }, 200);
 
@@ -418,7 +514,10 @@
 
   const executeNext = useDebounceFn(async () => {
     spinning.value = !spinning.value;
-    const { data } = await executeOrder(order.value.work_id as string);
+    const { data } = await executeOrder(
+      order.value.work_id as string,
+      order.value.needs_dba_input ? (order.value.sql_revision ?? 0) : undefined,
+    );
     if (data.code === 1200) {
       message.success(data.text);
       emit('close');
@@ -459,34 +558,49 @@
         heartbeat: wsHeartbeat(),
         protocols: [userStore.account.token],
         onMessage: (e, event) => {
-          orderStore.SET_ORDER_STATUS(parseInt(event.data, 10));
+          const status = parseInt(event.data, 10);
+          if (status !== order.value.status) {
+            orderStore.SET_ORDER_STATUS(status);
+            loadProfile();
+            revisionRef.value?.reload();
+          }
         },
       },
     );
   };
 
-  onMounted(async () => {
-    fetchState();
+  let profileVersion = 0;
+  const loadProfile = async () => {
+    const version = ++profileVersion;
+    const sql = await fetchProfileSQL(order.value.work_id);
+    if (version !== profileVersion || sql.data.code !== 1200) return;
+    if (sql.data.payload.order) orderStore.ORDER_STORE(sql.data.payload.order);
+    canApproveDBA.value = sql.data.payload.can_approve_dba === true;
+    canOperateOrder.value = sql.data.payload.can_operate_order === true;
+    orderEditor.value?.ChangeEditorText(sql.data.payload.sqls);
+    sqls.value = sql.data.payload.sqls;
+    commonStore.ORDER_SET_SQL(sql.data.payload.sqls);
+    enabled.value = !(order.value.needs_dba_input && !order.value.sql_ready);
+    tblRef.data = [];
     const { data } = await queryTimeline(
       order.value.source_id as string,
       order.value.work_id as string,
     );
+    if (version !== profileVersion) return;
     if (data.code === 5555) {
       router.go(-1);
     } else {
       orderProfileArch.timeline = data.payload;
-      if (orderProfileArch.timeline[order.value.current_step] !== undefined) {
-        let currentStep = orderProfileArch.timeline[order.value.current_step];
-        isCurrent.value = currentStep.auditor.indexOf(userStore.account.user);
-      }
+      isCurrent.value =
+        orderProfileArch.timeline[order.value.current_step]?.auditor.indexOf(
+          userStore.account.user,
+        ) ?? -1;
     }
-    const sql = await fetchProfileSQL(order.value.work_id);
-    canApproveDBA.value = sql.data.payload.can_approve_dba === true;
-    canOperateOrder.value = sql.data.payload.can_operate_order === true;
-    orderEditor.value.ChangeEditorText(sql.data.payload.sqls);
+  };
 
-    sqls.value = sql.data.payload.sqls;
-    commonStore.ORDER_SET_SQL(sql.data.payload.sqls);
+  onMounted(() => {
+    fetchState();
+    loadProfile();
   });
 </script>
 

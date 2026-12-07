@@ -154,7 +154,7 @@ cp /path/to/Yearning/docker/conf.toml ./conf.toml && chmod 644 ./conf.toml
 [General]
 LogLevel = "info"
 RpcToken = ""            # 与 ENGINE_AUTH_TOKEN 一致才启用引擎认证
-OscMinRows = 0           # >0 时大表 ALTER 走 gh-ost（镜像已内置）
+GhOstPath = ""          # MySQL 工单可选 gh-ost；留空从 PATH 查找（镜像已内置）
 ArchiveDays = 0          # >0 时归档终态工单与查询日志
 ```
 

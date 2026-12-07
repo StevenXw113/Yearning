@@ -12,6 +12,7 @@
 | 主程序连接、规则及结果边界 | [主程序引擎契约](../../src/lib/dbengine/design.md) |
 | MySQL / PostgreSQL 原生审核 | [引擎说明](../../engine/README.md) / [SQL 规则](../../engine/RULES.md) |
 | 各引擎高危操作审批 | [DBA 特批策略](dba-approval.md) |
+| DDL 执行方式与实时状态 | [原生执行、可选 gh-ost 与执行进度](ddl-execution-and-progress.md) |
 
 ## 待实施设计
 

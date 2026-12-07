@@ -51,7 +51,7 @@ func (j *JSON) UnmarshalToJSON(i interface{}) error {
 
 type CoreAccount struct {
 	ID         uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	Username   string `gorm:"type:varchar(50);not null;index:user_idx" json:"username"`
+	Username   string `gorm:"type:varchar(50);not null;uniqueIndex:account_username_unique" json:"username"`
 	Password   string `gorm:"type:varchar(150);not null" json:"password"`
 	Department string `gorm:"type:varchar(50);" json:"department"`
 	RealName   string `gorm:"type:varchar(50);" json:"real_name"`
@@ -60,9 +60,9 @@ type CoreAccount struct {
 	// MFA 二级认证（TOTP）。Secret 为 AES-GCM 加密存储（enc 包，与数据源密码同密钥派生），
 	// 任何接口不得将其原文返回前端（json:"-"）。MfaEnabled 启用后登录走两步验证；
 	// MfaLastStep 记录最近一次成功使用的 TOTP 步长，防同一验证码重放。列由 AutoMigrate 添加。
-	MfaSecret   string `gorm:"type:varchar(255);not null;default ''" json:"-"`
-	MfaEnabled  uint   `gorm:"type:tinyint(2);not null;default 0" json:"mfa_enabled"`
-	MfaLastStep int64  `gorm:"type:bigint;not null;default 0" json:"-"`
+	MfaSecret   string `gorm:"type:varchar(255);not null;default:''" json:"-"`
+	MfaEnabled  uint   `gorm:"type:tinyint(2);not null;default:0" json:"mfa_enabled"`
+	MfaLastStep int64  `gorm:"type:bigint;not null;default:0" json:"-"`
 }
 
 type CoreGlobalConfiguration struct {
@@ -77,6 +77,7 @@ type CoreGlobalConfiguration struct {
 }
 
 type CoreSqlRecord struct {
+	SQLRevision   uint `gorm:"not null;default 0" json:"sql_revision"`
 	Findings      JSON `gorm:"type:json" json:"findings,omitempty"`
 	Plan          JSON `gorm:"type:json" json:"plan,omitempty"`
 	RuleVersion   int  `gorm:"not null;default 0" json:"rule_version"`
@@ -146,7 +147,14 @@ type CoreSqlOrder struct {
 	// TxMode 工单级事务模式：1=开启。开启后执行时强制该工单的 DML 走事务
 	//（引擎按规则集 DmlTransaction 开事务，此处按工单覆写，优先级高于规则集）。
 	// MySQL 的 DDL 语句隐式提交、无法纳入事务，引擎仅对 DML 工单开事务。
-	TxMode uint `gorm:"type:tinyint(2);not null;default 0" json:"tx_mode"`
+	TxMode    uint   `gorm:"type:tinyint(2);not null;default 0" json:"tx_mode"`
+	DDLMethod string `gorm:"type:varchar(16);not null;default:'native'" json:"ddl_method"`
+	// 示例 SQL 必须由 DBA 修订并重新审批，版本确认后才能执行。
+	NeedsDBAInput       bool   `gorm:"not null;default false" json:"needs_dba_input"`
+	SQLReady            bool   `gorm:"not null;default false" json:"sql_ready"`
+	SQLRevision         uint   `gorm:"not null;default 0" json:"sql_revision"`
+	SQLPreparedBy       string `gorm:"type:varchar(50);not null;default ''" json:"sql_prepared_by"`
+	SQLApprovedRevision uint   `gorm:"not null;default 0" json:"sql_approved_revision"`
 	// 各引擎高危操作的 DBA 特批闭环。
 	RequiresDBAApproval bool   `gorm:"type:tinyint(2);not null;default 0" json:"requires_dba_approval"`
 	DBAApprovalStatus   string `gorm:"type:varchar(20);not null;default 'none'" json:"dba_approval_status"`
@@ -154,6 +162,11 @@ type CoreSqlOrder struct {
 	DBAApprovalReason   string `gorm:"type:longtext" json:"dba_approval_reason"`
 	DBAApprovalTime     string `gorm:"type:varchar(30);not null;default ''" json:"dba_approval_time"`
 }
+
+const (
+	DDLMethodNative = "native"
+	DDLMethodGhost  = "gh-ost"
+)
 
 type CoreRollback struct {
 	RecoveryPlan string `gorm:"type:longtext" json:"recovery_plan"`

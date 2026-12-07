@@ -1,5 +1,6 @@
 import { COMMON_URI, request } from '@/config/request';
 import type { ExecutionRecord, RecoveryRecord } from '@/types/execution';
+import type { SQLRevision } from './orderPostApis';
 
 export function getRecordAxis() {
   return request.get(`${COMMON_URI}/record/axis`);
@@ -29,6 +30,7 @@ export interface ArchiveListResult {
 }
 
 export interface ArchiveDetail {
+  revisions?: SQLRevision[];
   order: ArchiveOrder;
   records: ExecutionRecord[];
   rollbacks: RecoveryRecord[];
