@@ -15,7 +15,7 @@ package router
 
 import (
 	"Yearning-go/src/apis"
-	"Yearning-go/src/handler/fetch"
+	"Yearning-go/src/handler/assistant"
 	"Yearning-go/src/handler/login"
 	"Yearning-go/src/handler/manage"
 	autoTask2 "Yearning-go/src/handler/manage/autoTask"
@@ -108,7 +108,8 @@ func AddRouter(e *yee.Core) {
 	// 认证中间件是本仓自有实现(factory.JwtMiddleware):yee 内置版锁定 golang-jwt v3,
 	// 是 v3 无法退役的唯一原因;本版语义与 yee 版逐条对齐,统一走 jwt/v5。
 	r := e.Group("/api/v2", factory.JwtMiddleware(model.JwtSigningKey()))
-	r.POST("/chat", fetch.AiChat)
+	r.POST("/chat", assistant.LegacyUnavailable)
+	assistant.Register(e)
 	r.Restful("/common/:tp", personal.PersonalRestFulAPis())
 	r.Restful("/mfa/:tp", login.MfaRestFulAPis())
 	r.Restful("/dash/:tp", apis.YearningDashApis())

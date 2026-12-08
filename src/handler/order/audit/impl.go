@@ -89,6 +89,9 @@ func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
 // ClaimExecution is the delayed scheduler's guarded 5→3 transition. The DBA guard is in
 // the UPDATE predicate so approval cannot race with a stale in-memory order snapshot.
 func ClaimExecution(order *model.CoreSqlOrder, from ...int) bool {
+	if order == nil || order.AssistantOrigin {
+		return false
+	}
 	return claimExecution(order, from...)
 }
 
@@ -849,7 +852,7 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 			}
 			// 项目级工单（批量）不默认自动执行：末级审批通过后统一停在「等待执行」(status=5)，
 			// 由人工逐条执行或在批次页手动批量执行，避免审批通过瞬间多条子工单同时压向数据库
-			if od.BatchId != "" {
+			if od.BatchId != "" || od.AssistantOrigin {
 				return waitingOrConflict(req.WorkId, i18n.ORDER_AGREE_WAIT_MANUAL)
 			}
 			// 执行方式由工单填写时的 delay 决定：manual=人工执行、具体时间=定时执行、

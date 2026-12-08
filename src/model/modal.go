@@ -108,6 +108,7 @@ type CoreOrderRelevant struct {
 }
 
 type CoreSqlOrder struct {
+	AssistantOrigin        bool   `gorm:"not null;default false" json:"-"`
 	ExecutionAuthorization JSON   `gorm:"type:json" json:"-"`
 	ID                     uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
 	WorkId                 string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`

@@ -77,9 +77,11 @@ func SuperSaveSetting(c yee.Context) (err error) {
 	}
 	// 读取接口会把凭据清空（见 maskSensitive），前端保存时原样带回空值；
 	// 用库中现值回填，避免「只想改协议/地址」却把 API Key、邮箱口令清掉。
-	if u.AI.APIKey == "" {
-		u.AI.APIKey = model.GloAI.Load().APIKey
+	if u.AI.APIKey != "" {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("旧 AI 配置已停用，请在 AI Provider 页面配置加密凭据"))
 	}
+	// The retired settings endpoint must not become a plaintext credential store.
+	u.AI = *model.GloAI.Load()
 	if u.Message.Password == "" {
 		u.Message.Password = model.GloMessage.Load().Password
 	}

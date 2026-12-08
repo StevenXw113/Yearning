@@ -11,10 +11,6 @@
       <HomeOutlined />
       <span>{{ $t('menu.home') }}</span>
     </a-menu-item>
-    <a-menu-item key="/advisor">
-      <DotChartOutlined />
-      <span>{{ $t('menu.order.advisor') }}</span>
-    </a-menu-item>
     <a-menu-item key="/server/order/common/list">
       <UserOutlined />
       <span>{{ $t('menu.order.self') }}</span>
@@ -82,6 +78,15 @@
         <span>{{ $t('menu.manage.setting') }}</span>
       </a-menu-item>
     </a-sub-menu>
+    <a-sub-menu v-if="assistantIsAdmin" key="assistant-admin" title="AI 配置">
+      <template #icon><ConsoleSqlOutlined /></template>
+      <a-menu-item key="/admin/review-engine/providers"
+        ><ConsoleSqlOutlined /><span>AI Provider</span></a-menu-item
+      >
+      <a-menu-item key="/admin/review-engine/ai-budget"
+        ><DotChartOutlined /><span>AI 预算</span></a-menu-item
+      >
+    </a-sub-menu>
   </a-menu>
 </template>
 
@@ -106,11 +111,35 @@
   import { computed, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import router from '@/router';
+  import {
+    activeAssistantSession,
+    assistantIsAdmin,
+    getAssistantSources,
+  } from '@/apis/assistant';
 
   const emit = defineEmits(['close']);
 
   const userStore = useUserStore();
   const menuStore = useMenuStore();
+
+  let permissionVersion = 0;
+  watch(
+    () => userStore.account?.token,
+    async (token) => {
+      const version = ++permissionVersion;
+      assistantIsAdmin.value = false;
+      activeAssistantSession.value = '';
+      if (!token) return;
+      try {
+        const result = await getAssistantSources();
+        if (version !== permissionVersion) return;
+        assistantIsAdmin.value = result.is_admin === true;
+      } catch {
+        if (version === permissionVersion) assistantIsAdmin.value = false;
+      }
+    },
+    { immediate: true },
+  );
 
   const props = withDefaults(defineProps<{ collapsed?: boolean }>(), {
     collapsed: false,
@@ -119,7 +148,11 @@
   const openKeys = ref<string[]>([]);
   const selectedKey = computed(() => {
     if (route.path.startsWith('/home')) return ['/home'];
-    if (route.path.startsWith('/advisor')) return ['/advisor'];
+    if (
+      route.path.startsWith('/assistant') ||
+      route.path.startsWith('/advisor')
+    )
+      return [];
     if (route.path.startsWith('/apply')) return ['/apply'];
     if (route.path.startsWith('/comptroller'))
       return ['/comptroller/order/record'];
@@ -129,6 +162,8 @@
     [() => route.path, () => props.collapsed],
     () => {
       if (props.collapsed) openKeys.value = [];
+      else if (route.path.startsWith('/admin/review-engine'))
+        openKeys.value = ['assistant-admin'];
       else if (route.path.startsWith('/manager')) openKeys.value = ['manage'];
       else if (
         route.path.startsWith('/server') &&

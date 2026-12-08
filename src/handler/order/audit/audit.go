@@ -88,6 +88,9 @@ func ScheduledChange(c yee.Context) (err error) {
 	if od.WorkId == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH)))
 	}
+	if od.AssistantOrigin {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("助手工单仅支持审批后人工执行，请使用执行按钮"))
+	}
 	if od.NeedsDBAInput && (u.SQLRevision == nil || *u.SQLRevision != od.SQLRevision) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本已变化，请刷新并核对当前 SQL 后操作"))
 	}

@@ -191,6 +191,7 @@ func Migrate() {
 			}
 		}
 		autoMigrate(coreModels...)
+		migrateAssistant()
 		// 其余字段零值即默认关闭,只写非零项
 		o := engine.AuditRole{
 			DMLMaxInsertRows: 10,
@@ -260,6 +261,7 @@ func UpdateData() {
 		panic(fmt.Errorf("账户结构升级失败: %w", err))
 	}
 	autoMigrate(coreModels...)
+	migrateAssistant()
 	if err := migratePostgresRuleIDs(); err != nil {
 		panic(fmt.Errorf("PostgreSQL 规则编号迁移失败: %w", err))
 	}
@@ -364,6 +366,20 @@ var coreModels = []any{
 	// Archive tables must gain the same columns on install and startup upgrades.
 	&model.CoreSqlOrderArchive{}, &model.CoreSqlRecordArchive{}, &model.CoreRollbackArchive{},
 	&model.CoreOrderCommentArchive{}, &model.CoreWorkflowDetailArchive{}, &model.CoreQueryRecordArchive{},
+}
+
+func migrateAssistant() {
+	for _, m := range []any{
+		&model.AssistantSession{}, &model.AssistantMessage{}, &model.AssistantDraft{},
+		&model.AssistantSubmission{}, &model.AssistantContextSummary{},
+		&model.AssistantProvider{}, &model.AssistantBudget{}, &model.AssistantBudgetDay{}, &model.AssistantUsage{},
+		// The execution-origin guard must be present in active and archived orders.
+		&model.CoreSqlOrder{}, &model.CoreSqlOrderArchive{},
+	} {
+		if err := model.DB().AutoMigrate(m); err != nil {
+			panic(fmt.Errorf("数据库助手结构升级失败 (%T): %w", m, err))
+		}
+	}
 }
 
 func autoMigrate(models ...any) {

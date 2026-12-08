@@ -30,6 +30,24 @@ const router = createRouter({
       redirect: '/home',
       children: [
         {
+          path: '/assistant',
+          name: 'assistant',
+          meta: { title: '数据库 AI 助手' },
+          component: () => import('@/views/assistant/index.vue'),
+        },
+        {
+          path: '/admin/review-engine/providers',
+          name: 'assistant/providers',
+          meta: { title: 'AI Provider', assistantAdmin: true },
+          component: () => import('@/views/assistant/providers.vue'),
+        },
+        {
+          path: '/admin/review-engine/ai-budget',
+          name: 'assistant/budget',
+          meta: { title: 'AI 预算', assistantAdmin: true },
+          component: () => import('@/views/assistant/budget.vue'),
+        },
+        {
           path: '/home',
           name: 'home',
           meta: {
@@ -71,7 +89,7 @@ const router = createRouter({
               meta: {
                 title: 'Advisor - AI 分析',
               },
-              component: () => import('@/views/advisor/index.vue'),
+              redirect: '/assistant',
             },
           ],
         },
@@ -145,6 +163,12 @@ const router = createRouter({
                 title: '工单审核',
               },
               component: () => import('@/views/common/auditLayout.vue'),
+            },
+            {
+              path: '/server/order/:tp/detail/:work_id',
+              name: 'assistant/order-detail',
+              meta: { title: '工单详情' },
+              component: () => import('@/views/assistant/orderDetail.vue'),
             },
             {
               path: '/server/query/list',

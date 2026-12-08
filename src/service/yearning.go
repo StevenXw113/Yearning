@@ -110,6 +110,7 @@ func StartYearning(port string) {
 	// 历史归档（ArchiveDays>0 时生效）：同样依赖单实例互斥（双实例会重复
 	// 迁移同一批工单，DELETE 幂等但会互相干扰批次计数）
 	go cronTabArchive()
+	go assistantRetention()
 	e := yee.New()
 	e.Pack("/front", f, "dist")
 	// CORS 收紧：配置了 CorsOrigins 就只放行这些来源（同源部署不受影响——

@@ -78,6 +78,7 @@
         /></a-layout-content>
       </a-layout>
     </a-layout>
+    <AssistantFloating />
   </div>
 </template>
 
@@ -89,6 +90,7 @@
   import { MenuUnfoldOutlined, MenuFoldOutlined } from '@ant-design/icons-vue';
   import Menu from '@/components/menu/menu.vue';
   import NavigationActions from './navigationActions.vue';
+  import AssistantFloating from '@/components/assistant/floating.vue';
   import { branding, defaultBrandIcon } from '@/config/branding';
   import { useUserStore } from '@/store';
 

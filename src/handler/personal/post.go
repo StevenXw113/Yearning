@@ -76,32 +76,8 @@ func sqlOrderPost(c yee.Context) (err error) {
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	order.ID = 0
-	// 创建 + 编号回填 + 流水写入放同一事务：工单编号 = 自增 id，必须先落库拿到 id 再回填，
-	// 两步分离的话中途失败会留下没有编号的孤儿工单（列表/详情都找不到它）
 	err = model.DB().Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(order).Error; err != nil {
-			return err
-		}
-		order.WorkId = factory.OrderNo(order.ID, 0)
-		if err := tx.Model(order).Updates(map[string]interface{}{
-			"work_id":   order.WorkId,
-			"group_key": order.WorkId, // 普通工单分组键=自身工单号，见 CoreSqlOrder.GroupKey
-		}).Error; err != nil {
-			return err
-		}
-		if err := insertExampleSQLRevision(tx, order); err != nil {
-			return err
-		}
-		if err := tx.Create(&model.CoreWorkflowDetail{
-			WorkId:   order.WorkId,
-			Username: user,
-			Action:   i18n.DefaultLang.Load(i18n.INFO_SUBMITTED),
-			Time:     time.Now().Format("2006-01-02 15:04"),
-		}).Error; err != nil {
-			return err
-		}
-		return insertOrderRelevants(tx, order.WorkId, order.Relevant)
+		return persistSQLOrder(tx, order, user)
 	})
 	if err != nil {
 		c.Logger().Error(err.Error())
@@ -117,11 +93,41 @@ func sqlOrderPost(c yee.Context) (err error) {
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_POST_SUCCESS)))
 }
 
+// persistSQLOrder keeps the order, display number and workflow evidence atomic.
+func persistSQLOrder(tx *gorm.DB, order *model.CoreSqlOrder, user string) error {
+	order.ID = 0
+	if err := tx.Create(order).Error; err != nil {
+		return err
+	}
+	order.WorkId = factory.OrderNo(order.ID, 0)
+	order.GroupKey = order.WorkId
+	if err := tx.Model(order).Updates(map[string]interface{}{
+		"work_id": order.WorkId, "group_key": order.GroupKey,
+	}).Error; err != nil {
+		return err
+	}
+	if err := insertExampleSQLRevision(tx, order); err != nil {
+		return err
+	}
+	if err := tx.Create(&model.CoreWorkflowDetail{
+		WorkId: order.WorkId, Username: user,
+		Action: i18n.DefaultLang.Load(i18n.INFO_SUBMITTED),
+		Time:   time.Now().Format("2006-01-02 15:04"),
+	}).Error; err != nil {
+		return err
+	}
+	return insertOrderRelevants(tx, order.WorkId, order.Relevant)
+}
+
 func wrapperPostOrderInfo(order *model.CoreSqlOrder, y yee.Context) (length int, err error) {
+	return prepareSQLOrder(model.DB(), order, y)
+}
+
+func prepareSQLOrder(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context) (length int, err error) {
 	var from model.CoreWorkflowTpl
 	var flowId model.CoreDataSource
 	var step []flow.Tpl
-	if err := model.DB().Where("source_id = ?", order.SourceId).First(&flowId).Error; err != nil {
+	if err := db.Where("source_id = ?", order.SourceId).First(&flowId).Error; err != nil {
 		return 0, errors.New("工单数据源不存在或读取失败")
 	}
 	if err := initializeSQLPreparation(order, &flowId); err != nil {
@@ -134,7 +140,9 @@ func wrapperPostOrderInfo(order *model.CoreSqlOrder, y yee.Context) (length int,
 		order.DDLMethod = model.DDLMethodNative
 	}
 	order.OSCInfo = ""
-	model.DB().Model(model.CoreWorkflowTpl{}).Where("id =?", flowId.FlowID).Find(&from)
+	if err := db.Where("id =?", flowId.FlowID).First(&from).Error; err != nil {
+		return 0, errors.New("工单审批流程不存在或读取失败")
+	}
 	err = json.Unmarshal(from.Steps, &step)
 	if err != nil {
 		y.Logger().Error(err)
@@ -166,7 +174,11 @@ func wrapperPostOrderInfo(order *model.CoreSqlOrder, y yee.Context) (length int,
 		order.Delay = "manual"
 	}
 	order.Assigned = strings.Join(step[1].Auditor, ",")
-	order.Relevant = factory.JsonStringify(decodeRelation(order.SourceId))
+	var relevant []string
+	for _, item := range step {
+		relevant = append(relevant, item.Auditor...)
+	}
+	order.Relevant = factory.JsonStringify(relevant)
 	order.File = sanitizeFileName(order.File)
 	return len(step), nil
 }
