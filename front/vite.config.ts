@@ -10,6 +10,9 @@ export default defineConfig({
   // build.minify 沿用 vite 8 默认(oxc):显式 'esbuild' 会要求单独安装 esbuild,
   // 且 vite 8 已把 esbuild 从内置依赖移除
   server: {
+    host: '0.0.0.0',
+    port: 5173,
+    strictPort: true,
     proxy: {
       '/register': {
         target: 'http://127.0.0.1:8000',
@@ -49,7 +52,10 @@ export default defineConfig({
   plugins: [
     vue(),
     // Antd 按需:全量 .use(Antd) 使整库进入口 chunk,tree-shaking 失效
-    Components({ dts: false, resolvers: [AntDesignVueResolver({ importStyle: false })] }),
+    Components({
+      dts: false,
+      resolvers: [AntDesignVueResolver({ importStyle: false })],
+    }),
   ],
   build: {
     rollupOptions: {

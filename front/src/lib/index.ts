@@ -129,13 +129,7 @@ export const readSQLFile = async (file: File): Promise<string> => {
 };
 
 export const checkSchema = () => {
-  let baseURL = '127.0.0.1:8000';
-  let scheme = 'ws://';
-  if (import.meta.env.MODE !== 'dev') {
-    baseURL = document.location.host;
-  }
-  if (document.location.protocol === 'https:') {
-    scheme = 'wss://';
-  }
-  return `${scheme}${baseURL}`;
+  // 开发环境同样走 Vite 的 WebSocket 代理，局域网客户端使用当前站点地址。
+  const scheme = document.location.protocol === 'https:' ? 'wss://' : 'ws://';
+  return `${scheme}${document.location.host}`;
 };

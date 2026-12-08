@@ -50,3 +50,8 @@ __MACOSX/
 engine/qprobe/
 tmp_probe/
 /tmp_probe/
+
+# 本机依赖缓存与代码索引产物
+/front/.npm-cache/
+/front/.vite/
+/graphify-out/
