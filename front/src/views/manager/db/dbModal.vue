@@ -2,48 +2,64 @@
   <a-modal
     v-model:open="is_open"
     :title="$t('db.edit.title')"
-    width="1000px"
+    :width="680"
+    centered
+    wrap-class-name="source-editor-modal"
     :ok-text="$t('common.save')"
     :ok-button-props="{ disabled: formBlocked }"
+    :confirm-loading="saving"
+    :closable="!saving"
+    :mask-closable="!saving"
+    :keyboard="!saving"
     @ok="editDB"
   >
-    <a-alert
-      v-if="catalogFailed"
-      type="error"
-      :message="connection.catalogError"
-    >
-      <template #action
-        ><a-button size="small" @click="retryCatalog">{{
-          connection.retry
-        }}</a-button></template
+    <p class="source-editor-intro">{{ copy.intro }}</p>
+    <div class="source-editor-scroll">
+      <a-alert
+        v-if="catalogFailed"
+        type="error"
+        :message="connection.catalogError"
       >
-    </a-alert>
-    <a-alert
-      v-if="needsConfiguration"
-      type="warning"
-      :message="connection.reconfigure"
-    />
-    <a-alert v-if="connectionError" type="error" :message="connectionError" />
-    <a-row>
-      <a-col :span="15">
-        <a-form :model="dbForm" v-bind="layout">
+        <template #action>
+          <a-button size="small" @click="retryCatalog">{{
+            connection.retry
+          }}</a-button>
+        </template>
+      </a-alert>
+      <a-alert
+        v-if="needsConfiguration"
+        type="warning"
+        :message="connection.reconfigure"
+      />
+      <a-alert v-if="connectionError" type="error" :message="connectionError" />
+      <a-form
+        :model="dbForm"
+        layout="vertical"
+        size="small"
+        :colon="false"
+        class="source-editor-form"
+      >
+        <div class="source-editor-grid">
+          <a-form-item :label="$t('common.table.name')" name="source" required>
+            <a-input v-model:value="dbForm.source" :maxlength="50" />
+          </a-form-item>
+          <a-form-item :label="$t('common.table.db_type')" name="db_type">
+            <a-input
+              :value="dbTypeLabel(dbForm.db_type)"
+              readonly
+              class="source-editor-readonly"
+            />
+          </a-form-item>
           <a-form-item :label="$t('common.table.env')" name="idc">
             <a-select v-model:value="dbForm.idc">
-              <a-select-option v-for="i in idc" :key="i" :value="i"
-                >{{ i }}
-              </a-select-option>
+              <a-select-option v-for="i in idc" :key="i" :value="i">{{
+                i
+              }}</a-select-option>
             </a-select>
-          </a-form-item>
-          <a-form-item :label="$t('common.table.name')" name="source">
-            <a-input v-model:value="dbForm.source"></a-input>
-          </a-form-item>
-          <a-form-item :label="$t('common.table.db_type')">
-            {{ dbTypeLabel(dbForm.db_type) }}
           </a-form-item>
           <a-form-item :label="$t('db.environment.tag')">
             <a-auto-complete
               v-model:value="dbForm.environment_tag"
-              style="width: 100%"
               :options="productionTagOptions"
               :placeholder="$t('db.environment.tag.tips')"
             />
@@ -52,47 +68,36 @@
             v-if="connection.isRedis"
             :label="connection.modeLabel"
             name="redisMode"
+            class="source-editor-wide"
           >
             <a-select
               v-model:value="dbForm.redisMode"
               :options="connection.modes"
             />
-            <div style="color: #8c8c8c; font-size: 12px; margin-top: 4px">
-              {{ $t('db.redis.mode.tips') }}
-            </div>
+            <div class="source-editor-help">{{ $t('db.redis.mode.tips') }}</div>
           </a-form-item>
           <a-form-item
             :label="$t('db.addr')"
             name="ip"
             :extra="connection.hint"
+            required
           >
             <a-input
               v-model:value="dbForm.ip"
               :placeholder="connection.placeholder"
-            ></a-input>
+            />
           </a-form-item>
-          <a-form-item :label="$t('db.port')" name="port">
+          <a-form-item
+            :label="$t('db.port')"
+            name="port"
+            :required="!connection.usesURI"
+          >
             <a-input-number
               v-model:value="dbForm.port"
               :disabled="connection.usesURI"
-            ></a-input-number>
-          </a-form-item>
-          <a-form-item :label="$t('user.username')" name="username">
-            <a-input v-model:value="dbForm.username"></a-input>
-          </a-form-item>
-          <a-form-item :label="$t('common.password')" name="password">
-            <a-input-password
-              v-model:value="dbForm.password"
-            ></a-input-password>
-          </a-form-item>
-          <a-form-item
-            v-if="connection.isMongo"
-            :label="$t('db.authDatabase')"
-            name="auth_database"
-          >
-            <a-input
-              v-model:value="dbForm.auth_database"
-              :placeholder="$t('db.authDatabaseTips')"
+              :min="0"
+              :max="65535"
+              :precision="0"
             />
           </a-form-item>
           <template v-if="connection.isPostgres">
@@ -100,6 +105,7 @@
               :label="connection.databaseLabel"
               name="pgDatabase"
               :extra="connection.databaseHint"
+              required
             >
               <a-input
                 v-model:value="dbForm.pgDatabase"
@@ -113,28 +119,40 @@
               />
             </a-form-item>
           </template>
-          <a-form-item :label="$t('db.kind')">
-            <a-switch
-              v-model:checked="checked"
-              :checked-children="$t('db.ssl')"
-              :un-checked-children="$t('user.password')"
+        </div>
+
+        <h3 class="source-editor-section">{{ copy.credentials }}</h3>
+        <div class="source-editor-grid">
+          <a-form-item :label="$t('user.username')" name="username">
+            <a-input v-model:value="dbForm.username" autocomplete="off" />
+          </a-form-item>
+          <a-form-item :label="$t('common.password')" name="password">
+            <a-input-password
+              v-model:value="dbForm.password"
+              :placeholder="copy.passwordHint"
+              autocomplete="new-password"
             />
           </a-form-item>
-          <template v-if="checked">
-            <a-form-item :label="$t('db.ssl.ca')">
-              <a-textarea v-model:value="dbForm.ca_file" :rows="5"></a-textarea>
-            </a-form-item>
-            <a-form-item :label="$t('db.ssl.certificate')">
-              <a-textarea v-model:value="dbForm.cert" :rows="5"></a-textarea>
-            </a-form-item>
-            <a-form-item :label="$t('db.ssl.key')">
-              <a-textarea
-                v-model:value="dbForm.key_file"
-                :rows="5"
-              ></a-textarea>
-            </a-form-item>
-          </template>
-          <a-form-item :label="$t('common.table.type')" name="is_query">
+          <a-form-item
+            v-if="connection.isMongo"
+            :label="$t('db.authDatabase')"
+            name="auth_database"
+            class="source-editor-wide"
+          >
+            <a-input
+              v-model:value="dbForm.auth_database"
+              :placeholder="$t('db.authDatabaseTips')"
+            />
+          </a-form-item>
+        </div>
+
+        <h3 class="source-editor-section">{{ copy.access }}</h3>
+        <div class="source-editor-grid">
+          <a-form-item
+            :label="$t('common.table.type')"
+            name="is_query"
+            class="source-editor-wide"
+          >
             <a-radio-group v-model:value="dbForm.is_query" name="radioGroup">
               <a-radio :value="2">{{ $t('db.rw') }}</a-radio>
               <a-radio :value="0">{{ $t('db.w') }}</a-radio>
@@ -143,15 +161,14 @@
           </a-form-item>
           <a-form-item :label="$t('menu.manage.flow')">
             <a-select v-model:value="dbForm.flow_id" @change="mergeFlow">
-              <a-select-option v-for="i in flow" :key="i.id" :value="i.id"
-                >{{ i.source }}
-              </a-select-option>
+              <a-select-option v-for="i in flow" :key="i.id" :value="i.id">{{
+                i.source
+              }}</a-select-option>
             </a-select>
           </a-form-item>
           <a-form-item :label="$t('db.principal')" name="principal">
             <a-select
               v-model:value="dbForm.principal"
-              style="width: 100%"
               show-search
               :options="
                 principalList.map((item) => ({
@@ -159,79 +176,153 @@
                   value: item.username,
                 }))
               "
-            >
-            </a-select>
+            />
           </a-form-item>
-          <a-form-item :label="$t('db.excluded.schema')">
-            <a-select
-              v-model:value="excludeDB"
-              mode="multiple"
-              show-search
-              style="width: 100%"
-              :max-tag-count="6"
-            >
-              <a-select-option v-for="i in schemaList" :key="i" :value="i"
-                >{{ i }}
-              </a-select-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item :label="$t('db.excluded.field')">
-            <a-select
-              v-model:value="insulateWord"
-              mode="tags"
-              style="width: 100%"
-              placeholder="Tags Mode"
-              :max-tag-count="6"
-            ></a-select>
-          </a-form-item>
-          <a-form-item :label="$t('common.rules')">
-            <a-select v-model:value="dbForm.rule_id" style="width: 100%">
-              <a-select-option :key="-1" :value="0">{{
-                $t('db.global')
-              }}</a-select-option>
-              <a-select-option
-                v-for="i in compatibleRules"
-                :key="i.id"
-                :value="i.id"
-                >{{ i.desc }}
-              </a-select-option>
-            </a-select>
-          </a-form-item>
-          <!-- Redis：诊断命令默认不放行，避免查询页读到实例配置或其它业务执行信息 -->
-          <a-form-item v-if="connection.isRedis" :label="$t('db.allow.diag')">
-            <a-switch v-model:checked="dbForm.allow_diag_commands" />
-            <div style="color: #8c8c8c; font-size: 12px; margin-top: 4px">
-              {{ $t('db.allow.diag.tips') }}
+        </div>
+        <a-collapse
+          v-if="steps.length"
+          ghost
+          size="small"
+          class="source-editor-flow"
+        >
+          <a-collapse-panel key="flow" :header="copy.flowPreview">
+            <a-steps direction="vertical" size="small" :current="0">
+              <a-step v-for="i in steps" :key="i.desc" :title="i.desc">
+                <template #description>
+                  <a-tag v-for="k in i.auditor" :key="k">{{ k }}</a-tag>
+                </template>
+              </a-step>
+            </a-steps>
+          </a-collapse-panel>
+        </a-collapse>
+
+        <a-collapse
+          v-model:active-key="advancedPanels"
+          ghost
+          class="source-editor-advanced"
+        >
+          <a-collapse-panel key="advanced" :header="copy.advanced">
+            <div class="source-editor-grid">
+              <a-form-item
+                :label="$t('common.rules')"
+                class="source-editor-wide"
+              >
+                <a-select v-model:value="dbForm.rule_id">
+                  <a-select-option :key="-1" :value="0">{{
+                    $t('db.global')
+                  }}</a-select-option>
+                  <a-select-option
+                    v-for="i in compatibleRules"
+                    :key="i.id"
+                    :value="i.id"
+                    >{{ i.desc }}</a-select-option
+                  >
+                </a-select>
+              </a-form-item>
+              <a-form-item
+                :label="$t('db.excluded.schema')"
+                class="source-editor-wide"
+              >
+                <a-select
+                  v-model:value="excludeDB"
+                  mode="multiple"
+                  show-search
+                  :max-tag-count="3"
+                >
+                  <a-select-option
+                    v-for="i in schemaList"
+                    :key="i"
+                    :value="i"
+                    >{{ i }}</a-select-option
+                  >
+                </a-select>
+              </a-form-item>
+              <a-form-item
+                :label="$t('db.excluded.field')"
+                class="source-editor-wide"
+              >
+                <a-select
+                  v-model:value="insulateWord"
+                  mode="tags"
+                  :max-tag-count="3"
+                />
+              </a-form-item>
+              <a-form-item :label="$t('db.is.production')">
+                <a-switch v-model:checked="dbForm.is_production" />
+              </a-form-item>
+              <a-form-item
+                v-if="connection.isRedis"
+                :label="$t('db.allow.diag')"
+                :extra="$t('db.allow.diag.tips')"
+              >
+                <a-switch v-model:checked="dbForm.allow_diag_commands" />
+              </a-form-item>
+              <a-form-item :label="$t('db.kind')" class="source-editor-wide">
+                <a-switch
+                  v-model:checked="checked"
+                  :checked-children="$t('db.ssl')"
+                  :un-checked-children="$t('user.password')"
+                />
+              </a-form-item>
+              <template v-if="checked">
+                <a-form-item
+                  :label="$t('db.ssl.ca')"
+                  class="source-editor-wide"
+                >
+                  <a-textarea
+                    v-model:value="dbForm.ca_file"
+                    :rows="3"
+                    spellcheck="false"
+                  />
+                </a-form-item>
+                <a-form-item
+                  :label="$t('db.ssl.certificate')"
+                  class="source-editor-wide"
+                >
+                  <a-textarea
+                    v-model:value="dbForm.cert"
+                    :rows="3"
+                    spellcheck="false"
+                  />
+                </a-form-item>
+                <a-form-item
+                  :label="$t('db.ssl.key')"
+                  class="source-editor-wide"
+                >
+                  <a-textarea
+                    v-model:value="dbForm.key_file"
+                    :rows="3"
+                    spellcheck="false"
+                  />
+                </a-form-item>
+              </template>
             </div>
-          </a-form-item>
-          <!-- 生产标记：审核侧对生产写入给出「补影响面/回滚」提示 -->
-          <a-form-item :label="$t('db.is.production')">
-            <a-switch v-model:checked="dbForm.is_production" />
-          </a-form-item>
-          <a-form-item :label="$t('common.action')">
-            <a-button
-              type="primary"
-              ghost
-              :loading="loading"
-              :disabled="formBlocked"
-              @click="checkConn"
-              >{{ $t('db.test') }}
-            </a-button>
-          </a-form-item>
-        </a-form>
-      </a-col>
-      <a-col :span="8" offset="1">
-        <a-steps direction="vertical" size="small" :current="0">
-          <a-step v-for="i in steps" :key="i.desc" :title="i.desc">
-            <template #description>
-              <a-tag v-for="k in i.auditor" :key="k" color="#108ee9">{{
-                k
-              }}</a-tag>
-            </template>
-          </a-step>
-        </a-steps>
-      </a-col>
-    </a-row>
+          </a-collapse-panel>
+        </a-collapse>
+      </a-form>
+    </div>
+    <template #footer>
+      <div class="source-editor-footer">
+        <a-button
+          :loading="loading"
+          :disabled="formBlocked || saving"
+          @click="checkConn"
+          >{{ $t('db.test') }}</a-button
+        >
+        <a-space :size="8">
+          <a-button :disabled="saving" @click="is_open = false">{{
+            $t('common.cancel')
+          }}</a-button>
+          <a-button
+            type="primary"
+            :loading="saving"
+            :disabled="formBlocked || loading"
+            @click="editDB"
+            >{{ $t('common.save') }}</a-button
+          >
+        </a-space>
+      </div>
+    </template>
   </a-modal>
 </template>
 
@@ -268,7 +359,7 @@
   // 编辑保存成功后通知父组件(刷新列表),替代原全局 EventBus('postOk')
   const emit = defineEmits<{ edited: [] }>();
 
-  const { is_open, turnState, layout } = CommonMixins();
+  const { is_open, turnState } = CommonMixins();
 
   const { locale } = useI18n();
   const { catalogLoading, catalogFailed, reloadCatalog, waitForCatalog } =
@@ -277,6 +368,29 @@
   const connectionError = ref('');
 
   const checked = ref(false);
+  const saving = ref(false);
+  const advancedPanels = ref<string[]>([]);
+  const copy = computed(() =>
+    locale.value === 'en_US'
+      ? {
+          intro:
+            'Configure the connection and access settings. Credentials are never shown after saving; leave the password blank to keep it.',
+          credentials: 'Connection credentials',
+          passwordHint: 'Leave blank to keep the saved password',
+          access: 'Access and approval',
+          flowPreview: 'View approval workflow',
+          advanced: 'Advanced settings · certificates, rules and exclusions',
+        }
+      : {
+          intro:
+            '配置数据库连接与访问方式。凭据保存后不回显；密码留空沿用已有配置。',
+          credentials: '连接凭据',
+          passwordHint: '留空沿用已保存的密码',
+          access: '访问与审批',
+          flowPreview: '查看审批流程',
+          advanced: '高级设置 · 证书、规则与访问限制',
+        },
+  );
 
   const commonStore = useCommonStore();
 
@@ -369,7 +483,7 @@
   };
 
   const editDB = async () => {
-    if (catalogLoading.value || catalogFailed.value) return;
+    if (formBlocked.value || saving.value || loading.value) return;
     connectionError.value = connectionProblem(
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
@@ -378,12 +492,17 @@
     if (connectionError.value) return;
     dbForm.value.exclude_db_list = excludeDB.value.join(',');
     dbForm.value.insulate_word_list = insulateWord.value.join(',');
-    await createSource({
-      db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
-      tp: 'edit',
-    });
-    turnState();
-    emit('edited');
+    saving.value = true;
+    try {
+      await createSource({
+        db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
+        tp: 'edit',
+      });
+      is_open.value = false;
+      emit('edited');
+    } finally {
+      saving.value = false;
+    }
   };
 
   const fetchSchema = async () => {
@@ -409,6 +528,8 @@
 
   const fillInfo = async (vl: Source) => {
     pendingSource = vl;
+    advancedPanels.value = [];
+    checked.value = false;
     await waitForCatalog();
     const kind = dbTypeKind(vl.db_type);
     dbForm.value = sourceForm(vl, kind);
@@ -420,7 +541,10 @@
       ? ''
       : connectionProblem(dbForm.value, kind, locale.value);
     turnState();
-    excludeDB.value = (dbForm.value.exclude_db_list ?? '').split(',');
+    excludeDB.value = (dbForm.value.exclude_db_list ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
     insulateWord.value = (dbForm.value.insulate_word_list ?? '')
       .split(',')
       .map((i: string) => i.trim())
@@ -432,7 +556,7 @@
   };
 
   const checkConn = async () => {
-    if (catalogLoading.value || catalogFailed.value) return;
+    if (formBlocked.value || saving.value || loading.value) return;
     connectionError.value = connectionProblem(
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
@@ -454,3 +578,138 @@
     fillInfo,
   });
 </script>
+
+<style scoped>
+  .source-editor-intro {
+    margin: 0 24px 16px 0;
+    color: var(--ui-text-muted);
+    font-size: 12px;
+    line-height: 1.65;
+  }
+  .source-editor-scroll {
+    max-height: min(58vh, 520px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 12px;
+    scrollbar-gutter: stable;
+  }
+  .source-editor-scroll > :deep(.ant-alert) {
+    margin-bottom: 12px;
+  }
+  .source-editor-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 12px;
+  }
+  .source-editor-wide {
+    grid-column: 1 / -1;
+  }
+  .source-editor-section {
+    margin: 6px 0 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ui-border);
+    color: var(--ui-text);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .source-editor-form :deep(.ant-form-item) {
+    min-width: 0;
+    margin-bottom: 12px;
+  }
+  .source-editor-form :deep(.ant-form-item-label) {
+    padding-bottom: 4px;
+  }
+  .source-editor-form :deep(.ant-form-item-label > label) {
+    height: auto;
+    color: var(--ui-text);
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .source-editor-form :deep(.ant-form-item-extra),
+  .source-editor-help {
+    min-height: 0;
+    padding-top: 4px;
+    color: var(--ui-text-muted);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .source-editor-form :deep(.ant-input),
+  .source-editor-form :deep(.ant-input-affix-wrapper),
+  .source-editor-form :deep(.ant-input-number),
+  .source-editor-form :deep(.ant-select-selector) {
+    min-height: 32px;
+    border-radius: 5px;
+    font-size: 13px;
+  }
+  .source-editor-form :deep(.ant-select),
+  .source-editor-form :deep(.ant-input-number),
+  .source-editor-form :deep(.ant-auto-complete) {
+    width: 100%;
+  }
+  .source-editor-form :deep(.ant-select-single .ant-select-selection-item),
+  .source-editor-form
+    :deep(.ant-select-single .ant-select-selection-placeholder) {
+    line-height: 30px;
+  }
+  .source-editor-form :deep(.ant-input-affix-wrapper .ant-input) {
+    min-height: 22px;
+  }
+  .source-editor-readonly {
+    background: var(--ui-surface-2);
+    color: var(--ui-text-muted);
+  }
+  .source-editor-flow {
+    margin: -4px 0 12px;
+  }
+  .source-editor-advanced {
+    border-top: 1px solid var(--ui-border);
+  }
+  .source-editor-flow :deep(.ant-collapse-header),
+  .source-editor-advanced :deep(.ant-collapse-header) {
+    padding: 10px 0 !important;
+    font-size: 12px;
+  }
+  .source-editor-flow :deep(.ant-collapse-content-box),
+  .source-editor-advanced :deep(.ant-collapse-content-box) {
+    padding: 0 !important;
+  }
+  .source-editor-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  :global(.source-editor-modal .ant-modal) {
+    max-width: calc(100vw - 32px);
+    padding-bottom: 0;
+  }
+  :global(.source-editor-modal .ant-modal-content) {
+    padding: 24px;
+    border-radius: 10px;
+  }
+  :global(.source-editor-modal .ant-modal-header) {
+    margin-bottom: 8px;
+  }
+  :global(.source-editor-modal .ant-modal-title) {
+    font-size: 14px;
+    line-height: 22px;
+  }
+  :global(.source-editor-modal .ant-modal-footer) {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ui-border);
+  }
+  @media (max-width: 560px) {
+    .source-editor-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    :global(.source-editor-modal .ant-modal-content) {
+      padding: 20px 16px 16px;
+    }
+    .source-editor-scroll {
+      max-height: 55vh;
+      padding-right: 6px;
+    }
+  }
+</style>

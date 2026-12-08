@@ -60,9 +60,6 @@
               :src="databaseIcon(item.db_type)"
               alt=""
             />
-            <BarChartOutlined
-              v-else-if="sourceEngine(item.db_type)?.kind === 'doris'"
-            />
             <DatabaseOutlined v-else />
           </span>
           <div class="source-card-content">
@@ -84,11 +81,7 @@
   </a-list>
 </template>
 <script lang="ts" setup>
-  import {
-    DatabaseOutlined,
-    ArrowRightOutlined,
-    BarChartOutlined,
-  } from '@ant-design/icons-vue';
+  import { DatabaseOutlined, ArrowRightOutlined } from '@ant-design/icons-vue';
   import { onMounted, ref } from 'vue';
   import { RouterLink } from 'vue-router';
   import { ISource, querySourceList } from '@/apis/source';
@@ -97,12 +90,14 @@
   import redisIcon from '@/assets/database/redis.svg';
   import mongodbIcon from '@/assets/database/mongodb.svg';
   import postgresIcon from '@/assets/database/postgresql.svg';
+  import dorisIcon from '@/assets/database/doris.svg';
 
   const databaseIcons: Record<string, string> = {
     mysql: mysqlIcon,
     redis: redisIcon,
     mongodb: mongodbIcon,
     postgres: postgresIcon,
+    doris: dorisIcon,
   };
   const sourceEngine = (type?: number) =>
     type == null ? undefined : dbTypeDescriptor(type);
@@ -215,8 +210,11 @@
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    width: 32px;
-    height: 32px;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--ui-border);
+    border-radius: 10px;
+    background: var(--ui-surface-2);
     color: var(--ui-focus);
     font-size: 24px;
   }
