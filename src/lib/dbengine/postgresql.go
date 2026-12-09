@@ -140,6 +140,7 @@ func (e postgresqlEngine) TableFields(ctx context.Context, src *model.CoreDataSo
 	var rows []FieldInfo
 	err = db.Raw(`SELECT a.attname AS "Field", format_type(a.atttypid,a.atttypmod) AS "Type",
  CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS "Null",
+ CASE WHEN a.attidentity <> '' THEN 'auto_increment' WHEN a.attgenerated <> '' THEN 'generated' ELSE '' END AS "Extra",
  pg_get_expr(d.adbin,d.adrelid) AS "Default", COALESCE(col_description(t.oid,a.attnum),'') AS "Comment",
  CASE WHEN EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=t.oid AND i.indisprimary AND a.attnum=ANY(i.indkey)) THEN 'PRI' ELSE '' END AS "Key"
  FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_attribute a ON a.attrelid=t.oid

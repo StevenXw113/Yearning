@@ -58,7 +58,9 @@
           :aria-pressed="task === item.value"
           :disabled="streaming"
           @click="chooseTask(item.value)"
-          ><component :is="item.icon" />{{ item.label }}</button
+          ><component :is="item.icon" />{{
+            taskLabel(item.value, item.label)
+          }}</button
         >
       </nav>
       <a-button
@@ -151,7 +153,9 @@
         class="context-toggle"
         :aria-expanded="contextOpen"
         @click="contextOpen = !contextOpen"
-        ><DatabaseOutlined /><span>{{ table || '选择目标表与字段' }}</span
+        ><DatabaseOutlined /><span>{{
+          table || '选择目标' + targetLabel + '与参数'
+        }}</span
         ><span class="context-action">{{
           contextOpen ? '收起' : '配置'
         }}</span></button
@@ -167,21 +171,25 @@
       <div v-if="contextOpen && task === 'sql_generate'" class="context-panel">
         <div class="assistant-controls">
           <label
-            >表<a-select
+            >{{ targetLabel
+            }}<a-input
+              v-if="isRedis"
+              v-model:value="table"
+              :disabled="streaming"
+              placeholder="输入目标键名，可使用新键"
+              aria-label="目标 Redis 键"
+              @blur="tableChanged" /><a-select
+              v-else
               v-model:value="table"
               show-search
               :disabled="streaming || !database"
               :options="tables.map((value) => ({ value }))"
-              placeholder="选择目标表"
-              aria-label="目标表"
+              :placeholder="'选择目标' + targetLabel"
+              :aria-label="'目标' + targetLabel"
               @change="tableChanged"
           /></label>
         </div>
-        <p
-          v-if="selectedSource && selectedSource.db_type !== 0"
-          class="inline-hint"
-          >当前安全 SQL 生成与还原仅支持 MySQL；其他方言暂不开放。</p
-        >
+        <p v-if="selectedSource" class="inline-hint">{{ engineHint }}</p>
         <div v-if="task === 'sql_generate'" class="generation-context">
           <label class="operation-label"
             >操作<a-select
@@ -191,7 +199,7 @@
               :options="operations"
           /></label>
           <a-select
-            v-if="operation === 'select' || operation === 'ddl'"
+            v-if="!isRedis && (operation === 'select' || operation === 'ddl')"
             v-model:value="selectedColumns"
             mode="multiple"
             :disabled="streaming || !fields.length"
@@ -212,10 +220,29 @@
           <p v-if="operation === 'ddl'" class="inline-hint"
             >当前结构变更仅支持创建普通索引，请按索引顺序选择列。</p
           >
-          <p v-if="operation !== 'ddl'" class="inline-hint generation-hint"
+          <p
+            v-if="operation !== 'ddl' && !isNativeCommand"
+            class="inline-hint generation-hint"
             >缺少必填值或 UPDATE / DELETE 的 WHERE
             条件时仅追问，不猜测业务值。</p
           >
+          <label v-if="isNativeCommand" class="modal-label">
+            {{
+              isRedis ? 'Redis 原生命令（可选）' : 'MongoDB JSON 命令（可选）'
+            }}
+            <a-textarea
+              v-model:value="nativeCommand"
+              :disabled="streaming"
+              :auto-size="{ minRows: 2, maxRows: 4 }"
+              :maxlength="16000"
+              :placeholder="
+                isRedis
+                  ? '如 SET cache:example 明确的值；留空按 value 参数生成'
+                  : '无字段校验规则时，请粘贴明确的 MongoDB JSON 命令'
+              "
+              :aria-label="isRedis ? 'Redis 原生命令' : 'MongoDB JSON 命令'"
+            />
+          </label>
           <a-collapse
             v-if="fields.length && operation !== 'ddl'"
             ghost
@@ -303,7 +330,9 @@
             :key="item.value"
             type="button"
             @click="chooseTask(item.value, true)"
-            ><component :is="item.icon" />{{ item.label }}</button
+            ><component :is="item.icon" />{{
+              taskLabel(item.value, item.label)
+            }}</button
           ></div
         >
       </div>
@@ -356,7 +385,7 @@
         class="draft-card"
       >
         <header
-          ><strong>SQL 草稿</strong><a-tag>v{{ draft.revision }}</a-tag
+          ><strong>语句草稿</strong><a-tag>v{{ draft.revision }}</a-tag
           ><a-tag>{{ draft.operation }}</a-tag
           ><a-tag v-if="draft.submitted_work_id" color="green"
             >已提交 {{ draft.submitted_work_id }}</a-tag
@@ -379,7 +408,7 @@
             v-if="editing !== draft.id"
             size="small"
             @click="copySQL(draft.sql)"
-            >复制 SQL</a-button
+            >复制语句</a-button
           >
           <template v-if="!draft.submitted_work_id"
             ><a-button
@@ -456,7 +485,7 @@
           v-model:value="input"
           :disabled="streaming"
           :auto-size="{ minRows: 3, maxRows: 6 }"
-          placeholder="输入数据库相关问题、自然语言需求或待优化的 SQL..."
+          :placeholder="inputPlaceholder"
           :maxlength="16000"
           @keydown="onEnter"
         />
@@ -606,6 +635,10 @@
       icon: CodeOutlined,
     },
   ];
+  function taskLabel(value: AssistantTask, label: string) {
+    if (!isNativeCommand.value || value === 'platform_help') return label;
+    return value === 'sql_generate' ? '生成命令' : '分析命令';
+  }
   function chooseTask(value: AssistantTask, configure = false) {
     task.value = value;
     contextOpen.value = configure && value !== 'platform_help';
@@ -626,6 +659,7 @@
     table = ref(''),
     input = ref(''),
     explain = ref('');
+  const nativeCommand = ref('');
   const selectedColumns = ref<string[]>([]),
     values = ref<Record<string, string>>({}),
     filters = ref<Record<string, string>>({});
@@ -662,21 +696,78 @@
   const selectedSource = computed(() =>
     sources.value.find((source) => source.source_id === sourceId.value),
   );
+  const isRedis = computed(() => selectedSource.value?.kind === 'redis');
+  const isMongo = computed(() => selectedSource.value?.kind === 'mongodb');
+  const isNativeCommand = computed(() => isRedis.value || isMongo.value);
+  const targetLabel = computed(() =>
+    isRedis.value ? '键' : isMongo.value ? '集合' : '表',
+  );
+  const engineHint = computed(() => {
+    if (isRedis.value)
+      return '仅校验和生成命令，不读取键值；可填写新键。集群多键写入与代理写入不开放。';
+    if (isMongo.value)
+      return '仅读取集合校验规则和索引，不抽样文档；无字段规则时请提供明确的 JSON 命令。';
+    if (selectedSource.value?.kind === 'postgres')
+      return '支持单表查询、插入、带条件更新/删除及普通索引；优化保留原句并给出静态建议。';
+    return '根据授权表结构生成与分析 SQL；仅接受通过安全校验的语法。';
+  });
+  const inputPlaceholder = computed(() => {
+    if (task.value === 'platform_help')
+      return '输入平台操作问题或脱敏后的报错…';
+    if (task.value === 'sql_optimize')
+      return isRedis.value
+        ? '粘贴待分析的 Redis 原生命令…'
+        : isMongo.value
+          ? '粘贴待分析的 MongoDB JSON 命令…'
+          : '粘贴待分析的 SQL…';
+    return isRedis.value
+      ? '描述操作，或填写 value:明确的值…'
+      : '描述生成需求，缺少必填字段时将继续追问…';
+  });
   const sourceOptions = computed(() =>
     sources.value.map((source) => ({
       value: source.source_id,
-      label: source.source,
+      label: source.source + ' · ' + source.kind,
+      disabled: !source.supported,
     })),
   );
   const operations = computed(() => {
     const source = selectedSource.value;
     return [
-      ...(source?.can_query ? [{ value: 'select', label: '查询 SELECT' }] : []),
+      ...(source?.can_query
+        ? [
+            {
+              value: 'select',
+              label: isNativeCommand.value ? '读取命令' : '查询 SELECT',
+            },
+          ]
+        : []),
       ...(source?.can_dml
         ? [
-            { value: 'insert', label: '新增 INSERT' },
-            { value: 'update', label: '修改 UPDATE' },
-            { value: 'delete', label: '删除 DELETE' },
+            {
+              value: 'insert',
+              label: isRedis.value
+                ? '写入 SET'
+                : isMongo.value
+                  ? '新增文档'
+                  : '新增 INSERT',
+            },
+            {
+              value: 'update',
+              label: isRedis.value
+                ? '更新键值'
+                : isMongo.value
+                  ? '更新文档'
+                  : '修改 UPDATE',
+            },
+            {
+              value: 'delete',
+              label: isRedis.value
+                ? '删除键 DEL'
+                : isMongo.value
+                  ? '删除文档'
+                  : '删除 DELETE',
+            },
           ]
         : []),
       ...(source?.can_ddl ? [{ value: 'ddl', label: '结构变更 DDL' }] : []),
@@ -686,15 +777,13 @@
     if (streaming.value) return false;
     if (input.value.trim() === '/clear') return true;
     if (task.value === 'platform_help') return !!input.value.trim();
-    if (
-      !sourceId.value ||
-      !database.value ||
-      selectedSource.value?.db_type !== 0
-    )
+    if (!sourceId.value || !database.value || !selectedSource.value?.supported)
       return false;
     return task.value === 'sql_optimize'
       ? !!input.value.trim()
-      : !!table.value && !!input.value.trim();
+      : (!!table.value ||
+          (isNativeCommand.value && !!nativeCommand.value.trim())) &&
+          (!!input.value.trim() || !!nativeCommand.value.trim());
   });
   const messageOf = (err: unknown) =>
     err instanceof Error ? err.message : '请求失败，请重试';
@@ -817,6 +906,7 @@
     }
   }
   function resetTurnForm() {
+    nativeCommand.value = '';
     input.value = '';
     explain.value = '';
     explainOpen.value = false;
@@ -833,6 +923,7 @@
     contextOpen.value = false;
   }
   function resetFields() {
+    nativeCommand.value = '';
     fields.value = [];
     selectedColumns.value = [];
     values.value = {};
@@ -881,7 +972,18 @@
         table.value,
       );
       if (version !== metadataVersion) return;
-      fields.value = result.fields || [];
+      fields.value = isRedis.value
+        ? [
+            {
+              field: 'value',
+              type: 'string',
+              null: 'NO',
+              default: null,
+              extra: '',
+              comment: '显式写入参数，未读取键值',
+            },
+          ]
+        : result.fields || [];
       for (const field of fields.value) {
         valueModes.value[field.field] = 'omit';
         filterModes.value[field.field] = 'omit';
@@ -916,7 +1018,11 @@
       data_base: sqlTask ? database.value : '',
       table: sqlTask ? table.value : '',
       operation: operation.value,
-      sql: optimizeTask ? original.trim() : '',
+      sql: optimizeTask
+        ? original.trim()
+        : generateTask && isNativeCommand.value
+          ? nativeCommand.value.trim()
+          : '',
       explain: optimizeTask ? explain.value : '',
       values: generateTask ? packValues(valueModes.value, values.value) : {},
       filters: generateTask ? packValues(filterModes.value, filters.value) : {},

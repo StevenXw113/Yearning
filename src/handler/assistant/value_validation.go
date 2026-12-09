@@ -82,7 +82,7 @@ func validateFieldValue(f dbengine.FieldInfo, v *string) error {
 		return invalid()
 	}
 	unsigned := m[4] != "" || strings.HasSuffix(t, " zerofill")
-	bits := map[string]int{"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "integer": 32, "bigint": 64}
+	bits := map[string]int{"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "integer": 32, "bigint": 64, "largeint": 128}
 	if width, found := bits[m[1]]; found {
 		if m[3] != "" || !integerWithin(*v, width, unsigned) {
 			return invalid()
@@ -90,6 +90,10 @@ func validateFieldValue(f dbengine.FieldInfo, v *string) error {
 		return nil
 	}
 	switch m[1] {
+	case "bool", "boolean":
+		if *v != "true" && *v != "false" && *v != "0" && *v != "1" {
+			return invalid()
+		}
 	case "decimal", "numeric":
 		if m[2] == "" {
 			p = 10
@@ -441,7 +445,7 @@ func validateAssignedLiteral(f dbengine.FieldInfo, expr ast.ExprNode) error {
 		}
 		text = sign + s
 		t := strings.ToLower(f.Type)
-		if !strings.HasPrefix(t, "tinyint") && !strings.HasPrefix(t, "smallint") && !strings.HasPrefix(t, "mediumint") && !strings.HasPrefix(t, "int") && !strings.HasPrefix(t, "bigint") && !strings.HasPrefix(t, "decimal") && !strings.HasPrefix(t, "numeric") && !strings.HasPrefix(t, "float") && !strings.HasPrefix(t, "double") && !strings.HasPrefix(t, "real") {
+		if !strings.HasPrefix(t, "tinyint") && !strings.HasPrefix(t, "smallint") && !strings.HasPrefix(t, "mediumint") && !strings.HasPrefix(t, "int") && !strings.HasPrefix(t, "bigint") && !strings.HasPrefix(t, "largeint") && !strings.HasPrefix(t, "bool") && !strings.HasPrefix(t, "decimal") && !strings.HasPrefix(t, "numeric") && !strings.HasPrefix(t, "float") && !strings.HasPrefix(t, "double") && !strings.HasPrefix(t, "real") {
 			return fail(6004)
 		}
 	}

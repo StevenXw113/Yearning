@@ -11,6 +11,7 @@ import (
 
 	"Yearning-go/src/handler/personal"
 	"Yearning-go/src/lib/assistantcrypto"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/model"
 	"github.com/cookieY/yee"
 	"github.com/google/uuid"
@@ -26,6 +27,7 @@ type draftSnapshot struct {
 	FlowHMAC     string `json:"-"`
 	Operation    string `json:"operation"`
 	MetadataHMAC string `json:"-"`
+	Dialect      string `json:"dialect,omitempty"`
 }
 type encryptedDraft struct {
 	draftSnapshot
@@ -95,6 +97,9 @@ func GetDraft(c yee.Context) error {
 	return respond(c, draftView(*d, v), nil)
 }
 func flowDigest(id int) (string, error) {
+	if id <= 0 {
+		return assistantcrypto.MAC("flow-snapshot", []byte("no-workflow")), nil
+	}
 	var flow model.CoreWorkflowTpl
 	if model.DB().Where("id = ?", id).First(&flow).Error != nil {
 		return "", fail(6005)
@@ -112,6 +117,39 @@ func validateSnapshot(c yee.Context, v draftSnapshot) (draftSnapshot, error) {
 	}
 	if s.FlowID != v.FlowID {
 		return v, fail(6005)
+	}
+	kind := dbengine.For(s.DBType).Kind()
+	if v.Dialect == "" && s.DBType != 0 {
+		return v, fail(6005)
+	}
+	if v.Dialect != "" && v.Dialect != kind {
+		return v, fail(6005)
+	}
+	if s.DBType != 0 && s.DBType != 4 {
+		statement, err := parseNative(kind, v.SQL, v.Database, nil)
+		if err != nil {
+			return v, err
+		}
+		if statement.operation != v.Operation {
+			return v, fail(6004)
+		}
+		meta, err := readTables(c.Request().Context(), s, v.Database, statement.tables)
+		if err != nil {
+			return v, err
+		}
+		statement, err = parseNative(kind, v.SQL, v.Database, meta)
+		if err != nil {
+			return v, err
+		}
+		if kind == "redis" {
+			if err := redisSourceBoundary(s, v.Database, statement); err != nil {
+				return v, err
+			}
+		}
+		v.SQL, v.Table, v.Dialect = statement.text, statement.tables[0], kind
+		v.MetadataHMAC = metadataDigest(meta)
+		v.FlowHMAC, err = flowDigest(s.FlowID)
+		return v, err
 	}
 	n, err := parseSQL(v.SQL)
 	if err != nil {
@@ -139,6 +177,12 @@ func validateSnapshot(c yee.Context, v draftSnapshot) (draftSnapshot, error) {
 	restored, err := m.decode(encoded, v.Operation)
 	if err != nil {
 		return v, err
+	}
+	if kind == "doris" {
+		restored, err = normalizeSQLDialect(restored, kind)
+		if err != nil {
+			return v, err
+		}
 	}
 	v.SQL = restored
 	v.MetadataHMAC = metadataDigest(meta)

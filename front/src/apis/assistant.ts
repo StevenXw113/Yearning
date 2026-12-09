@@ -9,6 +9,8 @@ export interface AssistantSource {
   source_id: string;
   source: string;
   db_type: number;
+  kind: 'mysql' | 'postgres' | 'mongodb' | 'redis' | 'doris';
+  supported: boolean;
   can_query: boolean;
   can_dml: boolean;
   can_ddl: boolean;

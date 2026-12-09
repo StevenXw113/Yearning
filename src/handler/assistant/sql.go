@@ -81,9 +81,10 @@ func checkRoot(n ast.StmtNode) error {
 			return fail(6004)
 		}
 	case *ast.CreateIndexStmt:
-		if s.IndexOption != nil || s.LockAlg != nil || s.IfNotExists || s.KeyType != ast.IndexKeyTypeNone {
+		if s.IndexOption != nil && (!s.IndexOption.IsEmpty() || s.IndexOption.AddColumnarReplicaOnDemand != 0) || s.LockAlg != nil || s.IfNotExists || s.KeyType != ast.IndexKeyTypeNone {
 			return fail(6004)
 		}
+		s.IndexOption = nil
 	default:
 		return fail(6001)
 	}
@@ -104,8 +105,25 @@ func sqlOperation(n ast.StmtNode) string {
 	}
 }
 func restoreSQL(n ast.Node) (string, error) {
+	return restoreSQLDialect(n, "mysql")
+}
+
+// Mapper validation mutates its AST; render a fresh parse of restored SQL.
+func normalizeSQLDialect(text, dialect string) (string, error) {
+	node, err := parseSQL(text)
+	if err != nil {
+		return "", err
+	}
+	return restoreSQLDialect(node, dialect)
+}
+
+func restoreSQLDialect(n ast.Node, dialect string) (string, error) {
+	flags := format.DefaultRestoreFlags
+	if dialect == "doris" {
+		flags |= format.RestoreStringWithoutCharset
+	}
 	var out strings.Builder
-	if err := n.Restore(format.NewRestoreCtx(format.DefaultRestoreFlags, &out)); err != nil {
+	if err := n.Restore(format.NewRestoreCtx(flags, &out)); err != nil {
 		return "", fail(6004)
 	}
 	return out.String(), nil
@@ -544,7 +562,13 @@ func literalSQL(f dbengine.FieldInfo, v *string) (string, error) {
 	if v == nil {
 		return "NULL", nil
 	}
-	if t := fieldTypePattern.FindStringSubmatch(strings.ToLower(f.Type)); t != nil && slices.Contains([]string{"tinyint", "smallint", "mediumint", "int", "integer", "bigint", "decimal", "numeric", "float", "double", "real"}, t[1]) {
+	if strings.EqualFold(f.Type, "bool") || strings.EqualFold(f.Type, "boolean") {
+		if *v == "true" || *v == "1" {
+			return "1", nil
+		}
+		return "0", nil
+	}
+	if t := fieldTypePattern.FindStringSubmatch(strings.ToLower(f.Type)); t != nil && slices.Contains([]string{"tinyint", "smallint", "mediumint", "int", "integer", "bigint", "largeint", "decimal", "numeric", "float", "double", "real"}, t[1]) {
 		return *v, nil
 	}
 	return restoreSQL(ast.NewValueExpr(*v, "utf8mb4", "utf8mb4_bin"))
@@ -554,9 +578,9 @@ func inferOperation(req *turnRequest) {
 	s := strings.ToLower(req.Message)
 	english := func(word string) bool { return regexp.MustCompile(`\b` + word + `\b`).MatchString(s) }
 	switch {
-	case strings.Contains(s, "插入") || strings.Contains(s, "新增") || english("insert"):
+	case strings.Contains(s, "插入") || strings.Contains(s, "新增") || strings.Contains(s, "写入") || english("insert"):
 		req.Operation = "insert"
-	case strings.Contains(s, "更新") || strings.Contains(s, "修改") || english("update"):
+	case strings.Contains(s, "更新") || strings.Contains(s, "修改") || strings.Contains(s, "设置") || english("update"):
 		req.Operation = "update"
 	case strings.Contains(s, "删除") || english("delete"):
 		req.Operation = "delete"
@@ -631,6 +655,9 @@ func fillNaturalValues(req *turnRequest, meta tableMetadata) {
 	}
 }
 func seedSQL(req *turnRequest, meta tableMetadata) (string, []string, error) {
+	return seedSQLWith(req, meta, quote, literalSQL)
+}
+func seedSQLWith(req *turnRequest, meta tableMetadata, quote func(string) string, literalSQL func(dbengine.FieldInfo, *string) (string, error)) (string, []string, error) {
 	fields := map[string]dbengine.FieldInfo{}
 	for _, f := range meta.Fields {
 		fields[f.Field] = f

@@ -134,6 +134,23 @@ type tokenUsage struct {
 // Generate rebuilds the request for EACH target endpoint. The builder's privacy
 // failure is terminal; it must never be bypassed by trying another Provider.
 func Generate(ctx context.Context, build func(profile string) ([]Message, error)) (Result, error) {
+	return generate(ctx, build, false)
+}
+
+// GenerateBrief caps reasoning for closed-code static advice; saved provider
+// settings and token reservations still apply to every request.
+func GenerateBrief(ctx context.Context, build func(profile string) ([]Message, error)) (Result, error) {
+	return generate(ctx, build, true)
+}
+
+func requestReasoning(configured string, brief bool) string {
+	if brief && (configured == "medium" || configured == "high" || configured == "xhigh") {
+		return "low"
+	}
+	return configured
+}
+
+func generate(ctx context.Context, build func(profile string) ([]Message, error), brief bool) (Result, error) {
 	var providers []model.AssistantProvider
 	if err := model.DB().WithContext(ctx).Where("enabled = ?", true).Find(&providers).Error; err != nil {
 		return Result{}, failure(6004, "无法读取 AI Provider 配置")
@@ -172,7 +189,7 @@ func Generate(ctx context.Context, build func(profile string) ([]Message, error)
 				return Result{}, failure(6003, "AI 消息角色无效")
 			}
 		}
-		payload, err := json.Marshal(providerRequest{Model: p.Model, Messages: messages, MaxTokens: p.MaxTokens, Temperature: p.Temperature, ReasoningEffort: p.ReasoningEffort})
+		payload, err := json.Marshal(providerRequest{Model: p.Model, Messages: messages, MaxTokens: p.MaxTokens, Temperature: p.Temperature, ReasoningEffort: requestReasoning(p.ReasoningEffort, brief)})
 		if err != nil || len(payload) > 256<<10 {
 			return Result{}, failure(6006, "AI 请求超出上下文预算")
 		}
@@ -223,7 +240,8 @@ func Generate(ctx context.Context, build func(profile string) ([]Message, error)
 		}
 		var out struct {
 			Choices []struct {
-				Message Message `json:"message"`
+				Message      Message `json:"message"`
+				FinishReason string  `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *tokenUsage `json:"usage"`
 		}
@@ -233,6 +251,9 @@ func Generate(ctx context.Context, build func(profile string) ([]Message, error)
 		}
 		if err := settle(reservation, out.Usage); err != nil {
 			return Result{}, err
+		}
+		if len(out.Choices) == 1 && strings.TrimSpace(out.Choices[0].Message.Content) == "" && out.Choices[0].FinishReason == "length" {
+			return Result{}, failure(6004, "AI 模型已耗尽输出 Token 上限，请降低推理强度或提高 max_tokens 后重试")
 		}
 		if len(out.Choices) != 1 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
 			return Result{}, failure(6004, "AI Provider 未返回有效内容")

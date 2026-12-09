@@ -61,18 +61,15 @@ func Sources(c yee.Context) error {
 	}
 	out := []map[string]any{}
 	for _, s := range rows {
-		out = append(out, map[string]any{"source_id": s.SourceId, "source": s.Source, "db_type": s.DBType, "can_query": slices.Contains(p.QuerySource, s.SourceId), "can_dml": slices.Contains(p.DMLSource, s.SourceId), "can_ddl": slices.Contains(p.DDLSource, s.SourceId), "supported": s.DBType == 0})
+		out = append(out, map[string]any{"source_id": s.SourceId, "source": s.Source, "db_type": s.DBType, "kind": dbengine.For(s.DBType).Kind(), "can_query": slices.Contains(p.QuerySource, s.SourceId) || slices.Contains(p.DMLSource, s.SourceId) || slices.Contains(p.DDLSource, s.SourceId), "can_dml": slices.Contains(p.DMLSource, s.SourceId), "can_ddl": slices.Contains(p.DDLSource, s.SourceId) && dbengine.For(s.DBType).Policy().SupportsDDL, "supported": s.DBType >= 0 && s.DBType <= 4})
 	}
-	return respond(c, map[string]any{"sources": out, "dialects": []string{"mysql"}, "is_admin": permission.IsSuperUser(user)}, nil)
+	return respond(c, map[string]any{"sources": out, "dialects": []string{"mysql", "postgres", "mongodb", "redis", "doris"}, "is_admin": permission.IsSuperUser(user)}, nil)
 }
 
 func Metadata(c yee.Context) error {
 	s, err := allowedSource(username(c), c.QueryParam("source_id"), "")
 	if err != nil {
 		return respond(c, nil, err)
-	}
-	if s.DBType != 0 {
-		return respond(c, nil, errors.New("当前助手仅开放已实现 AST 还原的 MySQL 方言"))
 	}
 	var reader metadataReader = dbengine.For(s.DBType)
 	ctx := c.Request().Context()
@@ -88,7 +85,10 @@ func Metadata(c yee.Context) error {
 	if !slices.Contains(dbs, database) {
 		return respond(c, nil, fail(6002))
 	}
-	tables, err := reader.ListCollections(ctx, s, database)
+	tables := []string{}
+	if s.DBType != model.DBTypeRedis {
+		tables, err = reader.ListCollections(ctx, s, database)
+	}
 	if err != nil {
 		return respond(c, nil, errors.New("表目录读取失败"))
 	}
@@ -104,10 +104,7 @@ func Metadata(c yee.Context) error {
 }
 
 func readTables(ctx context.Context, s *model.CoreDataSource, database string, names []string) ([]tableMetadata, error) {
-	if s.DBType != 0 {
-		return nil, errors.New("当前助手仅支持 MySQL；其他方言尚未开放安全还原")
-	}
-	if len(names) == 0 || len(names) > 12 || !dbengine.IsValidIdentifier(database) {
+	if len(names) == 0 || len(names) > 12 || database == "" {
 		return nil, fail(6004)
 	}
 	var reader metadataReader = dbengine.For(s.DBType)
@@ -118,18 +115,50 @@ func readTables(ctx context.Context, s *model.CoreDataSource, database string, n
 	if !slices.Contains(dbs, database) {
 		return nil, fail(6002)
 	}
+	if s.DBType == model.DBTypeRedis {
+		out := []tableMetadata{}
+		for _, name := range names {
+			if name == "" || len(name) > 512 {
+				return nil, fail(6004)
+			}
+			out = append(out, tableMetadata{Name: name})
+		}
+		return out, nil
+	}
 	listed, err := reader.ListCollections(ctx, s, database)
 	if err != nil {
 		return nil, errors.New("表目录读取失败")
 	}
 	out := []tableMetadata{}
 	for _, name := range names {
-		if !slices.Contains(listed, name) || !dbengine.IsValidIdentifier(name) {
+		if !slices.Contains(listed, name) || s.DBType != model.DBTypeMongoDB && !dbengine.IsValidIdentifier(name) {
 			return nil, fail(6002)
+		}
+		if s.DBType == model.DBTypeMongoDB {
+			meta, err := mongoCatalog(ctx, s, database, name)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, meta)
+			continue
 		}
 		f, err := reader.TableFields(ctx, s, database, name)
 		if err != nil || len(f) == 0 || len(f) > 500 {
 			return nil, errors.New("字段元数据不完整，已停止生成")
+		}
+		if s.DBType == model.DBTypeDoris {
+			for j := range f {
+				f[j].Collation = "utf8mb4_bin"
+				t := strings.ToLower(f[j].Type)
+				t = strings.ReplaceAll(t, "datetimev2", "datetime")
+				t = strings.ReplaceAll(t, "datev2", "date")
+				t = strings.ReplaceAll(t, "decimalv3", "decimal")
+				t = strings.ReplaceAll(t, "decimalv2", "decimal")
+				if t == "string" {
+					t = "longtext"
+				}
+				f[j].Type = t
+			}
 		}
 		i, err := reader.TableIndexes(ctx, s, database, name)
 		if err != nil {

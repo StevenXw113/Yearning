@@ -206,6 +206,13 @@ func SendMessage(c yee.Context) error {
 
 func sqlTurn(ctx context.Context, c yee.Context, req *turnRequest, progress func(string)) (turnResult, *draftSnapshot, error) {
 	result := turnResult{}
+	initialSource, err := allowedSource(username(c), req.SourceID, "")
+	if err != nil {
+		return result, nil, err
+	}
+	if initialSource.DBType != 0 && initialSource.DBType != 4 {
+		return nativeTurn(ctx, c, req, initialSource, progress)
+	}
 	if req.Task == "sql_generate" {
 		inferOperation(req)
 	}
@@ -231,7 +238,10 @@ func sqlTurn(ctx context.Context, c yee.Context, req *turnRequest, progress func
 	if err != nil {
 		return result, nil, err
 	}
-	if source.DBType != 0 {
+	if req.Operation != "select" && source.FlowID <= 0 {
+		return result, nil, fail(6005)
+	}
+	if source.DBType != 0 && source.DBType != 4 {
 		return result, nil, fail(6004)
 	}
 	progress("metadata")
@@ -287,7 +297,11 @@ func sqlTurn(ctx context.Context, c yee.Context, req *turnRequest, progress func
 		if err != nil {
 			return nil, err
 		}
-		payload := map[string]any{"task": req.Task, "operation": req.Operation, "dialect": "mysql", "sql": mappedSeed, "metadata": mapper.metadataPayload()}
+		dialect := "mysql"
+		if source.DBType == 4 {
+			dialect = "doris"
+		}
+		payload := map[string]any{"task": req.Task, "operation": req.Operation, "dialect": dialect, "sql": mappedSeed, "metadata": mapper.metadataPayload()}
 		plan, planOK := structuredPlan(req.Explain, mapper)
 		payload["manual_plan"] = plan
 		if planOK {
@@ -369,7 +383,17 @@ func sqlTurn(ctx context.Context, c yee.Context, req *turnRequest, progress func
 	if err != nil {
 		return result, nil, err
 	}
+	if source.DBType == 4 {
+		restored, err = normalizeSQLDialect(restored, "doris")
+		if err != nil {
+			return result, nil, err
+		}
+	}
 	value := &draftSnapshot{SQL: restored, SourceID: req.SourceID, Database: req.Database, Table: meta[0].Name, FlowID: source.FlowID, FlowHMAC: flowHash, Operation: req.Operation, MetadataHMAC: metadataDigest(meta)}
+	value.Dialect = "mysql"
+	if source.DBType == 4 {
+		value.Dialect = "doris"
+	}
 	result.Answer = "SQL 草稿已生成，请核对字段、业务值和筛选条件。助手未执行 SQL。"
 	if req.Task == "sql_optimize" {
 		result.Answer = "已结合授权表结构与索引完成静态分析。改写未经运行或性能验证。"
@@ -427,7 +451,7 @@ func hasSQLIntent(req *turnRequest) bool {
 		return true
 	}
 	s := strings.ToLower(req.Message)
-	for _, word := range []string{"sql", "查询", "插入", "新增", "添加", "更新", "修改", "删除", "索引", "select", "insert", "update", "delete", "字段", "补充"} {
+	for _, word := range []string{"sql", "查询", "读取", "写入", "设置", "缓存", "文档", "键值", "value:", "插入", "新增", "添加", "更新", "修改", "删除", "索引", "select", "insert", "update", "delete", "字段", "补充"} {
 		if strings.Contains(s, word) {
 			return true
 		}
