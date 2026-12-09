@@ -18,5 +18,11 @@ RpcToken = ""
 LogLevel = "info"
 Lang = "zh_CN" # en_US / zh_CN
 
+# 企业 SSO 支持 OIDC_* 环境变量，无需挂载配置；参见 docs/SSO_OIDC.md。
 [Oidc]
 Enable = false
+Issuer = ""
+ClientId = ""
+ClientSecret = ""
+RedirectUrL = ""
+Scope = "openid profile email"

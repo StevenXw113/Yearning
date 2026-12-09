@@ -27,6 +27,15 @@ export default {
   'common.login.continue': 'Sign in to continue to your workspace.',
   'common.login.footer': 'Yearning · Database changes & audit',
   'common.login.or': 'Or use your organization account',
+  'common.login.sso': 'Enterprise SSO sign-in',
+  'common.login.ssoExpired':
+    'Your SSO session expired. Start enterprise sign-in again.',
+  'common.login.ssoDenied':
+    'Enterprise sign-in was cancelled or denied. Try again or contact your administrator.',
+  'common.login.ssoUnavailable':
+    'Enterprise authentication is unavailable. Try again later or contact your administrator.',
+  'common.login.ssoFailed':
+    'Enterprise sign-in failed. Ask your administrator to check account access and authentication settings.',
   'common.login.usernameRequired': 'Enter your username',
   'common.login.passwordRequired': 'Enter your password',
   'common.login.codeRequired': 'Enter a 6-digit verification code',

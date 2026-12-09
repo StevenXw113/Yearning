@@ -57,6 +57,8 @@ type CoreAccount struct {
 	RealName   string `gorm:"type:varchar(50);" json:"real_name"`
 	Email      string `gorm:"type:varchar(50);" json:"email"`
 	IsRecorder uint   `gorm:"type:tinyint(2) not null default 2" json:"is_recorder"`
+	// NULL keeps local accounts independent; the hash binds SSO to issuer + subject.
+	OidcIdentity *string `gorm:"type:char(64);uniqueIndex:account_oidc_identity_unique" json:"-"`
 	// MFA 二级认证（TOTP）。Secret 为 AES-GCM 加密存储（enc 包，与数据源密码同密钥派生），
 	// 任何接口不得将其原文返回前端（json:"-"）。MfaEnabled 启用后登录走两步验证；
 	// MfaLastStep 记录最近一次成功使用的 TOTP 步长，防同一验证码重放。列由 AutoMigrate 添加。

@@ -216,7 +216,7 @@ server {
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-启用 OIDC 时把 `[Oidc].RedirectUrL` 改成对外地址，如 `https://sql.example.com/oidc/_token-login`。若想前后端分离（Nginx 托管 `front/dist`、后端只做 API），参考 `docker/nginx/frontend.conf`，并在 `src/service/dist/` 放占位页以通过编译。
+启用企业 SSO 时配置 `[Oidc].Issuer`、客户端凭据和对外回调地址（如 `https://sql.example.com/oidc/_token-login`），详见 [OIDC 接入指南](SSO_OIDC.md)。若想前后端分离（Nginx 托管 `front/dist`、后端只做 API），参考 `docker/nginx/frontend.conf`，并在 `src/service/dist/` 放占位页以通过编译。
 
 ## 8. 上线后
 

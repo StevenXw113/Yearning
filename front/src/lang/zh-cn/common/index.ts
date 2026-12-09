@@ -24,6 +24,14 @@ export default {
   'common.login.continue': '登录你的账号，进入工作空间。',
   'common.login.footer': 'Yearning · 数据库变更与审计平台',
   'common.login.or': '或使用企业账号',
+  'common.login.sso': '企业 SSO 登录',
+  'common.login.ssoExpired': '企业登录会话已过期，请重新点击企业 SSO 登录。',
+  'common.login.ssoDenied':
+    '企业认证已取消或未获授权，请重新登录或联系管理员。',
+  'common.login.ssoUnavailable':
+    '企业认证服务暂不可用，请稍后重试或联系管理员。',
+  'common.login.ssoFailed':
+    '企业登录失败，请联系管理员检查账号授权和认证配置。',
   'common.login.usernameRequired': '请输入用户名',
   'common.login.passwordRequired': '请输入密码',
   'common.login.codeRequired': '请输入 6 位数字验证码',

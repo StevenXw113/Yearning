@@ -51,6 +51,7 @@
 - [Docker 部署](docs/DEPLOY_DOCKER.md)：通过 Compose 构建并启动前端、主应用、引擎和元数据库。
 - [Linux 二进制部署](docs/DEPLOY_LINUX.md)：构建前端及两个 Go 程序，使用 systemd 管理。
 - [本地开发](docs/DEVELOPMENT.md)：Windows / Linux 开发配置、构建和测试。
+- [企业 SSO 登录](docs/SSO_OIDC.md)：接入 Keycloak、Microsoft Entra ID 等通用 OIDC 认证平台。
 
 仅首次安装时执行数据库初始化。升级前备份元数据库和密钥，按部署指南替换程序并核对健康状态；公开发行镜像不保证包含本仓库当前改动。
 

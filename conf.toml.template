@@ -53,15 +53,24 @@ GhOstPath = ""
 #   GhOstArgs = "--skip-port-validation"
 GhOstArgs = ""
 
+# 企业 SSO 配置，详见 docs/SSO_OIDC.md；也支持 OIDC_* 环境变量。
 [Oidc]
 Enable = false
+# Issuer 必填，自动发现授权、令牌、UserInfo 和签名公钥地址。
+# Keycloak: https://sso.example.com/realms/company
+# Entra ID: https://login.microsoftonline.com/<tenant-id>/v2.0
+Issuer = ""
+DisplayName = "" # 空值时显示“企业 SSO 登录”
 ClientId = "yearning"
-ClientSecret = "fefehelj23jlj22f3jfjdfd"
-Scope = "openid profile"
-AuthUrl = "https://keycloak.xxx.ca/auth/realms/master/protocol/openid-connect/auth"
-TokenUrl = "https://keycloak.xxx.ca/auth/realms/master/protocol/openid-connect/token"
-UserUrl = "https://keycloak.xxx.ca/auth/realms/master/protocol/openid-connect/userinfo"
+ClientSecret = "" # 推荐通过 OIDC_CLIENT_SECRET 注入
+Scope = "openid profile email"
 RedirectUrL = "http://127.0.0.1:8000/oidc/_token-login"
-UserNameKey = "preferred_username"
+# 默认允许首次登录自动建号，初始无数据源权限；true 则仅允许已绑定的账号。
+DisableAutoCreate = false
+UserNameKey = "preferred_username" # 可设为 sub；账号字段最长 50 字符
 RealNameKey = "name"
 EmailKey = "email"
+# 通常留空使用发现结果，仅特殊网关部署需要覆盖。
+AuthUrl = ""
+TokenUrl = ""
+UserUrl = ""

@@ -93,7 +93,7 @@ kubectl -n yearning create secret generic yearning-secrets \
 
 `RPC_TOKEN` 同时提供给主应用和引擎：主应用变量名为 `RPC_TOKEN`，引擎变量名为 `ENGINE_AUTH_TOKEN`。该令牌校验调用方，不对 HTTP 流量加密；需要链路 TLS / mTLS 时，按[引擎说明](../engine/README.md)及[开发指南](DEVELOPMENT.md)配置两端证书。
 
-`MYSQL_*`、主密钥和引擎地址使用环境变量覆盖镜像内 `/opt/conf.toml`。OIDC、OSC、归档等其他设置需要另行准备 ConfigMap 并挂载配置文件到 `/opt/conf.toml`，沿用 [docker/conf.toml](../docker/conf.toml) 的结构，凭据仍由 Secret 注入。自定义配置须保持单实例锁启用。
+`MYSQL_*`、主密钥和引擎地址使用环境变量覆盖镜像内 `/opt/conf.toml`。OIDC 可通过 `OIDC_*` 环境变量配置（见 [SSO 接入](SSO_OIDC.md)）；OSC、归档等其他设置需要另行准备 ConfigMap 并挂载配置文件到 `/opt/conf.toml`，沿用 [docker/conf.toml](../docker/conf.toml) 的结构，凭据仍由 Secret 注入。自定义配置须保持单实例锁启用。
 
 ## 4. 首次初始化元数据库
 

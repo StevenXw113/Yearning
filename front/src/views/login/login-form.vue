@@ -101,16 +101,27 @@
     /></a-button>
     <template v-if="oidcEnabled"
       ><a-divider plain>{{ $t('common.login.or') }}</a-divider
-      ><a-button block size="large" :disabled="submitting" @click="oidcSignIn"
-        >OIDC {{ $t('common.signin') }}</a-button
+      ><a-button
+        block
+        size="large"
+        :loading="ssoSubmitting"
+        :disabled="submitting"
+        @click="oidcSignIn"
+        >{{ oidcDisplayName || $t('common.login.sso') }}</a-button
       ></template
     >
   </a-form>
 </template>
 <script setup lang="ts">
-  import { UnwrapRef, reactive, ref, onMounted, computed } from 'vue';
+  import { UnwrapRef, reactive, ref, onMounted, onUnmounted } from 'vue';
   import { useI18n } from 'vue-i18n';
-  import { signIn, mfaSignIn, LoginFrom, getOIDCState } from '@/apis/loginApi';
+  import {
+    signIn,
+    mfaSignIn,
+    LoginFrom,
+    getOIDCState,
+    oidcSession,
+  } from '@/apis/loginApi';
   import router from '@/router';
   import { useUserStore, useMenuStore } from '@/store';
   import { useRoute } from 'vue-router';
@@ -136,36 +147,72 @@
 
   const oidcEnabled = ref(false);
   const oidcSignInUrl = ref('');
-
-  const query = computed(() => route.query).value;
+  const oidcDisplayName = ref('');
+  const ssoSubmitting = ref(false);
 
   const fetchOIDC = async () => {
-    const { data } = await getOIDCState();
-    if (data.code == 1200 && data.payload.enabled && data.payload.authUrl) {
-      oidcEnabled.value = true;
-      oidcSignInUrl.value = data.payload.authUrl;
+    try {
+      const { data } = await getOIDCState();
+      if (data.code == 1200 && data.payload.enabled && data.payload.authUrl) {
+        oidcEnabled.value = true;
+        oidcSignInUrl.value = data.payload.authUrl;
+        oidcDisplayName.value = data.payload.displayName || '';
+      }
+    } catch {
+      loginError.value = t('common.login.ssoUnavailable');
     }
   };
 
-  onMounted(() => {
+  const restoreLogin = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      submitting.value = false;
+      ssoSubmitting.value = false;
+    }
+  };
+
+  onUnmounted(() => window.removeEventListener('pageshow', restoreLogin));
+
+  onMounted(async () => {
+    window.addEventListener('pageshow', restoreLogin);
+    const query = route.query;
     fetchOIDC();
+    if (query.oidcError) {
+      const reason = String(query.oidcError);
+      const messages: Record<string, string> = {
+        expired: 'common.login.ssoExpired',
+        denied: 'common.login.ssoDenied',
+        unavailable: 'common.login.ssoUnavailable',
+      };
+      loginError.value = t(messages[reason] || 'common.login.ssoFailed');
+      await router.replace({ path: '/login' });
+      return;
+    }
     if (query.oidcLogin) {
-      // OIDC 回调把登录态放在查询参数里（token/user/real_name/is_record）。
-      // 显式构造 LoginRespPayload：route.query 的值是 string|string[]，
-      // 直接透传曾让 is_record 以字符串入 store，导致 is_record === 1 判断失效。
-      userStore.USER_STORE({
-        token: String(query.token ?? ''),
-        user: String(query.user ?? ''),
-        real_name: String(query.real_name ?? ''),
-        is_record: Number(query.is_record ?? 2),
-        rule: String(query.rule ?? ''),
-      });
-      menuStore.CHANGE_SELECTED(['/home']);
-      router.replace('/home');
+      submitting.value = true;
+      ssoSubmitting.value = true;
+      try {
+        await router.replace({ path: '/login' });
+        const { data } = await oidcSession();
+        if (data.code !== 1200 || !data.payload?.token) {
+          loginError.value = t('common.login.ssoExpired');
+          return;
+        }
+        userStore.USER_STORE(data.payload);
+        menuStore.CHANGE_SELECTED(['/home']);
+        await router.replace('/home');
+      } catch {
+        loginError.value = t('common.login.ssoFailed');
+      } finally {
+        submitting.value = false;
+        ssoSubmitting.value = false;
+      }
     }
   });
 
   const oidcSignIn = () => {
+    if (submitting.value || ssoSubmitting.value) return;
+    ssoSubmitting.value = true;
+    submitting.value = true;
     window.location.href = oidcSignInUrl.value;
   };
 

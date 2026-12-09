@@ -101,6 +101,7 @@ func AddRouter(e *yee.Core) {
 	e.GET("/lang", login.SystemLang)
 	e.GET("/oidc/_token-login", login.OidcLogin)
 	e.GET("/oidc/state", login.OidcState)
+	e.POST("/oidc/session", login.OidcSession)
 	// 探针与指标：JWT 之外（探针/Prometheus 不带用户令牌），仅暴露状态与聚合计数
 	apis.RegisterProbeRoutes(e)
 	// 校验 key 必须与 factory.JwtAuth 的签名 key 一致：两者都用派生自 SecretKey 的

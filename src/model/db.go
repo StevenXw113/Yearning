@@ -86,6 +86,10 @@ func initConfig(cPath string) {
 	if v := strings.TrimSpace(os.Getenv("RPC_TOKEN")); v != "" {
 		C.General.RpcToken = v
 	}
+	if err := configureOIDC(); err != nil {
+		logger.DefaultLogger.Error(err.Error())
+		os.Exit(1)
+	}
 	// 主密钥同时用于签发令牌和加密数据源口令，强度不足或沿用示例值必须拒绝启动
 	if _, ok := defaultSecretKeys[C.General.SecretKey]; ok || len(C.General.SecretKey) < 16 {
 		logger.DefaultLogger.Error("SecretKey 强度不足或仍是模板示例值，请使用随机字符串（建议 32 字符以上）配置 [General].SecretKey 或环境变量 SECRET_KEY")

@@ -8,6 +8,7 @@
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
@@ -15,230 +16,362 @@ package login
 
 import (
 	"Yearning-go/src/handler/common"
-	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
-	"crypto/rand"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/cookieY/yee"
-	"gorm.io/gorm"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/cookieY/yee"
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 )
 
 const (
 	oidcStateTTL    = 5 * time.Minute
+	oidcSessionTTL  = time.Minute
 	oidcHTTPTimeout = 10 * time.Second
+	oidcCookieName  = "yearning_oidc"
 )
 
-// OIDC 的 state 用于防止登录 CSRF：必须是随机值、一次性、短时效。
-// 原先使用硬编码常量且回调从不校验，攻击者可诱导受害者完成登录。
+type oidcFlow struct {
+	expires  time.Time
+	nonce    string
+	verifier string
+	account  *model.CoreAccount
+}
+
 var (
 	stateMu    sync.Mutex
-	oidcStates = make(map[string]time.Time)
+	oidcStates = make(map[string]oidcFlow)
+	providerMu sync.Mutex
+	provider   *oidc.Provider
+	oidcClient = &http.Client{
+		Timeout:       oidcHTTPTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 )
 
-func newOidcState() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
+func oidcContext(ctx context.Context) context.Context {
+	return oidc.ClientContext(ctx, oidcClient)
+}
+
+func oidcProvider(ctx context.Context) (*oidc.Provider, error) {
+	providerMu.Lock()
+	defer providerMu.Unlock()
+	if provider == nil {
+		p, err := oidc.NewProvider(oidcContext(ctx), model.C.Oidc.Issuer)
+		if err != nil {
+			return nil, err
+		}
+		var discovery struct {
+			AuthURL  string `json:"authorization_endpoint"`
+			TokenURL string `json:"token_endpoint"`
+			UserURL  string `json:"userinfo_endpoint"`
+			JWKSURL  string `json:"jwks_uri"`
+		}
+		if err := p.Claims(&discovery); err != nil {
+			return nil, err
+		}
+		for name, endpoint := range map[string]string{
+			"authorization_endpoint": discovery.AuthURL, "token_endpoint": discovery.TokenURL,
+			"jwks_uri": discovery.JWKSURL, "userinfo_endpoint": discovery.UserURL,
+		} {
+			if name == "userinfo_endpoint" && endpoint == "" {
+				continue
+			}
+			if err := model.ValidateOIDCURL(name, endpoint); err != nil {
+				return nil, err
+			}
+		}
+		provider = p
 	}
-	s := hex.EncodeToString(b)
+	return provider, nil
+}
+
+func oidcConfig(p *oidc.Provider) *oauth2.Config {
+	endpoint := p.Endpoint()
+	if model.C.Oidc.AuthUrl != "" {
+		endpoint.AuthURL = model.C.Oidc.AuthUrl
+	}
+	if model.C.Oidc.TokenUrl != "" {
+		endpoint.TokenURL = model.C.Oidc.TokenUrl
+	}
+	scopes := strings.Fields(model.C.Oidc.Scope)
+	found := false
+	for _, scope := range scopes {
+		found = found || scope == oidc.ScopeOpenID
+	}
+	if !found {
+		scopes = append(scopes, oidc.ScopeOpenID)
+	}
+	return &oauth2.Config{
+		ClientID: model.C.Oidc.ClientId, ClientSecret: model.C.Oidc.ClientSecret,
+		Endpoint: endpoint, RedirectURL: model.C.Oidc.RedirectUrL, Scopes: scopes,
+	}
+}
+
+func saveOidcFlow(flow oidcFlow) (string, error) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
-	for k, v := range oidcStates {
-		if time.Since(v) > oidcStateTTL {
-			delete(oidcStates, k)
+	for key, existing := range oidcStates {
+		if time.Now().After(existing.expires) {
+			delete(oidcStates, key)
 		}
 	}
-	oidcStates[s] = time.Now()
-	return s, nil
+	if len(oidcStates) >= 4096 {
+		return "", errors.New("too many pending OIDC logins")
+	}
+	key := oauth2.GenerateVerifier()
+	oidcStates[key] = flow
+	return key, nil
 }
 
-func verifyOidcState(s string) bool {
-	if s == "" {
-		return false
-	}
+func takeOidcFlow(key string) (oidcFlow, bool) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
-	created, ok := oidcStates[s]
-	if !ok {
-		return false
-	}
-	delete(oidcStates, s)
-	return time.Since(created) <= oidcStateTTL
+	flow, ok := oidcStates[key]
+	delete(oidcStates, key)
+	return flow, ok && time.Now().Before(flow.expires)
 }
 
-func oidcAuthURL(state string) string {
-	return fmt.Sprintf(
-		"%s?response_type=code&client_id=%s&redirect_uri=%s&scope=%s&state=%s",
-		model.C.Oidc.AuthUrl,
-		model.C.Oidc.ClientId,
-		url.QueryEscape(model.C.Oidc.RedirectUrL),
-		url.QueryEscape(model.C.Oidc.Scope),
-		url.QueryEscape(state))
+func oidcCookie(c yee.Context, value string, ttl time.Duration) {
+	u, _ := url.Parse(model.C.Oidc.RedirectUrL)
+	maxAge := int(ttl.Seconds())
+	if value == "" {
+		maxAge = -1
+	}
+	c.SetCookie(&http.Cookie{
+		Name: oidcCookieName, Value: value, Path: "/oidc", MaxAge: maxAge,
+		HttpOnly: true, Secure: u != nil && u.Scheme == "https", SameSite: http.SameSiteLaxMode,
+	})
 }
 
-func OidcState(c yee.Context) (err error) {
-	if !model.C.Oidc.Enable {
-		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
-			"enabled": false,
-		}))
-	}
-	state, err := newOidcState()
-	if err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
+func oidcFailure(c yee.Context, reason string) error {
+	oidcCookie(c, "", 0)
+	return c.Redirect(http.StatusFound, "/#/login?oidcError="+reason)
+}
+
+// OidcState only advertises the entry point; a fresh flow starts on each click.
+func OidcState(c yee.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
-		"authUrl": oidcAuthURL(state),
-		"enabled": true,
+		"enabled": model.C.Oidc.Enable, "authUrl": "/oidc/_token-login",
+		"displayName": model.C.Oidc.DisplayName,
 	}))
 }
 
-func OidcLogin(c yee.Context) (err error) {
+func OidcLogin(c yee.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	c.Response().Header().Set("Referrer-Policy", "no-referrer")
 	if !model.C.Oidc.Enable {
-		return c.HTML(400, i18n.DefaultLang.Load(i18n.INFO_OIDC_LOGIN_DISABLED))
+		return c.String(http.StatusNotFound, "")
 	}
-
-	code := c.FormValue("code")
-	if code == "" {
-		state, serr := newOidcState()
-		if serr != nil {
-			return c.HTML(500, serr.Error())
+	query := c.Request().URL.Query()
+	code := query.Get("code")
+	if code == "" && !query.Has("error") && !query.Has("state") {
+		p, err := oidcProvider(c.Request().Context())
+		if err != nil {
+			c.Logger().Error("OIDC discovery failed")
+			return oidcFailure(c, "unavailable")
 		}
-		return c.Redirect(302, oidcAuthURL(state))
+		flow := oidcFlow{
+			expires: time.Now().Add(oidcStateTTL),
+			nonce:   oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier(),
+		}
+		key, err := saveOidcFlow(flow)
+		if err != nil {
+			return oidcFailure(c, "unavailable")
+		}
+		oidcCookie(c, key, oidcStateTTL)
+		return c.Redirect(http.StatusFound, oidcConfig(p).AuthCodeURL(key,
+			oidc.Nonce(flow.nonce), oauth2.S256ChallengeOption(flow.verifier)))
 	}
 
-	// state 不匹配时拒绝：否则任意 code 都能被兑换成一次登录
-	if !verifyOidcState(c.FormValue("state")) {
-		return c.HTML(403, i18n.DefaultLang.Load(i18n.ER_REQ_FAKE))
+	cookie, err := c.Cookie(oidcCookieName)
+	state := query.Get("state")
+	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(state)) != 1 {
+		return oidcFailure(c, "expired")
 	}
-
-	account, err := getAccount(code)
-	if err != nil || account == nil {
-		c.Logger().Error(err)
-		return c.HTML(401, i18n.DefaultLang.Load(i18n.ER_LOGIN))
+	flow, ok := takeOidcFlow(state)
+	if !ok || flow.account != nil {
+		return oidcFailure(c, "expired")
 	}
-
-	token, tokenErr := factory.JwtAuth(factory.Token{
-		Username: account.Username,
-		RealName: account.RealName,
-		IsRecord: account.IsRecorder == 1,
-	})
-	if tokenErr != nil {
-		c.Logger().Error(tokenErr.Error())
-		return
+	if query.Has("error") || code == "" {
+		return oidcFailure(c, "denied")
 	}
-	// 令牌置于 URL 片段（# 之后）中，浏览器不会将其发送到服务端，
-	// 因此不会出现在 Referer 与反向代理访问日志里。
-	return c.Redirect(302, fmt.Sprintf(
-		"/#/login?oidcLogin=1&token=%s&user=%s&real_name=%s&is_record=%d",
-		token, url.QueryEscape(account.Username), url.QueryEscape(account.RealName), account.IsRecorder),
-	)
+	account, err := getAccount(c.Request().Context(), code, flow)
+	if err != nil {
+		// Provider errors may contain token response bodies, so do not log them.
+		c.Logger().Error("OIDC authentication or account provisioning failed")
+		return oidcFailure(c, "failed")
+	}
+	key, err := saveOidcFlow(oidcFlow{expires: time.Now().Add(oidcSessionTTL), account: account})
+	if err != nil {
+		return oidcFailure(c, "unavailable")
+	}
+	oidcCookie(c, key, oidcSessionTTL)
+	return c.Redirect(http.StatusFound, "/#/login?oidcLogin=1")
 }
 
-func getAccount(code string) (ac *model.CoreAccount, err error) {
-	oidcToken, err := getOidcToken(code)
+// OidcSession exchanges a short-lived, HttpOnly cookie exactly once for a JWT.
+func OidcSession(c yee.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	if !model.C.Oidc.Enable {
+		return c.String(http.StatusNotFound, "")
+	}
+	// Require a JSON request so cross-site forms cannot consume the session cookie.
+	if !strings.HasPrefix(c.Request().Header.Get("Content-Type"), "application/json") {
+		return c.String(http.StatusUnsupportedMediaType, "")
+	}
+	cookie, err := c.Cookie(oidcCookieName)
+	oidcCookie(c, "", 0)
 	if err != nil {
-		return nil, err
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SSO session expired"))
 	}
-	userMap, err := getOidcUser(oidcToken)
+	flow, ok := takeOidcFlow(cookie.Value)
+	if !ok || flow.account == nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SSO session expired"))
+	}
+	// Re-read the account so deletion and permission changes take effect immediately.
+	var account model.CoreAccount
+	if err := model.DB().Where("id = ? AND oidc_identity = ?", flow.account.ID, flow.account.OidcIdentity).First(&account).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SSO account unavailable"))
+	}
+	token, err := factory.JwtAuth(factory.Token{
+		Username: account.Username, RealName: account.RealName, IsRecord: account.IsRecorder == 1,
+	})
 	if err != nil {
-		return nil, err
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SSO login failed"))
 	}
-	// IdP 返回的字段可能缺失或不是字符串，不能做裸类型断言
-	username, ok := userMap[model.C.Oidc.UserNameKey].(string)
-	if !ok || username == "" {
-		return nil, errors.New("oidc userinfo missing username")
-	}
-	realname, _ := userMap[model.C.Oidc.RealNameKey].(string)
-	email, _ := userMap[model.C.Oidc.EmailKey].(string)
+	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
+		"token": token, "user": account.Username, "real_name": account.RealName, "is_record": account.IsRecorder,
+	}))
+}
 
-	account := new(model.CoreAccount)
-	if err := model.DB().Where("username = ?", username).First(&account).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-		coreAccount := model.CoreAccount{
-			Username: username,
-			RealName: realname,
-			// 用 16 位随机盐作初始口令：SSO 用户不走口令登录，
-			// 但初始口令仍要有足够熵，不能用可预测的短 ID 之类
-			Password:   factory.DjangoEncrypt(string(factory.GetRandom()), string(factory.GetRandom())),
-			Department: "",
-			Email:      email,
-			IsRecorder: 2,
-		}
-		if err := model.CreateAccount(&coreAccount); err != nil {
+func getAccount(ctx context.Context, code string, flow oidcFlow) (*model.CoreAccount, error) {
+	p, err := oidcProvider(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx = oidcContext(ctx)
+	token, err := oidcConfig(p).Exchange(ctx, code, oauth2.VerifierOption(flow.verifier))
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := token.Extra("id_token").(string)
+	if !ok || raw == "" || token.AccessToken == "" {
+		return nil, errors.New("OIDC token response is incomplete")
+	}
+	idToken, err := p.Verifier(&oidc.Config{ClientID: model.C.Oidc.ClientId}).Verify(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if idToken.Subject == "" || subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(flow.nonce)) != 1 {
+		return nil, errors.New("OIDC subject or nonce is invalid")
+	}
+	if idToken.AccessTokenHash != "" {
+		if err := idToken.VerifyAccessToken(token.AccessToken); err != nil {
 			return nil, err
 		}
 	}
-	if err := model.DB().Where("username = ?", username).First(&account).Error; err != nil {
+	claims := make(map[string]interface{})
+	if err := idToken.Claims(&claims); err != nil {
 		return nil, err
 	}
-	return account, nil
+	if party, present := claims["azp"]; present || len(idToken.Audience) > 1 {
+		if party != model.C.Oidc.ClientId {
+			return nil, errors.New("OIDC authorized party mismatch")
+		}
+	}
+	userURL := model.C.Oidc.UserUrl
+	if userURL == "" {
+		userURL = p.UserInfoEndpoint()
+	}
+	if userURL != "" {
+		info, err := getOidcUser(ctx, userURL, token.AccessToken)
+		if err != nil {
+			return nil, err
+		}
+		if sub, _ := info["sub"].(string); sub != idToken.Subject {
+			return nil, errors.New("OIDC UserInfo subject mismatch")
+		}
+		for key, value := range info {
+			claims[key] = value
+		}
+	}
+	identityHash := sha256.Sum256([]byte(idToken.Issuer + "\x00" + idToken.Subject))
+	identity := hex.EncodeToString(identityHash[:])
+	var account model.CoreAccount
+	lookupErr := model.DB().Where("oidc_identity = ?", identity).First(&account).Error
+	if lookupErr == nil {
+		return &account, nil
+	}
+	if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+		return nil, lookupErr
+	}
+	if model.C.Oidc.DisableAutoCreate {
+		return nil, errors.New("OIDC automatic account creation is disabled")
+	}
+	username, _ := claims[model.C.Oidc.UserNameKey].(string)
+	username = strings.TrimSpace(username)
+	if username == "" || utf8.RuneCountInString(username) > 50 {
+		return nil, errors.New("OIDC username is missing or exceeds 50 characters")
+	}
+	for _, reserved := range strings.Split("admin,"+model.C.General.SuperUsers, ",") {
+		if strings.EqualFold(username, strings.TrimSpace(reserved)) {
+			return nil, errors.New("OIDC cannot automatically provision a superuser")
+		}
+	}
+	realname, _ := claims[model.C.Oidc.RealNameKey].(string)
+	email, _ := claims[model.C.Oidc.EmailKey].(string)
+	if utf8.RuneCountInString(realname) > 50 || utf8.RuneCountInString(email) > 50 {
+		return nil, errors.New("OIDC profile exceeds account field limits")
+	}
+	account = model.CoreAccount{
+		Username: username, RealName: realname, Email: email, IsRecorder: 2, OidcIdentity: &identity,
+		Password: factory.DjangoEncrypt(oauth2.GenerateVerifier(), string(factory.GetRandom())),
+	}
+	// A username collision must never link an enterprise identity to a local account.
+	if err := model.CreateAccount(&account); err != nil {
+		var existing model.CoreAccount
+		if lookupErr := model.DB().Where("oidc_identity = ?", identity).First(&existing).Error; lookupErr == nil {
+			return &existing, nil
+		}
+		return nil, err
+	}
+	return &account, nil
 }
 
-func getOidcUser(token *OidcToken) (userMap map[string]interface{}, err error) {
-	bearer := "Bearer " + token.AccessToken
-	request, err := http.NewRequest(http.MethodGet, model.C.Oidc.UserUrl, nil)
+func getOidcUser(ctx context.Context, endpoint, accessToken string) (map[string]interface{}, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Add("Authorization", bearer)
-
-	client := &http.Client{Timeout: oidcHTTPTimeout}
-	response, err := client.Do(request)
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := oidcClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer func(Body io.ReadCloser) {
-		_ = Body.Close()
-	}(response.Body)
-
-	userMap = make(map[string]interface{})
-	if err := json.NewDecoder(response.Body).Decode(&userMap); err != nil {
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("OIDC UserInfo returned HTTP %d", resp.StatusCode)
+	}
+	var claims map[string]interface{}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&claims); err != nil {
 		return nil, err
 	}
-	return userMap, nil
-}
-
-func getOidcToken(code string) (oidc_token *OidcToken, err error) {
-	form := url.Values{
-		"code":          {code},
-		"client_id":     {model.C.Oidc.ClientId},
-		"client_secret": {model.C.Oidc.ClientSecret},
-		"grant_type":    {"authorization_code"},
-		"redirect_uri":  {model.C.Oidc.RedirectUrL},
-	}
-	req, err := http.NewRequest(http.MethodPost, model.C.Oidc.TokenUrl, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	client := &http.Client{Timeout: oidcHTTPTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func(Body io.ReadCloser) {
-		_ = Body.Close()
-	}(resp.Body)
-
-	token := new(OidcToken)
-	if err := json.NewDecoder(resp.Body).Decode(token); err != nil {
-		return nil, err
-	}
-	return token, nil
-}
-
-type OidcToken struct {
-	Scope       string `json:"scope"`
-	AccessToken string `json:"access_token"`
+	return claims, nil
 }

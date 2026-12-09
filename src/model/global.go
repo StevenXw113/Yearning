@@ -85,14 +85,17 @@ type general struct {
 }
 
 type oidc struct {
-	Enable       bool
-	ClientId     string
-	ClientSecret string
-	Scope        string
-	AuthUrl      string
-	TokenUrl     string
-	UserUrl      string
-	RedirectUrL  string
+	Enable            bool
+	Issuer            string
+	DisplayName       string
+	DisableAutoCreate bool
+	ClientId          string
+	ClientSecret      string
+	Scope             string
+	AuthUrl           string
+	TokenUrl          string
+	UserUrl           string
+	RedirectUrL       string
 
 	UserNameKey string
 	RealNameKey string

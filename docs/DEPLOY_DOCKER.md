@@ -208,7 +208,7 @@ server {
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-- 前端是 hash 路由，无需 `try_files`；启用 OIDC 时把 `[Oidc].RedirectUrL` 改为对外地址。
+- 前端是 hash 路由，无需 `try_files`；启用企业 SSO 时配置 `[Oidc].Issuer`、客户端凭据和对外回调地址，见 [OIDC 接入指南](SSO_OIDC.md)；也可使用 `OIDC_*` 环境变量。
 
 ---
 
