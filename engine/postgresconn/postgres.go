@@ -3,11 +3,16 @@ package postgresconn
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"engine/api"
+	"engine/governance"
+	"engine/sqlpool"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -49,6 +54,7 @@ func Parse(c Config) (*pgx.ConnConfig, error) {
 		cfg.RuntimeParams["search_path"] = `"` + strings.ReplaceAll(c.Schema, `"`, `""`) + `"`
 	}
 	cfg.Fallbacks = nil
+	cfg.DialFunc = governance.Sockets.DialContext
 	cfg.TLSConfig = nil
 	if c.SSLMode == "disable" {
 		if c.CA != "" || c.Cert != "" || c.Key != "" {
@@ -87,13 +93,29 @@ func Open(ctx context.Context, c Config) (*sql.DB, error) {
 	db := sql.OpenDB(stdlib.GetConnector(*cfg))
 	db.SetConnMaxIdleTime(time.Minute)
 	db.SetConnMaxLifetime(3 * time.Minute)
-	db.SetMaxOpenConns(20)
-	db.SetMaxIdleConns(5)
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(0)
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
-		return nil, errors.New("PostgreSQL connection failed; check database, credentials, TLS and network")
+		return nil, &connectionError{cause: err}
 	}
 	return db, nil
 }
+
+func Acquire(ctx context.Context, c Config) (*sqlpool.Lease, error) {
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("postgres|%x", sha256.Sum256(encoded))
+	return sqlpool.Acquire(ctx, key, func() (*sql.DB, error) { return Open(ctx, c) })
+}
+
+type connectionError struct{ cause error }
+
+func (e *connectionError) Error() string {
+	return "PostgreSQL connection failed; check database, credentials, TLS and network"
+}
+func (e *connectionError) Unwrap() error { return e.cause }

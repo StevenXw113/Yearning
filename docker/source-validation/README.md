@@ -1,6 +1,6 @@
 # 真实数据源 Compose 验证环境
 
-此目录为独立测试环境，适用于 Linux Docker Engine 和 Compose v2 及以上版本。已在用户指定的 `146.56.205.86` 部署，实际结果见 [本轮验证报告](../../docs/engine-refactor/remote-source-validation-2026-12-04.md)。
+此目录为独立测试环境，适用于 Linux Docker Engine 和 Compose v2 及以上版本。开发数据源登记见[开发环境说明](../../docs/DEVELOPMENT_SOURCES.md)，专项故障测试和发布验证状态统一见[待验证清单](../../docs/PENDING_VALIDATION.md)。
 
 | 服务 | 服务器本机端点 | 持久化 |
 | --- | --- | --- |
@@ -35,9 +35,9 @@ Redis 单机的 `maxmemory` 为 256 MB、容器上限 512 MB；集群各节点�
 ```sh
 # 在项目根目录，使用项目 go.mod 指定的 Go 版本。
 mkdir -p docker/source-validation/bin
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o docker/source-validation/bin/root-model ./src/model
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o docker/source-validation/bin/root-personal ./src/handler/personal
 cd engine
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-sourceconn ./internal/sourceconn
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-datasource ./internal/datasource
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-server ./internal/server
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-rediscmd ./internal/rediscmd
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-queryguard ./queryguard
@@ -76,7 +76,7 @@ python3 restart-check.py
 sh deploy-mongo.sh
 ```
 
-此扩展仅启动 MongoDB，首次将 `mongo:8.0` 解析为镜像摘要并保存在原 `.env`，保留已有 Redis/MySQL 容器。MongoDB 使用 768 MB 容器内存上限、256 MB WiredTiger 缓存；只发布服务器 loopback 的 `27317` 端口。随机 root 与应用密码分别保留在 `private/mongo-credentials.json`（0600），不会写入命令行。应用账号为 `yearning_test`，认证库与业务库均为 `yearning_dev`，仅获该库 `readWrite`、`dbAdmin` 角色。初始化创建 `connection_checks` 集合，健康检查实际认证并读取其中的保留记录。
+此扩展仅启动 MongoDB，首次将 `mongo:8.0` 解析为镜像摘要并保存在原 `.env`，保留已有 Redis/MySQL 容器。MongoDB 使用 768 MB 容器内存上限、256 MB WiredTiger 缓存；只发布服务器 loopback 的 `27317` 端口。随机 root 与应用密码分别保留在 `private/mongo-credentials.json`（0600），不会写入命令行。应用账号为 `yearning_test`，认证库与业务库均为 `yearning_dev`，仅获该库 `readWrite`、`dbAdmin` 角色。健康检查使用应用账号认证并执行 `ping`，不依赖测试集合或保留记录；目录、读取和写入由实库专项单独验证。
 
 MongoDB 扩展的查看、停止和恢复需带上两个 Compose 文件：
 
@@ -86,4 +86,4 @@ docker compose -f compose.yaml -f compose.mongo.yaml stop mongodb
 sh deploy-mongo.sh
 ```
 
-本地开发通过 SSH 转发 `127.0.0.1:27317` 到服务器同端口；MongoDB 数据保存在服务器。旧的 210 条通过事件只覆盖 Redis/MySQL，不包含本次 MongoDB 接入。MongoDB 的部署就绪检查与应用连接检查单独记录于 [本地开发部署记录](../../docs/local-development-2026-12-04.md)。
+本地开发通过 SSH 转发 `127.0.0.1:27317` 到服务器同端口；MongoDB 数据保存在服务器，隧道维护见[开发数据源说明](../../docs/DEVELOPMENT_SOURCES.md)。

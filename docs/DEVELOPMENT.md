@@ -163,8 +163,8 @@ pnpm install --frozen-lockfile   # 与 packageManager 和 pnpm-lock.yaml 保持�
 ## 5. 编译校验（可选但推荐）
 
 ```powershell
-go build ./...     # 全量编译（dev 分支已在此版本下验证通过）
-go vet ./...       # 静态检查（可选；有两个升级前已存在的存量告警，与本次升级无关）
+go build ./...     # 全量编译
+go vet ./...       # 静态检查；告警应定位并处理
 ```
 
 > 纯语法级检查可用 `gofmt -e -l ./src ./cmd`。
@@ -219,7 +219,7 @@ Yearning is running on port:  8000
 
 ---
 
-## 8. 审核引擎（可选但功能必需）
+## 8. 数据引擎
 
 SQL 解析 / 审核 / 执行引擎**源码在本仓库 `engine/`**（独立 Go module，`go.mod` 通过 `replace engine => ./engine` 引用，线缆契约见 `engine/api/api.go` 手写 struct）。它是**独立进程**，单独编译部署后，后端经 `[General].RpcAddr` 以 HTTP+JSON 调用其端点。本地联调将地址显式设为 `127.0.0.1:13307`，与下方启动参数对齐；模板中的 `50001` 不能直接匹配引擎默认监听端口。
 
@@ -251,7 +251,7 @@ go build -o ../bin/engine ./cmd/engine   # 产出引擎可执行文件
 
 MySQL / PostgreSQL 审核需要真实数据源：数据库负责语法与执行计划校验，项目负责审核策略，审核不执行待审变更。高危操作还需 [DBA 特批](engine-refactor/dba-approval.md)，普通规则继续按审核级别处理。
 
-缺引擎时：登录、用户、数据源 CRUD、设置、权限等不依赖引擎的接口可正常自测；凡发起 `Engine.*` 的调用（SQL 检测、执行、查询）会报连接错误，且主程序会在健康状态翻转时经钉钉 WebHook 告警一次。若需完整联调，请先在 `RpcAddr` 指定的地址部署引擎进程。
+引擎负责所有业务数据源连接、元数据、审核、查询与变更；缺少引擎时这些接口不可用。主程序中不调用引擎的身份与配置管理功能可单独联调，完整联调须先在 `RpcAddr` 指定的地址启动引擎。边界见[职责与接入指南](engine-refactor/engine-ownership-implementation.md)，未关闭的专项检查见[待验证清单](PENDING_VALIDATION.md)。
 
 ---
 
@@ -311,7 +311,74 @@ go run ./tools/ftest \
   数据源脱敏字段、导出开关）会自动还原
 - 退出码：0=全部通过，1=有用例失败，2=参数/环境问题
 
+### 11.1 变更提单审核边界
+
+在仓库根目录运行 `TestChangeSubmissionAudit` 可离线验证五种数据源的单笔、批量，以及 SQL 助手入口的审核阻断、规则读取失败、warning、DBA 特批和工单类型边界；另覆盖批量后项失败时整批不落库，以及不可执行示例 SQL。该套件使用 HTTP 引擎替身验证主程序边界，不代替各数据源的真实规则和执行验收。
+
+`TestMySQLSubmissionLive` 连接专用 MySQL 测试实例，切换并恢复全局 `explicit_defaults_for_timestamp`，验证 ON/OFF、普通/临时建表和单笔/批量直接提单。测试会创建随机测试库、临时规则及数据源，结束时删除；有效提单通过接口撤销，平台工单和审计保留。仅用于可修改全局参数、没有其他写入任务的专用实例。
+
+PowerShell（起始目录：仓库根目录）：
+
+```powershell
+go test ./src/handler/personal -run '^TestChangeSubmissionAudit$' -count=1
+$env:YEARNING_ACCEPTANCE_CONFIG = '<受保护的测试配置绝对路径>'
+$env:YEARNING_MYSQL_SUBMISSION_SOURCE = '<专用 MySQL 数据源 ID>'
+$env:YEARNING_ACCEPTANCE_URL = 'http://127.0.0.1:8000'
+go test ./src/acceptance -run '^TestMySQLSubmissionLive$' -count=1 -v
+```
+
+未设置 `YEARNING_ACCEPTANCE_URL` 时，测试在当前源码中启动临时 HTTP 服务并连接配置中的真实引擎；设置后验证指定的已部署实例。配置文件应使用相同元数据库与密钥，凭据不写入命令或结果附件。
+
+`TestChangeSubmissionLive` 对 PostgreSQL、Doris、MongoDB、Redis 使用明确选定的 `test` 数据源及目标库，先验证真实连接，再通过单笔和批量 HTTP 提单检查正常放行、普通 error 和工单类型不匹配。测试临时创建并删除源与规则副本，有效工单通过接口撤销并保留审计；审核不得创建目标表、集合或键。PostgreSQL 使用专门的语法、对象、类型和谓词规则配置，此入口不代替实例运行能力或执行验收。MongoDB 使用强制保留 DBA 底线的 Definition 规则集。
+
+```powershell
+$env:YEARNING_ACCEPTANCE_CONFIG = '<受保护的测试配置绝对路径>'
+$env:YEARNING_ACCEPTANCE_URL = 'http://127.0.0.1:8000'
+$env:YEARNING_CHANGE_SUBMISSION_TARGETS = '[{"source_id":"<PostgreSQL 测试源>","database":"app"},{"source_id":"<Doris 测试源>","database":"<测试库>"},{"source_id":"<MongoDB 测试源>","database":"<有目录读取权限的测试库>"},{"source_id":"<Redis 测试源>","database":"db3"}]'
+go test ./src/acceptance -run '^TestChangeSubmissionLive$' -count=1 -v
+```
+
 ---
+
+
+### 11.2 故障重验
+
+故障验证使用专用测试数据源、随机表/集合/键及独立元数据库；测试账号须有创建、删除隔离库和创建触发器的权限。Redis Cluster 的主节点退出测试只接受 `yearning-source-validation` Compose 项目。不要并行启动多个完整实库套件，按目标库原有连接规格运行。
+
+| 入口 | 验证范围 |
+| --- | --- |
+| 引擎 `internal/osc` 的 live 测试 | 正常/强制退出、启动对账、控制库/目标库分区、响应丢失、落库失败、跨实例取消和接管竞争 |
+| 引擎 `TestExecutionAcknowledgementFaultsLive` | MySQL COMMIT、Doris INSERT、MongoDB UPDATE 的真实确认包丢失及提交后分区，核对只写入一次和 unknown |
+| 引擎 `TestPostgresRuntimeLive`、`TestPostgresFullLive` | 提交确认丢失、回滚、锁等待、取消、临时文件预算、会话销毁、只读副本和复制延迟 |
+| 引擎 `TestRedisLostAcknowledgementLive`、`TestRedisClusterFailoverLive` | EXEC 确认丢失、真实主节点退出及提升，新操作写入与失败操作不重放 |
+| 主程序 `TestExecutionPersistenceFaultsLive` | 真实目标写入、保护/结果/审计落库失败、响应丢失、12 路抢占竞争；独立引擎派发前及提交后强制退出 |
+| 独立脚本 `docker/execution-validation/run.py` | 五种引擎原生命令在途时强制退出引擎，主程序硬退出叠加元数据库不可用；核对目标数据、unknown、审计及防重放 |
+| 主程序 `TestExecutionTopologyLive` | 隔离 MySQL GTID 主从、PostgreSQL 流复制、MongoDB 副本集及 Doris FE/BE 拓扑切换，核对数据、unknown、防重放及平台审计 |
+| 主程序 `TestOSCConfirmationAtomicAndIdempotentLive` | 平台状态与审计原子确认、并发确认及 SQL 修订绑定 |
+
+PowerShell，仓库根目录；连接凭据由受保护配置或当前进程环境提供：
+
+```powershell
+$env:YEARNING_FAULT_CONFIG = '<专用测试配置绝对路径>'
+$env:YEARNING_FAULT_WORKFLOW_TARGETS = '<测试目标 JSON 绝对路径>'
+$env:YEARNING_FAULT_ENGINE_BINARY = '<本地引擎可执行文件绝对路径>'
+# YEARNING_OSC_TEST_DSN 从受保护配置加载，指向可创建隔离库的专用 MySQL。
+go test ./src/handler/order/audit -run '^TestExecutionPersistenceFaultsLive$' -count=1 -v -timeout=8m
+```
+
+目标 JSON 为 `[{"source_id":"<测试源 ID>","database":"<测试库/schema/db0>"}]`。测试拒绝生产源和未标记 `test` 的源；元数据库为每次运行新建的隔离库。引擎进程退出用例仅终止测试自行启动的 loopback 子进程；不终止共享部署。进程退出覆盖派发前和真实提交后、平台结果落库前，不代表已验证所有执行阶段的进程崩溃。
+
+确认包故障测试在 `engine/` 运行，`YEARNING_EXECUTION_FAULT_TARGETS` 指向受保护 JSON 数组，每项包含公共契约 `source` 和 `database`，支持 MySQL、Doris、MongoDB 的明文 loopback 测试端点：
+
+```powershell
+go test ./internal/server -run '^TestExecutionAcknowledgementFaultsLive$' -count=1 -v -timeout=3m
+```
+
+PostgreSQL 和 Redis 使用上述独立协议故障入口。TCP 代理证明指定确认包窗口下的行为，不能替代数据库真实拓扑切换、Kubernetes 网络故障或生产规格容量验证。未配置环境导致的 skip 单独列出，不能计为真实故障通过。
+
+原生命令在途退出使用[独立进程故障入口](../docker/execution-validation/README.md)。MongoDB 记录 `currentOp` 的目标 UPDATE，Redis 等待事务命令全部入队后记录阻塞的 EXEC，Doris 记录 INSERT SELECT 的连接 ID，并用重复键表检测重复写入。前镜像超时、派发前退出和提交后退出分别核对，不能互相替代；Redis 原子应用内部的不可观察窗口及适用范围见该入口说明。
+
+真实拓扑切换使用[独立 Compose 入口](../docker/topology-validation/README.md)，按引擎顺序创建、切换并销毁隔离节点。MySQL、PostgreSQL、Doris 切换后显式使用新端点，MongoDB 使用副本集发现；不能据此认定所有引擎均已支持自动主节点路由。Kubernetes 相关场景按要求跳过，不计入本轮验证范围。
 
 ## 12. 数据源 ID 收敛（UUID → 4 位短 ID）
 

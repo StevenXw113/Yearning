@@ -507,8 +507,14 @@ describe('source engine forms', () => {
     });
     await flushPromises();
     await wrapper
-      .findComponent({ name: 'ASwitch' })
+      .findComponent({ name: 'ACollapse' })
+      .vm.$emit('update:activeKey', ['advanced']);
+    await flushPromises();
+    await wrapper
+      .findAllComponents({ name: 'ASwitch' })
+      .find((item) => item.props('checkedChildren') === i18n.global.t('db.ssl'))!
       .vm.$emit('update:checked', true);
+    await flushPromises();
     await field(wrapper, 'source')
       .findComponent({ name: 'AInput' })
       .vm.$emit('update:value', 'renamed');
@@ -543,8 +549,14 @@ describe('source engine forms', () => {
     });
     await flushPromises();
     await wrapper
-      .findComponent({ name: 'ASwitch' })
+      .findComponent({ name: 'ACollapse' })
+      .vm.$emit('update:activeKey', ['advanced']);
+    await flushPromises();
+    await wrapper
+      .findAllComponents({ name: 'ASwitch' })
+      .find((item) => item.props('checkedChildren') === i18n.global.t('db.ssl'))!
       .vm.$emit('update:checked', true);
+    await flushPromises();
     const inputs = wrapper.findAllComponents({ name: 'ATextarea' });
     await inputs[1].vm.$emit('update:value', 'replacement-cert');
     await inputs[2].vm.$emit('update:value', 'temporary');

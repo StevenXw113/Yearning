@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"engine/governance"
 	"fmt"
 	"math/rand"
 	"strconv"
@@ -68,6 +69,7 @@ func newBinlogCapture(ctx context.Context, src *api.DataSource, db *sql.DB, meta
 		return nil, false
 	}
 	cfg := replication.BinlogSyncerConfig{
+		Dialer: governance.Sockets.DialContext,
 		// server_id 需与源库及其他从库不同，进程内唯一分配（见 nextBinlogServerID）
 		ServerID: nextBinlogServerID(),
 		Flavor:   "mysql",

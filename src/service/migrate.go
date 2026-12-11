@@ -251,6 +251,10 @@ func Migrate() {
 
 func UpdateData() {
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_CHECKING_UPDATE))
+	// Rename before AutoMigrate can create an empty replacement column.
+	if err := migrateLegacyTaskDatabase(model.DB()); err != nil {
+		panic(fmt.Errorf("任务数据库字段迁移失败: %w", err))
+	}
 	// Permissions now live in role groups; the obsolete required column blocks new accounts.
 	if model.DB().Migrator().HasColumn(&model.CoreAccount{}, "role") {
 		if err := model.DB().Migrator().DropColumn(&model.CoreAccount{}, "role"); err != nil {
@@ -265,24 +269,12 @@ func UpdateData() {
 	if err := migratePostgresRuleIDs(); err != nil {
 		panic(fmt.Errorf("PostgreSQL 规则编号迁移失败: %w", err))
 	}
-	// 统一契约后数据源模型不再使用这些历史列，但旧库里它们仍是 NOT NULL 且无默认值，
-	// GORM 插入不再写这些列会报 Field xxx doesn't have a default value。
-	// 这里按列名幂等补默认值，只处理实际存在的列，避免影响新库。
-	for _, stmt := range []string{
-		"ALTER TABLE core_data_sources MODIFY id_c varchar(50) NOT NULL DEFAULT ''",
-		"ALTER TABLE core_data_sources MODIFY allow_diag_commands tinyint NOT NULL DEFAULT 0",
-		"ALTER TABLE core_data_sources MODIFY redis_mode varchar(20) NOT NULL DEFAULT ''",
-		"ALTER TABLE core_data_sources MODIFY mongo_replica_set varchar(128) NOT NULL DEFAULT ''",
-		"ALTER TABLE core_data_sources MODIFY mongo_auth_mechanism varchar(32) NOT NULL DEFAULT ''",
-	} {
-		if err := model.DB().Exec(stmt).Error; err != nil {
-			model.DefaultLogger.Errorf("数据源历史列默认值修复失败: %v", err)
-		}
-	}
 	// 回填工单列表分组键（CoreSqlOrder.GroupKey）：普通工单=工单号(自增 id)，
 	// 项目级工单=批次号。列表分页由 GroupedOrderPage 按该列分组走索引，
 	// 见 common.GroupedOrderPage 的注释。
-	_ = model.DB().Exec("UPDATE core_sql_orders SET group_key = IF(batch_id = '', CAST(id AS CHAR), batch_id) WHERE group_key = ''").Error
+	if err := model.DB().Exec("UPDATE core_sql_orders SET group_key = IF(batch_id = '', CAST(id AS CHAR), batch_id) WHERE group_key = ''").Error; err != nil {
+		panic(fmt.Errorf("工单分组键迁移失败: %w", err))
+	}
 	// 存量工单的 relevant JSON 一次性展开进关联表(幂等:该工单已有行则跳过)。
 	// 新工单在创建事务内双写,不依赖这里。
 	if err := model.DB().Exec(`INSERT IGNORE INTO core_order_relevants (work_id, username)
@@ -292,29 +284,24 @@ func UpdateData() {
 		// MySQL 8 才有 JSON_TABLE;失败(旧版本/权限)不阻断启动,列表过滤退回由双写兜底
 		model.DefaultLogger.Errorf("relevant 关联表回填失败: %v", err)
 	}
-	if model.DB().Migrator().HasColumn(&model.CoreAutoTask{}, "base") {
-		_ = model.DB().Migrator().RenameColumn(&model.CoreAutoTask{}, "base", "data_base")
-	}
-	if model.DB().Migrator().HasColumn(&model.CoreSqlOrder{}, "uuid") {
-		_ = model.DB().Migrator().DropColumn(&model.CoreSqlOrder{}, "uuid")
-	}
-	if model.DB().Migrator().HasColumn(&model.CoreWorkflowDetail{}, "rejected") {
-		_ = model.DB().Migrator().DropColumn(&model.CoreWorkflowDetail{}, "rejected")
-	}
-	if model.DB().Migrator().HasColumn(&model.CoreAutoTask{}, "base") {
-		_ = model.DB().Migrator().DropColumn(&model.CoreAutoTask{}, "base")
-	}
-
-	if model.DB().Migrator().HasColumn(&model.CoreSqlOrder{}, "time") {
-		_ = model.DB().Migrator().DropColumn(&model.CoreSqlOrder{}, "time")
-	}
-
-	if model.DB().Migrator().HasColumn(&model.CoreSqlOrder{}, "query_password") {
-		_ = model.DB().Migrator().DropColumn(&model.CoreSqlOrder{}, "query_password")
+	for _, obsolete := range []struct {
+		model  any
+		column string
+	}{
+		{&model.CoreSqlOrder{}, "uuid"}, {&model.CoreWorkflowDetail{}, "rejected"},
+		{&model.CoreSqlOrder{}, "time"}, {&model.CoreSqlOrder{}, "query_password"},
+	} {
+		if model.DB().Migrator().HasColumn(obsolete.model, obsolete.column) {
+			if err := model.DB().Migrator().DropColumn(obsolete.model, obsolete.column); err != nil {
+				panic(fmt.Errorf("废弃字段清理失败 (%T.%s): %w", obsolete.model, obsolete.column, err))
+			}
+		}
 	}
 
 	var config model.CoreGlobalConfiguration
-	model.DB().Model(model.CoreGlobalConfiguration{}).First(&config)
+	if err := model.DB().First(&config).Error; err != nil {
+		panic(fmt.Errorf("升级读取全局配置失败: %w", err))
+	}
 	if config.AI == nil {
 		ai := model.AI{
 			BaseUrl:          "https://api.openai.com/v1",
@@ -331,7 +318,9 @@ func UpdateData() {
 			ProxyURL:         "",
 		}
 		b, _ := json.Marshal(ai)
-		model.DB().Model(model.CoreGlobalConfiguration{}).Where("1=1").Updates(&model.CoreGlobalConfiguration{AI: b})
+		if err := model.DB().Model(model.CoreGlobalConfiguration{}).Where("id = ?", config.ID).Updates(&model.CoreGlobalConfiguration{AI: b}).Error; err != nil {
+			panic(fmt.Errorf("升级全局配置失败: %w", err))
+		}
 
 	}
 
@@ -384,6 +373,8 @@ func migrateAssistant() {
 
 func autoMigrate(models ...any) {
 	for _, m := range models {
-		_ = model.DB().AutoMigrate(m)
+		if err := model.DB().AutoMigrate(m); err != nil {
+			panic(fmt.Errorf("数据库结构升级失败 (%T): %w", m, err))
+		}
 	}
 }

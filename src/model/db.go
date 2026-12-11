@@ -16,19 +16,14 @@ package model
 import (
 	"Yearning-go/src/i18n"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"github.com/BurntSushi/toml"
 	"github.com/cookieY/yee/logger"
 	mmsql "github.com/go-sql-driver/mysql"
-	_ "github.com/jackc/pgx/v5/stdlib" // 注册 database/sql 的 postgres 驱动（查询链路 sqlx 用）
 	drive "gorm.io/driver/mysql"
 	"gorm.io/gorm"
-	"net"
 	"os"
 	"strings"
 	"time"
@@ -47,20 +42,6 @@ func SQLPool() *sql.DB { return sqlPool }
 // UseDB 注入已建立的 gorm 连接（测试与离线工具用；正常启动走 DBNew）。
 func UseDB(db *gorm.DB) { sqlDB = db }
 
-type DSN struct {
-	Username string
-	Password string
-	Host     string
-	Port     int
-	DBName   string
-	CA       string
-	Cert     string
-	Key      string
-	// DBType 决定走哪个方言的 DSN / gorm 驱动：0 mysql（默认）、1 postgres。
-	DBType int
-}
-
-// defaultSecretKeys 是模板中随包分发的示例密钥，使用它们等同于把签名密钥公开
 var defaultSecretKeys = map[string]struct{}{
 	"dbcjqheupqjsuwsm":                     {},
 	"CHANGE_ME_PLEASE_USE_RANDOM_32_CHARS": {},
@@ -168,111 +149,4 @@ func (p retryReadPool) QueryContext(ctx context.Context, query string, args ...i
 
 func DB() *gorm.DB {
 	return sqlDB
-}
-
-func NewDBSub(dsn DSN) (*gorm.DB, error) {
-	connector, err := MySQLConnector(dsn)
-	if err != nil {
-		return nil, err
-	}
-	pool := sql.OpenDB(connector)
-	var db *gorm.DB
-	db, err = gorm.Open(drive.New(drive.Config{
-		Conn:                      pool,
-		DefaultStringSize:         256,   // string 类型字段的默认长度
-		SkipInitializeWithVersion: false, // 根据当前 MySQL 版本自动配置
-	}), &gorm.Config{Logger: newSafeGormLogger()})
-	if err != nil {
-		pool.Close()
-		return nil, err
-	}
-	// 目标库连接与元库同款池参数:查询页会话、OSC 估算等长持连接,
-	// 不设参数时 MaxIdleConns 默认 2、无 lifetime,空闲连接被对端掐断后重连风暴。
-	if pool, perr := db.DB(); perr == nil {
-		pool.SetConnMaxIdleTime(time.Minute)
-		pool.SetConnMaxLifetime(time.Minute * 3)
-		pool.SetMaxOpenConns(50)
-		pool.SetMaxIdleConns(5)
-	}
-	return db, nil
-}
-
-func Close(db *gorm.DB) error {
-	orm, err := db.DB()
-	if err != nil {
-		return err
-	}
-	return orm.Close()
-}
-
-// InitDSN only supports configurations representable without global TLS state.
-// Runtime callers use MySQLConnector so credential/certificate rotation does not
-// retain certificate material in the driver's process-wide registry.
-func InitDSN(dsn DSN) (string, error) {
-	if dsn.CA != "" || dsn.Cert != "" || dsn.Key != "" {
-		return "", errors.New("custom MySQL TLS requires MySQLConnector")
-	}
-	cfg, err := newMySQLConfig(dsn)
-	if err != nil {
-		return "", err
-	}
-	return cfg.FormatDSN(), nil
-}
-
-func MySQLConnector(dsn DSN) (driver.Connector, error) {
-	cfg, err := newMySQLConfig(dsn)
-	if err != nil {
-		return nil, err
-	}
-	connector, err := mmsql.NewConnector(cfg)
-	if err != nil {
-		return nil, errors.New("invalid MySQL connection configuration")
-	}
-	return connector, nil
-}
-
-func newMySQLConfig(dsn DSN) (*mmsql.Config, error) {
-	if dsn.DBType == DBTypePostgreSQL {
-		return nil, errors.New("PostgreSQL requires connection.postgres; use ConnectPostgreSQL")
-	}
-	var tlsConfig *tls.Config
-	if dsn.CA != "" || dsn.Cert != "" || dsn.Key != "" {
-		if (dsn.Cert == "") != (dsn.Key == "") {
-			return nil, errors.New("MySQL TLS client certificate and key must be configured together")
-		}
-		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: strings.Trim(dsn.Host, "[]")}
-		if dsn.CA != "" {
-			tlsConfig.RootCAs = x509.NewCertPool()
-			if !tlsConfig.RootCAs.AppendCertsFromPEM([]byte(dsn.CA)) {
-				return nil, errors.New("invalid MySQL TLS CA certificate")
-			}
-		}
-		if dsn.Cert != "" {
-			certs, err := tls.X509KeyPair([]byte(dsn.Cert), []byte(dsn.Key))
-			if err != nil {
-				return nil, errors.New("invalid MySQL TLS client certificate or key")
-			}
-			tlsConfig.Certificates = []tls.Certificate{certs}
-		}
-
-	}
-	cfg := mmsql.Config{
-		User:                 dsn.Username,
-		Passwd:               dsn.Password,
-		Addr:                 net.JoinHostPort(strings.Trim(dsn.Host, "[]"), fmt.Sprint(dsn.Port)), //IP:PORT
-		Net:                  "tcp",
-		DBName:               dsn.DBName,
-		Loc:                  time.Local,
-		AllowNativePasswords: true,
-		ParseTime:            true,
-	}
-	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 5*time.Second, 30*time.Second, 30*time.Second
-	// Doris metadata accepts bound values over COM_QUERY; older FE versions do
-	// not implement MySQL's general prepared-statement protocol.
-	cfg.InterpolateParams = dsn.DBType == DBTypeDoris
-	cfg.TLS = tlsConfig
-	if tlsConfig != nil {
-		cfg.TLSConfig = "true"
-	}
-	return &cfg, nil
 }

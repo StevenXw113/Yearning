@@ -1,7 +1,6 @@
 package personal
 
 import (
-	"Yearning-go/src/i18n"
 	"bytes"
 	"context"
 	"database/sql"
@@ -12,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +29,8 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// TestPostgreSQLFunctionalLive uses an explicitly configured, retained test app
-// and a dedicated local PostgreSQL instance. Every run preserves its own fixtures.
+// TestPostgreSQLFunctionalLive requires a disposable app and a TLS PostgreSQL
+// fixture. Endpoints and credentials come from its private fixture directory.
 func TestPostgreSQLFunctionalLive(t *testing.T) {
 	base := os.Getenv("YEARNING_POSTGRES_TEST_URL")
 	root := os.Getenv("YEARNING_POSTGRES_TEST_ROOT")
@@ -38,15 +38,15 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 		t.Skip("PostgreSQL functional test requires retained test URL and root")
 	}
 	parsed, err := url.Parse(base)
-	if err != nil || parsed.Host != "127.0.0.1:18004" {
-		t.Fatal("use the dedicated local test app on port 18004")
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" {
+		t.Fatal("use a dedicated loopback test app")
 	}
 	configPath := filepath.Join(root, "conf.toml")
 	var config model.Config
 	if _, err := toml.DecodeFile(configPath, &config); err != nil {
 		t.Fatal("cannot read dedicated PostgreSQL test configuration")
 	}
-	if config.Mysql.Host != "127.0.0.1" || config.Mysql.Port != "13308" || !strings.HasPrefix(config.Mysql.Db, "yearning_pg_ft_") || config.General.RpcAddr != "http://127.0.0.1:23310" {
+	if config.Mysql.Host != "127.0.0.1" || !strings.HasPrefix(config.Mysql.Db, "yearning_pg_ft_") {
 		t.Fatal("use an isolated local metadata database and the dedicated test engine")
 	}
 	if os.Getenv("MYSQL_USER") != "" {
@@ -56,7 +56,10 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	t.Cleanup(func() { model.C = oldC; model.UseDB(oldDB) })
 	model.DBNew(configPath)
 	model.DB().Logger = logger.Default.LogMode(logger.Silent)
-	var secrets struct{ PostgresPassword string }
+	var secrets struct {
+		PostgresPassword, Password, Admin, PostgresHost string
+		PostgresPort                                    int
+	}
 	read := func(path string, out any) {
 		t.Helper()
 		b, e := os.ReadFile(path)
@@ -68,17 +71,16 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 		}
 	}
 	read(filepath.Join(root, "accounts.json"), &secrets)
-	var accounts struct{ Password string }
-	read(filepath.Join(root, "../redis-functional/accounts.json"), &accounts)
-	var retained struct{ Admin string }
-	read(filepath.Join(root, "../redis-functional/state.json"), &retained)
+	if secrets.PostgresHost != "127.0.0.1" || secrets.PostgresPort <= 0 || secrets.Admin == "" || secrets.Password == "" {
+		t.Fatal("complete isolated accounts.json fixture required")
+	}
 	ca, err := os.ReadFile(filepath.Join(root, "server.crt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	adminPG, err := postgresconn.Open(ctx, postgresconn.Config{Address: "127.0.0.1", Port: 15434, Database: "postgres", Username: "postgres", Password: secrets.PostgresPassword, SSLMode: "verify-full", CA: string(ca)})
+	adminPG, err := postgresconn.Open(ctx, postgresconn.Config{Address: secrets.PostgresHost, Port: secrets.PostgresPort, Database: "postgres", Username: "postgres", Password: secrets.PostgresPassword, SSLMode: "verify-full", CA: string(ca)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +94,15 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	if _, err = adminPG.ExecContext(ctx, "CREATE DATABASE "+pgx.Identifier{database}.Sanitize()+" OWNER "+pgx.Identifier{dbUser}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	pgConfig := postgresconn.Config{Address: "127.0.0.1", Port: 15434, Database: database, Username: dbUser, Password: sourcePassword, SSLMode: "verify-full", CA: string(ca), Schema: "audit"}
+	defer func() {
+		if _, e := adminPG.ExecContext(context.Background(), "DROP DATABASE "+pgx.Identifier{database}.Sanitize()+" WITH (FORCE)"); e != nil {
+			t.Error(e)
+		}
+		if _, e := adminPG.ExecContext(context.Background(), "DROP ROLE "+pgx.Identifier{dbUser}.Sanitize()); e != nil {
+			t.Error(e)
+		}
+	}()
+	pgConfig := postgresconn.Config{Address: secrets.PostgresHost, Port: secrets.PostgresPort, Database: database, Username: dbUser, Password: sourcePassword, SSLMode: "verify-full", CA: string(ca), Schema: "audit"}
 	pg, err := postgresconn.Open(ctx, pgConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +178,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	ok := func(r reply) bool { return r.HTTP == 200 && r.Code == 1200 }
 	login := func(user string) string {
 		t.Helper()
-		r := call("", "POST", "/login", map[string]string{"username": user, "password": accounts.Password})
+		r := call("", "POST", "/login", map[string]string{"username": user, "password": secrets.Password})
 		var p struct {
 			Token string `json:"token"`
 		}
@@ -178,13 +188,13 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 		}
 		return p.Token
 	}
-	admin := login(retained.Admin)
+	admin := login(secrets.Admin)
 	dev, dba, other := "ftp_"+suffix+"_dev", "ftp_"+suffix+"_dba", "ftp_"+suffix+"_other"
 	var flow model.CoreWorkflowTpl
-	rule := model.CoreRules{Desc: "FT-PostgreSQL-" + suffix, Dialect: "postgres", Scope: "data_source", AuditRole: factory.JsonStringify(engine.AuditRole{DMLWhere: true})}
+	rule := model.CoreRules{Desc: "FT-PostgreSQL-" + suffix, Dialect: "postgres", Scope: "data_source", AuditRole: factory.JsonStringify(engine.AuditRole{PostgresRules: api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true, "PostgresWritePredicate": true}}})}
 	if err = model.DB().Transaction(func(tx *gorm.DB) error {
 		for _, user := range []string{dev, dba, other} {
-			if e := tx.Create(&model.CoreAccount{Username: user, RealName: user, Password: factory.DjangoEncrypt(accounts.Password, string(factory.GetRandom())), Department: "PostgresFT", IsRecorder: 2}).Error; e != nil {
+			if e := tx.Create(&model.CoreAccount{Username: user, RealName: user, Password: factory.DjangoEncrypt(secrets.Password, string(factory.GetRandom())), Department: "PostgresFT", IsRecorder: 2}).Error; e != nil {
 				return e
 			}
 		}
@@ -196,7 +206,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	src := model.CoreDataSource{Source: rule.Desc, DBType: model.DBTypePostgreSQL, IP: "stale.invalid", Port: 1, Username: dbUser, Password: sourcePassword, CAFile: string(ca), IDC: "FT-Postgres", IsQuery: 2, FlowID: int(flow.ID), Principal: dba, RuleId: int(rule.ID), ExcludeDbList: "hidden", InsulateWordList: "secret", Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "127.0.0.1", Port: 15434, Database: database, SSLMode: "verify-full"}}}
+	src := model.CoreDataSource{Source: rule.Desc, DBType: model.DBTypePostgreSQL, EnvironmentTag: "test", IP: "stale.invalid", Port: 1, Username: dbUser, Password: sourcePassword, CAFile: string(ca), IDC: "FT-Postgres", IsQuery: 2, FlowID: int(flow.ID), Principal: dba, RuleId: int(rule.ID), ExcludeDbList: "hidden", InsulateWordList: "secret", Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: secrets.PostgresHost, Port: secrets.PostgresPort, Database: database, SSLMode: "verify-full"}}}
 	mutation := func(tp string, s model.CoreDataSource) reply {
 		return call(admin, "POST", "/api/v2/manage/db", map[string]any{"tp": tp, "db": s})
 	}
@@ -293,8 +303,17 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	for _, path := range []string{"/api/v2/query/schema?", "/api/v2/query/tables?", "/api/v2/fetch/fields?"} {
 		check("metadata denies unrelated account "+path, !ok(call(otherToken, "GET", path+q, nil)))
 	}
+	inspect := func(token, object, tab, sql string) reply {
+		return call(token, "PUT", "/api/v2/fetch/object", map[string]any{"source_id": src.SourceId, "data_base": "audit", "object": object, "tab": tab, "sql": sql})
+	}
+	for _, tab := range []string{"fields", "indexes", "definition", "constraints", "overview"} {
+		check("object metadata "+tab, ok(inspect(devToken, "probe", tab, "")))
+		check("object denies unrelated account "+tab, !ok(inspect(otherToken, "probe", tab, "")))
+	}
+	check("plan requires query approval", !ok(inspect(devToken, "probe", "plan", "SELECT id FROM probe")))
 	audit := func(text string) reply {
-		return call(devToken, "PUT", "/api/v2/fetch/test", map[string]any{"source_id": src.SourceId, "data_base": "audit", "sql": text, "kind": 1})
+		r := call(devToken, "PUT", "/api/v2/fetch/test", map[string]any{"source_id": src.SourceId, "data_base": "audit", "sql": text, "kind": 1})
+		return r
 	}
 	blocked := func(r reply) bool {
 		if !ok(r) {
@@ -305,7 +324,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 			return true
 		}
 		for _, record := range records {
-			if record.Error != "" && record.Level <= 1 {
+			if record.Error != "" && record.Level <= 1 && !record.RequiresDBAApproval {
 				return true
 			}
 		}
@@ -367,7 +386,11 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	check("rollback order approved", ok(act(dbaToken, id, "agree")))
 	check("failed transaction rolls back earlier statement", ok(execute(id)) && order(id).Status == 4 && value() == 1)
 	id = batch("CREATE TABLE audit.created_by_order(id int PRIMARY KEY)", 0)
-	check("DDL approved and executed", ok(act(dbaToken, id, "agree")) && ok(execute(id)) && order(id).Status == 1)
+	ddlApproval := act(dbaToken, id, "agree")
+	check("DDL requires separate DBA approval", order(id).RequiresDBAApproval && order(id).DBAApprovalStatus == "pending" && ok(execute(id)) && order(id).Status == 5)
+	check("DDL DBA approval", ok(call(dbaToken, "POST", "/api/v2/audit/order/dba", map[string]string{"work_id": order(id).WorkId, "action": "approve", "reason": "isolated functional table creation"})))
+	ddlExecution := execute(id)
+	check("DDL approved and executed", ok(ddlApproval) && ok(ddlExecution) && order(id).Status == 1)
 	err = pg.QueryRowContext(ctx, "SELECT to_regclass('audit.created_by_order')::text").Scan(&object)
 	check("DDL effect in intended schema", err == nil && object.Valid)
 	check("query application submitted", ok(call(devToken, "POST", "/api/v2/query/post", map[string]any{"source_id": src.SourceId, "export": 1, "text": "PostgreSQL query FT"})))
@@ -376,6 +399,19 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("query application approved", ok(call(dbaToken, "POST", "/api/v2/audit/query/agreed", map[string]string{"work_id": qo.WorkId})))
+	plan := inspect(devToken, "probe", "plan", "SELECT id FROM probe WHERE id=1")
+	check("object execution plan after approval", ok(plan))
+	check("plan rejects writes", !ok(inspect(devToken, "probe", "plan", "UPDATE probe SET v=7 WHERE id=1")) && value() == 1)
+	check("plan rejects multiple statements", !ok(inspect(devToken, "probe", "plan", "SELECT id FROM probe; SELECT 2")))
+	check("plan denies unrelated identity", !ok(inspect(otherToken, "probe", "plan", "SELECT id FROM probe")))
+	columns := make([]string, 501)
+	for i := range columns {
+		columns[i] = fmt.Sprintf("c%d int", i)
+	}
+	execSQL("CREATE TABLE audit.wide_probe(" + strings.Join(columns, ",") + ")")
+	r = inspect(devToken, "wide_probe", "fields", "")
+	var wide api.ObjectDetail
+	check("metadata exact truncation at 500", ok(r) && json.Unmarshal(r.Payload, &wide) == nil && len(wide.Rows) == 500 && wide.More)
 	wsQuery := func(text, schema string) queryResults {
 		t.Helper()
 		cfg, e := websocket.NewConfig(strings.Replace(base, "http://", "ws://", 1)+"/api/v2/query/results?source_id="+url.QueryEscape(src.SourceId), base)
@@ -410,17 +446,12 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	result = wsQuery("SELECT v FROM probe WHERE id=1", "other")
 	var otherSchemaValue int
 	err = pg.QueryRowContext(ctx, "SELECT v FROM other.probe WHERE id=1").Scan(&otherSchemaValue)
-	check("schema switching preserves protected output and target data", err == nil && otherSchemaValue == 999 && result.Error == "" && len(result.Results) > 0 && len(result.Results[0].Data) == 1 && fmt.Sprint(result.Results[0].Data[0]["v"]) == i18n.DefaultLang.Load(i18n.INFO_SENSITIVE_FIELD))
+	check("schema switching preserves protected output and target data", err == nil && otherSchemaValue == 999 && result.Error == "" && len(result.Results) > 0 && len(result.Results[0].Data) == 1 && fmt.Sprint(result.Results[0].Data[0]["v"]) == "******")
 	result = wsQuery("UPDATE probe SET v=100 WHERE id=1", "audit")
 	check("query write rejected", result.Error != "" && value() == 1)
 	result = wsQuery("SELECT audit.side_effect()", "audit")
 	check("read-only transaction stops write through a function", result.Error != "" && value() == 1)
 	model.DB().Model(&model.CoreQueryRecord{}).Where("work_id = ?", qo.WorkId).Count(&count)
 	check("query audit persisted", count >= 2)
-	state := map[string]any{"SourceID": src.SourceId, "Database": database, "DBUser": dbUser, "Schema": "audit", "Dev": dev, "DBA": dba, "Other": other, "Run": src.Source, "Checks": checks, "Passed": !t.Failed()}
-	b, _ := json.MarshalIndent(state, "", "  ")
-	if err = os.WriteFile(filepath.Join(root, "state-"+suffix+".json"), b, 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("POSTGRES_FUNCTIONAL checks=%d passed=%t retained_database=%s", checks, !t.Failed(), database)
+	t.Logf("POSTGRES_FUNCTIONAL checks=%s passed=%t", strconv.Itoa(checks), !t.Failed())
 }

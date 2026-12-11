@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"engine/governance"
 	"strings"
+	"time"
 
 	"engine/api"
 )
@@ -19,6 +21,16 @@ func (e *Engine) Query(ctx context.Context, req *api.QueryRequest) (*api.QueryRe
 	if h.query == nil {
 		return &api.QueryReply{Ok: false, Error: "该引擎不提供 SQL 查询预检，请使用其专属查询入口"}, nil
 	}
+	if req.Source == nil {
+		return h.query(ctx, req), nil
+	}
+	ctx, release, err := governance.Default.Acquire(ctx, req.Source, req.Actor, governance.Read)
+	if err != nil {
+		return &api.QueryReply{Error: err.Error()}, nil
+	}
+	defer release()
+	started := time.Now()
+	defer func() { governance.Default.ObserveExecution(governance.Read, time.Since(started)) }()
 	return h.query(ctx, req), nil
 }
 

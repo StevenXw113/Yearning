@@ -80,6 +80,7 @@ type CoreGlobalConfiguration struct {
 }
 
 type CoreSqlRecord struct {
+	OSCReceipt    JSON `gorm:"type:json" json:"osc_receipt,omitempty"`
 	SQLRevision   uint `gorm:"not null;default 0" json:"sql_revision"`
 	Findings      JSON `gorm:"type:json" json:"findings,omitempty"`
 	Plan          JSON `gorm:"type:json" json:"plan,omitempty"`
@@ -110,6 +111,15 @@ type CoreOrderRelevant struct {
 }
 
 type CoreSqlOrder struct {
+	QueueState             string `gorm:"type:varchar(16);not null;default '';index:idx_order_queue" json:"queue_state"`
+	QueueReason            string `gorm:"type:varchar(255);not null;default ''" json:"queue_reason"`
+	QueueActor             string `gorm:"type:varchar(50);not null;default ''" json:"queue_actor"`
+	QueueOwner             string `gorm:"type:varchar(64);not null;default ''" json:"-"`
+	QueueHash              string `gorm:"type:char(64);not null;default ''" json:"-"`
+	QueueAfter             string `gorm:"type:varchar(30);not null;default ''" json:"queue_after"`
+	QueueAt                int64  `gorm:"not null;default 0" json:"queue_at"`
+	QueueLimit             uint32 `gorm:"not null;default 0" json:"-"`
+	QueueStep              int    `gorm:"not null;default 0" json:"-"`
 	AssistantOrigin        bool   `gorm:"not null;default false" json:"-"`
 	ExecutionAuthorization JSON   `gorm:"type:json" json:"-"`
 	ID                     uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`

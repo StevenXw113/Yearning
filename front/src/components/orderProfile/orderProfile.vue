@@ -236,6 +236,12 @@
                         @get-values="testResults"
                       ></editor>
                       <c-table :tbl-ref="tblRef" size="small"></c-table>
+                      <AuditEvidence
+                        v-for="(record, index) in tblRef.data"
+                        :key="index"
+                        :findings="record.findings"
+                        :plan="record.plan"
+                      />
                     </div>
                   </a-card>
                   <br />
@@ -346,6 +352,7 @@
   import { App } from 'ant-design-vue';
   const { message } = App.useApp();
   import { SQLTesting } from '@/types';
+  import AuditEvidence from '../objectInspector/auditEvidence.vue';
   import { useRoute } from 'vue-router';
   import JunoMixin from '@/mixins/juno';
   import { queryTimeline } from '@/apis/source';

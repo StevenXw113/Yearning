@@ -60,7 +60,9 @@ var builtinEngines = func() *engineRegistry {
 	r.register(engineHandler{kind: "postgres", check: func(ctx context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
 		return checkPostgreSQL(ctx, r), nil
 	}, exec: (*Engine).execPostgreSQL, query: queryPostgreSQL})
-	r.register(engineHandler{kind: "mongodb", check: func(_ context.Context, r *api.CheckRequest) (*api.CheckReply, error) { return checkMongo(r), nil }, exec: (*Engine).execMongo})
+	r.register(engineHandler{kind: "mongodb", check: func(ctx context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
+		return checkMongoContext(ctx, r), nil
+	}, exec: (*Engine).execMongo})
 	r.register(engineHandler{kind: "redis", check: func(_ context.Context, r *api.CheckRequest) (*api.CheckReply, error) { return checkRedis(r), nil }, exec: (*Engine).execRedis})
 	r.register(engineHandler{kind: "doris", check: func(ctx context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
 		return checkDoris(ctx, r), nil

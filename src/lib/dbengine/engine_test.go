@@ -23,7 +23,7 @@ func TestFor(t *testing.T) {
 	if For(9).Kind() != "" {
 		t.Errorf("未注册类型应返回空 Kind, got %q", For(9).Kind())
 	}
-	if err := For(9).ValidateChange(nil, "x"); err == nil {
+	if err := For(9).ValidateChange(nil, "x", 1); err == nil {
 		t.Error("未注册类型的 ValidateChange 应报错")
 	}
 }
@@ -31,13 +31,13 @@ func TestFor(t *testing.T) {
 // TestMongoValidateChange 硬保底不依赖引擎在线，可直接离线验证。
 func TestMongoValidateChange(t *testing.T) {
 	e := For(model.DBTypeMongoDB)
-	if err := e.ValidateChange(nil, `{"update":"users","updates":[{"q":{},"u":{"$set":{"a":1}}}]}`); err == nil {
+	if err := e.ValidateChange(nil, `{"update":"users","updates":[{"q":{},"u":{"$set":{"a":1}}}]}`, 1); err == nil {
 		t.Error("空 filter 的 update 应被硬保底拦下")
 	}
-	if err := e.ValidateChange(nil, `{"update":"users","updates":[{"q":{"_id":1},"u":{"$set":{"a":2}}}]}`); err != nil {
+	if err := e.ValidateChange(nil, `{"update":"users","updates":[{"q":{"_id":1},"u":{"$set":{"a":2}}}]}`, 1); err != nil {
 		t.Errorf("合法 update 不应报错: %v", err)
 	}
-	if err := e.ValidateChange(nil, `not-json`); err == nil {
+	if err := e.ValidateChange(nil, `not-json`, 1); err == nil {
 		t.Error("非法 JSON 应报错")
 	}
 }
@@ -45,10 +45,10 @@ func TestMongoValidateChange(t *testing.T) {
 // TestRedisValidateChange 硬保底同样离线可验证。
 func TestRedisValidateChange(t *testing.T) {
 	e := For(model.DBTypeRedis)
-	if err := e.ValidateChange(nil, "SET k v"); err != nil {
+	if err := e.ValidateChange(nil, "SET k v", 1); err != nil {
 		t.Errorf("SET 应通过: %v", err)
 	}
-	if err := e.ValidateChange(nil, "FLUSHALL"); err == nil {
+	if err := e.ValidateChange(nil, "FLUSHALL", 1); err == nil {
 		t.Error("FLUSHALL 应被硬保底拦下")
 	}
 }

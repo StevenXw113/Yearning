@@ -2,10 +2,9 @@ package dbengine
 
 import (
 	"context"
-	"database/sql"
+	"engine/api"
 	"errors"
 	"strings"
-	"time"
 
 	"Yearning-go/src/model"
 
@@ -44,19 +43,6 @@ func (e dorisEngine) ValidateConnection(src *model.CoreDataSource) error {
 }
 
 func (e dorisEngine) TestConnection(ctx context.Context, src *model.CoreDataSource, password string) error {
-	if err := e.ValidateConnection(src); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	connector, err := model.MySQLConnector(model.DSN{
-		Username: src.Username, Password: password, Host: src.IP, Port: src.Port,
-		CA: src.CAFile, Cert: src.Cert, Key: src.KeyFile, DBType: model.DBTypeDoris,
-	})
-	if err != nil {
-		return err
-	}
-	db := sql.OpenDB(connector)
-	defer db.Close()
-	return db.PingContext(ctx)
+	_, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceTest}, &password)
+	return err
 }

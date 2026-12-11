@@ -55,3 +55,8 @@ tmp_probe/
 /front/.npm-cache/
 /front/.vite/
 /graphify-out/
+
+# 本地部署凭据、本轮测试原始日志与临时实现脚本
+/.runtime/
+/.work-engine/
+/engine/.work-engine/

@@ -299,6 +299,34 @@ export default {
     name: 'Sorted query limit',
     desc: 'Require a positive limit for sorted find queries; a result limit does not bound scan work.',
   },
+  MongoRequireWritable: {
+    name: 'Writable node',
+    desc: 'Require a writable node from hello; unavailable evidence stays UNKNOWN.',
+  },
+  MongoRequireCollection: {
+    name: 'Existing collection',
+    desc: 'Require the target collection to exist; permission failures stay UNKNOWN.',
+  },
+  MongoRequireValidator: {
+    name: 'Collection validator',
+    desc: 'Require a strict/error validator in projected final metadata.',
+  },
+  MongoForbidCappedCollection: {
+    name: 'Capped collection',
+    desc: 'Forbid writes to or changes into capped collections.',
+  },
+  MongoIndexCountLimit: {
+    name: 'Final index count',
+    desc: 'Limit the projected final index count; zero disables the rule.',
+  },
+  MongoForbidCollectionScan: {
+    name: 'Collection scan',
+    desc: 'Detect COLLSCAN in real winning queryPlanner plans; unknown plans follow the configured level.',
+  },
+  MongoForbidBlockingSort: {
+    name: 'Blocking sort',
+    desc: 'Detect blocking SORT in real winning plans, excluding rejected candidates.',
+  },
   MongoMaxAffectRows: {
     name: 'Affected document limit',
     desc: 'Maximum matched documents per change; 0 sets no threshold.',

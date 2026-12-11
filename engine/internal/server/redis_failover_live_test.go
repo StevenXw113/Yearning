@@ -72,6 +72,29 @@ func TestRedisClusterFailoverLive(t *testing.T) {
 	if key == "" {
 		t.Fatal("could not choose primary's key")
 	}
+	t.Cleanup(func() {
+		restore, stop := context.WithTimeout(context.Background(), 45*time.Second)
+		defer stop()
+		if output, err := exec.CommandContext(restore, "docker", "compose", "start", "--wait", service).CombinedOutput(); err != nil {
+			t.Errorf("restore %s: %v %s", service, err, output)
+		}
+		restored, err := connectRedisDB(restore, source, 0)
+		if err != nil {
+			t.Error("connect restored cluster for fixture cleanup")
+			return
+		}
+		defer restored.Close()
+		for {
+			if err := restored.Del(restore, key).Err(); err == nil {
+				return
+			}
+			if restore.Err() != nil {
+				t.Error("failed to remove this failover fixture after restoring the primary")
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
 	if out, err := rediscmd.Execute(ctx, client, "SET "+key+" 0"); err != nil || out.State != rediscmd.StateSucceeded {
 		t.Fatalf("seed write: %s %v", out.State, err)
 	}
@@ -93,13 +116,6 @@ func TestRedisClusterFailoverLive(t *testing.T) {
 	if !synced {
 		t.Fatal("seed write did not replicate; refusing fault injection")
 	}
-	t.Cleanup(func() {
-		restore, stop := context.WithTimeout(context.Background(), 45*time.Second)
-		defer stop()
-		if output, err := exec.CommandContext(restore, "docker", "compose", "start", "--wait", service).CombinedOutput(); err != nil {
-			t.Errorf("restore %s: %v %s", service, err, output)
-		}
-	})
 	if output, err := exec.CommandContext(ctx, "docker", "compose", "stop", "-t", "1", service).CombinedOutput(); err != nil {
 		t.Fatalf("stop dedicated primary: %v %s", err, output)
 	}
@@ -147,5 +163,5 @@ func TestRedisClusterFailoverLive(t *testing.T) {
 	if value, err := fresh.Get(ctx, key).Result(); err != nil || value != "1" {
 		t.Fatal("promoted primary did not receive exactly one new increment")
 	}
-	t.Logf("stopped=%s promoted=%s retained fixture=%s; failed increment not replayed", oldAddr, replicaAddr, key)
+	t.Logf("stopped=%s promoted=%s fixture=%s; failed increment not replayed", oldAddr, replicaAddr, key)
 }

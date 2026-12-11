@@ -29,6 +29,12 @@
   <a-collapse v-model:activeKey="activeKey" accordion>
     <a-collapse-panel key="1" :header="$t('order.profile.results.result')">
       <c-table :tbl-ref="resultTable" size="small"></c-table>
+      <AuditEvidence
+        v-for="(record, index) in resultTable.data"
+        :key="index"
+        :findings="record.findings"
+        :plan="record.plan"
+      />
     </a-collapse-panel>
     <a-collapse-panel key="2" header="回滚语句 / 恢复计划">
       <a-alert
@@ -59,6 +65,7 @@
   import { useRoute, useRouter } from 'vue-router';
   import { useI18n } from 'vue-i18n';
   import { tableRef } from '../table';
+  import AuditEvidence from '../objectInspector/auditEvidence.vue';
   import { App } from 'ant-design-vue';
   const { message } = App.useApp();
   import { OrderItem } from '@/types';

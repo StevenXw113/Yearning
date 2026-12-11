@@ -21,7 +21,7 @@ docker compose exec -T fe mysql --defaults-extra-file=/run/secrets/root.cnf --ba
 | SQL | 服务器 `127.0.0.1:19030` → FE 9030 |
 | 管理 HTTP | 服务器 `127.0.0.1:18030` → FE 8030 |
 | 数据库 | `yearning_doris_dev` |
-| 空表 | `connection_checks(id BIGINT NOT NULL, note VARCHAR(128))`，DUPLICATE KEY，1 桶、1 副本 |
+| 初始化探测表 | 启动器按需创建 `connection_checks`；本轮已按历史测试数据清理 |
 | 变更账号 | `yearning_change`；仅开发库 SELECT/LOAD/ALTER/CREATE/DROP |
 | 查询账号 | `yearning_query`；仅开发库 SELECT |
 | 凭据 | 服务器 `private/credentials.json`，目录 0700、文件 0600 |
@@ -38,4 +38,4 @@ Yearning 数据源类型选择 Doris，地址填写 `127.0.0.1:19030`，分别�
 
 停止实例可执行 `docker compose stop`，再次启动使用 `python3 deploy.py`。本目录不修改 Docker 镜像源配置；镜像下载取决于主机网络。已部署主机使用其原有镜像加速配置。
 
-实际部署、平台登记与实现边界见 [2026-12-05 交付记录](../../docs/engine-refactor/doris-deployment-2026-12-05.md)。
+平台开发数据源登记与隧道维护见[开发数据源说明](../../docs/DEVELOPMENT_SOURCES.md)，当前验证缺口见[待验证清单](../../docs/PENDING_VALIDATION.md)。

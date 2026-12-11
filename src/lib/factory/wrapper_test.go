@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,26 @@ func TestArrayRemove(t *testing.T) {
 	}
 	if string(out) != `[]` {
 		t.Errorf("ArrayRemove 全命中 = %s, want []", out)
+	}
+}
+
+func TestMultiArrayRemovePreservesScalarPermissions(t *testing.T) {
+	out, err := MultiArrayRemove([]byte(`{"ddl_source":["a","b"],"dba_approval":true,"future":{"quota":9007199254740993}}`), []string{"ddl_source", "dml_source"}, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["ddl_source"]) != `["b"]` || string(got["dba_approval"]) != "true" || string(got["future"]) != `{"quota":9007199254740993}` {
+		t.Fatalf("unrelated permission changed: %s", out)
+	}
+	if _, exists := got["dml_source"]; exists {
+		t.Fatal("absent permission added")
+	}
+	if _, err := MultiArrayRemove([]byte(`{"ddl_source":true}`), []string{"ddl_source"}, "a"); err == nil {
+		t.Fatal("malformed target permission accepted")
 	}
 }
 

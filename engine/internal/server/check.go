@@ -4,11 +4,13 @@ import (
 	"context"
 	"engine/api"
 	"engine/dba"
+	"engine/governance"
 	"engine/internal/customrules"
 	"engine/internal/sqlcheck"
 	"engine/internal/sqltext"
 	"fmt"
 	"strings"
+	"time"
 )
 
 func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckReply, error) {
@@ -22,6 +24,13 @@ func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckRe
 	if err := api.ValidateRules(h.kind, req.RuleSet); err != nil {
 		return &api.CheckReply{Error: err.Error()}, nil
 	}
+	ctx, release, err := governance.Default.Acquire(ctx, req.Source, req.Actor, governance.Review)
+	if err != nil {
+		return &api.CheckReply{Error: err.Error()}, nil
+	}
+	defer release()
+	started := time.Now()
+	defer func() { governance.Default.ObserveExecution(governance.Review, time.Since(started)) }()
 	if !hasDBAPolicy(h.kind) || req.GetMode() == "query" {
 		return h.check(ctx, req)
 	}

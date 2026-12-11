@@ -63,58 +63,15 @@ func objectAuthRequest(t *testing.T, method, path, body string) *httptest.Respon
 	return rec
 }
 
-func TestAIAdviceRequiresSourcePermissionBeforeConnection(t *testing.T) {
-	for _, endpoint := range []string{"advisor", "text2sql"} {
-		for _, source := range []string{"private-source", "", "source' OR 1=1 --"} {
-			t.Run(endpoint+"/"+source, func(t *testing.T) {
-				reads := 0
-				objectAuthDB(t, func(tx *gorm.DB) {
-					switch dest := tx.Statement.Dest.(type) {
-					case *model.CoreGrained:
-						*dest = model.CoreGrained{Group: model.JSON(`[]`)}
-						tx.RowsAffected = 1
-					case *model.CoreDataSource:
-						reads++
-						tx.AddError(errors.New("unpermitted source lookup"))
-					default:
-						tx.AddError(errors.New("unexpected query"))
-					}
-				}, nil)
-				body := `{"source_id":"` + source + `","data_base":"private","tables":["users"],"sql":"SELECT 1","desc":"describe all fields"}`
-				rec := objectAuthRequest(t, http.MethodPut, "/api/v2/fetch/"+endpoint, body)
-				if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"code":5555`) {
-					t.Fatalf("unauthorized AI metadata access: %s", rec.Body.String())
-				}
-				if reads != 0 {
-					t.Fatalf("unauthorized request reached source connection lookup %d times", reads)
-				}
-			})
-		}
-	}
-}
-
-func TestAIAdviceSourceReadErrorFailsClosed(t *testing.T) {
+// Retired AI routes return their migration response before any datasource access.
+func TestRetiredAIAdviceDoesNotAccessDataSources(t *testing.T) {
 	for _, endpoint := range []string{"advisor", "text2sql"} {
 		t.Run(endpoint, func(t *testing.T) {
 			reads := 0
-			objectAuthDB(t, func(tx *gorm.DB) {
-				switch dest := tx.Statement.Dest.(type) {
-				case *model.CoreGrained:
-					*dest = model.CoreGrained{Group: model.JSON(`["source-group"]`)}
-				case *model.CoreRoleGroup:
-					*dest = model.CoreRoleGroup{Permissions: model.JSON(`{"query_source":["allowed-source"]}`)}
-				case *model.CoreDataSource:
-					reads++
-					*dest = model.CoreDataSource{SourceId: "allowed-source", DBType: model.DBTypePostgreSQL}
-					tx.AddError(errors.New("driver-secret-canary"))
-				default:
-					tx.AddError(errors.New("unexpected query"))
-				}
-				tx.RowsAffected = 1
-			}, nil)
-			rec := objectAuthRequest(t, http.MethodPut, "/api/v2/fetch/"+endpoint, `{"source_id":"allowed-source","data_base":"private","tables":["users"],"sql":"SELECT 1"}`)
-			if reads != 1 || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "数据源不存在或暂时不可用") || strings.Contains(rec.Body.String(), "driver-secret-canary") {
-				t.Fatalf("source read must reject before using populated destination: reads=%d %s", reads, rec.Body.String())
+			objectAuthDB(t, func(tx *gorm.DB) { reads++; tx.AddError(errors.New("must not query")) }, nil)
+			response := objectAuthRequest(t, http.MethodPut, "/api/v2/fetch/"+endpoint, `{"source_id":"private-source","data_base":"private"}`)
+			if reads != 0 || response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":6001`) {
+				t.Fatal("retired route accessed metadata or failed to return migration response")
 			}
 		})
 	}

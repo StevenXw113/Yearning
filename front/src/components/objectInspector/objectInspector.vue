@@ -198,6 +198,7 @@
   const cache = new Map<string, ObjectDetail>();
   let controller: AbortController | undefined;
   let listVersion = 0;
+  let listController: AbortController | undefined;
   const identity = computed(() =>
     JSON.stringify([
       props.sourceId,
@@ -303,6 +304,9 @@
   };
 
   async function loadObjects() {
+    listController?.abort();
+    const request = new AbortController();
+    listController = request;
     const version = ++listVersion;
     listError.value = '';
     objects.value = [];
@@ -320,6 +324,7 @@
         props.sourceId,
         props.database,
         true,
+        request.signal,
       );
       if (version !== listVersion) return;
       if (data.code !== 1200) {
@@ -409,6 +414,7 @@
   });
   onBeforeUnmount(() => {
     controller?.abort();
+    listController?.abort();
     listVersion++;
   });
 

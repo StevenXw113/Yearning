@@ -39,7 +39,7 @@ func bindOrderApproval(order *model.CoreSqlOrder, approver string, step int) err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	reply, err := client.Check(ctx, &api.CheckRequest{Sql: order.SQL, Schema: order.DataBase, Source: wire, RuleSet: rules, Mode: "write"})
+	reply, err := client.Check(ctx, &api.CheckRequest{Actor: order.Username, Sql: order.SQL, Schema: order.DataBase, Source: wire, RuleSet: rules, Mode: "write"})
 	if err != nil || reply == nil || !reply.Ok {
 		return errors.New("PostgresApprovalIntegrity：审批前审核证据不可用")
 	}

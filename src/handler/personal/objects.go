@@ -1,6 +1,7 @@
 package personal
 
 import (
+	"Yearning-go/src/engine"
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
@@ -8,8 +9,6 @@ import (
 	"context"
 	"github.com/cookieY/yee"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -25,7 +24,7 @@ func InspectSourceObject(c yee.Context, source *model.CoreDataSource, r dbengine
 	adapter := dbengine.For(source.DBType)
 	start := time.Now()
 	if r.Tab == "plan" {
-		audit, err := checkQuerySide(source, r.Database, r.SQL)
+		audit, err := checkQuerySide(ctx, source, r.Database, r.SQL)
 		if err != nil {
 			saveQueryRecord(approval, "EXPLAIN "+r.SQL, source.Source, r.Database, 0, err.Error())
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
@@ -35,74 +34,26 @@ func InspectSourceObject(c yee.Context, source *model.CoreDataSource, r dbengine
 			saveQueryRecord(approval, "EXPLAIN "+r.SQL, source.Source, r.Database, int(time.Since(start).Milliseconds()), err.Error())
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
-		saveQueryRecord(approval, "EXPLAIN "+r.SQL, source.Source, r.Database, int(time.Since(start).Milliseconds()), audit)
+		if err := saveQueryRecord(approval, "EXPLAIN "+r.SQL, source.Source, r.Database, int(time.Since(start).Milliseconds()), audit); err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
 		return c.JSON(http.StatusOK, common.SuccessPayload(detail))
 	}
-	detail, err := adapter.InspectObject(ctx, source, r)
+	_, rules, err := factory.CheckDataSourceRuleSet(source)
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	if detail.Command == "" {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该引擎不支持值预览"))
-	}
-	audit, err := checkQuerySide(source, r.Database, detail.Command)
+	rep, err := dbengine.PreviewObject(ctx, source, r, user, engine.AuditRoleToAPI(rules))
+	auditCommand := "PREVIEW " + r.Object
 	if err != nil {
-		saveQueryRecord(approval, detail.Command, source.Source, r.Database, 0, err.Error())
+		saveQueryRecord(approval, auditCommand, source.Source, r.Database, int(time.Since(start).Milliseconds()), err.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	budget, err := loadRedisQueryBudget()
-	if err != nil {
+	if rep.Detail == nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("预览未返回结果"))
+	}
+	if err := saveQueryRecord(approval, rep.Detail.Command, source.Source, r.Database, int(time.Since(start).Milliseconds()), rep.Audit); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	if budget.MaxRows > 100 {
-		budget.MaxRows = 100
-	}
-	if budget.MaxBytes > 256<<10 {
-		budget.MaxBytes = 256 << 10
-	}
-	var client model.RedisConn
-	defer func() {
-		if client != nil {
-			client.Close()
-		}
-	}()
-	getClient := func(ctx context.Context, db int) (model.RedisConn, error) {
-		client, err = source.ConnectRedisContext(ctx, db)
-		return client, err
-	}
-	result, err := runRedisCommandWithContextBudget(getClient, r.Database, detail.Command, source.InsulateWordList, budget)
-	if err != nil {
-		saveQueryRecord(approval, detail.Command, source.Source, r.Database, int(time.Since(start).Milliseconds()), err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
-	page := redisQueryResponse(result, detail.Command, false, 0, audit)
-	detail.Rows = result.Data
-	if detail.Rows == nil {
-		detail.Rows = []map[string]any{}
-	}
-	if page.ScanPage {
-		detail.Cursor = page.Cursor
-		detail.More = page.HasMore
-	}
-	if strings.HasPrefix(detail.Command, "LRANGE ") && len(result.Data) == 50 {
-		offset, _ := strconv.ParseUint(r.Cursor, 10, 32)
-		detail.Cursor = strconv.FormatUint(offset+50, 10)
-		detail.More = true
-	}
-	if strings.HasPrefix(detail.Command, "GETRANGE ") {
-		length, lenErr := client.StrLen(ctx, r.Object).Result()
-		if lenErr == nil {
-			offset, _ := strconv.ParseInt(r.Cursor, 10, 64)
-			detail.More = offset+4096 < length
-			if detail.More {
-				detail.Cursor = strconv.FormatInt(offset+4096, 10)
-			}
-		}
-	}
-	if strings.HasPrefix(detail.Command, "XRANGE ") && len(result.Data) == 50 && result.NextCursor != "" {
-		detail.Cursor = result.NextCursor
-		detail.More = true
-	}
-	saveQueryRecord(approval, detail.Command, source.Source, r.Database, int(time.Since(start).Milliseconds()), audit)
-	return c.JSON(http.StatusOK, common.SuccessPayload(detail))
+	return c.JSON(http.StatusOK, common.SuccessPayload(rep.Detail))
 }

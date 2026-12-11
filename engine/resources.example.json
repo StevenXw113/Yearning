@@ -1,0 +1,18 @@
+{
+  "global": 24,
+  "reads": 16,
+  "reviews": 4,
+  "changes": 4,
+  "per_group": 8,
+  "per_source": 8,
+  "per_user": 2,
+  "queue": 64,
+  "queue_per_user": 4,
+  "wait_millis": 2000,
+  "connections": 64,
+  "group_connections": 16,
+  "groups": {
+    "db.example.internal:5432": "postgres-app",
+    "db-alias.example.internal:5432": "postgres-app"
+  }
+}

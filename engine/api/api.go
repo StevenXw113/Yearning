@@ -7,17 +7,19 @@ import "encoding/json"
 
 // DataSource 数据源连接信息。密码仅用于建立到目标库的连接,绝不落日志。
 type DataSource struct {
-	Production bool              `json:"production"`
-	SourceID   string            `json:"source_id,omitempty"`
-	Connection *ConnectionConfig `json:"connection,omitempty"`
-	Ip         string            `json:"ip"`
-	Port       int32             `json:"port"`
-	Username   string            `json:"username"`
-	Password   string            `json:"password"`
-	Ca         string            `json:"ca"`
-	Cert       string            `json:"cert"`
-	Key        string            `json:"key"`
-	Kind       string            `json:"kind"` // "mysql" / "mongodb" / "redis" / "postgres" / "doris"
+	ExcludeDbList    string            `json:"exclude_db_list,omitempty"`
+	InsulateWordList string            `json:"insulate_word_list,omitempty"`
+	Production       bool              `json:"production"`
+	SourceID         string            `json:"source_id,omitempty"`
+	Connection       *ConnectionConfig `json:"connection,omitempty"`
+	Ip               string            `json:"ip"`
+	Port             int32             `json:"port"`
+	Username         string            `json:"username"`
+	Password         string            `json:"password"`
+	Ca               string            `json:"ca"`
+	Cert             string            `json:"cert"`
+	Key              string            `json:"key"`
+	Kind             string            `json:"kind"` // "mysql" / "mongodb" / "redis" / "postgres" / "doris"
 	// AuthDb MongoDB 认证库(连接串 authSource)。空 = 默认 admin;
 	// 账号建在业务库上的部署(authSource=业务库名)必须显式指定,否则连不上。
 	AuthDb string `json:"auth_db"`
@@ -103,6 +105,13 @@ type AuditRole struct {
 
 // MongoRules contains MongoDB switches, execution limits and level overrides.
 type MongoRules struct {
+	MongoRequireWritable        bool  `json:"mongo_require_writable"`
+	MongoRequireCollection      bool  `json:"mongo_require_collection"`
+	MongoRequireValidator       bool  `json:"mongo_require_validator"`
+	MongoForbidCappedCollection bool  `json:"mongo_forbid_capped_collection"`
+	MongoIndexCountLimit        int32 `json:"mongo_index_count_limit"`
+	MongoForbidCollectionScan   bool  `json:"mongo_forbid_collection_scan"`
+	MongoForbidBlockingSort     bool  `json:"mongo_forbid_blocking_sort"`
 	// ------- MongoDB 审核规则(internal/mongocheck,自研)-------
 	// 语义与 SQL 侧一致:开关可关,级别走 RuleLevels(key=字段名)。
 	MongoForbidEmptyFilter    bool `json:"mongo_forbid_empty_filter"`
@@ -285,6 +294,7 @@ type KeyState struct {
 }
 
 type CheckRequest struct {
+	Actor  string      `json:"actor,omitempty"`
 	Sql    string      `json:"sql"`
 	Schema string      `json:"schema"`
 	Source *DataSource `json:"source"`
@@ -328,6 +338,7 @@ type MergeAlterTablesReply struct {
 }
 
 type ExecRequest struct {
+	Actor         string                  `json:"actor,omitempty"`
 	Authorization *ExecutionAuthorization `json:"authorization,omitempty"`
 	Order         *Order                  `json:"order"`
 	// RuleSet 本次执行使用的规则集，是唯一的规则契约。
@@ -352,6 +363,7 @@ type ExecReply struct {
 }
 
 type QueryRequest struct {
+	Actor            string     `json:"actor,omitempty"`
 	RuleSet          *AuditRole `json:"rule_set,omitempty"`
 	Sql              string     `json:"sql"`
 	Limit            uint64     `json:"limit"`

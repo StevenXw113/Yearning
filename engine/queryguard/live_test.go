@@ -37,11 +37,25 @@ func TestQueryGuardLive(t *testing.T) {
 				quote = func(s string) string { return `"` + s + `"` }
 				create = "CREATE SCHEMA "
 			}
+
+			defer func() {
+				if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+					return
+				}
+				drop := "DROP DATABASE IF EXISTS " + quote(schema)
+				if kind == "postgres" {
+					drop = "DROP SCHEMA IF EXISTS " + quote(schema) + " CASCADE"
+				}
+				if _, err := db.Exec(drop); err != nil {
+					t.Errorf("clean query guard fixture: %v", err)
+				}
+			}()
+
 			table := quote(schema) + "." + quote("probe")
 			view := quote(schema) + "." + quote("hidden_effect")
 			for _, text := range []string{create + quote(schema), "CREATE TABLE " + table + "(id INTEGER PRIMARY KEY)", "INSERT INTO " + table + " VALUES (1)"} {
 				if _, err := db.Exec(text); err != nil {
-					t.Fatal("cannot prepare retained query guard fixture")
+					t.Fatal("cannot prepare query guard fixture")
 				}
 			}
 			lockID := time.Now().UnixNano() % 1_000_000_000
@@ -56,7 +70,7 @@ func TestQueryGuardLive(t *testing.T) {
 					fmt.Sprintf("ALTER TABLE %s.rls_probe ENABLE ROW LEVEL SECURITY", quote(schema)),
 				} {
 					if _, err := db.Exec(text); err != nil {
-						t.Fatal("cannot prepare retained PostgreSQL canary fixture")
+						t.Fatal("cannot prepare PostgreSQL canary fixture")
 					}
 				}
 			} else {
@@ -65,7 +79,7 @@ func TestQueryGuardLive(t *testing.T) {
 					fmt.Sprintf("CREATE FUNCTION %s.`count`(value INTEGER) RETURNS INTEGER DETERMINISTIC RETURN GET_LOCK('guard_canary_%d',0)", quote(schema), lockID),
 				} {
 					if _, err := db.Exec(text); err != nil {
-						t.Fatal("cannot prepare retained MySQL canary routine")
+						t.Fatal("cannot prepare MySQL canary routine")
 					}
 				}
 			}
@@ -144,7 +158,7 @@ func TestQueryGuardLive(t *testing.T) {
 			if db.Stats().InUse != 0 {
 				t.Fatal("concurrent query guard leaked transaction")
 			}
-			t.Logf("retained %s fixture: %s", strings.ToUpper(kind), schema)
+			t.Logf("isolated %s fixture: %s", strings.ToUpper(kind), schema)
 		})
 	}
 }

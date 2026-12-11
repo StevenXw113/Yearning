@@ -27,16 +27,13 @@ const password = require('fs').readFileSync('/run/secrets/mongo-app', 'utf8').tr
 target.createUser({{user: {username}, pwd: password, roles: [
   {{role: 'readWrite', db: {database}}}, {{role: 'dbAdmin', db: {database}}}
 ]}});
-target.connection_checks.updateOne({{_id: 'remote-development'}},
-  {{$setOnInsert: {{purpose: 'Yearning remote MongoDB connection check'}}}}, {{upsert: true}});
-''', mode=0o644)
+''', mode=0o644, replace=True)
     write_private(private / 'mongo-health.js', f'''
 const target = db.getSiblingDB({database});
 const password = require('fs').readFileSync('/run/secrets/mongo-app', 'utf8').trim();
 if (!target.auth({{user: {username}, pwd: password}})) quit(1);
 if (target.runCommand({{ping: 1}}).ok !== 1) quit(1);
-if (!target.connection_checks.findOne({{_id: 'remote-development'}})) quit(1);
-''', mode=0o644)
+''', mode=0o644, replace=True)
 
 
 if __name__ == '__main__':

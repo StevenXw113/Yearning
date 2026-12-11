@@ -13,7 +13,6 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY engine/go.mod engine/go.sum ./engine/
 COPY internal/compat/jwtlegacy ./internal/compat/jwtlegacy/
-COPY internal/third_party/gh-ost ./internal/third_party/gh-ost/
 RUN go mod download
 
 COPY main.go ./

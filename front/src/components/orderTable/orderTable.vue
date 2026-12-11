@@ -44,6 +44,8 @@
               :state="text"
               :needs-dba-input="record.needs_dba_input"
               :sql-ready="record.sql_ready"
+              :queue-state="record.queue_state"
+              :queue-reason="record.queue_reason"
             ></state-tags>
           </template>
           <template v-if="column.dataIndex === 'dba_approval_status'">

@@ -1,60 +1,15 @@
-# 引擎重构与验收索引
+# 引擎架构与专题指南
 
-整理日期：2026-12-01。[返回文档导航](../README.md)。
+更新日期：2026-12-10。[返回文档导航](../README.md)。本目录维护现行职责、接口和设计；未验证问题及待实施状态统一见[待验证清单](../PENDING_VALIDATION.md)。
 
-本目录保留方案、分阶段审查与真实测试证据。历史记录中的架构、配置、规则标签和部署状态可能已被后续实现替代；请按状态阅读。
-
-## 当前约定
-
-| 主题 | 说明 |
+| 文档 | 内容 |
 | --- | --- |
-| 数据源与执行结果 | [用户指南](../USER_GUIDE.md) |
-| 主程序连接、规则及结果边界 | [主程序引擎契约](../../src/lib/dbengine/design.md) |
-| MySQL / PostgreSQL 原生审核 | [引擎说明](../../engine/README.md) / [SQL 规则](../../engine/RULES.md) |
-| 各引擎高危操作审批 | [DBA 特批策略](dba-approval.md) |
-| DDL 执行方式与实时状态 | [原生执行、可选 gh-ost 与执行进度](ddl-execution-and-progress.md) |
+| [职责划分与新数据源接入](engine-ownership-implementation.md) | 主程序编排流程，引擎独占业务数据源操作，五种源共用契约 |
+| [公共契约](../../src/lib/dbengine/design.md) | Source、Read、Check、Exec、OSC 的职责和错误语义 |
+| [DBA 特批](dba-approval.md) | 高危操作的审批及执行门禁 |
+| [DDL 与执行进度](ddl-execution-and-progress.md) | 原生变更、远程 gh-ost、进度及防重放 |
+| [SQL 示例修订](sql-example-revision.md) | DBA 修订及重新审批规则 |
+| [对象工作区](object-workspace.md) | 对象浏览与受限预览 |
+| [规则和 PostgreSQL 参数](rule-completion-and-postgres-parameters.md) | 规则目录及资源预算参数 |
 
-## 待实施设计
-
-| 文档 | 状态与范围 |
-| --- | --- |
-| [查询与 SQL 变更并发治理](concurrency-design.md) | 2026-12-03 设计草案；连接池、准入、排队、取消、结果预算与统一执行调度，尚未实施或压测 |
-
-## 验收证据
-
-以下均为当次验收记录，不能代替当前配置和部署步骤。多份记录涉及同一功能时，应结合代码范围、环境和日期阅读，不合并或累加测试数量。
-
-| 日期 | 报告 | 主要范围与边界 |
-| --- | --- | --- |
-| 2026-12-05 | [规则补齐与 PostgreSQL 参数说明](rule-completion-and-postgres-parameters.md) | 补齐 9 项规则；统一 PostgreSQL 开关和级别；26 个参数的默认值、建议值、范围和零值语义 |
-| 2026-12-05 | [全数据源规则名称与配置清理](all-engine-rule-cleanup-2026-12-05.md) | 五种引擎规则名称、描述及适用范围统一；当次清理记录，删除范围已由后续规则补齐纠正；修正 Doris 观察动作和默认级别 |
-| 2026-12-05 | [PostgreSQL 公共引擎与规则验收](postgresql-engine-refactor-2026-12-05.md) | 84 条规则目录、公共审核执行及查询预算；真实 PostgreSQL 19.0 主备，引擎 80 个子用例、查询 6 个子用例通过；规则名称、描述、级别与动作统一 |
-| 2026-12-05 | [Doris 真实数据源验收](doris-live-validation-2026-12-05.md) | 真实实例 126 项检查通过；审批、查询、写入、错误状态与清理；代码回归失败及未测边界单列 |
-| 2026-12-05 | [公共引擎接口收口](common-interface-convergence-2026-12-05.md) | 请求数据源构造、规则加载、自动任务及执行策略、筛选和结果类型；已编译并切换本地版本，未运行测试或写入工单 |
-| 2026-12-05 | [Doris 重构、真实部署与接入](doris-deployment-2026-12-05.md) | 2.1.11 单 FE/BE、两个账号数据源、专用审核执行会话；编译与部署就绪检查，未运行测试套件 |
-| 2026-12-04 | [安全验证收尾与实际监控](security-validation-completion-2026-12-04.md) | 最终四源三轮及 race 零跳过；OSC 回落重放和指标格式修复；实际监控与部署阻塞见报告 |
-| 2026-12-04 | [远端 Compose 真实源验证](remote-source-validation-2026-12-04.md) | `146.56.205.86` 单机 Redis、六节点 Cluster、MySQL 已部署；10 组三轮 210 个通过事件、零失败/跳过；实际提交后断连、主节点故障切换及重启持久化通过 |
-| 2026-12-04 | [安全风险修复与真实源复验](security-followup-2026-12-04.md) | 四种真实源三轮无跳过；脱敏、审核副作用、OSC、撤权与连接池修复；竞态、告警及部署状态见报告 |
-| 2026-12-04 | [安全审查、测试与可观测性](security-review-2026-12-04.md) | 注入、授权、日志与并发计数修复；三轮测试；真实源、race、告警和部署限制见报告 |
-| 2026-12-01 | [跨引擎 DBA 特批](dba-functional-2026-12-01.md) | 四种真实源 107/107；Doris 仅连接前阻断 |
-| 2026-11-30 | [PostgreSQL 重新接入](postgresql-functional-2026-11-30.md) | 独立连接配置、database / schema、TLS 与真实功能 |
-| 2026-11-30 | [MySQL / PostgreSQL 原生审核迁移](native-sql-2026-11-30.md) | 原生校验替换、真实库回归与部署边界 |
-| 2026-11-30 | [批量工单](batch-functional-2026-11-30.md) | 提交、审核、执行及保留数据 |
-| 2026-11-30 | [Redis 真实功能](redis-functional-2026-11-30.md) | 本地真实源；未覆盖拓扑见报告 |
-| 2026-11-30 | [MongoDB 功能验收](mongodb-functional-2026-11-30.md) | 连接、规则、工单与保留环境 |
-| 2026-11-30 | [MongoDB 测试记录](mongodb-test-2026-11-30.md) | 当轮回归、问题修复及隔离边界 |
-| 2026-11-29 | [MongoDB 真实验证及审查](mongodb-live-review-2026-11-29.md) | 真实连接、恢复与结果转换问题 |
-| 2026-11-29 | [Redis 真实验证及修复](redis-live-fixes-2026-11-29.md) | 本轮临时 Redis 环境、修复和清理；不同于后续保留实例 |
-
-## 历史方案与阶段报告
-
-| 文档 | 状态与阅读方式 |
-| --- | --- |
-| [多引擎及 Redis 重构方案](../REDIS_ENGINE_REFACTOR_PLAN.md) | 历史方案，不能将目标能力视为已交付 |
-| [多引擎实施设计](design.md) | 历史设计；原生 SQL 与后续契约以当前说明为准 |
-| [实施与验证清单](plan.md) | 历史检查点；部分勾选状态停留在制定时，完成事实见对应报告 |
-| [实施报告](final_report.md) | 分阶段完成记录，包含当时版本的限制与部署状态 |
-| [审查记录](review.md) | 分阶段发现与处理，不作为当前未修复问题清单 |
-| [MongoDB 规则扩展设计](../../engine/internal/mongocheck/REDIS_STYLE_DESIGN.md) | 历史方案；规则是否存在以注册表和生成清单为准 |
-
-保留历史文件路径，便于提交记录和外部引用继续定位。新增验收报告应加入本索引；持续生效的策略单独维护，不在每篇报告中复制整份规范。
+设计参考：[HBase 接入](hbase-datasource-design.md)，尚未实施；[并发治理](concurrency-design.md)说明持久执行队列、跨引擎实例共享预算、取消及未知占用对账，未完成事项见统一清单。

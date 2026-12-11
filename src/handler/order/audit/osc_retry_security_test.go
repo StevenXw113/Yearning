@@ -34,9 +34,11 @@ func TestOSCStructuredEvidenceCannotFallbackToMySQLEngine(t *testing.T) {
 					}
 				}
 				var wg sync.WaitGroup
+				order := store.order
 				for range 16 {
 					wg.Go(func() {
-						if _, err := ExecuteWorkOrder(&store.order, "AutoTask Robot"); err == nil {
+						copy := order
+						if _, err := ExecuteWorkOrder(&copy, "AutoTask Robot"); err == nil {
 							t.Error("OSC fallback reported success")
 						}
 					})
@@ -50,12 +52,11 @@ func TestOSCStructuredEvidenceCannotFallbackToMySQLEngine(t *testing.T) {
 	}
 }
 
-func TestOSCGuardPreservesLegacyMySQLPrefixRetry(t *testing.T) {
+func TestOSCGuardRejectsLegacyMySQLPrefixRetry(t *testing.T) {
 	store := executionHarness(t, 0, nil)
 	store.order.SQL = "UPDATE t SET id=1; UPDATE t SET id=2;"
 	store.records = []model.CoreSqlRecord{{SQL: "UPDATE t SET id=1", State: "已执行"}}
-	remaining, err := retryExecutionSQL(workOrderDB(), &store.order, false)
-	if err != nil || remaining != "UPDATE t SET id=2;" {
-		t.Fatalf("legacy MySQL prefix retry changed: remaining=%q err=%v", remaining, err)
+	if _, err := retryExecutionSQL(workOrderDB(), &store.order, false); err == nil {
+		t.Fatal("legacy SQL text evidence allowed partial replay")
 	}
 }

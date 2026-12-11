@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"engine/governance"
 	"strings"
 	"time"
 
@@ -22,15 +23,23 @@ func (e *Engine) Exec(ctx context.Context, req *api.ExecRequest) (*api.ExecReply
 	if err != nil {
 		return &api.ExecReply{Ok: false, Error: err.Error()}, nil
 	}
+	ctx, release, admissionErr := governance.Default.Acquire(ctx, req.Source, req.Actor, governance.Change)
+	if admissionErr != nil {
+		return &api.ExecReply{Error: admissionErr.Error(), ExecutionState: "not_started", AffectedKnown: true, Records: []*api.Record{{Sql: req.Order.Sql, Error: admissionErr.Error(), Level: 1, ExecutionState: "not_started", AffectedKnown: true}}}, nil
+	}
+	defer release()
+	started := time.Now()
+	defer func() { governance.Default.ObserveExecution(governance.Change, time.Since(started)) }()
+	governance.BeginChange(ctx)
 	emetrics.ActiveExecs.Add(1)
 	defer emetrics.ActiveExecs.Add(-1)
 	var rep *api.ExecReply
 	if ruleErr := api.ValidateRules(h.kind, req.RuleSet); ruleErr != nil {
-		rep = &api.ExecReply{Error: ruleErr.Error()}
+		rep = &api.ExecReply{Error: ruleErr.Error(), ExecutionState: "not_started", AffectedKnown: true}
 	} else {
 		rep, err = e.execWithDBA(ctx, h, req)
 	}
-	if rep != nil && (h.kind == "mongodb" || h.kind == "redis") && rep.ExecutionState == "" {
+	if rep != nil && (h.kind == "mongodb" || h.kind == "redis") && len(rep.Records) == 0 && (rep.ExecutionState == "" || rep.ExecutionState == "not_started") {
 		rep.ExecutionState = "not_started"
 		rep.AffectedKnown = true
 		descriptor, _ := api.EngineByKind(h.kind)
@@ -65,6 +74,17 @@ func (e *Engine) Exec(ctx context.Context, req *api.ExecRequest) (*api.ExecReply
 	}
 	if h.kind == "mongodb" || h.kind == "redis" {
 		bindRecoveryPlan(req, rep, h.kind, time.Now())
+	}
+	if err == nil && rep != nil && rep.ExecutionState != "" && rep.ExecutionState != "unknown" {
+		confirmed := true
+		for _, r := range rep.Records {
+			if r == nil || r.ExecutionState == "unknown" || r.ExecutionState == "" {
+				confirmed = false
+			}
+		}
+		if confirmed {
+			governance.ConfirmChange(ctx)
+		}
 	}
 	return rep, err
 }

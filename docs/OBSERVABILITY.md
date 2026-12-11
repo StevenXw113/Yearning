@@ -1,6 +1,6 @@
 # 日志、指标与告警
 
-状态：现行接口及监控模板；隔离环境抓取、规则和本地通知已验收，生产收件通道仍需配置。更新日期：2026-12-04。实际结果见[验收记录](engine-refactor/security-validation-completion-2026-12-04.md)。
+状态：现行接口及监控模板。更新日期：2026-12-11。剩余验证统一见[待验证清单](PENDING_VALIDATION.md)。
 
 ## 安全日志
 
@@ -28,7 +28,7 @@ count/sum 属于 summary，max/last 各自声明为独立 gauge，并提供 HELP
 
 ## 接入方式
 
-主应用在 `/metrics` 导出指标。引擎需要显式增加 `-metrics-addr 127.0.0.1:13309`，在独立监听口导出 `/metrics`。不要占用已有保留测试引擎的 13308 端口。
+主应用在 `/metrics` 导出指标。引擎需要显式增加 `-metrics-addr 127.0.0.1:13309`，在独立监听口导出 `/metrics`；实际端口按部署配置选择并检查占用。
 
 [Prometheus 配置示例](../monitoring/prometheus.yml) 默认抓取本机 8000 和 13309。容器/K8S 中需替换为服务 DNS、端口及内部网络访问策略；监控进程不在同一主机时不能照搬 loopback 地址。仅向可信监控网络开放指标；现有 `/health` 返回进程存活，不能据 HTTP 200 推断引擎健康。
 
@@ -46,4 +46,4 @@ promtool test rules monitoring/yearning-alerts.test.yml
 
 验证抓取目标 UP、规则加载无错误后，在隔离环境模拟引擎不可用与审计写入失败，确认告警从 pending → firing → resolved 且通知实际送达。不要在生产环境伪造计数或关闭数据源来测试。
 
-`yearning_engine_healthy` 仅反映最近一次引擎调用，空闲期间可能陈旧，因此配置了独立引擎抓取告警。计数器随进程重启清零，`increase` 需要有效的前后采样，首次样本前的单次失败不能保证触发，应同时查看应用即时日志告警。当前未提供分布式 trace、队列深度或连接池利用率指标，并发治理方案中的指标尚未实施。
+`yearning_engine_healthy` 仅反映最近一次引擎调用，空闲期间可能陈旧，因此配置了独立引擎抓取告警。计数器随进程重启清零，`increase` 需要有效的前后采样，首次样本前的单次失败不能保证触发，应同时查看应用即时日志告警。引擎提供准入活动数、队列深度、拒绝数、等待/执行 P95/P99、socket 和 SQL 池利用率，以及共享控制日志的可用性和 unknown 占用。分位数不能跨实例相加，共享日志 gauge 也不能对副本求和；名称和边界见[并发治理指标](engine-refactor/concurrency-design.md#指标与验证入口)。当前未提供分布式 trace。

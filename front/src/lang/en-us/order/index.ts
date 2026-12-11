@@ -1,4 +1,10 @@
 export default {
+  'order.evidence.title': 'Audit evidence and metadata snapshot',
+  'order.evidence.notice':
+    'UNKNOWN means evidence could not be confirmed and follows the configured rule level. Final metadata is projected after success and is probed again before execution; plans do not measure actual affected counts.',
+  'order.queue.unknown': 'Outcome unconfirmed',
+  'order.queue.blocked': 'Execution blocked',
+  'order.queue.waiting': 'Queued',
   'order.example.label':
     'Contains example data; DBA must prepare the final SQL',
   'order.example.tips':

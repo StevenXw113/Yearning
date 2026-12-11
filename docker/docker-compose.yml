@@ -60,6 +60,8 @@ services:
             TZ: ${TZ:-Asia/Shanghai}
             # 与后端 RPC_TOKEN 保持一致才启用认证；留空 = 不认证（仅限可信内网）
             ENGINE_AUTH_TOKEN: ${RPC_TOKEN:-}
+            ENGINE_OSC_DSN: ${ENGINE_OSC_DSN:-}
+            ENGINE_OSC_KEY: ${ENGINE_OSC_KEY:-}
         expose:
             - "13307"
         logging:

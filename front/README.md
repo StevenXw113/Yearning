@@ -1,6 +1,6 @@
 # Yearning 前端
 
-状态：现行开发说明。[文档导航](../docs/README.md) / [完整开发指南](../docs/DEVELOPMENT.md)。
+状态：现行开发说明。[文档导航](../docs/README.md) / [完整开发指南](../docs/DEVELOPMENT.md) / [UI 设计约定](../docs/UI_DESIGN.md)。
 
 ## 技术与依赖
 
@@ -39,5 +39,3 @@ pnpm build
 | [src/types/](src/types/) | 前端类型及工单状态 |
 
 高危项展示 DBA 特批；命名、注释、索引等普通规则保留审核级别。普通 error 不能因工单已特批而隐藏，具体策略见[DBA 特批说明](../docs/engine-refactor/dba-approval.md)。
-
-许可沿用 [AGPL v3](../LICENSE)。2021 © Henry Yee。

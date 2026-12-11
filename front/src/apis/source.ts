@@ -66,9 +66,11 @@ export function queryTableList(
   source_id: string,
   schema: string,
   local = false,
+  signal?: AbortSignal,
 ) {
   return request.get<Res<string[]>>(`${COMMON_URI}/fetch/table`, {
     feedback: local ? 'local' : undefined,
+    signal,
     params: {
       source_id: source_id,
       data_base: schema,

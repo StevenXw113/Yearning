@@ -1,8 +1,10 @@
 # DDL 执行方式与进度
 
+状态：现行执行说明。更新日期：2026-12-11。[专题索引](README.md)。
+
 DDL 工单默认使用数据源原生执行。MySQL 的普通工单和批量子工单可通过「DDL 方式」明确选择 `gh-ost`，该选择保存在 `ddl_method` 字段中，审批人可在详情查看。界面通过公共引擎能力目录决定是否展示选项。PostgreSQL、Doris、MongoDB、Redis 使用各自的原生执行通道。
 
-gh-ost v1.1.11 作为 Go 库运行在 Yearning 后端进程内，无需外部可执行文件或 Perl，旧 `[General].GhOstPath` 配置被忽略。只接受单条、单表的 `ALTER TABLE`，保留列及索引定义的安全限制，不接受带字面量、表达式、注释的定义。提交时校验语句适用性；执行前再次校验并调用公共审核接口。条件不符或审核失败直接拒绝。数据库权限、binlog 等运行条件由 gh-ost 实际检查。
+gh-ost v1.1.11 作为 Go 库运行在独立引擎进程内，无需外部可执行文件或 Perl，已删除 `[General].GhOstPath` 兼容字段。只接受单条、单表的 `ALTER TABLE`，保留列及索引定义的安全限制，不接受带字面量、表达式、注释的定义。提交时校验语句适用性；执行前再次校验并调用公共审核接口。条件不符或审核失败直接拒绝。数据库权限、binlog 等运行条件由 gh-ost 实际检查。
 
 `OscMinRows` 及按估算行数选择执行方式的代码已移除。旧工单新增字段的默认值为 `native`；升级前应等待在途变更结束，并从自定义配置中移除 `OscMinRows`。
 
@@ -10,8 +12,10 @@ gh-ost v1.1.11 作为 Go 库运行在 Yearning 后端进程内，无需外部可
 
 通过容器端口映射或 SSH 转发连接 MySQL 时，连接端口可能与服务端 `@@port` 不同。确认目标实例后，在 `[General].GhOstArgs` 显式配置 `--skip-port-validation`；默认继续保留 gh-ost 的端口校验。该选项不改变数据源地址、认证或 TLS 校验。
 
-凭据及 TLS 证书直接传入内存，不写临时 INI/PEM 文件；不启用 gh-ost TCP/Unix 控制监听、外部 hooks 或 CLI 全局参数解析。每个工单使用独立迁移上下文、复制客户端 ID 和 TLS 注册命名空间。「中止」取消对应上下文，等待迁移协程停止后再收尾；在途数据库操作可能需要等待网络或锁超时。进度只保存数值白名单，库日志不直接进入系统日志或页面。
+凭据及 TLS 证书直接用于建立迁移连接，不写临时 INI/PEM 文件；持久任务请求以独立 AES-256-GCM 密钥加密保存。不开启 gh-ost TCP/Unix 控制监听、外部 hooks 或 CLI 全局参数解析。每个工单使用独立迁移上下文、复制客户端 ID、TLS 注册及临时表命名空间。进度只保存数值白名单，库日志不直接进入系统日志或页面。
 
-迁移派发前先保存执行证据。只有迁移正常返回、确认切表完成且结果落库成功，才标记成功。失败、中止、后端重启或结果不确定时仍禁止自动重试，需 DBA 核对原表、临时表和审计记录。内嵌模式与后端共用进程，重启前需等待迁移结束；不能依靠独立子进程隔离故障。
+迁移派发前先保存 unknown 执行证据。引擎共享日志保存所有权、递增 epoch、目标占用及取消意图，start/status/cancel 可到任一共享控制库和密钥的引擎。目标 MySQL 8.x / InnoDB 在原子切表时同时改名持久回执；回执、目标结构、旧表结构和临时表一致才确认成功。主程序再以单一事务提交执行证据、工单完成状态和审计流水。响应丢失与审计落库失败均可继续对账，禁止重复执行。
 
-Embedded source and patches: [adapter notes](../../internal/third_party/gh-ost/README.yearning.md). Real embedded migration, mutual TLS, platform workflow and branding acceptance passed on 2026-12-07; see [the validation report](embedded-ghost-brand-validation-2026-12-07.md) for environment boundaries and results. The [2026-12-06 report](gh-ost-live-validation-2026-12-06.md) remains historical evidence for the earlier subprocess implementation.
+「中止」先保存取消意图，执行实例轮询后停止迁移；在途数据库操作可能需要等待网络或锁超时。取消请求不等于数据库操作已停止，切表已确认时仍可能成功；证据不足时保留 unknown。启动和跨实例接管只恢复对账，不自动续跑 gh-ost 复制，不清理旧表、回执或未知临时表。详细状态机、配置与运行限制见[引擎操作落地说明](engine-ownership-implementation.md)。升级前仍应停止新变更并等待在途迁移结束。
+
+专项验证统一见[待验证清单](../PENDING_VALIDATION.md)。补丁源码说明见[引擎内嵌迁移适配](../../engine/internal/third_party/gh-ost/README.yearning.md)。

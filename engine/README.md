@@ -1,6 +1,6 @@
 # Yearning 数据引擎
 
-状态：现行引擎说明。[文档导航](../docs/README.md) / [主程序引擎边界](../src/lib/dbengine/design.md)。
+状态：现行引擎说明。[文档导航](../docs/README.md) / [主程序引擎边界](../src/lib/dbengine/design.md) / [待验证清单](../docs/PENDING_VALIDATION.md)。
 
 MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议负责语法校验，项目自身维护审核规则；审核不执行待审变更。
 
@@ -16,7 +16,7 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 
 ## 行为边界
 
-- MySQL、PostgreSQL 审核和查询预检均需要 `source` 与 `schema`。主程序已在查询预检中传递当前数据源；查询预检仍只返回语句及敏感字段词表，实际取数在主程序执行。
+- MySQL、PostgreSQL 审核和查询预检均需要 `source` 与 `schema`。查询预检返回语句及敏感字段词表；实际取数由引擎的 `Read` 接口执行，主程序管理权限、审批和审计。
 - 同一工单中新建表后立即写入该表，可能因审核时对象尚不存在而被原生检查拒绝，应拆为建表与后续变更工单。审核不会为了让后续语句通过而创建模拟对象。
 - SET、USE、动态执行、过程、函数、触发器和事件正文暂不提供完整审核，明确拒绝。MySQL 可执行注释也会被拒绝，需展开为普通 SQL 后提交。普通字符串、注释、PostgreSQL dollar quote 与嵌套块注释按方言处理。
 - PostgreSQL 表/列注释使用同工单的 `COMMENT ON TABLE/COLUMN ... IS ...` 检查；MySQL 使用定义内 COMMENT。保留字检查从目标数据库目录读取。
@@ -25,7 +25,7 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 
 ## 接口
 
-引擎通过 HTTP 提供 `Check`、`Query`、`Exec`、`MergeAlterTables`，按 mysql / postgres / mongodb / redis / doris 分派，未知类型拒绝。
+引擎通过 HTTP 提供 `Source`、`Read`、`Check`、`Query`、`Exec`、`OSC`、`MergeAlterTables`，按 mysql / postgres / mongodb / redis / doris 分派，未知类型拒绝。`Source` 负责元数据和连接操作，`Read` 负责实际查询，`OSC` 管理引擎内的 gh-ost。接口、运行边界与新增数据源步骤见[实施指南](../docs/engine-refactor/engine-ownership-implementation.md)。
 
 高危操作必须提供完整 DBA 特批凭据，应用和引擎均在执行前校验；普通错误与特批记录分开，特批不豁免普通 error，也不扩大已支持语法或命令范围。详见 [DBA 特批策略](../docs/engine-refactor/dba-approval.md)。
 
@@ -33,7 +33,21 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 
 `MergeAlterTables` 只做词法拼接及已知冲突检查，结果须经过后续原生审核；自身接口不宣称提供完整语法校验。
 
+## 并发与连接预算
+
+`ENGINE_RESOURCE_CONFIG` 可指向 [`resources.example.json`](resources.example.json) 同结构的配置文件；主程序变更准入读取 `YEARNING_RESOURCE_CONFIG`。未配置时使用默认值，无效配置拒绝启动。引擎所有数据源入口共用有界准入与真实 Dial 连接预算，OSC 在实际后台迁移退出后释放名额。
+
+默认活动请求总数 24、读取/审核及元数据/变更分别为 16/4/4，每组 8、每用户 2；等待最多 64 个、每用户 4 个、2 秒；源端 socket 总数 64、每组 16。不同数据库和账号仍共用物理组；DNS 别名、代理及集群发现节点必须配置 `groups`。
+
+`ENGINE_GOVERNANCE_DSN` 指向所有引擎副本共用的 MySQL 资源控制库，空时复用 `ENGINE_OSC_DSN`；两者都为空仅有单进程额度。控制账号需该独立库的 SELECT、INSERT、UPDATE、DELETE、CREATE、INDEX 权限。配置摘要不一致拒绝准入；分区、强退及 unknown 不自动释放占用。正常退出或已确认 Close 的释放失败由原 owner 重试，无法确认时使用 `cmd/resourcectl` 按精确 ID 和完整证据人工对账。控制日志每副本最多 2 条连接，OSC 控制池最多 8 条，平台元数据库也需另留容量。
+
+主程序人工、立即审批、定时、批次和自动任务均先提交持久队列及审计；启动恢复只重排尚未派发的任务，未知写入不重放。HTTP 在整个请求和响应期间持有有界槽位，满时 429；OSC 有独立有界控制槽。完整配置、维护步骤、池生命周期和分位数指标见[并发治理指南](../docs/engine-refactor/concurrency-design.md)。
+
 ## MySQL 回滚
+
+OSC 使用 `ENGINE_OSC_DSN` 指向独立持久 MySQL 控制库，`ENGINE_OSC_KEY` 为 `openssl rand -hex 32` 生成的密钥；全部引擎副本共用。库需预先创建，账号需该库的 SELECT、INSERT、UPDATE、CREATE、INDEX 权限；引擎初始化自身 `osc_*` 表。保持 InnoDB 提交与备份的持久性，不回退或丢弃任务日志。未配置时拒绝 start；只配置一项、配置错误或密钥不匹配时引擎拒绝启动。元数据库继续使用 MySQL。
+
+源端持久切表回执要求 MySQL 8.x / InnoDB。任意副本可读状态或保存取消意图，启动及接管只恢复对账，不重新复制。证据不足保留 unknown 和目标占用。完整状态机与证据清理规则见[实施指南](../docs/engine-refactor/engine-ownership-implementation.md)。
 
 `backup=1` 时优先使用 ROW/FULL binlog 行镜像，要求数据源账号具备复制权限；不可用时使用前镜像方案。前镜像只接受能安全定位的单表、带 WHERE 的 UPDATE/DELETE，以及显式主键字面量 INSERT。多表、主键修改、CTE、REPLACE、ON DUPLICATE KEY UPDATE 等不安全形态不会生成推测回滚 SQL。回滚缺失或截断会返回告警。
 
@@ -41,7 +55,7 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 
 SQL 策略写在 `internal/sqlcheck`，在 `internal/server/rules.go` 中连接现有开关；补充正反用例与方言边界测试。删除库、表等通用策略见 [customrules/README.md](./internal/customrules/README.md)。MongoDB / Redis / Doris 规则清单见 [SELF_RULES.md](./SELF_RULES.md)。
 
-规则全部随引擎编译，不再从外部项目同步。没有外部审核框架、生成规则 protobuf 或内化 SQL 解析器依赖。`go-mysql` 的间接 parser 常量依赖用于 binlog 协议，不承担 SQL 审核解析。
+规则全部随引擎编译，不再从外部项目同步。通用 SQL 语法校验依赖目标数据库原生协议；局部 DDL 字段分析不替代数据库执行语义。MySQL TIMESTAMP 默认值检查补充原生 PREPARE 的审核边界，按真实会话设置判定。`go-mysql` 的间接 parser 常量依赖用于 binlog 协议，不承担 SQL 审核解析。
 
 ## 构建与测试
 
@@ -52,3 +66,9 @@ go test ./...
 ```
 
 真实 SQL 回归需设置专用测试数据源 `YEARNING_NATIVE_MYSQL_DSN`、`YEARNING_NATIVE_POSTGRES_DSN`。前者指向可写的 `native_audit` 测试库，后者指向 PostgreSQL 的 postgres 库并使用 `native_audit` schema。测试会重置该专用 schema 内的 fixture，勿指向业务环境。MySQL 前镜像回滚集成测试另使用 `YEARING_TEST_DSN` 的 demo 库。
+
+OSC 故障专项设置 `YEARNING_OSC_TEST_DSN`，账号须能创建和删除独立测试库。`go test ./internal/osc -count=1` 会创建随机 `pv009_*` 库，在专用源上实际执行 gh-ost、进程退出、双向网络分区、丢弃 MySQL 切表 OK 包、持久化失败和接管竞争，并清理各用例自建库。不可指向生产实例。
+
+共享资源故障测试同样读取 `YEARNING_OSC_TEST_DSN`，在独立 `pv008_*` 库验证 owner 竞争、正常/强制退出、控制链路 TCP 分区及状态写入失败。`YEARNING_NATIVE_POSTGRES_DSN` 用于双 owner 连接预算测试，保持 `max_connections=40`；`YEARNING_POSTGRES_VALIDATION` 指向受保护的专用 PostgreSQL 测试配置，供慢客户端、大结果、真实锁等待取消及 10/50/100/200 客户端负载测试使用。Linux 可对上述包运行 `go test -race`；主程序 race 编译需先构建并复制前端资源到 `src/service/dist`。
+
+真实容量入口为 `go test ./internal/server -run '^TestPV008' -v -count=1`，需同时配置真实 SQL 环境及上述 OSC 测试 DSN。PostgreSQL 用例要求原规格 `max_connections=40`，验证跨池 socket 上限、10/50/100/200 客户端受控拒绝、慢上传/响应、大结果及锁等待取消；OSC 用例验证后台持续占用、同源原生变更拒绝和取消释放。共享控制库和主程序持久队列另有真实故障与部署入口测试，见[并发治理指南](../docs/engine-refactor/concurrency-design.md)。隔离环境容量测试不构成生产吞吐或任意数据形态的内存保证。

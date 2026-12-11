@@ -1,4 +1,10 @@
 export default {
+  'order.evidence.title': '审核证据与元数据快照',
+  'order.evidence.notice':
+    'UNKNOWN 表示事实尚未确认，按规则级别处理。最终元数据为变更成功后的预计状态，执行前会重新探测；计划不代表实际影响数量。',
+  'order.queue.unknown': '结果待核对',
+  'order.queue.blocked': '执行被阻止',
+  'order.queue.waiting': '排队中',
   'order.example.label': '含示例数据，需 DBA 补充真实 SQL',
   'order.example.tips':
     '示例 SQL 不会执行。审批通过后由 DBA 补充真实数据，重新检测、审批，再人工执行。',

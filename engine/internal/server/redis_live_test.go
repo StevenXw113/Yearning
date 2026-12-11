@@ -216,6 +216,38 @@ func TestRedisLiveIntegration(t *testing.T) {
 		}
 	}
 
+	t.Run("StringPreviewPaginationUsesSelectedDB", func(t *testing.T) {
+		k := key(t, "preview:string")
+		values := map[int]string{0: "short", 2: strings.Repeat("x", 4096) + "tail"}
+		for db, value := range values {
+			if err := clients[db].Set(ctx, k, value, time.Minute).Err(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tc := range []struct {
+			db           int
+			cursor, want string
+			more         bool
+		}{
+			{0, "", values[0], false},
+			{2, "", values[2][:4096], true},
+			{2, "4096", "tail", false},
+		} {
+			reply := e.Source(ctx, &api.SourceRequest{
+				Version: api.DataSourceContractVersion, Operation: api.SourcePreview,
+				Source: source, Actor: "preview-fixture", RuleSet: rules(0),
+				Inspect: api.ObjectRequest{Database: "db" + strconv.Itoa(tc.db), Object: k, Tab: "preview", Cursor: tc.cursor},
+			})
+			if !reply.Ok || reply.Detail == nil || len(reply.Detail.Rows) != 1 {
+				t.Fatalf("DB %d preview failed: %+v", tc.db, reply)
+			}
+			detail := reply.Detail
+			if detail.Rows[0]["value"] != tc.want || detail.More != tc.more || (tc.more && detail.Cursor != "4096") {
+				t.Fatalf("DB %d cursor %q returned incorrect preview or continuation", tc.db, tc.cursor)
+			}
+		}
+	})
+
 	t.Run("MSETCheckEstimateAndConfirmedNoOp", func(t *testing.T) {
 		first, second := key(t, "mset:first"), key(t, "mset:second")
 		command := fmt.Sprintf("MSET %s one %s two", first, second)

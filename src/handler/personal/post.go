@@ -60,19 +60,7 @@ func sqlOrderPost(c yee.Context) (err error) {
 	if !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: order.Type, SourceId: order.SourceId, WorkId: order.WorkId}) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf(i18n.DefaultLang.Load(i18n.ER_USER_NO_PERMISSION), user, order.SourceId)))
 	}
-	// 提交时先做硬保底校验（不读规则集、不依赖引擎在线），别等审批完才发现内容不合规；
-	// 完整规则集审核在申请页「检测」与执行前复检两处由引擎完成。硬保底已收敛到 dbengine。
-	if order.Type == vars.DML || order.Type == vars.DDL {
-		var src model.CoreDataSource
-		model.DB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&src)
-		if err := dbengine.For(src.DBType).ValidateChange(&src, order.SQL); err != nil {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-		}
-		if err := markDBAApproval(order, src.DBType); err != nil {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-		}
-	}
-	step, err := wrapperPostOrderInfo(order, c)
+	_, err = wrapperPostOrderInfo(order, c)
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
@@ -83,12 +71,8 @@ func sqlOrderPost(c yee.Context) (err error) {
 		c.Logger().Error(err.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	// 邮件推送 / autoTask 是外部副作用，不参与事务回滚，放在提交之后
+	// 提交通知在持久工单与自动执行意图提交后发送。
 	pusher.NewMessagePusher(order.WorkId).Order().OrderBuild(pusher.SummitStatus).Push()
-
-	if order.Type == vars.DML {
-		goAutoTask(order, step)
-	}
 
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_POST_SUCCESS)))
 }
@@ -116,7 +100,10 @@ func persistSQLOrder(tx *gorm.DB, order *model.CoreSqlOrder, user string) error 
 	}).Error; err != nil {
 		return err
 	}
-	return insertOrderRelevants(tx, order.WorkId, order.Relevant)
+	if err := insertOrderRelevants(tx, order.WorkId, order.Relevant); err != nil {
+		return err
+	}
+	return queueAutoTask(tx, order, order.QueueStep)
 }
 
 func wrapperPostOrderInfo(order *model.CoreSqlOrder, y yee.Context) (length int, err error) {
@@ -124,6 +111,11 @@ func wrapperPostOrderInfo(order *model.CoreSqlOrder, y yee.Context) (length int,
 }
 
 func prepareSQLOrder(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context) (length int, err error) {
+	order.QueueState, order.QueueReason, order.QueueActor, order.QueueOwner, order.QueueHash, order.QueueAfter = "", "", "", "", "", ""
+	order.QueueAt, order.QueueLimit, order.QueueStep = 0, 0, 0
+	if order.Type != vars.DDL && order.Type != vars.DML {
+		return 0, errors.New("变更工单类型必须为 DDL 或 DML")
+	}
 	var from model.CoreWorkflowTpl
 	var flowId model.CoreDataSource
 	var step []flow.Tpl
@@ -134,6 +126,18 @@ func prepareSQLOrder(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context) (len
 		return 0, err
 	}
 	if err := audit.ValidateDDLMethod(order, &flowId); err != nil {
+		return 0, err
+	}
+	if order.NeedsDBAInput {
+		if err := dbengine.For(flowId.DBType).ValidateChange(&flowId, order.SQL, order.Type); err != nil {
+			return 0, err
+		}
+	} else {
+		if err := audit.CheckChange(y.Request().Context(), order, &flowId); err != nil {
+			return 0, err
+		}
+	}
+	if err := markDBAApproval(order, flowId.DBType); err != nil {
 		return 0, err
 	}
 	if order.DDLMethod == "" {
@@ -180,6 +184,7 @@ func prepareSQLOrder(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context) (len
 	}
 	order.Relevant = factory.JsonStringify(relevant)
 	order.File = sanitizeFileName(order.File)
+	order.QueueStep = len(step)
 	return len(step), nil
 }
 

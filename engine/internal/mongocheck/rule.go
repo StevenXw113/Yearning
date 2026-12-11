@@ -1,6 +1,9 @@
 package mongocheck
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Category 规则类别：决定文档归类与默认级别（安全类必须 error，由 archguard 护栏强制）
 type Category string
@@ -47,6 +50,10 @@ const (
 
 // Finding 一条命中的规则
 type Finding struct {
+	Category            Category
+	Status              string
+	Reason              string
+	Evidence            json.RawMessage
 	Rule                string // 规则名，供前端与 RuleLevels 使用
 	RuleID              string // 稳定规则 ID（mongo.*）
 	Level               Level  // 拦截 / 提示 / 观察
@@ -128,7 +135,7 @@ func applies(r Rule, mode Mode) bool {
 // Blocked 返回第一条拦截级（error）命中；没有则返回 nil（warn / observe 不阻断）
 func Blocked(findings []Finding) *Finding {
 	for i := range findings {
-		if findings[i].Level == LevelError {
+		if findings[i].Level == LevelError && findings[i].Status != "PASS" && findings[i].Status != "NOT_APPLICABLE" {
 			return &findings[i]
 		}
 	}
@@ -139,6 +146,9 @@ func Blocked(findings []Finding) *Finding {
 func Severity(findings []Finding) int {
 	sev := 3
 	for _, f := range findings {
+		if f.Status == "PASS" || f.Status == "NOT_APPLICABLE" {
+			continue
+		}
 		if f.Level == LevelError {
 			return 1
 		}
@@ -153,6 +163,9 @@ func Severity(findings []Finding) int {
 func Messages(findings []Finding) string {
 	parts := make([]string, 0, len(findings))
 	for _, f := range findings {
+		if f.Status == "PASS" || f.Status == "NOT_APPLICABLE" {
+			continue
+		}
 		parts = append(parts, "["+string(f.Level)+"] "+f.Message)
 	}
 	return strings.Join(parts, "；")

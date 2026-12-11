@@ -44,7 +44,8 @@ type Order struct {
 }
 
 type Decision struct {
-	Allowed bool
+	Evidence *mongocheck.Evidence
+	Allowed  bool
 	// RequiresDBAApproval means the command hit a hard safety baseline. Such a
 	// command can only execute after a complete DBA approval is supplied.
 	RequiresDBAApproval bool
@@ -161,16 +162,30 @@ func (e *Engine) Query(ctx context.Context, input Input) (bson.M, error) {
 }
 
 func (e *Engine) auditAPI(ctx context.Context, input Input, rules *api.AuditRole, approval *api.DBAApproval) (Decision, error) {
-	_ = ctx
-	mode := input.Mode
-	if mode == "" {
-		mode = ModeWrite
+	mode := ModeWrite
+	if strings.EqualFold(strings.TrimSpace(string(input.Mode)), string(ModeQuery)) {
+		mode = ModeQuery
 	}
-	_, findings, err := mongocheck.Check(input.Command, mongocheck.ConfigFromAPI(rules, mode))
+	cfg := mongocheck.ConfigFromAPI(rules, mode)
+	_, findings, err := mongocheck.Check(input.Command, cfg)
 	if err != nil {
 		return Decision{Allowed: false, Error: err}, nil
 	}
+	cmd, _ := mongocheck.Parse(input.Command)
+	if mode == ModeQuery {
+		query, err := mongodb.QueryDocument(mustDocument(input.Command))
+		if err != nil {
+			return Decision{Error: err}, nil
+		}
+		cmd = mongocheck.FromDocument(query)
+	}
+	cfg.Runtime = mongocheck.Probe(ctx, e.client, input.Database, cmd)
+	_, findings, err = mongocheck.Check(input.Command, cfg)
+	if err != nil {
+		return Decision{Error: err}, nil
+	}
 	decision := dbaDecision(findings)
+	decision.Evidence = cfg.Runtime
 	if decision.RequiresDBAApproval && approvalValid(approval) {
 		findings = withoutDBAFindings(findings)
 		// 特批只豁免 DBA 硬底线；回传的 Findings 必须同步过滤，
@@ -182,6 +197,8 @@ func (e *Engine) auditAPI(ctx context.Context, input Input, rules *api.AuditRole
 	decision.Allowed = mongocheck.Blocked(findings) == nil
 	return decision, nil
 }
+
+func mustDocument(text string) bson.D { d, _ := mongoguard.Parse(text); return d }
 
 // RequiresDBAApproval is the public pre-flight check used by the main application.
 // It never imports engine/internal from the root module and returns the stable

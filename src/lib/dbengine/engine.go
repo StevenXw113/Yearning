@@ -14,7 +14,6 @@ package dbengine
 
 import (
 	"context"
-	"database/sql"
 
 	"Yearning-go/src/model"
 
@@ -24,28 +23,8 @@ import (
 
 // FieldInfo 表字段详情（前端「表结构」契约）。
 // gorm 列名与 MySQL SHOW FULL FIELDS 的输出对齐。
-type FieldInfo struct {
-	Field      string  `gorm:"Column:Field" json:"field"`
-	Type       string  `gorm:"Column:Type" json:"type"`
-	Collation  string  `gorm:"Column:Collation" json:"collation"`
-	Null       string  `gorm:"Column:Null" json:"null"`
-	Key        string  `gorm:"Column:Key" json:"key"`
-	Default    *string `gorm:"Column:Default" json:"default"`
-	Extra      string  `gorm:"Column:Extra" json:"extra"`
-	Privileges string  `gorm:"Column:Privileges" json:"privileges"`
-	Comment    string  `gorm:"Column:Comment" json:"comment"`
-}
-
-// IndexInfo 索引的一行（前端「索引」契约：一个索引多行）。
-// gorm 列名与 MySQL SHOW INDEX 的输出对齐。
-type IndexInfo struct {
-	Table      string `gorm:"Column:Table"`
-	NonUnique  int    `gorm:"Column:Non_unique"`
-	IndexName  string `gorm:"Column:Key_name"`
-	Seq        int    `gorm:"Column:Seq_in_index"`
-	ColumnName string `gorm:"Column:Column_name"`
-	IndexType  string `gorm:"Column:Index_type"`
-}
+type FieldInfo = api.FieldInfo
+type IndexInfo = api.IndexInfo
 
 // Flavor 查询页的执行通道：SQL 走 database/sql，MongoDB / Redis 走各自的命令执行器。
 type Flavor int
@@ -67,8 +46,6 @@ type RetryMode int
 const (
 	// RetryUnsupported 未注册策略时拒绝重试。
 	RetryUnsupported RetryMode = iota
-	// RetryByRemainingSQL 按已执行语句续跑剩余 SQL（MySQL）。
-	RetryByRemainingSQL
 	// RetryByEvidence 仅在全部执行记录均为 not_started 时重试完整命令。
 	RetryByEvidence
 )
@@ -143,19 +120,10 @@ type Engine interface {
 	Highlight(src *model.CoreDataSource, isField bool, db string) []map[string]string
 
 	// ---- 变更 ----
-	// ValidateChange 提交时的硬保底：不读规则集、不依赖引擎在线。
-	ValidateChange(src *model.CoreDataSource, sql string) error
+	// ValidateChange 校验命令及 DDL/DML 权限边界；完整规则审核由公共提单流程调用引擎。
+	ValidateChange(src *model.CoreDataSource, command string, orderType int) error
 
 	// ---- 执行 ----
 	// RequiresDBAApproval 该命令是否需要 DBA 特批。
 	RequiresDBAApproval(command string) (bool, error)
-	// SchemaSwitchSQL 会话切库语句（SQL 家族）。
-	SchemaSwitchSQL(schema string) (string, error)
-	// SQLDriver 该引擎在 database/sql 下的驱动名（仅 SQL 家族）。
-	SQLDriver() string
-	// OpenSQLQuery 打开查询连接池；口令来自持久化数据源，由实现解密。
-	OpenSQLQuery(ctx context.Context, src *model.CoreDataSource) (*sql.DB, error)
-	// BeginSQLQuery 在固定连接上准备查询环境。返回 nil 事务时直接使用该连接；
-	// 返回事务时调用方必须 Rollback，并在查询结束后丢弃固定连接。
-	BeginSQLQuery(ctx context.Context, conn *sql.Conn, schema string, rules ...*api.AuditRole) (*sql.Tx, error)
 }

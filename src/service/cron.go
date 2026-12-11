@@ -5,11 +5,11 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
+	"context"
 	"fmt"
 	"github.com/cookieY/yee/logger"
 	"github.com/robfig/cron/v3"
 	"log/slog"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -47,34 +47,13 @@ func cronTabDelayOrder() {
 		// delay 为 'YYYY-MM-DD HH:MM' 到点即执行；delay='manual' 是人工执行、
 		// 'handled' 是人工处理模式（DBA 自行处理），都必须排除
 		model.DB().Model(model.CoreSqlOrder{}).
-			Where("`status` =? AND needs_dba_input = false AND `delay` != 'none' AND `delay` != 'manual' AND `delay` != 'handled' AND `delay` <= ?", model.OrderStatusWaiting, now).
-			Find(&orders)
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, 4)
+			Where("queue_state = '' AND `status` =? AND needs_dba_input = false AND `delay` != '' AND `delay` != 'none' AND `delay` != 'manual' AND `delay` != 'handled' AND `delay` <= ?", model.OrderStatusWaiting, now).
+			Order("delay, id").Limit(128).Find(&orders)
 		for _, o := range orders {
-			// 原子抢占(status 5→3)，防止与人工执行/重复触发并发；仅当抢占成功才执行。
-			// 抢占必须在 goroutine 内做：串行抢占+并发执行会让「抢到但还没跑」的
-			// 工单在慢工单占满信号量时被饿死在待执行队列里。
-			if !audit.ClaimExecution(&o, model.OrderStatusWaiting) {
-				continue
+			if err := audit.QueueOrder(&o, "DelayScheduler", 0, "", model.OrderStatusWaiting); err != nil {
+				slog.Error("scheduled_order_enqueue_failed", "order_id", o.WorkId)
 			}
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(order model.CoreSqlOrder) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				// ExecuteWorkOrder 可能返回 oscAsync=true（gh-ost 后台执行，收尾在其 goroutine），
-				// 此时这里不能再动状态
-				oscAsync, execErr := audit.ExecuteWorkOrder(&order, "DelayScheduler")
-				if execErr != nil {
-					slog.Error("scheduled_order_execution_failed", "order_id", order.WorkId)
-				}
-				if !oscAsync {
-					audit.FinalizeExecution(order.WorkId, execErr)
-				}
-			}(o)
 		}
-		wg.Wait()
 	}); err != nil {
 		logger.DefaultLogger.Error(err)
 	}
@@ -88,8 +67,7 @@ func cronTabDelayOrder() {
 // 安全前提：
 //   - 单实例互斥（instancelock）保证本进程是唯一主实例——没有它，本 cron 会
 //     把其他实例正在执行的工单误杀；
-//   - gh-ost 仍在本进程运行的工单豁免（IsOSCRunning）：大表在线变更跑数小时
-//     是常态，它们有自己的收尾 goroutine；
+//   - gh-ost 工单由持久任务日志对账，全部排除；本地轮询句柄不能证明远端存活；
 //   - 状态迁移带 status=3 守卫：与收尾竞态时（刚好跑完）最多漏一次自愈，不会误改。
 //
 // SelfHealHours=0 关闭（默认 6 小时）。
@@ -108,7 +86,7 @@ func cronTabSelfHeal() {
 		var orders []model.CoreSqlOrder
 		// 只取所需列:整行会拖出 SQL/OSCInfo 等 longtext 大列
 		model.DB().Model(model.CoreSqlOrder{}).Select("work_id", "status", "execute_time").
-			Where("`status` =? AND `execute_time` != '' AND `execute_time` <= ?", model.OrderStatusExecuting, cutoff).
+			Where("`status` =? AND ddl_method != ? AND `execute_time` != '' AND `execute_time` <= ?", model.OrderStatusExecuting, model.DDLMethodGhost, cutoff).
 			Find(&orders)
 		for _, o := range orders {
 			if audit.IsOSCRunning(o.WorkId) {
@@ -133,6 +111,17 @@ func cronTabSelfHeal() {
 		logger.DefaultLogger.Error(err)
 	}
 	crontab.Start()
+}
+
+func reconcileOSC() {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		if err := audit.ReconcileOSC(ctx); err != nil {
+			slog.Error("osc_reconcile_failed")
+		}
+		cancel()
+		time.Sleep(10 * time.Second)
+	}
 }
 
 func cronTabMaskQuery() {

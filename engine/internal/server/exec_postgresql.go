@@ -2,13 +2,12 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"engine/dba"
 	"engine/internal/postgrescheck"
 	"engine/postgresconn"
 	"engine/queryguard"
+	"engine/sqlpool"
 	"errors"
 	"fmt"
 	"math"
@@ -24,7 +23,7 @@ import (
 
 // connectPostgreSQL uses the same explicit connection configuration as the app.
 // The caller must close its lease after all operations complete.
-func connectPostgreSQL(ctx context.Context, s *api.DataSource, schema string) (*pooledDB, error) {
+func connectPostgreSQL(ctx context.Context, s *api.DataSource, schema string) (*sqlpool.Lease, error) {
 	if s == nil {
 		return nil, fmt.Errorf("PostgreSQL datasource is required")
 	}
@@ -33,13 +32,7 @@ func connectPostgreSQL(ctx context.Context, s *api.DataSource, schema string) (*
 	}
 	c := s.Connection.Postgres
 	config := postgresconn.Config{Address: c.Address, Port: c.Port, Database: c.Database, SSLMode: c.SSLMode, Username: s.Username, Password: s.Password, Schema: schema, CA: s.Ca, Cert: s.Cert, Key: s.Key}
-	encoded, err := json.Marshal(config)
-	if err != nil {
-		return nil, err
-	}
-	digest := sha256.Sum256(encoded)
-	key := fmt.Sprintf("postgres|%x", digest)
-	return execPools.acquire(key, func() (*sql.DB, error) { return postgresconn.Open(ctx, config) })
+	return postgresconn.Acquire(ctx, config)
 }
 
 // PostgreSQL owns transaction grouping and outcome evidence. User transaction

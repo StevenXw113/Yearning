@@ -1,7 +1,6 @@
 package calls
 
 import (
-	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/model"
 	"errors"
@@ -15,9 +14,20 @@ func DataSourceToAPI(source *model.CoreDataSource) (*api.DataSource, error) {
 	if source == nil {
 		return nil, errors.New("数据源为空")
 	}
-	adapter := dbengine.For(source.DBType)
-	if err := adapter.ValidateConnection(source); err != nil {
-		return nil, err
+	descriptor, ok := api.EngineByDBType(source.DBType)
+	if !ok {
+		return nil, errors.New("未注册的数据源类型")
+	}
+	// Validate the common transport shape without opening a native connection.
+	switch descriptor.Kind {
+	case "mongodb", "redis", "postgres":
+		if err := source.Connection.Validate(descriptor.Kind); err != nil {
+			return nil, err
+		}
+	default:
+		if source.Connection != nil {
+			return nil, errors.New("该数据源类型不支持 connection 配置")
+		}
 	}
 	password := ""
 	if source.Password != "" {
@@ -27,8 +37,9 @@ func DataSourceToAPI(source *model.CoreDataSource) (*api.DataSource, error) {
 		}
 	}
 	return &api.DataSource{
+		ExcludeDbList: source.ExcludeDbList, InsulateWordList: source.InsulateWordList,
 		Production: source.IsProduction || source.EnvironmentTag == "production",
-		SourceID:   source.SourceId, Connection: source.Connection, Kind: adapter.Kind(),
+		SourceID:   source.SourceId, Connection: source.Connection, Kind: descriptor.Kind,
 		Ip: source.IP, Port: int32(source.Port), Username: source.Username, Password: password,
 		Ca: source.CAFile, Cert: source.Cert, Key: source.KeyFile, AuthDb: source.AuthDatabase,
 	}, nil

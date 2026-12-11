@@ -3,11 +3,9 @@ package personal
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/lib/pusher"
-	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"fmt"
 	"github.com/cookieY/yee"
@@ -63,15 +61,6 @@ func BatchOrderPost(c yee.Context) (err error) {
 		if !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: req.Type, SourceId: item.SourceId}) {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf(i18n.DefaultLang.Load(i18n.ER_USER_NO_PERMISSION), user, item.SourceId)))
 		}
-		// 命令式数据源（MongoDB / Redis）整批预检时就做硬保底校验，定位到第几条明细
-		var src model.CoreDataSource
-		if req.Type == vars.DML || req.Type == vars.DDL {
-			model.DB().Model(model.CoreDataSource{}).Where("source_id =?", item.SourceId).First(&src)
-			if err := dbengine.For(src.DBType).ValidateChange(&src, item.SQL); err != nil {
-				return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("第 %d 条明细: %v", i+1, err)))
-			}
-
-		}
 		order := &model.CoreSqlOrder{
 			NeedsDBAInput: item.NeedsDBAInput,
 			DDLMethod:     item.DDLMethod,
@@ -87,11 +76,6 @@ func BatchOrderPost(c yee.Context) (err error) {
 			SQL:           item.SQL,
 		}
 
-		if req.Type == vars.DML || req.Type == vars.DDL {
-			if err := markDBAApproval(order, src.DBType); err != nil {
-				return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("第 %d 条明细: %v", i+1, err)))
-			}
-		}
 		step, werr := wrapperPostOrderInfo(order, c)
 		if werr != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("第 %d 条明细: %v", i+1, werr)))
@@ -134,6 +118,9 @@ func BatchOrderPost(c yee.Context) (err error) {
 			if err := insertOrderRelevants(tx, order.WorkId, order.Relevant); err != nil {
 				return err
 			}
+			if err := queueAutoTask(tx, order, steps[i]); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -141,11 +128,8 @@ func BatchOrderPost(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	// 事务外：推送 / autoTask 是外部副作用，不参与回滚；顺序保持提交顺序
-	for i, order := range orders {
+	for _, order := range orders {
 		pusher.NewMessagePusher(order.WorkId).Order().OrderBuild(pusher.SummitStatus).Push()
-		if order.Type == vars.DML {
-			goAutoTask(order, steps[i])
-		}
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(projectNo))
 }

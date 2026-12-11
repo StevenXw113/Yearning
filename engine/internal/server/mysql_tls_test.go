@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"engine/sqlpool"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,7 +91,7 @@ func TestMySQLTLSRejectsPartialAndMalformedCertificates(t *testing.T) {
 func TestMySQLTLSPoolConcurrentReuse(t *testing.T) {
 	_, _, clientCert, clientKey, ca := genTLSArtifacts(t, t.TempDir())
 	src := &api.DataSource{Ip: "127.0.0.1", Port: 3306, Ca: string(mustRead(t, ca)), Cert: string(mustRead(t, clientCert)), Key: string(mustRead(t, clientKey))}
-	var pools [32]*pooledDB
+	var pools [32]*sqlpool.Lease
 	var workers sync.WaitGroup
 	for i := range pools {
 		workers.Go(func() {

@@ -116,6 +116,15 @@ func TestPermissionLiveRevocationAcrossServices(t *testing.T) {
 	if err := admin.Exec("CREATE DATABASE `" + database + "`").Error; err != nil {
 		t.Fatal("isolated metadata fixture creation failed")
 	}
+
+	t.Cleanup(func() {
+		if os.Getenv("YEARNING_KEEP_TEST_DATA") != "1" {
+			if err := admin.Exec("DROP DATABASE IF EXISTS `" + database + "`").Error; err != nil {
+				t.Errorf("isolated metadata cleanup failed: %v", err)
+			}
+		}
+	})
+
 	cfg.DBName = database
 	db, err := gorm.Open(mysql.New(mysql.Config{DSN: cfg.FormatDSN()}), &gorm.Config{})
 	if err != nil {
@@ -154,5 +163,5 @@ func TestPermissionLiveRevocationAcrossServices(t *testing.T) {
 	if first.Equal(control) {
 		t.Fatal("metadata outage accepted an old grant")
 	}
-	t.Logf("retained isolated authorization fixture: %s", database)
+	t.Logf("isolated authorization fixture: %s", database)
 }

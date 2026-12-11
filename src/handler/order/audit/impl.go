@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"engine/api"
 	"engine/dba"
+	"engine/governance"
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
@@ -31,8 +32,9 @@ type workOrderExecutor interface {
 }
 
 var (
-	workOrderDB     = model.DB
-	workOrderClient = func() (workOrderExecutor, error) { return calls.Client() }
+	workOrderPermission = hasExecutionPermission
+	workOrderDB         = model.DB
+	workOrderClient     = func() (workOrderExecutor, error) { return calls.Client() }
 )
 
 type Confirm struct {
@@ -76,13 +78,23 @@ func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
 		return false
 	}
 	// DBA 特批条件同时写进 UPDATE 谓词，避免内存快照过期导致审批与执行竞态。
-	res := workOrderDB().Model(&model.CoreSqlOrder{}).
+	query := workOrderDB().Model(&model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", order.WorkId, from).
-		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", order.SQLRevision).
-		Updates(map[string]interface{}{
-			"status":       model.OrderStatusExecuting,
-			"execute_time": time.Now().Format("2006-01-02 15:04"),
-		})
+		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", order.SQLRevision)
+	updates := map[string]interface{}{
+		"status":       model.OrderStatusExecuting,
+		"execute_time": time.Now().Format("2006-01-02 15:04"),
+	}
+	if order.QueueOwner != "" {
+		query = query.Where("queue_state = 'claimed' AND queue_owner = ? AND queue_hash = ?", order.QueueOwner, orderFingerprint(order))
+		updates["queue_state"], updates["queue_reason"] = "running", "正在执行"
+	} else {
+		query = query.Where("queue_state NOT IN ?", []string{"queued", "claimed", "running", "unknown", "cancelling"})
+	}
+	if order.BatchId != "" {
+		query = query.Where("NOT EXISTS (SELECT 1 FROM (SELECT id, batch_id, status FROM core_sql_orders) AS preceding WHERE preceding.batch_id = ? AND preceding.id < ? AND preceding.status <> ?)", order.BatchId, order.ID, model.OrderStatusFinished)
+	}
+	res := query.Updates(updates)
 	return res.Error == nil && res.RowsAffected == 1
 }
 
@@ -113,20 +125,68 @@ func FinalizeExecution(workId string, execErr error) {
 	if execErr != nil {
 		status = model.OrderStatusFailed
 	}
-	result := workOrderDB().Model(&model.CoreSqlOrder{}).
-		Where("work_id =? AND `status` =?", workId, model.OrderStatusExecuting).
-		Updates(map[string]interface{}{"status": status})
-	if result.Error != nil {
+	err := workOrderDB().Transaction(func(tx *gorm.DB) error {
+		state, reason := "done", "执行已结束"
+		var unknown int64
+		if err := tx.Model(&model.CoreSqlRecord{}).Where("work_id = ? AND (execution_state = 'unknown' OR attempt_state = 'unknown')", workId).Count(&unknown).Error; err != nil {
+			return err
+		}
+		if unknown > 0 {
+			state, reason = "unknown", "执行结果待核对，禁止自动重放"
+			status = model.OrderStatusFailed
+		}
+		result := tx.Model(&model.CoreSqlOrder{}).Where("work_id =? AND `status` =?", workId, model.OrderStatusExecuting).Update("status", status)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		if err := tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND queue_state IN ?", workId, []string{"running", "claimed", "cancelling"}).Updates(map[string]any{"queue_state": state, "queue_reason": reason, "queue_owner": ""}).Error; err != nil {
+			return err
+		}
+		if status == model.OrderStatusFinished {
+			return tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND queue_actor = 'AutoTask Robot' AND queue_step > 0", workId).Update("current_step", gorm.Expr("queue_step")).Error
+		}
+		return nil
+	})
+	if err != nil {
 		metrics.AuditPersistenceFailuresTotal.Inc()
 		slog.Error("order_finalize_failed", "order_id", workId)
 	}
 }
 
-// executeClaimedOrder 抢占并执行。所有执行触发点（人工执行、末级审批立即执行、
-// 定时到期、批次执行）必须经过这里，绕开即失去防重复执行保护。
-// 返回 oscAsync=true 表示 gh-ost 已在后台启动（此时 err 必为 nil），调用方不得再动
-// 工单状态（收尾由 OSC 的后台 goroutine 完成），应向用户返回「已启动」类文案。
-func executeClaimedOrder(order *model.CoreSqlOrder, actor string, from ...int) (oscAsync bool, err error) {
+// executeClaimedOrder commits a durable intent for manual, final approval and
+// batch callers. A true result means queued; only the worker dispatches it.
+func executeClaimedOrder(order *model.CoreSqlOrder, actor string, from ...int) (bool, error) {
+	err := QueueOrder(order, actor, 0, "", from...)
+	return err == nil, err
+}
+
+// ExecuteAdmittedOrder is the shared manual, scheduled, batch and automatic gate.
+// Capacity is acquired before the guarded state change.
+func ExecuteAdmittedOrder(order *model.CoreSqlOrder, actor string, maxAffectRows uint32, from ...int) (oscAsync bool, err error) {
+	return executeAdmittedOrder(context.Background(), order, actor, maxAffectRows, from...)
+}
+
+func executeAdmittedOrder(ctx context.Context, order *model.CoreSqlOrder, actor string, maxAffectRows uint32, from ...int) (oscAsync bool, err error) {
+	release, err := admitOrderContext(ctx, order, actor)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if !oscAsync {
+			release()
+		}
+	}()
+
+	if actor != "DelayScheduler" && actor != "AutoTask Robot" && !workOrderPermission(order.WorkId, actor) {
+		return false, errors.New("工单操作权限已变化，禁止执行")
+	}
+	if (actor == "DelayScheduler" || actor == "AutoTask Robot") && !workOrderPermission(order.WorkId, order.Username) {
+		return false, errors.New("申请人的数据源权限已撤销，禁止自动执行")
+	}
+
 	if err := checkPreparedSQL(order); err != nil {
 		return false, err
 	}
@@ -139,7 +199,22 @@ func executeClaimedOrder(order *model.CoreSqlOrder, actor string, from ...int) (
 	if !claimExecution(order, from...) {
 		return false, errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_EXECUTING_CONFLICT))
 	}
-	oscAsync, err = ExecuteWorkOrder(order, actor)
+	oscAsync, err = executeWorkOrderContext(ctx, order, actor, maxAffectRows)
+	if !oscAsync && errors.Is(err, governance.ErrBusy) && order.QueueOwner != "" {
+		if waitErr := workOrderDB().Transaction(func(tx *gorm.DB) error {
+			var records []model.CoreSqlRecord
+			if err := tx.Where("work_id = ?", order.WorkId).Find(&records).Error; err != nil {
+				return err
+			}
+			if err := checkExecutionRecords(records); err != nil {
+				return err
+			}
+			result := tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND status = ? AND queue_owner = ?", order.WorkId, model.OrderStatusExecuting, order.QueueOwner).Updates(map[string]any{"status": model.OrderStatusWaiting, "queue_state": "queued", "queue_reason": "引擎资源繁忙，等待名额后重试；已确认未派发", "queue_after": time.Now().Add(time.Minute).Format("2006-01-02 15:04"), "queue_owner": ""})
+			return result.Error
+		}); waitErr == nil {
+			return false, err
+		}
+	}
 	if !oscAsync {
 		FinalizeExecution(order.WorkId, err)
 	}
@@ -180,7 +255,7 @@ func ExecuteOrder(u *Confirm, user string) common.Resp {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	if oscAsync {
-		return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_OSC_STARTED))
+		return common.SuccessPayLoadToMessage("已提交持久执行队列，等待原因见工单状态")
 	}
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_EXECUTE_STATE))
 }
@@ -213,7 +288,7 @@ func execContext() (context.Context, context.CancelFunc) {
 }
 
 // ExecuteWorkOrder 执行单个工单并落明细/回滚/流水（引擎 Exec 或 gh-ost 二选一）。
-// 非 MySQL 回复缺少 ExecutionState 时，即使旧 Ok/Status 表示成功，
+// 回复缺少 ExecutionState 时，即使旧 Ok/Status 表示成功，
 // 仍保存为 unknown 并返回待人工核对错误，后续自动执行、重试和跳过均拒绝。
 // 调用方（人工执行、末级审批立即执行、定时 cron、批次执行、autoTask）必须先完成
 // 状态校验与原子抢占（executeClaimedOrder / cron 的 5→3），本函数自身不动工单状态。
@@ -227,6 +302,10 @@ func ExecuteWorkOrder(order *model.CoreSqlOrder, actor string) (oscAsync bool, e
 // ExecuteWorkOrderWithLimit 保留自动任务的影响数限制；0 表示仅使用规则集上限。
 // SQL 执行器读取 Rules.MaxAffectRows，取两者中更严格的非零值；Mongo/Redis 保留自身规则。
 func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffectRows uint32) (oscAsync bool, err error) {
+	return executeWorkOrderContext(context.Background(), order, actor, maxAffectRows)
+}
+
+func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, actor string, maxAffectRows uint32) (oscAsync bool, err error) {
 	var source model.CoreDataSource
 	if order == nil || order.WorkId == "" {
 		return false, errors.New(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
@@ -304,22 +383,12 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}
 	policy := dbengine.For(source.DBType).Policy()
 
-	switch policy.Retry {
-	case dbengine.RetryByRemainingSQL:
-		var records []model.CoreSqlRecord
-		if err := workOrderDB().Where("work_id =?", order.WorkId).Find(&records).Error; err != nil {
-			return false, errors.New("工单执行记录读取失败，禁止派发")
-		}
-		if err := checkMySQLExecutionRecords(records); err != nil {
-			return false, err
-		}
-	case dbengine.RetryByEvidence:
-	default:
+	if policy.Retry != dbengine.RetryByEvidence {
 		return false, errors.New("数据源引擎未声明执行保护策略，禁止派发")
 	}
 	// gh-ost 仅按工单明确选择执行，失败时禁止改用原生执行。
 	if order.DDLMethod == model.DDLMethodGhost {
-		return RunOSC(order, &source, wireSource.Password, actor, rule)
+		return RunOSC(order, &source, actor, rule)
 	}
 
 	client, err := workOrderClient()
@@ -340,15 +409,14 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 		maxAffectRows > 0 && (wireRules.MaxAffectRows == 0 || maxAffectRows < wireRules.MaxAffectRows) {
 		wireRules.MaxAffectRows = maxAffectRows
 	}
-	var marker *model.CoreSqlRecord
-	if policy.Retry == dbengine.RetryByEvidence {
-		marker, err = prepareExecution(workOrderDB(), order, source.DBType, wireRules)
-		if err != nil {
-			return false, err
-		}
+	marker, err := prepareExecution(workOrderDB(), order, source.DBType, wireRules)
+	if err != nil {
+		return false, err
 	}
 	ctx, cancel := execContext()
 	defer cancel()
+	stop := context.AfterFunc(parent, cancel)
+	defer stop()
 	var dbaApproval *api.DBAApproval
 	if order.RequiresDBAApproval {
 		dbaApproval = &api.DBAApproval{
@@ -359,6 +427,7 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}
 	slog.Info("order_execution_started", "order_id", order.WorkId, "source_id", order.SourceId, "accepted", order.Status == model.OrderStatusExecuting)
 	rep, err := client.Exec(ctx, &api.ExecRequest{
+		Actor:         actor,
 		Authorization: authorization,
 		Order:         calls.OrderToAPI(order),
 		RuleSet:       wireRules,
@@ -385,6 +454,9 @@ func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffec
 	}
 	if rep == nil {
 		return false, execErr
+	}
+	if rep.ExecutionState == "not_started" && strings.Contains(rep.Error, governance.ErrBusy.Error()) {
+		execErr = errors.Join(execErr, governance.ErrBusy)
 	}
 
 	return false, execErr
@@ -438,16 +510,6 @@ func checkExecutionRecords(records []model.CoreSqlRecord) error {
 		}
 	}
 	return engine.CheckExecutionRetry(states)
-}
-
-// Structured MySQL records belong to OSC and cannot use legacy prefix retries.
-func checkMySQLExecutionRecords(records []model.CoreSqlRecord) error {
-	for _, record := range records {
-		if record.ExecutionState != "" || record.AttemptState != "" {
-			return errors.New("工单已有 OSC 执行记录，请人工核对，禁止自动重试或跳过")
-		}
-	}
-	return nil
 }
 
 func normalizedExecutionState(state string) string {
@@ -553,122 +615,27 @@ func persistExecution(db *gorm.DB, order *model.CoreSqlOrder, actor string, rep 
 	})
 }
 
-// remainingSQL 计算失败工单重试时应执行的剩余 SQL。
-// 前提：core_sql_records 里 state=「已执行」的记录按 id 升序，必然对应工单 SQL 被
-// 引擎拆分后的一个前缀（引擎逐条执行、首错即停；各执行器写入的 Record.Sql 都是
-// 原文的连续子串——SQL 引擎是去首尾空白/分号的切片，Mongo/Redis 是整段命令）。
-// 因此逐条在原文中**顺序**定位已执行语句，定位终点之后的原文即剩余部分；
-// 任意一条定位不到说明记录与工单内容对不上（如人工改库过），宁可拒绝重试也
-// 不能重复执行已生效的语句。
-func remainingSQL(sql string, executed []model.CoreSqlRecord) (string, error) {
-	// skipFailed=false:任意一条定位不到即拒绝(重试必须逐条对得上)
-	return remainingSQLScan(sql, executed, false)
-}
-
-// remainingSQLAfter 计算「跳过失败语句继续执行」时应执行的剩余 SQL。
-// 与 remainingSQL 的区别：失败语句视为已由人工处理（在库上修好或确认放弃），
-// 定位终点推进到最后一条记录（含失败记录）之后。
-
-// remainingSQLScan 逐条在原文中顺序定位记录语句,定位终点之后的原文即剩余部分。
-// skipFailed=false:定位不到即记录与工单内容对不上(如人工改库过),宁可拒绝重试也
-// 不能重复执行已生效的语句;skipFailed=true:同一语句可能有多条记录(先失败后重试
-// 成功),从当前位置向后找不到但在全文中存在的记录视为「已消费语句的重复记录」跳过,
-// 全文中都找不到才拒绝。
-func remainingSQLScan(sql string, records []model.CoreSqlRecord, skipFailed bool) (string, error) {
-	pos := 0
-	for _, rec := range records {
-		if rec.SQL == "" {
-			return "", errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_RETRY_MISMATCH))
-		}
-		idx := strings.Index(sql[pos:], rec.SQL)
-		if idx < 0 {
-			if skipFailed && strings.Contains(sql, rec.SQL) {
-				continue // 重复记录：该语句此前已定位过（如先失败、重试后成功的两次记录）
-			}
-			return "", errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_RETRY_MISMATCH))
-		}
-		pos += idx + len(rec.SQL)
-	}
-	// 引擎记录的语句文本不带结尾分号，剩余部分要先跳过语句分隔符再判空，
-	// 否则「update a;update b;」匹配完 a 后剩余是「;update b;」
-	remain := strings.TrimSpace(sql[pos:])
-	remain = strings.TrimSpace(strings.TrimLeft(remain, ";"))
-	if remain == "" {
-		if skipFailed {
-			return "", errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_SKIP_EMPTY))
-		}
-		return "", errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_RETRY_ALL_EXECUTED))
-	}
-	return remain, nil
-}
-
-// remainingSQLAfter 计算「跳过失败语句继续执行」时应执行的剩余 SQL。
-// 与 remainingSQL 的区别：失败语句视为已由人工处理（在库上修好或确认放弃），
-// 定位终点推进到最后一条记录（含失败记录）之后。
-// 同一语句可能有多条记录（先失败后重试成功），顺序定位时从当前位置向后找不到、
-// 但在全文中存在的记录视为「已消费语句的重复记录」跳过；全文中都找不到才是
-// 记录与工单内容不匹配，必须拒绝。
-func remainingSQLAfter(sql string, records []model.CoreSqlRecord) (string, error) {
-	pos := 0
-	for _, rec := range records {
-		if rec.SQL == "" {
-			return "", errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_RETRY_MISMATCH))
-		}
-		idx := strings.Index(sql[pos:], rec.SQL)
-		if idx < 0 {
-			if strings.Contains(sql, rec.SQL) {
-				continue // 重复记录：该语句此前已定位过（如先失败、重试后成功的两次记录）
-			}
-			return "", errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_RETRY_MISMATCH))
-		}
-		pos += idx + len(rec.SQL)
-	}
-	remain := strings.TrimSpace(sql[pos:])
-	remain = strings.TrimSpace(strings.TrimLeft(remain, ";"))
-	if remain == "" {
-		return "", errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_SKIP_EMPTY))
-	}
-	return remain, nil
-}
-
-// Evidence-based retries retain the complete command: no statement was started.
-func retryExecutionSQL(db *gorm.DB, order *model.CoreSqlOrder, skip bool) (string, error) {
+// retryExecutionSQL requires proof that the entire attempt never started.
+func retryExecutionSQL(db *gorm.DB, order *model.CoreSqlOrder, _ bool) (string, error) {
 	var source model.CoreDataSource
 	if err := db.Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
 		return "", err
+	}
+	if dbengine.For(source.DBType).Policy().Retry != dbengine.RetryByEvidence {
+		return "", errors.New("数据源引擎不支持自动重试或跳过")
 	}
 	var records []model.CoreSqlRecord
 	if err := db.Where("work_id =?", order.WorkId).Order("id asc").Find(&records).Error; err != nil {
 		return "", err
 	}
-	switch dbengine.For(source.DBType).Policy().Retry {
-	case dbengine.RetryByEvidence:
-		if err := checkExecutionRecords(records); err != nil {
-			return "", err
-		}
-		return order.SQL, nil
-	case dbengine.RetryByRemainingSQL:
-	default:
-		return "", errors.New("数据源引擎不支持自动重试或跳过")
-	}
-	if err := checkMySQLExecutionRecords(records); err != nil {
+	if err := checkExecutionRecords(records); err != nil {
 		return "", err
 	}
-	if skip {
-		return remainingSQLAfter(order.SQL, records)
-	}
-	executed := make([]model.CoreSqlRecord, 0, len(records))
-	for _, r := range records {
-		if r.State == "已执行" {
-			executed = append(executed, r)
-		}
-	}
-	return remainingSQL(order.SQL, executed)
+	return order.SQL, nil
 }
 
-// SkipAndContinue 数据订正场景的人工介入路径：执行中断后，人工已在数据库侧处理完
-// 失败语句（或确认放弃），从这里**跳过它继续执行后续语句**——与「重试」（把失败
-// 语句再跑一遍）互补。共用抢占(4→3)/收尾闸门与重试预览的定位逻辑。
+// SkipAndContinue 仅在整个工单明确未开始执行时重新派发完整命令。
+// 已发送或结果未知的语句必须人工核对并另行提单，不按 SQL 文本推断可跳过部分。
 func SkipAndContinue(u *Confirm, user string) common.Resp {
 	var order model.CoreSqlOrder
 	workOrderDB().Where("work_id =?", u.WorkId).First(&order)
@@ -702,14 +669,13 @@ func SkipAndContinue(u *Confirm, user string) common.Resp {
 		Action:   i18n.DefaultLang.Load(i18n.ORDER_SKIP_MESSAGE),
 	})
 	if oscAsync {
-		return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_OSC_STARTED))
+		return common.SuccessPayLoadToMessage("已提交持久执行队列，等待原因见工单状态")
 	}
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_EXECUTE_STATE))
 }
 
-// RetryOrder 失败工单重试：不新建工单，直接对 status=4 的工单重执**未成功执行过的
-// 语句**（见 remainingSQL），已生效的语句不会重复落库。抢占走 4→3，与其它执行
-// 触发点共用防重复闸门；OSC 接管的工单重试即重新走 gh-ost（其自带影子表清理）。
+// RetryOrder 仅在所有执行证据均为 not_started 时重新派发完整命令。
+// 抢占与其它入口共用防重复闸门；unknown、历史记录或 OSC 记录均不允许自动续跑。
 func RetryOrder(u *Confirm, user string) common.Resp {
 	var order model.CoreSqlOrder
 	workOrderDB().Where("work_id =?", u.WorkId).First(&order)
@@ -744,7 +710,7 @@ func RetryOrder(u *Confirm, user string) common.Resp {
 		Action:   i18n.DefaultLang.Load(i18n.ORDER_RETRY_MESSAGE),
 	})
 	if oscAsync {
-		return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_OSC_STARTED))
+		return common.SuccessPayLoadToMessage("已提交持久执行队列，等待原因见工单状态")
 	}
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_EXECUTE_STATE))
 }
@@ -866,8 +832,10 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 				// 处理后用「标记完成」收口）
 				return waitingOrConflict(req.WorkId, i18n.ORDER_AGREE_WAIT_HANDLED)
 			case od.Delay != "" && od.Delay != "none":
-				// 定时执行：等延迟调度 cron 到点触发
-				return waitingOrConflict(req.WorkId, i18n.ORDER_AGREE_STATE)
+				if err := QueueOrder(&od, user, 0, od.Delay, model.OrderStatusAuditing); err != nil {
+					return common.ERR_COMMON_MESSAGE(err)
+				}
+				return common.SuccessPayLoadToMessage("已提交持久定时执行队列")
 			case model.GloOther.Load().ManualExecute:
 				return waitingOrConflict(req.WorkId, i18n.ORDER_AGREE_WAIT_MANUAL)
 			}
@@ -878,7 +846,7 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 				return common.ERR_COMMON_MESSAGE(err)
 			}
 			if oscAsync {
-				return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_OSC_STARTED))
+				return common.SuccessPayLoadToMessage("已提交持久执行队列，等待原因见工单状态")
 			}
 			return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_EXECUTE_STATE))
 		}
@@ -965,6 +933,17 @@ func delayKill(workId string) (string, bool) {
 // hasOrderPermission 判断用户是否有权操作该工单
 func hasOrderPermission(workId, user string) bool {
 	return common.IsOrderRelated(workId, user)
+}
+
+func hasExecutionPermission(workID, user string) bool {
+	if !hasOrderPermission(workID, user) {
+		return false
+	}
+	var order model.CoreSqlOrder
+	if err := workOrderDB().Select("source_id,type").Where("work_id = ?", workID).First(&order).Error; err != nil {
+		return false
+	}
+	return permission.NewPermissionService(workOrderDB()).Equal(&permission.Control{User: user, Kind: order.Type, SourceId: order.SourceId})
 }
 
 // isNotIdempotent 校验当前用户是请求层级(req.Flag)的审批人，并返回下一层审批人与

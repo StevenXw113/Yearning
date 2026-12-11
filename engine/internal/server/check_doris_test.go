@@ -70,7 +70,7 @@ func TestCheckDorisMixedOrderRoutesPerStatement(t *testing.T) {
 	_, src := nativeTestDB(t, "mysql")
 	src.Kind = "doris"
 	sql := "INSERT INTO t (id) VALUES (1);\n" +
-		"CREATE TABLE `db`.`t2` (id INT) DISTRIBUTED BY HASH(id) BUCKETS 10 PROPERTIES(\"replication_num\" = \"1\")"
+		"CREATE TABLE `db`.`t2` (id INT) DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 10 PROPERTIES(\"replication_num\" = \"1\")"
 	req := dorisReq(sql)
 	req.Source, req.Schema = src, "native_audit"
 	rep, err := testEngine().Check(context.Background(), req)
@@ -80,8 +80,8 @@ func TestCheckDorisMixedOrderRoutesPerStatement(t *testing.T) {
 	if !rep.Ok {
 		t.Fatalf("混合工单应整体通过: %+v", rep)
 	}
-	if len(rep.Records) != 2 {
-		t.Fatalf("DML + DDL 应逐条出记录（2 条），got %d: %+v", len(rep.Records), rep.Records)
+	if len(rep.Records) != 3 || !rep.Records[2].RequiresDBAApproval || rep.Records[2].Level != 1 || rep.Records[2].RuleID != "doris.write.model" {
+		t.Fatalf("DML + DDL 应有两条语句记录及一条 DBA 特批记录: %+v", rep)
 	}
 	if strings.Contains(rep.Records[0].Error, "语法错误") {
 		t.Fatalf("DML 部分不应报语法错误: %+v", rep.Records[0])

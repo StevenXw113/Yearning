@@ -64,9 +64,12 @@ func BatchExecute(c yee.Context) (err error) {
 			break
 		}
 		if o.Status != 5 {
-			r.Msg = "已跳过（未到执行阶段或已终结）"
+			r.Msg = "批次已停止：前序工单尚未完成"
 			results = append(results, r)
-			continue
+			if o.Status == model.OrderStatusFinished {
+				continue
+			}
+			break
 		}
 		if err := ensureOrderDBARequirement(o); err != nil {
 			r.Ok = false
@@ -80,29 +83,20 @@ func BatchExecute(c yee.Context) (err error) {
 			results = append(results, r)
 			break
 		}
-		// 抢占失败时停止，不能在前序工单结果未知时执行后续依赖。
-		if !claimExecution(o, model.OrderStatusWaiting) {
-			r.Msg = "已跳过（并发执行或状态已变化）"
+		if o.QueueState == "queued" || o.QueueState == "claimed" {
+			r.Msg = "已在持久执行队列中"
 			results = append(results, r)
-			break
+			continue
 		}
-		oscAsync, err := ExecuteWorkOrder(o, user.Username)
+		_, err := executeClaimedOrder(o, user.Username, model.OrderStatusWaiting)
 		if err != nil {
-			FinalizeExecution(o.WorkId, err)
 			r.Ok = false
 			r.Msg = err.Error()
 			results = append(results, r)
 			// 失败即停：版本迭代的 SQL 往往存在前后依赖
 			break
 		}
-		if !oscAsync {
-			FinalizeExecution(o.WorkId, nil)
-		} else {
-			// OSC 在后台跑，等其完成后再触发批次，避免后续明细先于变更完成。
-			r.Msg = "gh-ost 已在后台启动，进度见该工单详情「执行进度」页签；完成后可继续执行批次"
-			results = append(results, r)
-			break
-		}
+		r.Msg = "已排队，等待前序工单完成后执行"
 		results = append(results, r)
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(results))

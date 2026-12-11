@@ -21,13 +21,13 @@ def main():
         ('redis-engine', 'engine-server', '^TestRedisLiveIntegration$'),
         ('redis-lua', 'engine-rediscmd', '^TestRedisLuaIntegration$'),
         ('redis-lost-ack', 'engine-rediscmd', '^TestRedisLostAcknowledgementLive$'),
-        ('redis-query', 'root-personal', '^TestRedisQueryIntegration$'),
+        ('redis-query', 'engine-datasource', '^TestRedisQueryIntegration$'),
         ('cluster-engine', 'engine-server', '^TestRedisClusterLiveIntegration$'),
-        ('cluster-metadata', 'root-model', '^TestRedisClusterMetadataLive$'),
-        ('cluster-query', 'root-personal', '^TestRedisClusterQueryLive$'),
+        ('cluster-metadata', 'engine-sourceconn', '^TestRedisClusterMetadataLive$'),
+        ('cluster-query', 'engine-datasource', '^TestRedisClusterQueryLive$'),
         ('mysql-audit', 'engine-server', '^TestNativeAudit$/^mysql$'),
         ('mysql-guard', 'engine-queryguard', '^TestQueryGuardLive$/^mysql$'),
-        ('mysql-masking', 'root-personal', '^TestQueryMaskingAndGuardLive$/^mysql$'),
+        ('mysql-masking', 'engine-datasource', '^TestQueryMaskingAndGuardLive$/^mysql$'),
     ]
     for _, name, _ in suites:
         if not (root / 'bin' / name).is_file():

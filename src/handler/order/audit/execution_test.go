@@ -7,7 +7,9 @@ import (
 	"engine/api"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 // A GORM boundary double: no SQL driver, network or database writes are used.
 // Transactions snapshot the durable rows so a failed result write retains the guard.
 type executionStore struct {
+	mu                                                              sync.Mutex
 	source                                                          model.CoreDataSource
 	order                                                           model.CoreSqlOrder
 	snapshotOrder                                                   model.CoreSqlOrder
@@ -52,19 +55,26 @@ func (*executionStore) QueryRowContext(context.Context, string, ...any) *sql.Row
 	panic("unexpected SQL")
 }
 func (s *executionStore) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, error) {
+	s.mu.Lock()
 	s.snapshotOrder = s.order
 	s.snapshotRecords = append([]model.CoreSqlRecord(nil), s.records...)
 	s.snapshotRollbacks = append([]model.CoreRollback(nil), s.rollbacks...)
-	return &executionTx{s}, nil
+	return &executionTx{executionStore: s}, nil
 }
 
-type executionTx struct{ *executionStore }
+type executionTx struct {
+	*executionStore
+	finished sync.Once
+}
 
-func (*executionTx) Commit() error { return nil }
+func (s *executionTx) Commit() error { s.finished.Do(s.mu.Unlock); return nil }
 func (s *executionTx) Rollback() error {
-	s.order = s.snapshotOrder
-	s.records = s.snapshotRecords
-	s.rollbacks = s.snapshotRollbacks
+	s.finished.Do(func() {
+		s.order = s.snapshotOrder
+		s.records = s.snapshotRecords
+		s.rollbacks = s.snapshotRollbacks
+		s.mu.Unlock()
+	})
 	return nil
 }
 
@@ -103,6 +113,22 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 			return
 		}
 		switch dest := tx.Statement.Dest.(type) {
+		case *model.CoreGlobalConfiguration:
+			dest.ID = 1
+		case *[]model.CoreSqlOrder:
+			*dest = nil
+			if s.order.QueueState == "queued" || s.order.QueueState == "claimed" || s.order.QueueState == "running" {
+				*dest = []model.CoreSqlOrder{s.order}
+			}
+		case *int64:
+			*dest = 0
+			if _, ok := tx.Statement.Model.(*model.CoreSqlRecord); ok {
+				for _, r := range s.records {
+					if r.ExecutionState == "unknown" || r.AttemptState == "unknown" {
+						*dest++
+					}
+				}
+			}
 		case *model.CoreDataSource:
 			*dest = s.source
 		case *model.CoreSqlOrder:
@@ -177,6 +203,11 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 			return
 		}
 		if values, ok := tx.Statement.Dest.(map[string]interface{}); ok {
+			for key, value := range values {
+				if field := tx.Statement.Schema.LookUpField(key); field != nil {
+					_ = field.Set(context.Background(), reflect.ValueOf(&s.order), value)
+				}
+			}
 			if status, ok := values["status"].(int); ok {
 				s.order.Status = uint(status)
 			}
@@ -204,9 +235,11 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 		t.Fatal(err)
 	}
 	oldDB, oldClient := workOrderDB, workOrderClient
+	oldPermission := workOrderPermission
+	workOrderPermission = func(string, string) bool { return true }
 	workOrderDB = func() *gorm.DB { return db }
 	workOrderClient = func() (workOrderExecutor, error) { return rpc, nil }
-	t.Cleanup(func() { workOrderDB, workOrderClient = oldDB, oldClient })
+	t.Cleanup(func() { workOrderDB, workOrderClient = oldDB, oldClient; workOrderPermission = oldPermission })
 	authorizeExecutionFixture(t, s)
 	return s
 }
@@ -275,6 +308,29 @@ func TestExecuteWorkOrderUnknownPreventsRedispatch(t *testing.T) {
 	}
 }
 
+func TestExecuteWorkOrderResponseLossAllEngines(t *testing.T) {
+	for _, kind := range []int{0, model.DBTypePostgreSQL, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypeDoris} {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) {
+			dispatches := 0
+			store := executionHarness(t, kind, executionRPC(func(context.Context, *api.ExecRequest) (*api.ExecReply, error) {
+				dispatches++
+				return nil, errors.New("response lost after real engine dispatch")
+			}))
+			for range 2 {
+				if _, err := ExecuteWorkOrder(&store.order, "fault_test"); err == nil {
+					t.Fatal("lost response reported success")
+				}
+			}
+			if dispatches != 1 {
+				t.Fatalf("lost response allowed duplicate execution: dispatches=%d", dispatches)
+			}
+			if len(store.records) != 1 || store.records[0].ExecutionState != "unknown" || store.records[0].AttemptState != "unknown" {
+				t.Fatal("lost response did not retain durable unknown guard")
+			}
+		})
+	}
+}
+
 func TestExecuteWorkOrderResultPersistenceFailureBlocksRetry(t *testing.T) {
 	calls := 0
 	store := executionHarness(t, model.DBTypeRedis, executionRPC(func(context.Context, *api.ExecRequest) (*api.ExecReply, error) {
@@ -298,7 +354,7 @@ func TestExecuteWorkOrderResultPersistenceFailureBlocksRetry(t *testing.T) {
 	}
 }
 
-func TestRetryAndSkipNonMySQLPolicy(t *testing.T) {
+func TestRetryAndSkipEvidencePolicy(t *testing.T) {
 	for _, action := range []struct {
 		name string
 		run  func(*Confirm, string) common.Resp
@@ -319,6 +375,9 @@ func TestRetryAndSkipNonMySQLPolicy(t *testing.T) {
 					store.nextID = 1
 				}
 				response := action.run(&Confirm{WorkId: store.order.WorkId}, "tester")
+				if store.order.QueueState == "queued" {
+					runQueuedOrder(context.Background(), store.order.ID)
+				}
 				want := 0
 				if state == "not_started" {
 					want = 1
@@ -408,35 +467,19 @@ func TestExecuteWorkOrderTransportFailureRetainsRecoveryPlan(t *testing.T) {
 	}
 }
 
-func TestExecuteWorkOrderMySQLCompatibility(t *testing.T) {
+func TestMySQLLegacyEvidenceCannotReplay(t *testing.T) {
 	for _, action := range []struct {
 		name string
 		run  func(*Confirm, string) common.Resp
 	}{{"retry", RetryOrder}, {"skip", SkipAndContinue}} {
 		t.Run(action.name, func(t *testing.T) {
-			calls := 0
-			store := executionHarness(t, 0, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-				calls++
-				if req.Order.Sql != "command two;" {
-					t.Fatalf("legacy remaining SQL changed: %q", req.Order.Sql)
-				}
-				return &api.ExecReply{Ok: true, Records: []*api.Record{{Sql: "command two", Status: "已执行", AffectRows: 12, Rollback: "undo second"}}, Rollback: []string{"undo binlog"}}, nil
-			}))
+			dispatches := 0
+			store := executionHarness(t, 0, executionRPC(func(context.Context, *api.ExecRequest) (*api.ExecReply, error) { dispatches++; return nil, nil }))
 			store.order.Status = model.OrderStatusFailed
 			store.records = []model.CoreSqlRecord{{ID: 1, SQL: "command one", State: "已执行"}}
-			store.nextID = 1
-			response := action.run(&Confirm{WorkId: store.order.WorkId}, "tester")
-			if calls != 1 || response.Code == 5555 {
-				t.Fatalf("MySQL retry rejected: calls=%d response=%+v", calls, response)
-			}
-			if len(store.records) != 2 || store.records[1].Affectrow != 12 || store.records[1].State != "已执行" {
-				t.Fatalf("legacy result changed: %+v", store.records)
-			}
-			if store.records[1].RuleVersion != 0 || len(store.records[1].RulesSnapshot) != 0 {
-				t.Fatalf("non-MySQL rule binding leaked into MySQL: %+v", store.records[1])
-			}
-			if len(store.rollbacks) != 2 || store.rollbacks[0].SQL != "undo second" || store.rollbacks[1].SQL != "undo binlog" {
-				t.Fatalf("legacy rollback changed: %+v", store.rollbacks)
+			action.run(&Confirm{WorkId: store.order.WorkId}, "tester")
+			if dispatches != 0 {
+				t.Fatal("legacy SQL text evidence allowed replay")
 			}
 		})
 	}
@@ -539,7 +582,7 @@ func TestExecuteWorkOrderLegacySQLReplyIsUnknown(t *testing.T) {
 }
 
 func TestExecuteWorkOrderReusesGuardAsFirstRecord(t *testing.T) {
-	for _, kind := range []int{model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypePostgreSQL, model.DBTypeDoris} {
+	for _, kind := range []int{0, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypePostgreSQL, model.DBTypeDoris} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
 			var store *executionStore
 			var guardID uint
@@ -602,6 +645,9 @@ func TestExecuteWorkOrderPreservesAttemptRetryEvidence(t *testing.T) {
 					RetryOrder(&Confirm{WorkId: store.order.WorkId}, "tester")
 				case "skip":
 					SkipAndContinue(&Confirm{WorkId: store.order.WorkId}, "tester")
+				}
+				if entry != "automatic" && store.order.QueueState == "queued" {
+					runQueuedOrder(context.Background(), store.order.ID)
 				}
 				want := 1
 				if state == "not_started" {

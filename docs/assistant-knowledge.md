@@ -1,6 +1,6 @@
 # 助手知识库与数据源覆盖
 
-更新日期：2026-12-08。指南和代码随同一版本发布，来源版本使用后端 Version。
+状态：现行知识与能力说明。更新日期：2026-12-10。指南和代码随同一版本发布，来源版本使用后端 Version。
 
 ## 平台知识
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 查询 | 申请、导出、过期、脱敏、隐藏结果 | front/src/views/apply、src/handler/personal、src/lib/dbengine |
 | 工单 | 提交、批量、示例 SQL、DBA 修订、审批、失败、未知结果、恢复候选、高危特批、审计 | src/handler/personal、src/handler/order、engine/dba |
-| 迁移 | Go 内嵌 gh-ost 的 MySQL 单表 ALTER、进度及重试限制 | internal/third_party/gh-ost、src/lib |
+| 迁移 | Go 内嵌 gh-ost 的 MySQL 单表 ALTER、进度及重试限制 | engine/internal/third_party/gh-ost、engine/internal/osc、src/lib |
 | 管理 | 用户、权限组、流程、五类数据源、规则、自动任务、公告、通知、品牌 | front/src/views/manager、src/handler/manager |
 | 个人 | 资料、密码、主题、MFA | front/src/views/home |
 | AI | Provider、双轨、预算、计价、对账、会话、生成、优化、工单、安全、404 | src/handler/assistant、src/lib/assistantprovider |
@@ -42,7 +42,4 @@ PostgreSQL 使用 `github.com/wasilibs/go-pgquery` 的原生解析/反解析能�
 
 修改页面路由、错误码、权限、字段配额、Provider 行为或数据源能力时，同时维护文章与本表。指南描述必须有当前源码依据，避免把规划中的功能写成已上线。
 
-本次执行 Go 应用构建、前端类型检查与生产打包；未新增或运行测试，也未对五类数据源逐项完成真实模型验收。构建通过不等于数据库与模型兼容性验收通过。
-
-
-2026-12-08 已完成新增引擎真实模型验收及故障修复：100 项最终接口检查通过，57 次真实模型调用；范围、限制及用量见 [逐项验收报告](assistant-multiengine-live-acceptance-2026-12-08.md)。原生静态建议请求降低推理强度，Provider 保存配置保持不变。
+真实模型链路的现有证据、验证步骤与关闭条件统一见[待验证清单 PV-006](PENDING_VALIDATION.md)。

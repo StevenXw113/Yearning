@@ -81,6 +81,7 @@ func archiveOrders(cutoff string) int {
 	var ids []string
 	model.DB().Model(&model.CoreSqlOrder{}).
 		Where("`status` IN ? AND `date` <= ?", model.OrderTerminalStatuses, cutoff).
+		Where("queue_state NOT IN ?",[]string{"queued","claimed","running","unknown","cancelling"}).
 		Order("id asc").Limit(archiveBatchLimit).
 		Pluck("work_id", &ids)
 	if len(ids) == 0 {

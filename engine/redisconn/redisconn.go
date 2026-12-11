@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"engine/governance"
 	"errors"
 	"fmt"
 	"github.com/redis/go-redis/v9"
@@ -95,9 +96,11 @@ func BuildOptions(cfg Config) (*redis.UniversalOptions, error) {
 			tc.Certificates = []tls.Certificate{cert}
 		}
 	}
-	return &redis.UniversalOptions{Addrs: addrs, DB: cfg.DB, Username: cfg.Username, Password: cfg.Password, TLSConfig: tc,
+	return &redis.UniversalOptions{Dialer: func(ctx context.Context, network, address string) (net.Conn, error) {
+		return governance.Sockets.DialTLS(ctx, network, address, tc)
+	}, Addrs: addrs, DB: cfg.DB, Username: cfg.Username, Password: cfg.Password, TLSConfig: tc,
 		DialTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, PoolTimeout: 5 * time.Second,
-		PoolSize: 20, MaxIdleConns: 5, MaxRetries: -1, MaxRedirects: -1, ContextTimeoutEnabled: true, ConnMaxIdleTime: 5 * time.Minute}, nil
+		PoolSize: 4, MaxIdleConns: 1, MaxRetries: -1, MaxRedirects: -1, ContextTimeoutEnabled: true, ConnMaxIdleTime: 5 * time.Minute}, nil
 }
 
 func Open(ctx context.Context, cfg Config) (redis.UniversalClient, error) {

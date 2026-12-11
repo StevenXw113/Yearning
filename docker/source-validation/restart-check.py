@@ -34,7 +34,10 @@ assert redis('SAVE') == 'OK'
 run('docker', 'compose', 'restart', 'redis', 'mysql')
 for attempt in range(60):
     records = [json.loads(line) for line in run('docker', 'compose', 'ps', '--format', 'json').splitlines() if line]
-    if len(records) == 8 and all(record['State'] == 'running' and record['Health'] == 'healthy' for record in records):
+    expected = {'redis', 'mysql'} | {'cluster' + str(i) for i in range(1, 7)}
+    selected = [record for record in records if record['Service'] in expected]
+    if {record['Service'] for record in selected} == expected and all(
+            record['State'] == 'running' and record['Health'] == 'healthy' for record in selected):
         break
     time.sleep(1)
 else:

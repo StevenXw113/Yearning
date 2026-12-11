@@ -96,7 +96,10 @@ func TestQueryAuditPersistenceFailureIsObservableAndRedacted(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := metrics.QueryAuditFailuresTotal.Value()
-		saveQueryRecord(model.CoreQueryOrder{WorkId: "safe-order"}, "SELECT 'sql-secret-canary'", "source-secret-canary", "schema-secret-canary", 0, "audit-secret-canary")
+		auditErr := saveQueryRecord(model.CoreQueryOrder{WorkId: "safe-order"}, "SELECT 'sql-secret-canary'", "source-secret-canary", "schema-secret-canary", 0, "audit-secret-canary")
+		if (auditErr != nil) != failed {
+			t.Fatal("audit persistence failure was not returned to the caller")
+		}
 		want := before
 		if failed {
 			want++

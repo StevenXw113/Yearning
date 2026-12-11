@@ -3,6 +3,8 @@
 package emetrics
 
 import (
+	"engine/governance"
+	"engine/sqlpool"
 	"fmt"
 	"runtime"
 	"sync"
@@ -68,7 +70,7 @@ func Render() string {
 	append(fmt.Sprintf("engine_process_uptime_seconds %f\n", time.Since(startTime).Seconds()))
 	append("# HELP engine_process_goroutines Current goroutine count\n# TYPE engine_process_goroutines gauge\n")
 	append(fmt.Sprintf("engine_process_goroutines %d\n", runtime.NumGoroutine()))
-	return string(b)
+	return string(b) + governance.Default.Render() + governance.Sockets.Render() + sqlpool.Render() + governance.SharedMetrics()
 }
 
 func splitKey(k string) (parts [2]string) {

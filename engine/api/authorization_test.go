@@ -1,9 +1,32 @@
 package api
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
+
+func TestPostgresReviewHashBindsVerifiedEvidenceWhenDisplayRuleDisabled(t *testing.T) {
+	finding := Finding{RuleID: "PostgresObjectResolution", Status: "PASS", Evidence: json.RawMessage(`[{"schema":"app","name":"probe","oid":123}]`)}
+	record := &Record{Findings: []Finding{finding}}
+	want := PostgresReviewHash([]*Record{record})
+	if want == "" {
+		t.Fatal("verified snapshot has no digest")
+	}
+	record.Findings[0].Status, record.Findings[0].Reason = "NOT_APPLICABLE", "RULE_DISABLED"
+	if got := PostgresReviewHash([]*Record{record}); got != want {
+		t.Fatal("display policy changed approval identity")
+	}
+	record.Findings[0].Evidence = nil
+	if PostgresReviewHash([]*Record{record}) != "" {
+		t.Fatal("missing evidence was accepted")
+	}
+	record.Findings[0] = finding
+	record.Findings[0].Status = "UNKNOWN"
+	if PostgresReviewHash([]*Record{record}) != "" {
+		t.Fatal("unverified snapshot was accepted")
+	}
+}
 
 func TestPostgresAuthorizationBindsContentAndTime(t *testing.T) {
 	order := &Order{WorkId: "w", Sql: "UPDATE app.t SET v=1 WHERE id=1", Username: "applicant"}

@@ -43,6 +43,13 @@ func MongoManifest() Manifest {
 		Dialect: DialectMongoDB,
 		Scope:   ScopeDataSource,
 		Rules: []ManifestRule{
+			{ID: "mongo.runtime.writable", AuditRoleField: "MongoRequireWritable", Name: "节点可写检查", Desc: "运行时 hello 确认可写；探测失败保留 UNKNOWN。", Category: "security", Modes: []string{"write"}, ParamType: ParamTypeNone, DefaultLevel: LevelError},
+			{ID: "mongo.collection.exists", AuditRoleField: "MongoRequireCollection", Name: "目标集合存在", Desc: "读取真实集合元数据；权限不足不能视为集合不存在。", Category: "structure", Modes: []string{"write", "query"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
+			{ID: "mongo.collection.validator", AuditRoleField: "MongoRequireValidator", Name: "集合验证器", Desc: "预计最终集合必须配置 strict/error 验证器；无法推导时保留 UNKNOWN。", Category: "structure", Modes: []string{"write"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
+			{ID: "mongo.collection.capped", AuditRoleField: "MongoForbidCappedCollection", Name: "固定大小集合限制", Desc: "当前及预计最终状态不得为 capped 集合。", Category: "structure", Modes: []string{"write"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
+			{ID: "mongo.index_count_limit", AuditRoleField: "MongoIndexCountLimit", Name: "最终索引数量", Desc: "真实索引与本次变更合并后的数量上限，0 不限制；无法推导时保留 UNKNOWN。", Category: "structure", Modes: []string{"write"}, ParamType: ParamTypeInt, ParamKey: "max_indexes", DefaultLevel: LevelWarn},
+			{ID: "mongo.plan.collection_scan", AuditRoleField: "MongoForbidCollectionScan", Name: "全集合扫描", Desc: "仅根据真实 queryPlanner 的获胜计划识别 COLLSCAN；未知计划按配置级别处理。", Category: "performance", Modes: []string{"write", "query"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
+			{ID: "mongo.plan.blocking_sort", AuditRoleField: "MongoForbidBlockingSort", Name: "阻塞排序", Desc: "仅根据真实获胜计划识别阻塞 SORT，排除被拒绝的候选计划。", Category: "performance", Modes: []string{"write", "query"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
 			{
 				ID: "mongo.empty_filter", AuditRoleField: "MongoForbidEmptyFilter", Name: "写入过滤条件检查",
 				Desc: "检查 update、delete 是否使用非空 filter，避免无条件更新或删除文档。", Category: "security", Modes: []string{"write"},

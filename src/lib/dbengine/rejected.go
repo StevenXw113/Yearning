@@ -74,16 +74,10 @@ func (rejected) AdvisorTables(context.Context, *model.CoreDataSource, string, []
 
 func (rejected) Highlight(*model.CoreDataSource, bool, string) []map[string]string { return nil }
 
-func (rejected) ValidateChange(*model.CoreDataSource, string) error {
+func (rejected) ValidateChange(*model.CoreDataSource, string, int) error {
 	return errors.New("dbengine: 未注册的数据源类型")
 }
 
 func (rejected) RequiresDBAApproval(string) (bool, error) {
 	return false, errors.New("dbengine: 未注册的数据源类型")
 }
-
-func (rejected) SchemaSwitchSQL(string) (string, error) {
-	return "", errors.New("dbengine: 未注册的数据源类型")
-}
-
-func (rejected) SQLDriver() string { return "" }

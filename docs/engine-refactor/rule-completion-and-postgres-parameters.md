@@ -1,6 +1,6 @@
 # 规则补齐与 PostgreSQL 参数说明
 
-本文修正此前误删有效规则及 PostgreSQL 专属固定策略的问题。参考文档用于设计取舍，当前行为以代码、配置及真实验证为准。
+状态：现行规则与参数说明。更新日期：2026-12-10。[专题索引](README.md)。本文维护有效规则及 PostgreSQL 专属参数，专项验证进展统一见[待验证清单](../PENDING_VALIDATION.md)。
 
 ## 当前规则目录
 
@@ -14,7 +14,7 @@
 
 9 项有效规则已恢复配置并补齐实际检查：字段非空、id 主键、自增主键、跨库改名、索引命名、索引数量、插入 NULL、隐式类型族转换、写入子查询。索引数量检查累计同工单的表结构变更；删除字段同步去掉失去全部索引列的索引。Doris 接入适用的公共字段、命名及写入检查，不套用 MySQL 自增主键及 B-tree 假设。
 
-只删除 IsOSC、OscSize、OSCExpr 三个废弃规则参数。在线变更由 MySQL DDL 工单明确选择 gh-ost，工具位置通过 General.GhOstPath 或 PATH 提供；不再按表行数自动切换执行方式。
+只删除 IsOSC、OscSize、OSCExpr 三个废弃规则参数。在线变更由 MySQL DDL 工单明确选择 gh-ost，迁移运行在独立引擎进程中，无外部工具路径配置；不再按表行数自动切换执行方式。
 
 ## PostgreSQL 配置约定
 
@@ -30,9 +30,9 @@
 
 | 参数 | 名称 | 默认值、建议值、范围与零值语义 |
 | --- | --- | --- |
-| PostgresMaxResultRows | 查询返回行数上限 | 限制单次查询返回的行数。默认 10000 行；试运行建议 10000 行；范围 0–1000000 的整数，0 使用默认值。超过上限即取消查询并报错，不返回不完整结果；同时受平台全局查询返回上限限制，取较小值。 |
+| PostgresMaxResultRows | 查询返回行数上限 | 默认 10000 行；试运行建议 10000 行；范围 0–1000000 的整数，0 使用默认值。超过该规则上限即取消查询并报错，不返回不完整结果。平台全局显示上限更小时只返回指定行数，不将显示截断误报为规则预算超限；两者相等时仍按规则硬上限处理。 |
 | PostgresMaxResultBytes | 查询结果体积上限 | 按各行结果 JSON 编码后的字节数累计，不含 HTTP 封装。默认 20971520 字节（20 MiB）；试运行建议 20 MiB；范围 0–1073741824 的整数，0 使用默认值。超限停止当前查询，不返回不完整结果。 |
-| PostgresMaxUserConcurrency | 每用户查询并发上限 | 限制同一平台进程内同一用户同时运行的 PostgreSQL 查询数。默认 2；试运行建议 2；范围 0–1000 的整数，0 使用默认值。达到上限时拒绝新的查询；不是 PostgreSQL 实例连接数上限。 |
+| PostgresMaxUserConcurrency | 每用户查询并发上限 | 限制同一引擎进程内同一用户同时运行的 PostgreSQL 查询数。默认 2；试运行建议 2；范围 0–1000 的整数，0 使用默认值。达到上限时拒绝新的查询；不是 PostgreSQL 实例连接数上限。 |
 | PostgresMaxWorkMemKB | 工作内存设置 | 为执行连接设置 work_mem，单位 KiB。默认 4096（4 MiB）；试运行建议 4096；范围为 0 或 64–1048576 的整数，0 使用默认值。每个排序或哈希操作可分别使用内存，哈希倍率和并行还会放大用量；不是单条 SQL 的总内存硬上限。 |
 | PostgresMaxTempFileKB | 临时文件配置上限 | 校验执行角色的 temp_file_limit 配置，单位 KiB。默认允许上限 65536（64 MiB）；试运行建议 65536；范围 0–2147483647 的整数，0 使用默认值。平台不自动提权修改此配置；角色需预先设置不超过该值的限额，服务端按自身语义限制临时文件。 |
 | PostgresMaxParallelWorkers | Gather 并行进程设置 | 设置执行连接的 max_parallel_workers_per_gather。默认 0；试运行建议 0，确认资源余量后再设为 1–2；范围 0–64 的整数。0 表示关闭该连接查询计划的 Gather 并行，不限制整个集群的其他进程。 |
@@ -56,21 +56,3 @@
 | PostgresMaxPlanCost | 计划成本门槛 | 比较根计划及访问节点的 Total Cost，使用 PostgreSQL 规划器成本单位，不能解释为 ms。默认 0，不设置此门槛；建议先采集正常 SQL 的成本分布，再确定门槛，不提供跨实例通用数值；范围为 0–9007199254740991 的整数。按扫描开销规则处理。 |
 | PostgresMaxOffset | 分页偏移门槛 | 检查显式 OFFSET 数值，单位行。默认 0，不设置此门槛；试运行建议 10000 行，按业务分页方式调整；范围为 0–9007199254740991 的整数。超过门槛按分页与返回规模规则处理，不自动改写 SQL。 |
 | PostgresRequireConcurrentIndex | 要求并发创建索引 | 默认关闭；一般业务表建议开启，确认为新空表或维护窗口时可关闭。开启后，建索引阻塞风险规则会检查是否使用 CREATE INDEX CONCURRENTLY，其拦截、提示或观察由该规则级别决定；并发建索引需单独提交。取值为开启或关闭。 |
-
-## 本轮验证
-
-- 前端规则相关 4 个文件、38 项通过；类型检查与 release 构建通过。
-- 引擎 api、postgresconn、postgrescheck、server、sqlcheck、archguard 六个包通过，包含新增规则、批量表结构、级别及参数边界验证。
-- 主程序 service、engine、dbengine、personal、order/audit 五个相关包通过；迁移检查保留原配置开关、级别和大整数，重复运行不变更数据。
-- 服务器真实 PostgreSQL FullLive、RulesLive、RuntimeLive 三组、80 个子用例通过。覆盖 84 条决策结果、error/warn/observe/关闭、实际提交、预算回滚、业务布尔校验、索引、取消、主备及提交回执丢失。
-- 真实验证日志保存在忽略目录 tmp_probe/postgres-rules-corrected-live.txt；未将私有连接配置加入仓库。
-
-- 真实 Doris 公共表注释检查已验证 error/warn/observe/关闭四种动作，仅调用公共审核接口，没有执行建表或写入。
-
-## 本地部署
-
-已备份原二进制、前端资源及元数据库并更新本地主程序、引擎和 Vite。健康检查正常，原 9 个数据源保留。启动迁移后的 PostgreSQL 规则通过平台保存回读，新标识下的四种配置分别返回 DENY/WARN/OBSERVE/ALLOW；每次均含 84 条决策。验收后已恢复原配置。
-
-实际服务返回的规则目录和语言资源与最终构建一致，确认包含默认值、建议值和参数范围。平台验收记录保存在忽略目录 tmp_probe/local-development/postgres-platform-verification.json，Doris 专项记录为 doris-shared-rule-corrected.json。
-
-本轮未重跑 Redis、MongoDB、MySQL、Doris 的完整真实实例套件。

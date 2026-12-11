@@ -75,6 +75,13 @@ func AuditRoleFromAPI(p *api.AuditRole) *AuditRole {
 // MongoRulesFromAPI converts the wire MongoDB namespace back to persisted values.
 func MongoRulesFromAPI(p api.MongoRules) MongoRules {
 	return MongoRules{
+		MongoRequireWritable:        p.MongoRequireWritable,
+		MongoRequireCollection:      p.MongoRequireCollection,
+		MongoRequireValidator:       p.MongoRequireValidator,
+		MongoForbidCappedCollection: p.MongoForbidCappedCollection,
+		MongoIndexCountLimit:        int(p.MongoIndexCountLimit),
+		MongoForbidCollectionScan:   p.MongoForbidCollectionScan,
+		MongoForbidBlockingSort:     p.MongoForbidBlockingSort,
 		MongoForbidEmptyFilter:      p.MongoForbidEmptyFilter,
 		MongoForbidDangerous:        p.MongoForbidDangerous,
 		MongoForbidWhere:            p.MongoForbidWhere,

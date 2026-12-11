@@ -92,15 +92,78 @@ const postgresParameterMax: Record<string, number> = {
 };
 
 const rule: Rule[] = [
-  { name: 'DDLCheckColumnNullable', displayName: t('DDLCheckColumnNullable.name'), desc: t('DDLCheckColumnNullable.desc'), category: 'column', type: 'DDL', tp: 0 },
-  { name: 'DDLPrimaryKeyMust', displayName: t('DDLPrimaryKeyMust.name'), desc: t('DDLPrimaryKeyMust.desc'), category: 'naming', type: 'DDL', tp: 0 },
-  { name: 'DDLEnableAutoIncrement', displayName: t('DDLEnableAutoIncrement.name'), desc: t('DDLEnableAutoIncrement.desc'), category: 'column', type: 'DDL', tp: 0 },
-  { name: 'DDLEnableAcrossDBRename', displayName: t('DDLEnableAcrossDBRename.name'), desc: t('DDLEnableAcrossDBRename.desc'), category: 'table', type: 'DDL', tp: 0 },
-  { name: 'DDLEnableNullIndexName', displayName: t('DDLEnableNullIndexName.name'), desc: t('DDLEnableNullIndexName.desc'), category: 'index', type: 'DDL', tp: 0 },
-  { name: 'DDLMaxKey', displayName: t('DDLMaxKey.name'), desc: t('DDLMaxKey.desc'), category: 'index', type: 'DDL', tp: 1 },
-  { name: 'DMLAllowInsertNull', displayName: t('DMLAllowInsertNull.name'), desc: t('DMLAllowInsertNull.desc'), category: 'statement', type: 'DML', tp: 0 },
-  { name: 'DDLImplicitTypeConversion', displayName: t('DDLImplicitTypeConversion.name'), desc: t('DDLImplicitTypeConversion.desc'), category: 'statement', type: 'DML', tp: 0 },
-  { name: 'DMLSelect', displayName: t('DMLSelect.name'), desc: t('DMLSelect.desc'), category: 'statement', type: 'DML', tp: 0 },
+  {
+    name: 'DDLCheckColumnNullable',
+    displayName: t('DDLCheckColumnNullable.name'),
+    desc: t('DDLCheckColumnNullable.desc'),
+    category: 'column',
+    type: 'DDL',
+    tp: 0,
+  },
+  {
+    name: 'DDLPrimaryKeyMust',
+    displayName: t('DDLPrimaryKeyMust.name'),
+    desc: t('DDLPrimaryKeyMust.desc'),
+    category: 'naming',
+    type: 'DDL',
+    tp: 0,
+  },
+  {
+    name: 'DDLEnableAutoIncrement',
+    displayName: t('DDLEnableAutoIncrement.name'),
+    desc: t('DDLEnableAutoIncrement.desc'),
+    category: 'column',
+    type: 'DDL',
+    tp: 0,
+  },
+  {
+    name: 'DDLEnableAcrossDBRename',
+    displayName: t('DDLEnableAcrossDBRename.name'),
+    desc: t('DDLEnableAcrossDBRename.desc'),
+    category: 'table',
+    type: 'DDL',
+    tp: 0,
+  },
+  {
+    name: 'DDLEnableNullIndexName',
+    displayName: t('DDLEnableNullIndexName.name'),
+    desc: t('DDLEnableNullIndexName.desc'),
+    category: 'index',
+    type: 'DDL',
+    tp: 0,
+  },
+  {
+    name: 'DDLMaxKey',
+    displayName: t('DDLMaxKey.name'),
+    desc: t('DDLMaxKey.desc'),
+    category: 'index',
+    type: 'DDL',
+    tp: 1,
+  },
+  {
+    name: 'DMLAllowInsertNull',
+    displayName: t('DMLAllowInsertNull.name'),
+    desc: t('DMLAllowInsertNull.desc'),
+    category: 'statement',
+    type: 'DML',
+    tp: 0,
+  },
+  {
+    name: 'DDLImplicitTypeConversion',
+    displayName: t('DDLImplicitTypeConversion.name'),
+    desc: t('DDLImplicitTypeConversion.desc'),
+    category: 'statement',
+    type: 'DML',
+    tp: 0,
+  },
+  {
+    name: 'DMLSelect',
+    displayName: t('DMLSelect.name'),
+    desc: t('DMLSelect.desc'),
+    category: 'statement',
+    type: 'DML',
+    tp: 0,
+  },
   {
     name: 'DDLCheckTableComment',
     displayName: t('DDLCheckTableComment.name'),
@@ -681,6 +744,69 @@ const rule: Rule[] = [
     tp: 0,
   },
   {
+    name: 'MongoRequireWritable',
+    displayName: t('MongoRequireWritable.name'),
+    category: 'engine',
+    desc: t('MongoRequireWritable.desc'),
+    level: 'error',
+    type: 'MongoDB',
+    tp: 0,
+  },
+  {
+    name: 'MongoRequireCollection',
+    displayName: t('MongoRequireCollection.name'),
+    category: 'engine',
+    desc: t('MongoRequireCollection.desc'),
+    level: 'warn',
+    type: 'MongoDB',
+    tp: 0,
+  },
+  {
+    name: 'MongoRequireValidator',
+    displayName: t('MongoRequireValidator.name'),
+    category: 'engine',
+    desc: t('MongoRequireValidator.desc'),
+    level: 'warn',
+    type: 'MongoDB',
+    tp: 0,
+  },
+  {
+    name: 'MongoForbidCappedCollection',
+    displayName: t('MongoForbidCappedCollection.name'),
+    category: 'engine',
+    desc: t('MongoForbidCappedCollection.desc'),
+    level: 'warn',
+    type: 'MongoDB',
+    tp: 0,
+  },
+  {
+    name: 'MongoIndexCountLimit',
+    displayName: t('MongoIndexCountLimit.name'),
+    category: 'index',
+    desc: t('MongoIndexCountLimit.desc'),
+    level: 'warn',
+    type: 'MongoDB',
+    tp: 1,
+  },
+  {
+    name: 'MongoForbidCollectionScan',
+    displayName: t('MongoForbidCollectionScan.name'),
+    category: 'statement',
+    desc: t('MongoForbidCollectionScan.desc'),
+    level: 'warn',
+    type: 'MongoDB',
+    tp: 0,
+  },
+  {
+    name: 'MongoForbidBlockingSort',
+    displayName: t('MongoForbidBlockingSort.name'),
+    category: 'statement',
+    desc: t('MongoForbidBlockingSort.desc'),
+    level: 'warn',
+    type: 'MongoDB',
+    tp: 0,
+  },
+  {
     name: 'MongoMaxAffectRows',
     fixedLevel: t('ruleExecutionLimit'),
     displayName: t('MongoMaxAffectRows.name'),
@@ -905,6 +1031,7 @@ const ENGINE_CATEGORIES: Record<RuleEngine, EngineCategory[]> = {
         'MongoForbidUpsert',
         'MongoForbidMultiWrite',
         'MongoMaxAffectRows',
+        'MongoRequireWritable',
       ],
     },
     {
@@ -915,6 +1042,9 @@ const ENGINE_CATEGORIES: Record<RuleEngine, EngineCategory[]> = {
         'MongoForbidSystemCollection',
         'MongoForbidCappedConvert',
         'MongoForbidCollMod',
+        'MongoRequireCollection',
+        'MongoRequireValidator',
+        'MongoForbidCappedCollection',
       ],
     },
     {
@@ -928,6 +1058,8 @@ const ENGINE_CATEGORIES: Record<RuleEngine, EngineCategory[]> = {
         'MongoQueryForbidNoFilter',
         'MongoQueryForbidLookup',
         'MongoQueryForbidNoLimit',
+        'MongoForbidCollectionScan',
+        'MongoForbidBlockingSort',
       ],
     },
     { key: 'index', i18n: 'ruleCatIndex' },
@@ -1131,10 +1263,19 @@ export function categoryCounts(
 }
 
 // Engine policies are stored in their own persisted namespaces.
-export function ruleConfig(config: Rules, name: string, create = true): EngineRuleConfig {
-  const namespace = name.startsWith('Postgres') ? 'postgres'
-    : name.startsWith('Mongo') ? 'mongodb'
-    : name.startsWith('Redis') ? 'redis' : undefined;
-  if (namespace) return create ? (config[namespace] ??= {}) : (config[namespace] ?? {});
+export function ruleConfig(
+  config: Rules,
+  name: string,
+  create = true,
+): EngineRuleConfig {
+  const namespace = name.startsWith('Postgres')
+    ? 'postgres'
+    : name.startsWith('Mongo')
+      ? 'mongodb'
+      : name.startsWith('Redis')
+        ? 'redis'
+        : undefined;
+  if (namespace)
+    return create ? (config[namespace] ??= {}) : (config[namespace] ?? {});
   return config as EngineRuleConfig;
 }

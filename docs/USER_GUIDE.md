@@ -4,6 +4,13 @@
 
 本文说明 PostgreSQL、MongoDB、Redis 的连接配置，以及审核、查询和执行结果约定。MySQL / Doris 的接入能力见引擎说明。升级前备份平台配置与业务数据，并在测试环境重新验证数据源和规则。PostgreSQL、MongoDB、Redis 的旧连接配置不自动迁移；MongoDB / Redis 的旧扁平规则及旧执行结果格式不读取。MySQL 既有规则字段继续沿用。
 
+
+## 执行失败与重试
+
+五种数据源均在派发前保存执行保护记录。断连、超时、引擎退出、响应丢失及结果落库失败，可能发生在真实写入之后；不能确认时继续保留 `unknown`，影响数量未知也不表示 0。
+
+仅当整次尝试及全部命令均明确为 `not_started` 时允许重试完整命令。MySQL 的剩余 SQL 续跑已移除。历史记录、部分完成、未知结果及已经执行的命令不能自动重放或跳过；由 DBA 核对目标数据、临时对象和审计后，为需要继续的变更重新提单审批。
+
 ## 审核与 DBA 特批
 
 MySQL / PostgreSQL 审核需要连接真实数据源，使用数据库原生语法校验和不带 ANALYZE 的执行计划，审核过程不执行待审变更。连接失败、语法或不支持的语句不能通过降级规则绕过。
@@ -13,6 +20,32 @@ MySQL / PostgreSQL 审核需要连接真实数据源，使用数据库原生语�
 各引擎高危操作必须通过普通工单流程和 DBA 特批。特批由超级管理员或权限组授予“高危工单特批”权限的账号填写理由，保存审批人、时间和流水；拒绝或凭据不完整时不能执行。单笔、批量、重试和旧工单执行前均检查特批。
 
 命名、注释、索引等普通规则继续按 error / warn / observe 处理。普通 error 在特批后仍阻断；高危项固定展示“DBA 特批”，特批不启用执行器尚未支持的语法或命令。范围和实现边界统一见 [DBA 特批策略](engine-refactor/dba-approval.md)。
+
+## 工单审核入口与按钮
+
+审批人从“审核 → 工单”进入详情；“我的工单”用于查看申请，详情中不展示“同意”。工单处于当前账号负责的审核步骤时，审核入口显示“驳回 / 同意 / 标记完成”；“同意”初始禁用，SQL 检测通过后启用。按钮和审批接口均受当前身份、步骤、状态及权限限制，不能通过切换入口取得额外审批权限。
+
+若显示“请先在数据查询页取得该数据源的查询权限”，先按正常查询流程取得该源的查询权限，再使用对象值预览或执行计划。服务重启后应重新确认查询会话。对象结构页和读取实际值的权限不同。
+
+## MySQL TIMESTAMP 默认值
+
+引擎审核从同一数据源连接读取 `@@SESSION.explicit_defaults_for_timestamp`。OFF 时，未显式声明可空的 `TIMESTAMP DEFAULT NULL` 按隐式非空处理，返回 1067；可空字段应写 `TIMESTAMP NULL DEFAULT NULL`。`TIMESTAMP NOT NULL DEFAULT NULL` 及主键带 NULL 默认值会阻断。ON 时，非主键的 `TIMESTAMP DEFAULT NULL` 可通过此项检查；其他规则仍可能拒绝。
+
+```sql
+CREATE TEMPORARY TABLE _test_ts (
+    modified_time TIMESTAMP NULL DEFAULT NULL
+);
+```
+
+该补充校验覆盖普通/临时 CREATE 和 ALTER 字段定义，审核不执行待审变更。非字面量默认表达式由数据库原生校验，不由该补充规则模拟执行语义。
+
+## 变更提单校验
+
+MySQL、PostgreSQL、Doris、MongoDB、Redis 的单笔和批量变更提单均在落库前调用对应引擎完整审核，SQL 助手提单复用同一入口。审核使用服务端保存的数据源连接、目标库及生效规则，并纳入工单事务模式与自定义文本规则。直接调用提单接口仍受校验：规则加载或引擎调用失败、审核结果缺失、原生校验失败或普通 error 命中时拒绝落库；需要连接目标库的审核在连接失败时拒绝，MongoDB、Redis 按各自引擎的命令和规则能力审核。批量任一明细失败则整批拒绝。warning / observe 不阻断，只有 DBA 特批要求时可进入审批流程，普通 error 不能由特批覆盖。
+
+SQL 和 MongoDB 命令必须与工单的 DDL/DML 类型一致，Redis 仅支持 DML 变更工单。不能通过伪装工单类型绕过权限校验。
+
+“待 DBA 补充”的示例 SQL 保持不可执行，补充真实 SQL 时强制审核并重新审批。成功提单表示提交时审核通过，执行前仍按当时数据源状态和规则复检。
 
 ## PostgreSQL 连接
 
@@ -35,7 +68,7 @@ PostgreSQL 使用 `connection.kind=postgres` 与独立的 `connection.postgres` 
 - `database` 是实际连接的 PostgreSQL database，必须显式填写；工单和查询页的“库”选择表示该 database 内的 schema。
 - `address` 只填写主机名或 IP；端口、用户名、密码、CA 和客户端证书分别填写。连接对象不能混入其他引擎命名空间，不读取旧 `ip` / `port` 兜底。
 - `ssl_mode` 显式选择 `disable`、`require` 或 `verify-full`；`require` 只加密，`verify-full` 还校验证书与主机名。客户端证书和私钥成对配置。
-- 编辑旧数据源后先测试连接，再验证 schema、表和查询权限。真实验证与保留环境见 [PostgreSQL 验收报告](engine-refactor/postgresql-functional-2026-11-30.md)。
+- 编辑旧数据源后先测试连接，再验证 schema、表和查询权限。职责与接口见[引擎接入指南](engine-refactor/engine-ownership-implementation.md)，未关闭事项见[待验证清单](PENDING_VALIDATION.md)。
 
 ## MongoDB / Redis 连接
 
@@ -94,6 +127,8 @@ MongoDB 和 Redis 的 CA、客户端证书、私钥字段填写 PEM 内容；客
 ## 规则命名空间与升级重配
 
 在规则管理页分别检查并保存 MongoDB 和 Redis 配置，包括普通规则开关、阈值与级别；高危项按 DBA 特批策略固定处理。MySQL 的规则字段和 `RuleLevel` 保持顶层结构；PostgreSQL 目前复用 SQL 规则，Doris 保持现有字段结构。
+
+MongoDB 还可启用节点可写、目标集合存在、严格集合验证器、capped 集合限制、最终索引数量、真实全集合扫描及阻塞排序规则。审核与执行前复检均由引擎读取真实事实；审核页和执行结果页可展开查看当前元数据、预计最终状态、计划和规则证据。权限不足或无法探测时显示 UNKNOWN，按 error / warn / observe 处理。已有规则集的新开关默认关闭；预计最终状态与执行计划不提供事务隔离或实际影响数量保证。参数、预算及支持边界见 [MongoDB 规则模块](../engine/internal/mongocheck/README.md#运行时事实finalmetadata-与真实计划)。
 
 规则管理 API / 平台持久化 JSON 将 MongoDB 和 Redis 配置分别放在 `mongodb`、`redis` 下，每个引擎拥有自己的 `RuleLevel`。规则页保存 payload 直接使用这一命名空间结构，不写入版本字段。下面仅展示结构片段，请勿用它覆盖完整规则集：
 
@@ -205,13 +240,12 @@ try {
 
 未设置该环境变量时，此集成测试会跳过。普通 Go 测试通过不能替代真实 Lua、Cluster 或云代理兼容验收。
 
-2026-11-29已在临时Windows便携Redis7.4.0实测五类型、默认1000键/10000元素/1 MiB值/16 MiB累计预算、TTL、COPY源拒绝、字段过期拒绝及候选RESTORE，完整引擎的DB与规则验证也通过。hash字段过期用例需要Redis7.4+，旧版本显式跳过该用例。该验证不代表Linux、Cluster或云环境认证，详见 [真实Redis报告](engine-refactor/redis-live-fixes-2026-11-29.md)。
 
 ## 隔离 MongoDB 集成验证
 
 真实测试使用单独的连接环境变量，地址不含凭据。仅设置地址时检查连接；只有显式设置 `YEARNING_MONGO_TEST_WRITES=1` 才创建随机 `yearning_it_<24位随机ID>` 测试库并执行写入。`YEARNING_MONGO_TEST_USERS=1` 额外允许创建、授权、撤权和删除仅属于该随机库的临时用户。测试使用独立清理上下文，清理失败会令测试失败；不接受指定业务库作为写入测试目标。
 
-`engine/internal/server/mongo_live_test.go` 覆盖引擎执行、影响数量、部分写入、快照边界、索引、权限和恢复候选回放；`src/model/mongo_live_test.go` 覆盖主服务加密口令连接和元数据发现。连接与元数据测试不代表已验证服务端持久化、审批页面或归档迁移。
+`engine/internal/server/mongo_live_test.go` 覆盖引擎执行、影响数量、部分写入、快照边界、索引、权限和恢复候选回放；`engine/internal/sourceconn/mongo_live_test.go` 覆盖引擎连接和元数据发现。连接与元数据测试不代表已验证服务端持久化、审批页面或归档迁移。
 
 示例在仓库根目录运行，按隔离实例填写无凭据地址：
 
@@ -224,9 +258,9 @@ $env:YEARNING_MONGO_TEST_PASSWORD = $mongoTestCredential.GetNetworkCredential().
 $env:YEARNING_MONGO_TEST_WRITES = '1'
 $env:YEARNING_MONGO_TEST_USERS = '1'
 try {
-    go test ./src/model -run '^TestMongoLiveMetadata$' -v -count=1
     Push-Location engine
     try {
+        go test ./internal/sourceconn -run '^TestMongoLiveMetadata$' -v -count=1
         go test ./internal/server -run '^TestMongoLiveIntegration$' -v -count=1
     } finally {
         Pop-Location
@@ -236,5 +270,3 @@ try {
     $mongoTestCredential = $null
 }
 ```
-
-2026-11-29的扩展真实测试曾复现BSON int64恢复为int32的类型变化，已改为canonical Extended JSON并重新通过完整真实MongoDB套件，包含 `RecoveryPreservesBSONInt64`。离线测试也覆盖数字_id、日期、Decimal128、二进制和嵌套文档等类型。常规测试未配置真实地址时会跳过真实用例，不能将常规测试通过视为完整恢复认证。首次失败与修复追踪见 [MongoDB审查记录](engine-refactor/mongodb-live-review-2026-11-29.md) 及 [修复报告](engine-refactor/redis-live-fixes-2026-11-29.md)。

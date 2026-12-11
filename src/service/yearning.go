@@ -15,6 +15,7 @@ package service
 
 import (
 	"Yearning-go/src/engine"
+	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/lib/observability"
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
@@ -86,6 +87,11 @@ func loadDBInit() error {
 }
 
 func StartYearning(port string) {
+	if err := audit.ConfigureAdmission(os.Getenv("YEARNING_RESOURCE_CONFIG")); err != nil {
+		logger.DefaultLogger.Errorf("资源预算配置无效: %v", err)
+		os.Exit(1)
+		return
+	}
 	if err := loadDBInit(); err != nil {
 		logger.DefaultLogger.Errorf("全局配置加载失败: %v", err)
 		os.Exit(1)
@@ -101,12 +107,22 @@ func StartYearning(port string) {
 		}
 		logger.DefaultLogger.Info("已获取单实例锁（MySQL GET_LOCK）")
 	}
+	if model.C.General.DisableInstanceLock {
+		logger.DefaultLogger.Error("持久执行队列要求启用主程序单实例锁")
+		os.Exit(1)
+	}
+	if err := audit.RecoverExecutionQueue(); err != nil {
+		logger.DefaultLogger.Errorf("持久执行队列启动对账失败: %v", err)
+		os.Exit(1)
+	}
+	go audit.RunExecutionQueue(context.Background())
 	go cronTabMaskQuery()
 	go cronTabTotalTickets()
 	go cronTabDelayOrder()
 	// 僵尸工单自愈：依赖单实例互斥（上方 AcquireInstanceLock 已先行完成），
 	// 多实例场景该 cron 会误杀其他实例正在执行的工单
 	go cronTabSelfHeal()
+	go reconcileOSC()
 	// 历史归档（ArchiveDays>0 时生效）：同样依赖单实例互斥（双实例会重复
 	// 迁移同一批工单，DELETE 幂等但会互相干扰批次计数）
 	go cronTabArchive()

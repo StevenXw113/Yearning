@@ -5,6 +5,7 @@
     </template>
     {{ desc.title }}
   </a-tag>
+  <span v-if="queueReason && queueState && queueState !== 'done'" class="queue-reason" role="status">{{ queueReason }}</span>
 </template>
 
 <script setup lang="ts">
@@ -15,6 +16,8 @@
 
   const props = defineProps<{
     state: number;
+    queueState?: string;
+    queueReason?: string;
     needsDbaInput?: boolean;
     sqlReady?: boolean;
   }>();
@@ -22,6 +25,9 @@
   const { t } = useI18n();
   const desc = computed(() => {
     const state = StateUsage(props.state);
+    if (props.queueState === 'unknown') return { ...state, title: t('order.queue.unknown') };
+    if (props.queueState === 'blocked') return { ...state, title: t('order.queue.blocked') };
+    if (props.state === OrderState.WAIT && ['queued', 'claimed'].includes(props.queueState ?? '')) return { ...state, title: t('order.queue.waiting') };
     if (
       props.state === OrderState.WAIT &&
       props.needsDbaInput &&
@@ -32,3 +38,7 @@
     return state;
   });
 </script>
+
+<style scoped>
+.queue-reason { display: block; max-width: 240px; white-space: normal; font-size: 12px; color: var(--ant-color-text-secondary); }
+</style>

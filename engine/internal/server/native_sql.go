@@ -9,6 +9,7 @@ import (
 	"engine/internal/sqlcheck"
 	"engine/internal/sqltext"
 	"engine/queryguard"
+	"engine/sqlpool"
 	"errors"
 	"fmt"
 	"math"
@@ -18,14 +19,12 @@ import (
 
 type nativeSQLSession struct {
 	conn    *sql.Conn
-	pool    *pooledDB
+	pool    *sqlpool.Lease
 	options sqltext.Options
 }
 
 func (s *nativeSQLSession) Close() {
-	if s.options.Dialect == sqltext.Postgres {
-		_ = s.conn.Raw(func(any) error { return driver.ErrBadConn })
-	}
+	_ = s.conn.Raw(func(any) error { return driver.ErrBadConn })
 	s.conn.Close()
 	s.pool.Close()
 }
@@ -46,14 +45,14 @@ func openNativeSQL(ctx context.Context, src *api.DataSource, schema string, d sq
 			err = &nativeConnectionError{cause: err}
 		}
 	}()
-	var db *pooledDB
+	var db *sqlpool.Lease
 	if src == nil || (d != sqltext.Postgres && src.Ip == "") {
 		return nil, fmt.Errorf("原生 SQL 审核需要可连接的数据源")
 	}
 	if d == sqltext.Postgres {
 		db, err = connectPostgreSQL(ctx, src, schema)
 	} else {
-		db, err = mysqlPool(src, schema)
+		db, err = mysqlPool(src, schema, ctx)
 	}
 	if err != nil {
 		return nil, err
@@ -101,7 +100,13 @@ func (s *nativeSQLSession) validate(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	return p.Close()
+	if err := p.Close(); err != nil {
+		return err
+	}
+	if s.options.Dialect == sqltext.MySQL {
+		return validateMySQLTimestampDefaults(ctx, s.conn, text, s.options)
+	}
+	return nil
 }
 
 func (s *nativeSQLSession) estimate(ctx context.Context, text string, t []sqltext.Token) (uint32, error) {

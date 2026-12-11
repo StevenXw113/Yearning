@@ -29,6 +29,11 @@ export enum QueryState {
 }
 
 export interface OrderTableData {
+  queue_state?: string;
+  queue_reason?: string;
+  queue_actor?: string;
+  queue_after?: string;
+  queue_at?: number;
   work_id: string;
   username: string;
   text: string;

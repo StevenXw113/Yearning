@@ -9,6 +9,7 @@ ENV GOPROXY=$GOPROXY_URL \
     CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY internal/third_party/gh-ost ./internal/third_party/gh-ost
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -o /out/engine ./cmd/engine

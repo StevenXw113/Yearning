@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"engine/governance"
+	"engine/sqlpool"
 	"fmt"
 	"net"
 	"strings"
@@ -31,6 +33,7 @@ func mysqlConfig(s *api.DataSource, db string) (*mysql.Config, error) {
 	cfg.Collation = "utf8mb4_general_ci"
 	cfg.ParseTime, cfg.Loc = true, time.Local
 	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 5*time.Second, 30*time.Second, 30*time.Second
+	cfg.DialFunc = governance.Sockets.DialContext
 	var err error
 	cfg.TLS, err = mysqlTLSConfig(s)
 	if err != nil {
@@ -42,7 +45,7 @@ func mysqlConfig(s *api.DataSource, db string) (*mysql.Config, error) {
 	return cfg, nil
 }
 
-func mysqlPool(s *api.DataSource, schema string) (*pooledDB, error) {
+func mysqlPool(s *api.DataSource, schema string, contexts ...context.Context) (*sqlpool.Lease, error) {
 	encoded, err := json.Marshal(struct {
 		Source *api.DataSource
 		Schema string
@@ -59,7 +62,11 @@ func mysqlPool(s *api.DataSource, schema string) (*pooledDB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return execPools.acquire(key, func() (*sql.DB, error) { return sql.OpenDB(connector), nil })
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
+	return sqlpool.Acquire(ctx, key, func() (*sql.DB, error) { return sql.OpenDB(connector), nil })
 }
 
 // execSQL 执行 MySQL 工单：连接与切库后走共享骨架 execSQLStatements
@@ -81,7 +88,7 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 	}
 
 	// 配置摘要区分证书轮换，不把 TLS 对象序列化回 DSN。
-	db, err := mysqlPool(req.Source, req.Order.DataBase)
+	db, err := mysqlPool(req.Source, req.Order.DataBase, ctx)
 	if err != nil {
 		return &api.ExecReply{Ok: false, Error: "打开数据库失败: " + err.Error()}, nil
 	}

@@ -48,7 +48,10 @@ func PostgresReviewHash(records []*Record) string {
 			continue
 		}
 		for _, f := range r.Findings {
-			if f.RuleID == "PostgresObjectResolution" && f.Status == "PASS" && len(f.Evidence) > 0 {
+			// Display policy may disable a finding after the trusted snapshot was
+			// collected. Approval still binds that evidence independently of it.
+			verified := f.Status == "PASS" || f.Status == "NOT_APPLICABLE" && f.Reason == "RULE_DISABLED"
+			if f.RuleID == "PostgresObjectResolution" && verified && len(f.Evidence) > 0 {
 				evidence = append(evidence, f.Evidence)
 			}
 		}

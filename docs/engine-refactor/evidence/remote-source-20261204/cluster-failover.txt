@@ -1,6 +1,0 @@
-=== RUN   TestRedisClusterFailoverLive
-redis: 2026/12/04 18:20:42 pool.go:770: redis: connection pool: failed to dial after 5 attempts: dial tcp 127.0.0.1:17001: connect: connection refused
-    redis_failover_live_test.go:150: stopped=127.0.0.1:17001 promoted=127.0.0.1:17006 retained fixture=yearning:redis-failover-test:3d7cd9ee6de204b5855c118c7d83f9e0:0; failed increment not replayed
---- PASS: TestRedisClusterFailoverLive (14.05s)
-PASS
-FAULT_EXIT 0

@@ -73,6 +73,13 @@ type AuditRole struct {
 
 // MongoRules is the persisted MongoDB rule configuration.
 type MongoRules struct {
+	MongoRequireWritable        bool `json:"MongoRequireWritable"`
+	MongoRequireCollection      bool `json:"MongoRequireCollection"`
+	MongoRequireValidator       bool `json:"MongoRequireValidator"`
+	MongoForbidCappedCollection bool `json:"MongoForbidCappedCollection"`
+	MongoIndexCountLimit        int  `json:"MongoIndexCountLimit"`
+	MongoForbidCollectionScan   bool `json:"MongoForbidCollectionScan"`
+	MongoForbidBlockingSort     bool `json:"MongoForbidBlockingSort"`
 	// --- MongoDB 审核规则（自研，实现在 engine/internal/mongocheck）---
 	// Mongo 规则与 SQL 规则同构：开关 + RuleLevel 级别，
 	// 都存在同一份规则集 JSON 里。true = 启用该限制。

@@ -2,7 +2,7 @@
 
 MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 MongoDB 驱动。
 
-状态：现行模块说明。配置与执行边界见[用户指南](../../../docs/USER_GUIDE.md)，高危操作见 [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)。
+状态：现行模块说明。更新日期：2026-12-11。配置与执行边界见[用户指南](../../../docs/USER_GUIDE.md)，高危操作见 [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)。未完成事项统一见[待验证清单](../../../docs/PENDING_VALIDATION.md)。
 
 ## 设计目标
 
@@ -15,6 +15,7 @@ MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 Mo
 | 层 | 位置 | 读规则集 | 作用 |
 | --- | --- | --- | --- |
 | 静态规则 | `engine/internal/mongocheck` | 是 | 查询、申请页检测和工单执行前复检。开关和级别由规则集控制。 |
+| 运行时规则 | `engine/internal/mongocheck/runtime.go`、`rules_runtime.go` | 是 | 引擎采集拓扑、当前/预计最终集合状态和真实计划，按级别处理未知事实。 |
 | 硬校验 | `engine/mongoguard`、主程序及引擎的 `mongodb.Validate` | 否 | 单条 Extended JSON 命令；查询只读白名单；改删必须带非空文档条件；禁止删库和服务端脚本。 |
 | 执行期限制 | `engine/mongodb/exec.go` | 是（仅上限） | 写入前抓前镜像，并对快照文档数执行上限检查。 |
 
@@ -129,8 +130,8 @@ cfg.Level(rule)                  // 级别：RuleLevels[Name] 优先，非法/�
 
 ## 查询侧审核链路
 
-查询页校验权限和查询申请后调用引擎 `Check(mode=query)`。拦截项会阻止执行并进入查询记录，提示和观察项随成功查询保存。
-引擎不可用时，应用执行同一份只读硬校验，并在成功查询的记录中标记未完成规则审核。
+查询页校验权限和查询申请后调用引擎 `Read`，引擎先按 query 模式审核，再执行原生只读命令。拦截项阻止执行，提示和观察项随查询审计保存。
+引擎不可用、规则不可用或审核失败时阻断查询；主程序没有本地读取回退。
 只读白名单拒绝未知命令、`aggregate` 顶层 `$out` / `$merge`，以及 `$where` / `$function` / `$accumulator`。
 `explain` 的内层必须是白名单内的只读命令，查询规则检查内层命令。
 
@@ -142,7 +143,7 @@ cfg.Level(rule)                  // 级别：RuleLevels[Name] 优先，非法/�
 
 ## 执行期复检
 
-MongoDB 工单连接目标库前，会按执行请求携带的规则集以 `write` 模式复检。命中 `error` 则终止，提示随执行明细记录。
+MongoDB 工单连接目标库前先完成静态规则与 DBA 特批校验；连接后重新采集运行时事实、元数据与计划，再按当前规则集以 `write` 模式复检。命中 `error` 则返回 `not_started`，保留证据；提示随执行明细记录。
 `MongoMaxAffectRows` 统计执行前读到的文档。并发写入可以改变后续命中范围，静态规则与前镜像计数都无法给出事务级写入上限。
 
 ## 护栏（internal/archguard）
@@ -173,18 +174,30 @@ MongoDB 工单连接目标库前，会按执行请求携带的规则集以 `writ
 `TestMongoConfigCoversAllSwitches`（步骤 2）、`TestSelfRuleSwitchesExistInAuditRole`（步骤 3）、
 `TestAuditRoleSelfRuleFieldsAreMapped`（步骤 4）、`TestMongoRulesHaveFrontendEntries`（步骤 5）。
 
-## 明确不做（YAGNI）
+## 运行时事实、FinalMetadata 与真实计划
 
-- **不写 Mongo 命令解析器**：不做 AST，规则只做「命令名 + 关键字段 + 操作符形态」判定。
-- **不接入 schema 元数据**：引擎目前不提供 `FinalMetadata` 快照，
-  「filter 是否走索引」这类需要库内信息的规则一律不做——宁可少一条规则，不造误报。
-- **不改 `core_sql_records` 表**：变更侧审核结论已由执行明细承载（`Error` 列）。
-- **不给 SQL 查询侧加规则审核**：那是另一批工作，不与本次混在一起。
+审核和执行前复检共用引擎内的 `mongocheck.Probe`，主程序传入连接、命令及规则。所有读取使用引擎客户端、调用上下文、连接治理与资源配额；不接收调用方伪造的事实。
 
-## 已知取舍
+`hello` 提供 standalone / replica_set / mongos、节点可写性、副本集名称和 maxWireVersion，不从连接地址猜测拓扑。`listCollections`、`listIndexes` 提供集合类型、选项、UUID 与有序索引定义，不读取业务文档。
 
-- 性能类规则只能看「操作符形态」（`$regex` 未锚定、`$ne`/`$nin`、`$or`），
-  无法判断真实执行计划；因此默认 `warn`，靠规则集灰度后再由各环境决定是否收紧。
-- 硬保底与引擎规则存在**刻意的语义重复**（空 filter、`$where`、危险命令各两份实现），
-  两边都要改时容易只改一份：`mongocheck` 与 `src/lib/mongodb/command.go` 的判定语义
-  必须在同一个提交里同步。
+API 复用 `Record.Plan` 保存版本为 `mongo.runtime.v1` 的 `runtime`、`current_metadata`、`final_metadata`、`plans` 和采集时间；`Record.Findings` 保留稳定规则 ID、PASS / HIT / UNKNOWN / NOT_APPLICABLE、级别、动作、原因和证据。执行明细沿用平台已有 findings / plan / rules_snapshot 字段；审核页与执行结果页可以展开查看。
+
+| 规则 | 默认级别 | 判定 |
+| --- | --- | --- |
+| `MongoRequireWritable` | error | 写入目标 hello 确认可写 |
+| `MongoRequireCollection` | warn | 操作前目标集合存在；create 与无集合目标的命令不适用 |
+| `MongoRequireValidator` | warn | 预计最终集合具有非空验证器，validationLevel=strict、validationAction=error；缺省采用 MongoDB 默认值 |
+| `MongoForbidCappedCollection` | warn | 禁止写入或变更为 capped 集合 |
+| `MongoIndexCountLimit` | warn | 预计最终索引数量上限，包含 `_id`；0 关闭 |
+| `MongoForbidCollectionScan` | warn | 真实获胜计划包含 COLLSCAN |
+| `MongoForbidBlockingSort` | warn | 真实获胜计划或聚合阶段包含阻塞 SORT |
+
+新规则在已有规则集中默认关闭。启用后可配置 error / warn / observe；权限不足、网络失败、缺失元数据、超出预算或不识别的计划保留 UNKNOWN。error 阻断、warn 提示、observe 留痕。UNKNOWN 不等于集合不存在或已使用索引。集合验证器规则同时检查 `bypassDocumentValidation=true`，按配置级别报告绕过行为。
+
+FinalMetadata 表示命令成功后的预计状态，支持普通 create、隐式 insert/createIndexes 建集合、索引创建/删除、drop、renameCollection、validator/validationLevel/validationAction 等 collMod 和 convertToCapped。同名索引、不可识别的索引选择器、服务端生成索引、可能隐式建集合的 upsert、不支持的 collMod 投影保留 UNKNOWN。
+
+计划固定请求 queryPlanner，不使用 executionStats，不执行待审核写入。find、aggregate、count、distinct、update、delete、findAndModify 保留原始 BSON 和语义参数；批量 update/delete 拆为单子句逐一解释。查询 explain 包装只审核已通过只读校验的内层命令。只遍历获胜分支和聚合阶段，不把 rejectedPlans、filter 字面量或调试文本当成扫描证据；支持经典计划、SBE 的 queryPlan 和分片获胜分支，不识别的阶段保留 UNKNOWN。SORT_MERGE 不计为阻塞 SORT。
+
+每次 Probe 共用 10 秒预算，单次计划最多 2 秒，每批最多 32 个子计划；每集合最多 128 个索引、64 KiB 选项及 128 KiB 索引定义。超限返回 UNKNOWN。
+
+审核后移除索引、修改集合选项或切换到从节点，会在执行前重新探测并按当前规则判定。元数据和计划是分步观察，不能提供事务隔离；FinalMetadata 以命令成功为前提。探测与写入之间仍可能发生并发 DDL 或选主，实际结果以执行回执及原有结果确认机制为准；执行未知继续保持 unknown，禁止自动重放。

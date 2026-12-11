@@ -148,6 +148,20 @@ func validateMongoDBAApprovalRules(def Definition) error {
 
 func auditRoleValue(old *api.AuditRole, auditRoleField string) (bool, json.RawMessage, bool) {
 	switch auditRoleField {
+	case "MongoRequireWritable":
+		return old.MongoRequireWritable, nil, true
+	case "MongoRequireCollection":
+		return old.MongoRequireCollection, nil, true
+	case "MongoRequireValidator":
+		return old.MongoRequireValidator, nil, true
+	case "MongoForbidCappedCollection":
+		return old.MongoForbidCappedCollection, nil, true
+	case "MongoIndexCountLimit":
+		return old.MongoIndexCountLimit > 0, mongoParams("max_indexes", old.MongoIndexCountLimit), true
+	case "MongoForbidCollectionScan":
+		return old.MongoForbidCollectionScan, nil, true
+	case "MongoForbidBlockingSort":
+		return old.MongoForbidBlockingSort, nil, true
 	case "MongoForbidEmptyFilter":
 		return old.MongoForbidEmptyFilter, nil, true
 	case "MongoForbidDangerous":
@@ -228,6 +242,22 @@ func auditRoleLevel(old *api.AuditRole, meta ManifestRule) Level {
 
 func applyMongoRule(out *api.AuditRole, meta ManifestRule, rule Rule) {
 	switch meta.ID {
+	case "mongo.runtime.writable":
+		out.MongoRequireWritable = true
+	case "mongo.collection.exists":
+		out.MongoRequireCollection = true
+	case "mongo.collection.validator":
+		out.MongoRequireValidator = true
+	case "mongo.collection.capped":
+		out.MongoForbidCappedCollection = true
+	case "mongo.index_count_limit":
+		if value, ok := mongoIntParam(rule.Params, meta.ParamKey); ok {
+			out.MongoIndexCountLimit = int32(value)
+		}
+	case "mongo.plan.collection_scan":
+		out.MongoForbidCollectionScan = true
+	case "mongo.plan.blocking_sort":
+		out.MongoForbidBlockingSort = true
 	case "mongo.empty_filter":
 		out.MongoForbidEmptyFilter = true
 	case "mongo.dangerous_command":

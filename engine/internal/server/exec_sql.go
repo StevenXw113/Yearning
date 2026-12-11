@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 
 	"engine/api"
@@ -34,6 +35,7 @@ func execSQLStatements(
 		return &api.ExecReply{Error: "获取执行连接失败: " + err.Error()}, nil
 	}
 	defer conn.Close()
+	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
 	tx, dmlTx := (*sql.Tx)(nil), false
 	if req.RuleSet != nil && req.RuleSet.DmlTransaction && orderType(req.Order.Type) == "dml" {
 		txNew, err := conn.BeginTx(ctx, nil)

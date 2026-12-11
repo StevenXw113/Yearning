@@ -60,7 +60,11 @@ func Check(cmdJSON string, cfg Config) (int, []Finding, error) {
 		if dbaRequired && dbaBaselineRuleSuppressed(cmd, r.Name()) {
 			continue
 		}
-		out = append(out, r.Check(cfg, cmd)...)
+		findings := r.Check(cfg, cmd)
+		for i := range findings {
+			findings[i].Category = r.Category()
+		}
+		out = append(out, findings...)
 	}
 	if dbaRequired {
 		out = append(out, Finding{

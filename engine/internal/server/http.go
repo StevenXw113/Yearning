@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"engine/api"
+	"engine/governance"
 	"engine/internal/server/emetrics"
 )
 
@@ -27,8 +28,32 @@ const bearerPrefix = "bearer "
 // 现状兼容);/healthz 豁免认证(容器探针不会携带令牌)。业务错误
 // (Ok=false/Error 非空)走 200 + 业务体,HTTP 状态码只表达协议层失败。
 func NewHandler(eng *Engine, token string) http.Handler {
+	slots := make(chan struct{}, governance.HandlerLimit())
+	controlSlots := make(chan struct{}, 2)
 	h := &handler{eng: eng}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/osc", timed("OSC", func(w http.ResponseWriter, r *http.Request) {
+		var req api.OSCRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		reply(w, h.eng.OSC(r.Context(), &req), nil)
+	}))
+	mux.HandleFunc("POST /v1/read", timed("Read", func(w http.ResponseWriter, r *http.Request) {
+		var req api.ReadRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		rep, err := h.eng.Read(r.Context(), &req)
+		reply(w, rep, err)
+	}))
+	mux.HandleFunc("POST /v1/source", timed("Source", func(w http.ResponseWriter, r *http.Request) {
+		var req api.SourceRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		reply(w, h.eng.Source(r.Context(), &req), nil)
+	}))
 	mux.HandleFunc("POST /v1/check", timed("Check", h.check))
 	mux.HandleFunc("POST /v1/merge-alter-tables", timed("MergeAlterTables", h.mergeAlterTables))
 	mux.HandleFunc("POST /v1/exec", timed("Exec", h.exec))
@@ -38,19 +63,27 @@ func NewHandler(eng *Engine, token string) http.Handler {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	if token == "" {
-		return mux
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(bearerToken(r)), []byte(token)) != 1 {
+		if token != "" && subtle.ConstantTimeCompare([]byte(bearerToken(r)), []byte(token)) != 1 {
 			start := time.Now()
 			writeError(w, http.StatusUnauthorized,
 				"无效或缺失的引擎访问令牌(需 Header authorization: Bearer <token>)")
 			observeRequest(rpcMethod(r.URL.Path), time.Since(start), http.StatusUnauthorized, true)
+			return
+		}
+		available := slots
+		if r.URL.Path == "/v1/osc" {
+			available = controlSlots
+		}
+		select {
+		case available <- struct{}{}:
+			defer func() { <-available }()
+		default:
+			writeError(w, http.StatusTooManyRequests, "资源繁忙：请求及响应槽位已满")
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -132,6 +165,12 @@ func reply(w http.ResponseWriter, rep any, err error) {
 func businessFailed(rep any) bool {
 	var records []*api.Record
 	switch v := rep.(type) {
+	case *api.OSCReply:
+		return v == nil || !v.Ok || v.Error != ""
+	case *api.ReadReply:
+		return v == nil || !v.Ok || v.Error != ""
+	case *api.SourceReply:
+		return v == nil || !v.Ok || v.Error != ""
 	case *api.CheckReply:
 		if v == nil || !v.Ok || v.Error != "" {
 			return true

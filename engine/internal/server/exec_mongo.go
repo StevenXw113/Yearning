@@ -65,6 +65,25 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 		return &api.ExecReply{Ok: false, Error: "连接 MongoDB 失败: " + err.Error()}, nil
 	}
 	defer func() { _ = mongoconn.Close(context.Background(), client) }()
+	decision, auditErr := mongoe.New(client).AuditDefinitionWithApproval(ctx, mongoe.Input{Command: req.Order.Sql, Database: req.Order.DataBase, Mode: mongoe.ModeWrite}, def, req.DBAApproval)
+	if auditErr != nil || decision.Error != nil || !decision.Allowed {
+		message := mongoe.Messages(decision.Findings)
+		if auditErr != nil {
+			message = auditErr.Error()
+		}
+		if decision.Error != nil {
+			message = decision.Error.Error()
+		}
+		rec := &api.Record{Sql: req.Order.Sql, Schema: req.Order.DataBase, Status: "执行前复核未通过", Level: 1, Error: message, ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "document"}
+		applyMongoFindingMeta(rec, decision)
+		return &api.ExecReply{Error: message, ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "document", Records: []*api.Record{rec}}, nil
+	}
+	warns = nil
+	for _, finding := range decision.Findings {
+		if finding.Status != "PASS" && finding.Status != "NOT_APPLICABLE" && finding.Message != "" {
+			warns = append(warns, finding.Message)
+		}
+	}
 
 	maxAffectRows := def.Settings.MaxAffectRows
 	if maxAffectRows == 0 && req.RuleSet != nil {
@@ -76,6 +95,8 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	out, err := mongodb.Execute(ctx, client, req.Order.DataBase, cmd, maxAffectRows)
 	rep := mongoExecutionReply(req.Order.Sql, req.Order.DataBase, out, err)
 	if len(rep.Records) > 0 {
+		applyMongoFindingMeta(rep.Records[0], decision)
+		rep.Records[0].Schema = req.Order.DataBase
 		notes := append(append([]string(nil), warns...), rep.Records[0].Error)
 		rep.Records[0].Error = strings.Join(nonEmpty(notes), "；")
 	}
@@ -143,6 +164,15 @@ func recheckMongoRules(req *api.ExecRequest, def ruleset.Definition) ([]string, 
 	if decision.Error != nil {
 		return nil, fmt.Errorf("执行前复核失败: %w", decision.Error)
 	}
+	// Static preflight precedes connection. Runtime findings are evaluated again
+	// with the live client immediately before execution.
+	static := decision.Findings[:0]
+	for _, finding := range decision.Findings {
+		if finding.Status == "" {
+			static = append(static, finding)
+		}
+	}
+	decision.Findings = static
 	blocked := mongoe.Blocked(decision.Findings)
 	if blocked != nil {
 		if blocked.RequiresDBAApproval {

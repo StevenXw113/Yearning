@@ -26,13 +26,12 @@ import (
 	"context"
 	"engine/rediscommand"
 	"errors"
-	"github.com/cookieY/sqlx"
+	"fmt"
 	"github.com/cookieY/yee"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/vmihailenco/msgpack/v5"
 	"golang.org/x/net/websocket"
 	"gorm.io/gorm"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -40,6 +39,10 @@ import (
 )
 
 type queryResults struct {
+	ScanPage  bool     `msgpack:"scan_page"`
+	Cursor    string   `msgpack:"cursor"`
+	HasMore   bool     `msgpack:"has_more"`
+	Truncated bool     `msgpack:"truncated"`
 	Export    bool     `msgpack:"export"`
 	Error     string   `msgpack:"error"`
 	Results   []*Query `msgpack:"results"`
@@ -54,13 +57,6 @@ type queryResults struct {
 
 type queryArgs struct {
 	SourceId string `json:"source_id"`
-}
-
-type queryCore struct {
-	db               *sqlx.DB
-	insulateWordList string
-	source           string
-	dbType           int
 }
 
 func boolToUint(flag bool) uint {
@@ -206,10 +202,8 @@ func SocketQueryResults(c yee.Context) (err error) {
 	}
 	websocket.Handler(func(ws *websocket.Conn) {
 		defer ws.Close()
-		var b []byte
 		token, err := factory.WsTokenParse(ws.Request().Header.Get("Sec-WebSocket-Protocol"))
 		if err != nil || token == nil || !token.Valid {
-			c.Logger().Error(err)
 			return
 		}
 		claims, ok := token.Claims.(jwt.MapClaims)
@@ -217,116 +211,117 @@ func SocketQueryResults(c yee.Context) (err error) {
 			return
 		}
 		user, ok := claims["name"].(string)
-		if !ok {
+		if !ok || user == "" {
 			return
 		}
-
-		// 开启查询审核模式后需判断当前连接的 sourceID用户是否有权限
-		if model.GloOther.Load().Query {
-			var queryPerm model.CoreQueryOrder
-			model.DB().Model(model.CoreQueryOrder{}).Where("username =? AND status =?", user, 2).Last(&queryPerm)
-			if queryPerm.SourceId != args.SourceId {
-				c.Logger().Criticalf(i18n.DefaultLang.Load(i18n.ER_USER_NO_PERMISSION), user, args.SourceId)
-				return
-			}
-		}
-
-		if !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: vars.QUERY, SourceId: args.SourceId}) {
-			c.Logger().Criticalf(i18n.DefaultLang.Load(i18n.ER_USER_NO_PERMISSION), user, args.SourceId)
-			return
-		}
-
-		if token.Valid {
-			msg := new(QueryDeal)
-			msg.Actor = user
-			core := new(queryCore)
-			var u model.CoreDataSource
-			model.DB().Where("source_id =?", args.SourceId).First(&u)
-			adapter := dbengine.For(u.DBType)
-			switch adapter.Policy().Query {
-			case dbengine.FlavorMongo:
-				socketMongoResults(c, ws, u, user)
-				return
-			case dbengine.FlavorRedis:
-				socketRedisResults(c, ws, u, user)
-				return
-			case dbengine.FlavorSQL:
-			default:
-				_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: "数据源不支持查询"}))
-				return
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			pool, err := adapter.OpenSQLQuery(ctx, &u)
-			cancel()
-			if err != nil {
-				slog.Warn("query_connection_failed", "engine", adapter.Kind())
-				_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: "数据源连接失败，请检查连接配置和网络"}))
-				return
-			}
-			core.db = sqlx.NewDb(pool, adapter.SQLDriver())
-			core.db.SetConnMaxIdleTime(time.Minute)
-			core.db.SetConnMaxLifetime(3 * time.Minute)
-			core.db.SetMaxOpenConns(20)
-			core.db.SetMaxIdleConns(5)
-			core.insulateWordList = u.InsulateWordList
-			core.source = u.Source
-			core.dbType = u.DBType
-			defer core.db.Close()
+		ctx, cancel := context.WithCancel(ws.Request().Context())
+		defer cancel()
+		ws.MaxPayloadBytes = 1 << 20
+		messages := make(chan []byte, 1)
+		go func() {
+			defer cancel()
+			defer ws.Close()
+			defer close(messages)
 			for {
-				if err := websocket.Message.Receive(ws, &b); err != nil {
-					if err != io.EOF {
-						c.Logger().Error(err)
-					}
-					break
+				var payload []byte
+				if err := websocket.Message.Receive(ws, &payload); err != nil {
+					return
 				}
-				if string(b) == "ping" {
-					_ = websocket.Message.Send(ws, factory.ToMsg(queryResults{HeartBeat: common.Pong, IsOnly: model.GloOther.Load().Query}))
-					continue
-				}
-				if err := msgpack.Unmarshal(b, &msg.Ref); err != nil {
-					c.Logger().Error(err)
-					break
-				}
-				msg.MultiSQLRunner = []MultiSQLRunner{}
-				clock := time.Now()
-				// 无已通过的申请、或申请已到期：回 status，由前端提示重新申请
-				d, ok := permitSourceQueryOrder(user, u.SourceId)
-				if !ok {
-					if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Status: true})); err != nil {
-						c.Logger().Error(err)
-					}
-					continue
-				}
-
-				var queryData []*Query
-
-				if err := msg.PreCheck(core.insulateWordList, &u); err != nil {
-					if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()})); err != nil {
-						c.Logger().Error(err)
-					}
-					continue
-				}
-
-				for _, i := range msg.MultiSQLRunner {
-					result, err := i.Run(core.db, msg.Ref.Schema, core.dbType)
-					if err != nil {
-						if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Error: err.Error()})); err != nil {
-							c.Logger().Error(err)
-						}
-						continue
-					}
-
-					queryData = append(queryData, result)
-				}
-
-				queryTime := int(time.Since(clock).Seconds() * 1000)
-				saveQueryRecord(d, msg.Ref.Sql, core.source, msg.Ref.Schema, queryTime, msg.Audit)
-				if err := websocket.Message.Send(ws, factory.ToMsg(queryResults{Export: d.Export == 1, Results: queryData, QueryTime: queryTime, Audit: msg.Audit})); err != nil {
-					c.Logger().Error(err)
+				select {
+				case messages <- payload:
+				case <-ctx.Done():
+					return
+				default:
+					return // One pending message bounds slow/overproducing clients.
 				}
 			}
+		}()
+		send := func(rep queryResults) bool {
+			_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			return websocket.Message.Send(ws, factory.ToMsg(rep)) == nil
 		}
-
+		for {
+			var b []byte
+			select {
+			case <-ctx.Done():
+				return
+			case payload, open := <-messages:
+				if !open {
+					return
+				}
+				b = payload
+			}
+			if string(b) == "ping" {
+				if !send(queryResults{HeartBeat: common.Pong, IsOnly: model.GloOther.Load().Query}) {
+					return
+				}
+				continue
+			}
+			// 长连接可能跨过令牌有效期，每条查询都重新验证签名和有效期。
+			currentToken, err := factory.WsTokenParse(ws.Request().Header.Get("Sec-WebSocket-Protocol"))
+			if err != nil || currentToken == nil || !currentToken.Valid {
+				return
+			}
+			currentClaims, ok := currentToken.Claims.(jwt.MapClaims)
+			if !ok {
+				return
+			}
+			currentUser, ok := currentClaims["name"].(string)
+			if !ok || currentUser != user {
+				return
+			}
+			msg := new(QueryDeal)
+			if err := msgpack.Unmarshal(b, &msg.Ref); err != nil {
+				return
+			}
+			d, ok := permitSourceQueryOrder(user, args.SourceId)
+			if !ok {
+				if !send(queryResults{Status: true}) {
+					return
+				}
+				continue
+			}
+			if !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: vars.QUERY, SourceId: args.SourceId}) {
+				if !send(queryResults{Error: "无权查询该数据源"}) {
+					return
+				}
+				continue
+			}
+			var source model.CoreDataSource
+			if err := model.DB().Where("source_id =?", args.SourceId).First(&source).Error; err != nil {
+				if !send(queryResults{Error: "数据源不存在或已删除"}) {
+					return
+				}
+				continue
+			}
+			clock := time.Now()
+			result, runErr := readThroughEngine(ctx, &source, user, msg.Ref.Schema, msg.Ref.Sql)
+			cost := int(time.Since(clock).Milliseconds())
+			audit := ""
+			if result != nil {
+				audit = result.Audit
+			}
+			if runErr != nil {
+				if auditErr := saveQueryRecord(d, msg.Ref.Sql, source.Source, msg.Ref.Schema, cost, runErr.Error()); auditErr != nil {
+					runErr = fmt.Errorf("%v；%w", runErr, auditErr)
+				}
+				recordQueryExecution(source.DBType, clock, runErr)
+				if !send(queryResults{Error: runErr.Error(), Audit: audit}) {
+					return
+				}
+				continue
+			}
+			if err := saveQueryRecord(d, msg.Ref.Sql, source.Source, msg.Ref.Schema, cost, audit); err != nil {
+				if !send(queryResults{Error: err.Error()}) {
+					return
+				}
+				continue
+			}
+			recordQueryExecution(source.DBType, clock, nil)
+			if !send(queryResults{Export: d.Export == 1, Results: result.Results, QueryTime: cost, Audit: audit, ScanPage: result.ScanPage, Cursor: result.Cursor, HasMore: result.HasMore, Truncated: result.Truncated}) {
+				return
+			}
+		}
 	}).ServeHTTP(c.Response(), c.Request())
 	return nil
 }
@@ -385,7 +380,7 @@ func permitSourceQueryOrder(user, sourceID string) (model.CoreQueryOrder, bool) 
 // saveQueryRecord 落一条查询审计记录。同步写：异步时进程异常退出会丢掉这条日志，
 // 而查询日志本身就是审计依据，单行插入的开销可以忽略。
 // audit 是查询侧规则审核的命中说明。
-func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost int, audit string) {
+func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost int, audit string) error {
 	result := model.DB().Create(&model.CoreQueryRecord{
 		WorkId: d.WorkId,
 		SQL:    sql,
@@ -398,5 +393,7 @@ func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost in
 	if result.Error != nil {
 		metrics.QueryAuditFailuresTotal.Inc()
 		slog.Error("query audit persistence failed", "event", "query_audit_persist_failed", "work_id", d.WorkId)
+		return errors.New("查询审计保存失败，结果未返回，请联系管理员")
 	}
+	return nil
 }

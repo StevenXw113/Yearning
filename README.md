@@ -20,7 +20,8 @@ English | [简体中文](README.zh-CN.md)
 
 ## Documentation
 
-- [Documentation index and maintenance conventions](docs/README.md): local guides, module contracts and historical acceptance reports (Chinese).
+- [Documentation index and maintenance conventions](docs/README.md): local guides, module contracts and design proposals (Chinese).
+- [Pending validation](docs/PENDING_VALIDATION.md): open issues, implementation status and acceptance criteria (Chinese).
 - [User guide](docs/USER_GUIDE.md) / [DBA approval policy](docs/engine-refactor/dba-approval.md): connection setup, ordinary rule levels and mandatory approval for high-risk operations.
 - [Development](docs/DEVELOPMENT.md) / [Docker deployment](docs/DEPLOY_DOCKER.md) / [Linux deployment](docs/DEPLOY_LINUX.md) / [Kubernetes deployment](docs/DEPLOY_K8S.md).
 
@@ -79,28 +80,7 @@ Our platform supports the auditing of user order and query statements. This feat
 
 By focusing on these key features, Yearning enhances user experience, optimizes SQL performance, and ensures robust compliance and traceability in database operations.
 
-## 🛠️ Recommended Tools
-
-- [Spug - Open Source Lightweight Automation Operations Platform](https://github.com/openspug/spug)
-
-## ☎️ Contact
-
-For inquiries, please email us at: henry@yearning.io
 
 ## 📋 License
 
 Yearning is licensed under the AGPL license. See [LICENSE](LICENSE) for details.
-
-2024 © Henry Yee
-
----
-
-With Yearning, experience a streamlined, secure, and efficient approach to SQL auditing and optimization.
-
-
-[github-forks-shield]: https://img.shields.io/github/forks/cookieY/Yearning?color=8ae8ff&labelColor=black&style=flat-square
-[github-forks-link]: https://github.com/cookieY/Yearning/network/members
-[github-stars-link]: https://github.com/cookieY/Yearning/network/stargazers
-[github-stars-shield]: https://img.shields.io/github/stars/cookieY/Yearning?color=ffcb47&labelColor=black&style=flat-square
-[github-license-link]: https://github.com/cookieY/Yearning/blob/main/LICENSE
-[github-license-shield]: https://img.shields.io/badge/AGPL%203.0-white?labelColor=black&style=flat-square

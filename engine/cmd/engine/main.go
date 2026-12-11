@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"engine/governance"
+	"engine/sqlpool"
 	"flag"
 	"log"
 	"net/http"
@@ -37,11 +39,44 @@ func main() {
 		token = strings.TrimSpace(os.Getenv("ENGINE_AUTH_TOKEN"))
 	}
 
+	limits, err := governance.Load(os.Getenv("ENGINE_RESOURCE_CONFIG"))
+	if err != nil {
+		log.Fatalf("资源预算配置无效: %v", err)
+	}
+	governance.Configure(limits)
+	maintenance, stopMaintenance := context.WithCancel(context.Background())
+	defer stopMaintenance()
+	go sqlpool.Maintain(maintenance)
+	dsn := os.Getenv("ENGINE_GOVERNANCE_DSN")
+	if dsn == "" {
+		dsn = os.Getenv("ENGINE_OSC_DSN")
+	}
+	if dsn != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		shared, err := governance.OpenShared(ctx, dsn, limits)
+		cancel()
+		if err != nil {
+			log.Fatalf("共享资源日志初始化失败: %v", err)
+		}
+		defer shared.Close()
+		governance.UseShared(shared)
+		go shared.Maintain(maintenance)
+	}
+	eng := server.NewEngine()
+	if dsn, key := os.Getenv("ENGINE_OSC_DSN"), os.Getenv("ENGINE_OSC_KEY"); dsn != "" || key != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := eng.ConfigureOSC(ctx, dsn, key)
+		cancel()
+		if err != nil {
+			log.Fatalf("OSC 持久日志初始化失败: %v", err)
+		}
+	}
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           server.NewHandler(server.NewEngine(), token),
+		Handler:           server.NewHandler(eng, token),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      6 * time.Minute,
 	}
 	tlsCfg, err := server.LoadServerTLS(*tlsCert, *tlsKey, *tlsClientCA)
 	if err != nil {
@@ -81,9 +116,13 @@ func main() {
 	// 等价于原 grpc GracefulStop:等待在途请求完成;TLS 证书由 TLSConfig 携带。
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if err := eng.Shutdown(ctx); err != nil {
+		log.Printf("OSC shutdown: %v", err)
+	}
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+	governance.Sockets.CloseAll()
 }
 
 // serveMetrics 独立 HTTP 口暴露 /metrics（Prometheus text exposition）。

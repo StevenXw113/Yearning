@@ -81,7 +81,7 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 	s := &autoTaskStore{
 		source: model.CoreDataSource{SourceId: "source", DBType: kind, Password: enc.Encrypt(model.C.General.SecretKey, "test-password")},
 		order:  model.CoreSqlOrder{ID: 1, WorkId: "auto-order", SourceId: "source", SQL: "command", Type: 1, Status: model.OrderStatusAuditing},
-		task:   model.CoreAutoTask{Affectrow: 7},
+		task:   model.CoreAutoTask{Affectrow: 7, Status: 1},
 	}
 	switch kind {
 	case model.DBTypePostgreSQL:
@@ -105,6 +105,15 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 	}
 	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
+		case *model.CoreGlobalConfiguration:
+			dest.ID = 1
+		case *[]model.CoreSqlOrder:
+			*dest = nil
+			if s.order.QueueState == "queued" {
+				*dest = []model.CoreSqlOrder{s.order}
+			}
+		case *int64:
+			*dest = 0
 		case *model.CoreAutoTask:
 			if s.failTaskRead {
 				tx.AddError(errors.New("task read unavailable"))
@@ -169,6 +178,15 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 			s.order.Status, s.order.CurrentStep = dest.Status, dest.CurrentStep
 			tx.RowsAffected = 1
 		case map[string]interface{}:
+			if _, queued := dest["queue_state"]; queued {
+				for key, value := range dest {
+					if field := tx.Statement.Schema.LookUpField(key); field != nil {
+						_ = field.Set(context.Background(), reflect.ValueOf(&s.order), value)
+					}
+				}
+				tx.RowsAffected = 1
+				return
+			}
 			if status, ok := dest["status"].(int); ok {
 				if status == model.OrderStatusExecuting && s.order.Status != model.OrderStatusAuditing {
 					return
@@ -230,6 +248,10 @@ var (
 // calls.Client is process-scoped, so the engine double lives for the same lifetime.
 func TestMain(m *testing.M) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/check" {
+			serveSubmissionCheck(w, r)
+			return
+		}
 		var req api.ExecRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -248,200 +270,63 @@ func TestMain(m *testing.M) {
 	srv.Close()
 	os.Exit(code)
 }
-func TestAutoTaskGuardedExecution(t *testing.T) {
+func TestAutoTaskQueuesDurableIntent(t *testing.T) {
 	i18n.MakeBuild(i18n.CN)
 	oldGeneral, oldRules, oldLogger := model.C.General, model.GloRole.Load(), model.DefaultLogger
 	model.C.General.SecretKey = "offline-auto-task-test"
 	model.DefaultLogger = yeelogger.DefaultLogger
-	model.GloRole.Store(&engine.AuditRole{MongoRules: engine.MongoRules{}, RedisRules: engine.RedisRules{}})
+	model.GloRole.Store(&engine.AuditRole{})
 	t.Cleanup(func() { model.C.General = oldGeneral; model.GloRole.Store(oldRules); model.DefaultLogger = oldLogger })
-	model.C.General.RpcAddr = autoTaskEngineURL
-	model.C.General.RpcTLSCA, model.C.General.RpcTLSCert, model.C.General.RpcTLSKey = "", "", ""
-
-	for _, kind := range []int{model.DBTypeRedis, model.DBTypePostgreSQL, model.DBTypeMongoDB} {
-		for _, outcome := range []string{"success", "nil reply", "guard failure", "result persistence failure", "existing unknown"} {
-			t.Run(fmt.Sprintf("kind_%d/%s", kind, outcome), func(t *testing.T) {
-				s := newAutoTaskStore(t, kind)
-				s.failGuard, s.failResults = outcome == "guard failure", outcome == "result persistence failure"
-				if outcome == "existing unknown" {
-					s.records = []model.CoreSqlRecord{{ID: 1, WorkId: s.order.WorkId, ExecutionState: "unknown", AttemptState: "unknown"}}
-				}
-				reply := &api.ExecReply{Ok: true, ExecutionState: "succeeded", Affected: 1, AffectedKnown: true, AffectUnit: "keys",
-					Records: []*api.Record{{Sql: "command", Status: "已执行", ExecutionState: "succeeded", Affected: 1, AffectedKnown: true, AffectUnit: "keys"}}}
-				if outcome == "nil reply" {
-					reply = nil
-				}
-				activeAutoTask.Store(&autoTaskExchange{s, reply})
-				autoTask(&s.order, 3)
-				wantDispatch := outcome != "guard failure" && outcome != "existing unknown"
-				if !wantDispatch {
-					if len(autoTaskDispatches) != 0 {
-						<-autoTaskDispatches
-						t.Fatal("engine dispatched despite failed guard")
-					}
-					return
-				}
-				var got autoTaskDispatch
-				select {
-				case got = <-autoTaskDispatches:
-				default:
-					t.Fatal("engine was not called")
-				}
-				if !got.guarded {
-					t.Error("non-MySQL auto task dispatched without a committed unknown guard")
-				}
-				if got.request.Source.SourceID != s.source.SourceId {
-					t.Error("source ID missing from execution request")
-				}
-				if s.source.Connection != nil {
-					if !reflect.DeepEqual(got.request.Source.Connection, s.source.Connection) {
-						t.Error("typed connection changed in execution request")
-					}
-					if err := got.request.Source.Connection.Validate(s.source.Connection.Kind); err != nil {
-						t.Errorf("typed connection lost: %v", err)
-					}
-				}
-				if outcome == "success" {
-					if len(s.records) != 1 || s.records[0].ExecutionState != "succeeded" || s.records[0].Affected != 1 {
-						t.Errorf("execution outcome not persisted: %+v", s.records)
-					}
-					if s.order.Status != model.OrderStatusFinished || s.order.CurrentStep != 3 || len(s.history) != 1 {
-						t.Errorf("successful task not completed once: order=%+v history=%d", s.order, len(s.history))
-					}
-				} else {
-					if len(s.records) != 1 || s.records[0].ExecutionState != "unknown" {
-						t.Errorf("uncertain task lost guard: %+v", s.records)
-					}
-					if s.order.Status == model.OrderStatusFinished {
-						t.Error("uncertain task marked finished")
-					}
-				}
-				autoTask(&s.order, 3)
-				if len(autoTaskDispatches) != 0 {
-					<-autoTaskDispatches
-					t.Error("auto task redispatched after execution or uncertainty")
-				}
-			})
-		}
+	for _, kind := range []int{0, 1, 2, 3} {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) {
+			s := newAutoTaskStore(t, kind)
+			if err := queueAutoTask(model.DB(), &s.order, 3); err != nil {
+				t.Fatal(err)
+			}
+			if s.order.QueueState != "queued" || s.order.Status != model.OrderStatusWaiting || s.order.QueueLimit != 7 || s.order.QueueStep != 3 || len(s.history) != 1 || len(s.records) != 0 {
+				t.Fatalf("automatic intent not persisted atomically: state=%s status=%d history=%d", s.order.QueueState, s.order.Status, len(s.history))
+			}
+			if err := queueAutoTask(model.DB(), &s.order, 3); err == nil {
+				t.Fatal("duplicate automatic intent accepted")
+			}
+			if len(s.history) != 1 || len(autoTaskDispatches) != 0 {
+				t.Fatal("submission dispatched or duplicated an automatic intent")
+			}
+		})
 	}
-	t.Run("high risk orders cannot use automatic task approval shortcuts", func(t *testing.T) {
-		for _, tc := range []struct {
-			kind int
-			sql  string
-		}{
-			{0, "DROP TABLE fixture"},
-			{model.DBTypePostgreSQL, "TRUNCATE TABLE fixture"},
-			{model.DBTypeDoris, "UPDATE fixture SET value=1 WHERE id=1"},
-			{model.DBTypeDoris, "ALTER TABLE fixture DROP COLUMN payload"},
-			{model.DBTypeMongoDB, `{"drop":"fixture"}`},
-			{model.DBTypeRedis, "RENAME fixture target"},
-		} {
-			t.Run(fmt.Sprint(tc.kind), func(t *testing.T) {
-				s := newAutoTaskStore(t, tc.kind)
-				s.order.SQL = tc.sql
-				activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true, ExecutionState: "succeeded"}})
-				autoTask(&s.order, 3)
-				if len(autoTaskDispatches) > 0 {
-					<-autoTaskDispatches
-					t.Fatal("high risk order reached automatic engine execution")
-				}
-				if s.order.Status != model.OrderStatusAuditing {
-					t.Fatal("high risk order bypassed ordinary approval")
-				}
-			})
+	for _, tc := range []struct {
+		kind int
+		sql  string
+	}{
+		{0, "DROP TABLE fixture"}, {1, "TRUNCATE TABLE fixture"}, {4, "UPDATE fixture SET value=1 WHERE id=1"}, {2, `{"drop":"fixture"}`}, {3, "RENAME fixture target"},
+	} {
+		t.Run("high-risk/"+fmt.Sprint(tc.kind), func(t *testing.T) {
+			s := newAutoTaskStore(t, tc.kind)
+			s.order.SQL = tc.sql
+			_ = queueAutoTask(model.DB(), &s.order, 3)
+			if s.order.QueueState != "" || s.order.Status != model.OrderStatusAuditing {
+				t.Fatal("high risk task bypassed approval")
+			}
+		})
+	}
+	t.Run("existing unknown", func(t *testing.T) {
+		s := newAutoTaskStore(t, 3)
+		s.records = []model.CoreSqlRecord{{ExecutionState: "unknown", AttemptState: "unknown"}}
+		if err := queueAutoTask(model.DB(), &s.order, 3); err == nil {
+			t.Fatal("unknown automatic intent accepted")
+		}
+		if s.order.QueueState != "" || len(s.history) != 0 {
+			t.Fatal("uncertain task was queued again")
 		}
 	})
-	t.Run("SQL automatic affect limits", func(t *testing.T) {
-		for _, kind := range []int{model.DBTypePostgreSQL} {
-			for _, limit := range []struct{ task, rule, want uint }{
-				{7, 30, 7}, {20, 3, 3}, {0, 9, 9}, {7, 0, 7}, {0, 0, 0},
-			} {
-				t.Run(fmt.Sprintf("kind_%d/task_%d_rule_%d", kind, limit.task, limit.rule), func(t *testing.T) {
-					s := newAutoTaskStore(t, kind)
-					s.task.Affectrow = limit.task
-					model.GloRole.Store(&engine.AuditRole{MaxAffectRows: limit.rule})
-					authorizeAutoTaskFixture(t, s)
-					activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true, ExecutionState: "succeeded"}})
-					autoTask(&s.order, 3)
-					select {
-					case got := <-autoTaskDispatches:
-						if got.request.MaxAffectRows != uint32(limit.task) {
-							t.Errorf("automatic task limit lost: got %d want %d", got.request.MaxAffectRows, limit.task)
-						}
-						want := limit.want
-						if kind == model.DBTypePostgreSQL {
-							want = limit.rule // PostgreSQL keeps the approved rules intact.
-						}
-						if got.request.RuleSet.MaxAffectRows != uint32(want) {
-							t.Errorf("effective SQL limit: got %d want %d", got.request.RuleSet.MaxAffectRows, want)
-						}
-						if model.GloRole.Load().MaxAffectRows != limit.rule {
-							t.Error("automatic limit mutated shared rules")
-						}
-					default:
-						t.Fatal("engine was not called")
-					}
-				})
-			}
+	t.Run("disabled configuration", func(t *testing.T) {
+		s := newAutoTaskStore(t, 3)
+		s.task.Status = 0
+		if err := queueAutoTask(model.DB(), &s.order, 3); err != nil {
+			t.Fatal(err)
 		}
-	})
-	t.Run("metadata read failures reject automatic execution", func(t *testing.T) {
-		for _, stage := range []string{"task", "source"} {
-			t.Run(stage, func(t *testing.T) {
-				s := newAutoTaskStore(t, model.DBTypeRedis)
-				s.failTaskRead, s.failSourceRead = stage == "task", stage == "source"
-				activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true}})
-				autoTask(&s.order, 3)
-				if len(autoTaskDispatches) != 0 {
-					<-autoTaskDispatches
-					t.Fatal("dispatched after metadata read failure")
-				}
-				if s.order.Status == model.OrderStatusFinished {
-					t.Fatal("metadata read failure marked finished")
-				}
-			})
-		}
-	})
-	t.Run("Mongo and Redis keep namespace limits and allow empty passwords", func(t *testing.T) {
-		for _, kind := range []int{model.DBTypeMongoDB, model.DBTypeRedis} {
-			t.Run(fmt.Sprintf("kind_%d", kind), func(t *testing.T) {
-				s := newAutoTaskStore(t, kind)
-				s.source.Password = ""
-				model.GloRole.Store(&engine.AuditRole{MaxAffectRows: 30, MongoRules: engine.MongoRules{MongoMaxAffectRows: 4}, RedisRules: engine.RedisRules{}})
-				activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true, ExecutionState: "succeeded"}})
-				autoTask(&s.order, 3)
-				select {
-				case got := <-autoTaskDispatches:
-					if !got.guarded || got.request.Source.Password != "" {
-						t.Error("passwordless execution lost unified guard or empty password")
-					}
-					if got.request.MaxAffectRows != 7 || got.request.RuleSet.MongoMaxAffectRows != 4 || got.request.RuleSet.MaxAffectRows != 30 {
-						t.Error("automatic limit changed engine namespace rules")
-					}
-				default:
-					t.Fatal("passwordless engine was not called")
-				}
-			})
-		}
-	})
-
-	t.Run("MySQL automatic task compatibility", func(t *testing.T) {
-		s := newAutoTaskStore(t, 0)
-		activeAutoTask.Store(&autoTaskExchange{s, &api.ExecReply{Ok: true}})
-		autoTask(&s.order, 3)
-		select {
-		case got := <-autoTaskDispatches:
-			if got.request.MaxAffectRows != 7 || got.request.Source.SourceID != s.source.SourceId {
-				t.Error("MySQL automatic request changed limit or lost source ID")
-			}
-			if got.guarded || len(s.records) != 0 {
-				t.Error("MySQL unexpectedly uses non-MySQL guard")
-			}
-			if s.order.Status != model.OrderStatusFinished || len(s.history) != 1 {
-				t.Error("MySQL completion behavior changed")
-			}
-		default:
-			t.Fatal("MySQL engine was not called")
+		if s.order.QueueState != "" {
+			t.Fatal("disabled automatic task bypassed approval")
 		}
 	})
 }

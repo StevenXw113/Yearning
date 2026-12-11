@@ -74,6 +74,13 @@ func AuditRoleToAPI(r *AuditRole) *api.AuditRole {
 // MongoRulesToAPI converts persisted MongoDB values to the wire contract.
 func MongoRulesToAPI(r MongoRules) api.MongoRules {
 	return api.MongoRules{
+		MongoRequireWritable:        r.MongoRequireWritable,
+		MongoRequireCollection:      r.MongoRequireCollection,
+		MongoRequireValidator:       r.MongoRequireValidator,
+		MongoForbidCappedCollection: r.MongoForbidCappedCollection,
+		MongoIndexCountLimit:        int32(r.MongoIndexCountLimit),
+		MongoForbidCollectionScan:   r.MongoForbidCollectionScan,
+		MongoForbidBlockingSort:     r.MongoForbidBlockingSort,
 		MongoForbidEmptyFilter:      r.MongoForbidEmptyFilter,
 		MongoForbidDangerous:        r.MongoForbidDangerous,
 		MongoForbidWhere:            r.MongoForbidWhere,
@@ -165,7 +172,7 @@ func RedisRulesToAPI(r RedisRules) api.RedisRules {
 // 与 engine/internal/mongocheck 的 ModeWrite / ModeQuery 常量一一对应——
 // 主程序不能 import engine 的内部包，这里是两边唯一的契约点，改一处要同步另一处。
 const (
-	// CheckModeWrite 变更命令审核：申请页检测、工单执行前复检
+	// CheckModeWrite 变更命令审核：申请页检测、提单及修订审核、工单执行前复检
 	CheckModeWrite = "write"
 	// CheckModeQuery 只读命令审核：查询页
 	CheckModeQuery = "query"

@@ -38,8 +38,8 @@ var (
 // 传输层替代原 gRPC ClientConn:连接池复用(http.Transport 自带)、断线重连。
 // 重试语义收敛为**按幂等性区分**(修复旧 gRPC retryPolicy 全方法生效的缺口):
 //   - Check / Query / MergeAlterTables 幂等,传输失败自动重试 ≤5 次;
-//   - Exec 非幂等,绝不自动重试——引擎执行到一半挂掉时重发
-//     会让已生效语句二次执行。
+//   - Exec / Source / Read / OSC 均单次派发，传输失败不自动重放；
+//     Query 仅为旧版预检接口，实际查询使用 Read。
 type EngineClient struct {
 	base    string
 	token   string
@@ -247,4 +247,19 @@ func isRetryable(err error) bool {
 		return true
 	}
 	return te.retryable
+}
+
+// Source performs one bounded datasource operation without replay after transport loss.
+func (c *EngineClient) Source(ctx context.Context, req *engineapi.SourceRequest) (*engineapi.SourceReply, error) {
+	return call[*engineapi.SourceReply](ctx, c, false, "Source", "/v1/source", req)
+}
+
+// Read performs actual retrieval; never replay it automatically after a lost response.
+func (c *EngineClient) Read(ctx context.Context, req *engineapi.ReadRequest) (*engineapi.ReadReply, error) {
+	return call[*engineapi.ReadReply](ctx, c, false, "Read", "/v1/read", req)
+}
+
+// OSC job creation is never retried. Status is safe to repeat; cancellation is explicit.
+func (c *EngineClient) OSC(ctx context.Context, req *engineapi.OSCRequest) (*engineapi.OSCReply, error) {
+	return call[*engineapi.OSCReply](ctx, c, false, "OSC", "/v1/osc", req)
 }

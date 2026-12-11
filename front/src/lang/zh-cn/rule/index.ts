@@ -299,6 +299,34 @@ export default {
     name: '排序查询行数限制',
     desc: '检查带 sort 的 find 是否设置正整数 limit；返回行数限制不等于扫描量限制。',
   },
+  MongoRequireWritable: {
+    name: '节点可写检查',
+    desc: '运行时 hello 确认可写；探测失败保留 UNKNOWN。',
+  },
+  MongoRequireCollection: {
+    name: '目标集合存在',
+    desc: '读取真实集合元数据；权限不足不能视为集合不存在。',
+  },
+  MongoRequireValidator: {
+    name: '集合验证器',
+    desc: '预计最终集合必须配置 strict/error 验证器；无法推导时保留 UNKNOWN。',
+  },
+  MongoForbidCappedCollection: {
+    name: '固定大小集合限制',
+    desc: '当前及预计最终状态不得为 capped 集合。',
+  },
+  MongoIndexCountLimit: {
+    name: '最终索引数量',
+    desc: '真实索引与本次变更合并后的数量上限，0 不限制；无法推导时保留 UNKNOWN。',
+  },
+  MongoForbidCollectionScan: {
+    name: '全集合扫描',
+    desc: '仅根据真实 queryPlanner 的获胜计划识别 COLLSCAN；未知计划按配置级别处理。',
+  },
+  MongoForbidBlockingSort: {
+    name: '阻塞排序',
+    desc: '仅根据真实获胜计划识别阻塞 SORT，排除被拒绝的候选计划。',
+  },
   MongoMaxAffectRows: {
     name: '变更文档数上限',
     desc: '单次变更命中文档数上限；0 表示不设置该阈值。',

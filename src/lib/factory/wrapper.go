@@ -25,12 +25,24 @@ func ArrayRemove(source []byte, flag string) ([]byte, error) {
 // MultiArrayRemove 对 JSON 对象里的多个字符串数组分别删掉等于 flag 的元素
 // （用于 core_role_groups.permissions 的 ddl_source / dml_source / query_source）
 func MultiArrayRemove(source []byte, sep []string, flag string) ([]byte, error) {
-	var doc map[string][]string
+	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(source, &doc); err != nil {
 		return nil, err
 	}
 	for _, key := range sep {
-		doc[key] = dropValue(doc[key], flag)
+		raw, exists := doc[key]
+		if !exists {
+			continue
+		}
+		var items []string
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, err
+		}
+		filtered, err := json.Marshal(dropValue(items, flag))
+		if err != nil {
+			return nil, err
+		}
+		doc[key] = filtered
 	}
 	return json.Marshal(doc)
 }

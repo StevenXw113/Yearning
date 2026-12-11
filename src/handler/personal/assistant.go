@@ -2,6 +2,7 @@ package personal
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -70,9 +71,6 @@ func CreateAssistantOrder(c yee.Context, tx *gorm.DB, req AssistantOrderRequest)
 	if orderType == vars.DML && !canDML || orderType == vars.DDL && !canDDL {
 		return nil, ErrAssistantOrderForbidden
 	}
-	if err := dbengine.For(source.DBType).ValidateChange(&source, req.SQL); err != nil {
-		return nil, errors.New("SQL 未通过现有工单提交校验")
-	}
 	// Hold the bound flow while the order and related people are persisted.
 	var workflow model.CoreWorkflowTpl
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", source.FlowID).First(&workflow).Error; err != nil {
@@ -95,11 +93,8 @@ func CreateAssistantOrder(c yee.Context, tx *gorm.DB, req AssistantOrderRequest)
 		Type: orderType, Delay: "manual", TxMode: 1,
 		NeedsDBAInput: req.NeedsDBAInput,
 	}
-	if err := markDBAApproval(order, source.DBType); err != nil {
-		return nil, errors.New("SQL 高危操作校验未通过")
-	}
 	if _, err := prepareSQLOrder(tx, order, c); err != nil {
-		return nil, errors.New("工单审批流程或执行配置不可用")
+		return nil, fmt.Errorf("工单准备失败：%w", err)
 	}
 	if strings.TrimSpace(order.Assigned) == "" {
 		return nil, errors.New("工单审批流程缺少审批人")

@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,17 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"Yearning-go/src/engine"
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/handler/manage/flow"
-	"Yearning-go/src/lib/calls"
 	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
 
-	"engine/api"
-	"engine/dba"
 	"github.com/cookieY/yee"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -127,7 +122,7 @@ func SaveSQLRevision(c yee.Context) error {
 	if err := ValidateDDLMethod(&revised, &source); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	if err := checkSQLRevision(&revised, &source); err != nil {
+	if err := CheckChange(c.Request().Context(), &revised, &source); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	required, err := dbengine.For(source.DBType).RequiresDBAApproval(req.SQL)
@@ -139,48 +134,6 @@ func SaveSQLRevision(c yee.Context) error {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("真实 SQL 已保存，原审批已失效，请重新完成审批后人工执行"))
-}
-
-func checkSQLRevision(order *model.CoreSqlOrder, source *model.CoreDataSource) error {
-	if err := dba.ValidateSQLOrderType(dbengine.For(source.DBType).Kind(), order.SQL, order.Type); err != nil {
-		return err
-	}
-	if err := dbengine.For(source.DBType).ValidateChange(source, order.SQL); err != nil {
-		return err
-	}
-	_, role, err := factory.CheckDataSourceRuleSet(source)
-	if err != nil {
-		return err
-	}
-	if role == nil {
-		return errors.New("数据源规则不存在")
-	}
-	wire, err := calls.DataSourceToAPI(source)
-	if err != nil {
-		return err
-	}
-	client, err := calls.Client()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	reply, err := client.Check(ctx, &api.CheckRequest{
-		Sql: order.SQL, Schema: order.DataBase, Source: wire,
-		RuleSet: engine.AuditRoleToAPI(withTxMode(role, order.TxMode)), Mode: "write",
-	})
-	if err != nil {
-		return err
-	}
-	if reply == nil || !reply.Ok {
-		return errors.New("真实 SQL 检测失败，请检查语法、权限和审核规则")
-	}
-	for _, rec := range reply.Records {
-		if rec != nil && rec.Level == 1 && !rec.RequiresDBAApproval {
-			return fmt.Errorf("真实 SQL 检测未通过：%s", rec.Error)
-		}
-	}
-	return nil
 }
 
 func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRequest, user string, required bool) error {

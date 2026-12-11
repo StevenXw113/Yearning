@@ -91,7 +91,7 @@ docker build -f engine/Dockerfile          -t yearning-engine:1.0.0 ./engine   #
 ```
 
 - 前端：`node:24-alpine` 用 pnpm 构建（`pnpm-lock.yaml`，Vite 8 要求 Node ≥20.19/22.12）→ `nginx:1.27-alpine` 托管，`EXPOSE 80`。
-- 后端：`golang:1.27` 编译 → `alpine:3.20`；`go:embed` 目录只放占位页，页面由前端镜像提供；`gh-ost` 作为 Go 库编入后端（OSC 用）。
+- 后端：`golang:1.27` 编译 → `alpine:3.20`；`go:embed` 目录只放占位页，页面由前端镜像提供；`gh-ost` 作为 Go 库编入引擎（OSC 用）。
 - 引擎：`golang:1.27` 编译 → distroless，`EXPOSE 13307`，**无 shell，只能看日志**。
 - 构建加速：`--build-arg NPM_REGISTRY=https://registry.npmmirror.com`、`--build-arg GOPROXY_URL=https://goproxy.cn,direct`（默认已开启）。
 - ARM64：三个镜像都加 `--platform linux/arm64`（用 `docker buildx build`）。
@@ -281,3 +281,5 @@ docker compose exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "
 | 引擎地址 | `yearning-engine:13307` |
 | 元数据库 | `Yearning_go`（utf8mb4） |
 | 初始账号 | `admin` / `Yearning_admin` |
+
+启用 MySQL gh-ost 时，在独立持久 MySQL 实例或独立数据库上创建控制库与账号，在 `.env` 中配置 `ENGINE_OSC_DSN`、`ENGINE_OSC_KEY`；Compose 将二者只传给引擎。账号需控制库的 SELECT、INSERT、UPDATE、CREATE、INDEX 权限，密钥为 `openssl rand -hex 32` 生成的 64 位十六进制串，所有引擎副本共用并备份。未配置会拒绝 OSC start，配置不完整或密钥不匹配会拒绝引擎启动。主程序元数据库维持 MySQL。源端回执要求 MySQL 8.x / InnoDB，接管只恢复对账，不自动重跑；详见[持久任务说明](engine-refactor/engine-ownership-implementation.md)。

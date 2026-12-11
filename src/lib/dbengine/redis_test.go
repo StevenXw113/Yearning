@@ -1,7 +1,6 @@
 package dbengine
 
 import (
-	"Yearning-go/src/model"
 	"context"
 	"testing"
 )
@@ -16,11 +15,11 @@ func TestRedisInvalidDBRejectedBeforeAccess(t *testing.T) {
 
 func TestRedisChangeUsesSharedCommandValidation(t *testing.T) {
 	for _, line := range []string{"SET k v BOGUS", "MEMORY PURGE", "LATENCY RESET", "JSON.SET k $ {}", "GET k"} {
-		if err := (redisEngine{}).ValidateChange(nil, line); err == nil {
+		if err := (redisEngine{}).ValidateChange(nil, line, 1); err == nil {
 			t.Errorf("not a supported change: %s", line)
 		}
 	}
-	if err := (redisEngine{}).ValidateChange(nil, "SET k v EX 60"); err != nil {
+	if err := (redisEngine{}).ValidateChange(nil, "SET k v EX 60", 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -33,12 +32,5 @@ func TestRedisListsRespectCanceledContext(t *testing.T) {
 	}
 	if _, err := (redisEngine{}).ListCollections(ctx, nil, "db0"); err != context.Canceled {
 		t.Fatalf("keys cancellation: %v", err)
-	}
-}
-
-func TestRedisMetadataTreeAnnotations(t *testing.T) {
-	nodes := redisMetadataTree(model.RedisMetadataResult{Names: []string{"key"}, Source: "cluster_scan", Truncated: true, NodesScanned: 2, NodesTotal: 2}, "Table", true)
-	if len(nodes) != 1 || nodes[0]["metadata_source"] != "cluster_scan" || nodes[0]["truncated"] != true || nodes[0]["nodes_scanned"] != 2 || nodes[0]["nodes_total"] != 2 {
-		t.Fatalf("metadata lost: %v", nodes)
 	}
 }

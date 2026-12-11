@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"engine/api"
 	"engine/internal/sqltext"
+	"engine/sqlpool"
 	mysql "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"net"
@@ -50,11 +51,20 @@ func nativeTestSource(t *testing.T, kind string) *api.DataSource {
 func nativeTestDB(t *testing.T, kind string) (*sql.DB, *api.DataSource) {
 	t.Helper()
 	s := nativeTestSource(t, kind)
-	var db *pooledDB
+	var db *sqlpool.Lease
 	var err error
 	if kind == "mysql" {
 		db, err = mysqlPool(s, "native_audit")
 	} else {
+		admin, openErr := sql.Open("pgx", os.Getenv("YEARNING_NATIVE_POSTGRES_DSN"))
+		if openErr != nil {
+			t.Fatal("open PostgreSQL fixture administrator")
+		}
+		_, schemaErr := admin.ExecContext(t.Context(), "CREATE SCHEMA IF NOT EXISTS native_audit")
+		_ = admin.Close()
+		if schemaErr != nil {
+			t.Fatal("create dedicated PostgreSQL audit schema")
+		}
 		db, err = connectPostgreSQL(t.Context(), s, "native_audit")
 	}
 	if err != nil {
@@ -73,6 +83,10 @@ func nativeTestDB(t *testing.T, kind string) (*sql.DB, *api.DataSource) {
 func TestNativeAudit(t *testing.T) {
 	for _, kind := range []string{"mysql", "postgres"} {
 		t.Run(kind, func(t *testing.T) {
+			if kind == "postgres" {
+				testPostgresNativeAudit(t)
+				return
+			}
 			db, src := nativeTestDB(t, kind)
 			for _, c := range []struct {
 				name, sql string
@@ -152,28 +166,11 @@ func TestNativeAudit(t *testing.T) {
 				}
 			}
 			show := "SHOW CREATE TABLE native_probe"
-			if kind == "postgres" {
-				show = "SHOW search_path"
-			}
 			showReply, err := NewEngine().Query(t.Context(), &api.QueryRequest{Kind: kind, Source: src, Schema: "native_audit", Sql: show})
 			if err != nil || !showReply.Ok || len(showReply.Records) != 1 || showReply.Records[0].Level != 0 {
 				t.Fatalf("native SHOW preflight failed: %v %+v", err, showReply)
 			}
-			if kind == "postgres" {
-				for _, c := range []struct {
-					sql     string
-					blocked bool
-				}{
-					{"CREATE TABLE native_comment_probe(id INT); COMMENT ON TABLE native_comment_probe IS 'table'; COMMENT ON COLUMN native_comment_probe.id IS 'id'", false},
-					{"CREATE TABLE native_comment_probe(id INT)", true},
-				} {
-					rep, err := NewEngine().Check(t.Context(), &api.CheckRequest{Source: src, Schema: "native_audit", Sql: c.sql, RuleSet: &api.AuditRole{DdlCheckTableComment: true, DdlCheckColumnComment: true, DdlMultiToCommit: true}})
-					if err != nil || !rep.Ok || len(rep.Records) == 0 || (rep.Records[0].Level == 1) != c.blocked {
-						t.Fatalf("PG batch comments: %v %+v", err, rep)
-					}
-				}
-			}
-			// Both execution adapters must retain real transaction and failure behavior.
+			// PostgreSQL commit and rollback use its approval contract in TestPostgresFullLive.
 			for _, c := range []struct {
 				name, sql string
 				limit     uint32
@@ -203,6 +200,54 @@ func TestNativeAudit(t *testing.T) {
 				t.Fatal("query syntax accepted")
 			}
 		})
+	}
+}
+
+func testPostgresNativeAudit(t *testing.T) {
+	t.Helper()
+	db, src := nativeTestDB(t, "postgres")
+	for _, tc := range []struct {
+		name, text, mode, rule, level string
+		blocked                       bool
+	}{
+		{name: "valid", text: "SELECT id FROM native_probe", mode: "query"},
+		{name: "syntax", text: "SELEC id FROM native_probe", mode: "query", blocked: true},
+		{name: "missing-table", text: "SELECT id FROM native_missing", mode: "query", blocked: true},
+		{name: "where-rule", text: "UPDATE native_probe SET name='changed'", mode: "write", rule: "PostgresWritePredicate", blocked: true},
+		{name: "valid-update", text: "UPDATE native_probe SET name='changed' WHERE id=1", mode: "write", rule: "PostgresWritePredicate"},
+		{name: "warning", text: "DELETE FROM native_probe", mode: "write", rule: "PostgresWritePredicate", level: "warn"},
+		{name: "observe", text: "DELETE FROM native_probe", mode: "write", rule: "PostgresWritePredicate", level: "observe"},
+		{name: "ddl-prepare", text: "CREATE TABLE native_never_created(id INT PRIMARY KEY)", mode: "write"},
+		{name: "ddl-alter", text: "ALTER TABLE native_probe ADD COLUMN never_added INT", mode: "write"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rules := &api.AuditRole{PostgresRules: api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true}, RuleLevel: map[string]string{}}}
+			if tc.rule != "" {
+				rules.RuleEnabled[tc.rule] = true
+				if tc.level != "" {
+					rules.RuleLevel[tc.rule] = tc.level
+				}
+			}
+			rep, err := NewEngine().Check(t.Context(), &api.CheckRequest{Source: src, Schema: "native_audit", Sql: tc.text, Mode: tc.mode, RuleSet: rules})
+			if err != nil || rep == nil || !rep.Ok || len(rep.Records) == 0 {
+				t.Fatalf("native PostgreSQL check unavailable: %v %+v", err, rep)
+			}
+			rec := rep.Records[0]
+			if (rec.Level == 1) != tc.blocked || tc.level == "warn" && rec.Level != 2 || tc.level == "observe" && rec.Level != 3 {
+				t.Fatalf("unexpected PostgreSQL finding: level=%d error=%s", rec.Level, rec.Error)
+			}
+		})
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM native_probe WHERE name='before'").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("PostgreSQL audit mutated rows: %d %v", count, err)
+	}
+	for _, query := range []string{"SELECT never_added FROM native_probe", "SELECT * FROM native_never_created"} {
+		rows, err := db.Query(query)
+		if err == nil {
+			_ = rows.Close()
+			t.Fatal("PostgreSQL audit executed submitted DDL")
+		}
 	}
 }
 

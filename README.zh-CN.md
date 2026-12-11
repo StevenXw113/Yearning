@@ -21,7 +21,8 @@
 
 ## 文档入口
 
-- [文档导航与维护规范](docs/README.md)：使用、开发、部署、规则和历史验收的统一入口。
+- [文档导航与维护规范](docs/README.md)：使用、开发、部署、规则和设计方案的统一入口。
+- [待验证问题与待实施事项](docs/PENDING_VALIDATION.md)：当前证据、剩余缺口和验收标准。
 - [用户指南](docs/USER_GUIDE.md) / [DBA 特批](docs/engine-refactor/dba-approval.md)：连接配置、普通审核级别与高危操作审批。
 - [本地开发](docs/DEVELOPMENT.md) / [Docker 部署](docs/DEPLOY_DOCKER.md) / [Linux 部署](docs/DEPLOY_LINUX.md) / [Kubernetes 部署](docs/DEPLOY_K8S.md)。
 
@@ -81,13 +82,6 @@
 
 通过关注这些关键功能，Yearning提升了用户体验，优化了SQL性能，并确保数据库操作的强大合规性和可追溯性。
 
-## 🛠️ 推荐工具
-
-- [Spug - 开源轻量级自动化运维平台](https://github.com/openspug/spug)
-
-## ☎️ 联系
-
-如有疑问，请通过以下邮箱联系我们：henry@yearning.io
 
 ## 📋 许可证
 
@@ -98,11 +92,3 @@ Yearning 采用 AGPL 许可证。详情请参阅 [LICENSE](LICENSE)。
 ---
 
 通过 Yearning，体验流畅、安全且高效的SQL审计和优化方法。
-
-
-[github-forks-shield]: https://img.shields.io/github/forks/cookieY/Yearning?color=8ae8ff&labelColor=black&style=flat-square
-[github-forks-link]: https://github.com/cookieY/Yearning/network/members
-[github-stars-link]: https://github.com/cookieY/Yearning/network/stargazers
-[github-stars-shield]: https://img.shields.io/github/stars/cookieY/Yearning?color=ffcb47&labelColor=black&style=flat-square
-[github-license-link]: https://github.com/cookieY/Yearning/blob/main/LICENSE
-[github-license-shield]: https://img.shields.io/badge/AGPL%203.0-white?labelColor=black&style=flat-square

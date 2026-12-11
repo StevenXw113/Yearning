@@ -2,7 +2,7 @@
 
 状态：部署参考。适用范围：本仓库构建的前端、主应用和引擎镜像。编写日期：2026-12-01。
 
-[文档导航](README.md) / [Docker 镜像说明](DEPLOY_DOCKER.md) / [用户指南](USER_GUIDE.md)。以下命令使用 Linux / macOS 的 POSIX shell；示例尚未在真实 Kubernetes 集群验收。
+[文档导航](README.md) / [Docker 镜像说明](DEPLOY_DOCKER.md) / [用户指南](USER_GUIDE.md)。以下命令使用 Linux / macOS 的 POSIX shell；示例尚未在真实 Kubernetes 集群验收，统一跟踪见[PV-005](PENDING_VALIDATION.md)。
 
 ## 1. 部署结构与前置条件
 
@@ -15,7 +15,7 @@
                               └─ 业务数据源（元数据、查询等）
 ```
 
-本示例在 `yearning` namespace 中创建三个 Deployment 和三个 ClusterIP Service，元数据库使用已有 MySQL。主应用使用 `replicas: 1` 和 `strategy.type: Recreate`：当前定时任务、OSC 和执行自愈依赖单实例，保留默认 MySQL 命名锁，不开启主应用 HPA，也不通过 `DisableInstanceLock` 绕过互斥。更新会有短暂中断，不能视为高可用部署。
+本示例在 `yearning` namespace 中创建三个 Deployment 和三个 ClusterIP Service，元数据库使用已有 MySQL。主应用使用 `replicas: 1` 和 `strategy.type: Recreate`：当前定时任务和非 OSC 执行自愈依赖单实例，保留默认 MySQL 命名锁，不开启主应用 HPA，也不通过 `DisableInstanceLock` 绕过互斥。OSC 使用引擎共享持久日志，不解除主应用的单实例限制。更新会有短暂中断，不能视为高可用部署。
 
 Recreate 控制 Deployment 更新时的新旧 Pod 顺序，不能替代应用锁或故障节点隔离。迁移现有实例时，先停旧主应用，确认没有执行中的工单和 OSC，再启动集群内主应用。
 
@@ -81,6 +81,8 @@ SECRET_KEY=REPLACE_WITH_RANDOM_KEY_AT_LEAST_32_CHARACTERS
 RPC_TOKEN=REPLACE_WITH_ANOTHER_RANDOM_TOKEN
 MYSQL_USER=yearning
 MYSQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
+ENGINE_OSC_DSN=yearning_osc:REPLACE_WITH_CONTROL_DB_PASSWORD@tcp(mysql-control:3306)/yearning_osc
+ENGINE_OSC_KEY=REPLACE_WITH_64_HEX_CHARACTERS
 ```
 
 首次安装可分别用 `openssl rand -hex 32` 生成两个随机值。迁移已有部署必须保留原 `SECRET_KEY`，否则已保存的数据源口令无法解密。凭据文件不加入版本控制，Secret 的读取权限由集群 RBAC 限制。
@@ -92,6 +94,8 @@ kubectl -n yearning create secret generic yearning-secrets \
 ```
 
 `RPC_TOKEN` 同时提供给主应用和引擎：主应用变量名为 `RPC_TOKEN`，引擎变量名为 `ENGINE_AUTH_TOKEN`。该令牌校验调用方，不对 HTTP 流量加密；需要链路 TLS / mTLS 时，按[引擎说明](../engine/README.md)及[开发指南](DEVELOPMENT.md)配置两端证书。
+
+启用 gh-ost 前单独创建持久 MySQL 控制库及账号；所有引擎副本配置相同 `ENGINE_OSC_DSN` / `ENGINE_OSC_KEY`，后者用 `openssl rand -hex 32` 生成并独立备份。此配置保存引擎任务、所有权、取消意图和加密连接信息。没有配置时拒绝启动 OSC；日志库与目标库故障时保留 unknown，Pod 重建只恢复对账，不自动续跑复制。控制库不得放在 Pod 临时文件系统。配置与清理规则见[实施指南](engine-refactor/engine-ownership-implementation.md)。
 
 `MYSQL_*`、主密钥和引擎地址使用环境变量覆盖镜像内 `/opt/conf.toml`。OIDC 可通过 `OIDC_*` 环境变量配置（见 [SSO 接入](SSO_OIDC.md)）；OSC、归档等其他设置需要另行准备 ConfigMap 并挂载配置文件到 `/opt/conf.toml`，沿用 [docker/conf.toml](../docker/conf.toml) 的结构，凭据仍由 Secret 注入。自定义配置须保持单实例锁启用。
 
@@ -207,6 +211,18 @@ spec:
                 secretKeyRef:
                   name: yearning-secrets
                   key: RPC_TOKEN
+            - name: ENGINE_OSC_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: yearning-secrets
+                  key: ENGINE_OSC_DSN
+                  optional: true
+            - name: ENGINE_OSC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: yearning-secrets
+                  key: ENGINE_OSC_KEY
+                  optional: true
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
@@ -418,4 +434,4 @@ ConfigMap 或 Secret 中作为环境变量注入的值更新后，需要替换�
 - [启动、就绪和存活探针](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/)
 
-本文件中的资源示例已做 YAML 解析和静态关联检查，并对照仓库 Dockerfile、CLI、配置读取与健康接口。未执行真实集群调度、私有镜像拉取、Ingress、NetworkPolicy 或故障切换验收；使用前在目标集群运行示例中的 server dry-run，再完成隔离业务库测试。
+本文件中的资源示例仅有静态检查记录；真实集群验证范围与关闭条件统一见[待验证清单 PV-005](PENDING_VALIDATION.md)。使用前在目标集群运行示例中的 server dry-run，再完成隔离业务库测试。

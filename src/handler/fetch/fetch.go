@@ -269,6 +269,7 @@ func FetchSQLTest(c yee.Context) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	rep, err := client.Check(ctx, &api.CheckRequest{
+		Actor:   user,
 		Sql:     u.SQL,
 		Schema:  u.Database,
 		Source:  wireSource,

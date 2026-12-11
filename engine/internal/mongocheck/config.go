@@ -14,6 +14,14 @@ import (
 // 那一层手工映射（mongoRulesFrom 里一行一个）——规则一多必漏，漏了不报错，
 // 只是页面勾了不生效。ConfigFromAPI 用名字对应关系自动填，由 archguard 护栏核对。
 type Config struct {
+	Runtime                *Evidence
+	RequireWritable        bool
+	RequireCollection      bool
+	RequireValidator       bool
+	ForbidCappedCollection bool
+	IndexCountLimit        int
+	ForbidCollectionScan   bool
+	ForbidBlockingSort     bool
 	// ---- 规则开关与参数：字段名与 AuditRole 的 mongo_* 字段一一对应 ----
 	ForbidEmptyFilter      bool
 	ForbidDangerous        bool

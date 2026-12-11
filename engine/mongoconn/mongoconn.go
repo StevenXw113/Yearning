@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"engine/governance"
 	"errors"
 	"fmt"
 	"net"
@@ -140,6 +141,9 @@ func BuildOptions(cfg Config) (*options.ClientOptions, error) {
 		return nil, err
 	}
 	opts := options.Client().ApplyURI(uri).
+		SetDialer(governance.Sockets).
+		SetMaxPoolSize(4).
+		SetMinPoolSize(0).
 		SetConnectTimeout(Timeout).
 		SetServerSelectionTimeout(Timeout).
 		SetRetryWrites(false)

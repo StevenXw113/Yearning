@@ -325,15 +325,17 @@ func TestRejectUnknownConnectionFields(t *testing.T) {
 	}
 }
 func TestConnectTestReceivesRedisMode(t *testing.T) {
-	for _, tc := range []struct{ mode, want string }{
-		{"standalone", "standalone and proxy modes require one endpoint"}, {"proxy", "standalone and proxy modes require one endpoint"}, {"cluster", "invalid Redis CA PEM"},
-	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			config := redisConfig(tc.mode)
-			config.Redis.Address = "r1:6379,r2:6380"
-			response := sourceRequest(t, http.MethodPost, sourceBody(t, "test", model.CoreDataSource{DBType: model.DBTypeRedis, Connection: config, IP: "ignored", CAFile: "invalid-pem"}))
-			if responseCode(t, response) == 1200 || !strings.Contains(response.Body.String(), tc.want) {
-				t.Fatalf("connection lost: %s", response.Body)
+	for _, mode := range []string{"standalone", "proxy", "cluster"} {
+		t.Run(mode, func(t *testing.T) {
+			config := redisConfig(mode)
+			response := sourceRequestWithConnector(t, http.MethodPost, sourceBody(t, "test", model.CoreDataSource{DBType: model.DBTypeRedis, Connection: config, IP: "ignored", CAFile: "invalid-pem"}), func(source *model.CoreDataSource) error {
+				if source.Connection == nil || source.Connection.Redis.Mode != mode || source.CAFile != "invalid-pem" {
+					t.Fatal("connection settings lost before engine dispatch")
+				}
+				return errors.New("engine validation fixture")
+			})
+			if responseCode(t, response) == 1200 || !strings.Contains(response.Body.String(), "engine validation fixture") {
+				t.Fatal("engine failure was not propagated")
 			}
 		})
 	}

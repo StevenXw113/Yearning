@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Keep real canary fixtures so the exact audited definitions remain inspectable.
+// Real canaries prove that planning never invokes routines or submitted writes.
 func TestNativeAuditPlannerHasNoSideEffectsLive(t *testing.T) {
 	for _, kind := range []string{"mysql", "postgres"} {
 		t.Run(kind, func(t *testing.T) {
@@ -25,11 +25,24 @@ func TestNativeAuditPlannerHasNoSideEffectsLive(t *testing.T) {
 			if err != nil {
 				t.Fatal("cannot open real audit safety fixture")
 			}
-			defer db.Close()
+			t.Cleanup(func() { _ = db.Close() })
 			schema := fmt.Sprintf("audit_guard_%x", time.Now().UnixNano())
 			table, view := quote(schema)+"."+quote("probe"), quote(schema)+"."+quote("hidden_effect")
 			lockID := time.Now().UnixNano() % 1_000_000_000
 			setup := []string{create + quote(schema), "CREATE TABLE " + table + "(id INTEGER PRIMARY KEY)", "INSERT INTO " + table + " VALUES(1)"}
+			t.Cleanup(func() {
+				if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+					t.Logf("retained %s audit safety fixture: %s", kind, schema)
+					return
+				}
+				statement := "DROP DATABASE IF EXISTS " + quote(schema)
+				if kind == "postgres" {
+					statement = "DROP SCHEMA IF EXISTS " + quote(schema) + " CASCADE"
+				}
+				if _, err := db.Exec(statement); err != nil {
+					t.Errorf("clean audit safety fixture: %v", err)
+				}
+			})
 			if kind == "postgres" {
 				setup = append(setup,
 					fmt.Sprintf("CREATE FUNCTION %s.evil() RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN PERFORM pg_catalog.pg_advisory_lock(%d); RETURN 1; END $$", quote(schema), lockID),
@@ -59,8 +72,26 @@ func TestNativeAuditPlannerHasNoSideEffectsLive(t *testing.T) {
 			}
 			check := func(text string, blocked bool) {
 				t.Helper()
-				rep, err := NewEngine().Check(t.Context(), &api.CheckRequest{Source: src, Schema: schema, Sql: text, RuleSet: &api.AuditRole{}})
-				if err != nil || !rep.Ok || len(rep.Records) != 1 || (rep.Records[0].Level == 1) != blocked {
+				rules := &api.AuditRole{}
+				if kind == "postgres" {
+					rules.PostgresRules.RuleEnabled = map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true}
+				}
+				rep, err := NewEngine().Check(t.Context(), &api.CheckRequest{Source: src, Schema: schema, Sql: text, RuleSet: rules})
+				denied, statementRecords := false, 0
+				if rep != nil {
+					for _, record := range rep.Records {
+						if !record.RequiresDBAApproval {
+							statementRecords++
+							denied = denied || record.Level == 1
+						}
+					}
+				}
+				if err != nil || rep == nil || !rep.Ok || statementRecords != 1 || denied != blocked {
+					if rep != nil {
+						for _, record := range rep.Records {
+							t.Logf("audit record: sql=%s level=%d rule=%s error=%s", record.Sql, record.Level, record.RuleID, record.Error)
+						}
+					}
 					t.Errorf("audit safety mismatch for %s: blocked=%t err=%v reply=%+v", text, blocked, err, rep)
 				}
 			}
@@ -100,7 +131,6 @@ func TestNativeAuditPlannerHasNoSideEffectsLive(t *testing.T) {
 			if err := db.QueryRow("SELECT id FROM " + table).Scan(&id); err != nil || id != 1 {
 				t.Error("audit safety validation mutated fixture")
 			}
-			t.Logf("retained %s audit safety fixture: %s", kind, schema)
 		})
 	}
 }

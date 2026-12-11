@@ -140,7 +140,12 @@ func TestRollbackBuilder(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO rb_probe (id,name,note) VALUES (1,'a','x'),(2,'b','y') ON DUPLICATE KEY UPDATE note=VALUES(note)"); err != nil {
 		t.Fatal(err)
 	}
-	rb := newRollbackBuilder(db, "demo")
+	var schema string
+	if err := db.QueryRow("SELECT DATABASE()").Scan(&schema); err != nil || schema == "" {
+		t.Fatalf("read fixture database: %v", err)
+	}
+	qualified := "`" + strings.ReplaceAll(schema, "`", "``") + "`.`rb_probe`"
+	rb := newRollbackBuilder(db, schema)
 	ctx := context.Background()
 
 	t.Run("UPDATE", func(t *testing.T) {
@@ -148,19 +153,19 @@ func TestRollbackBuilder(t *testing.T) {
 		if warn != "" {
 			t.Fatalf("不应有告警: %q", warn)
 		}
-		if !strings.Contains(got, "UPDATE `demo`.`rb_probe` SET") || !strings.Contains(got, "`name` = 'a'") || !strings.Contains(got, "WHERE `id` = 1") {
+		if !strings.Contains(got, "UPDATE "+qualified+" SET") || !strings.Contains(got, "`name` = 'a'") || !strings.Contains(got, "WHERE `id` = 1") {
 			t.Fatalf("回滚语句不符预期: %s", got)
 		}
 	})
 	t.Run("DELETE", func(t *testing.T) {
 		got, _ := rb.build(ctx, "DELETE FROM rb_probe WHERE id=2")
-		if !strings.Contains(got, "INSERT INTO `demo`.`rb_probe`") || !strings.Contains(got, "'b'") {
+		if !strings.Contains(got, "INSERT INTO "+qualified) || !strings.Contains(got, "'b'") {
 			t.Fatalf("回滚语句不符预期: %s", got)
 		}
 	})
 	t.Run("INSERT", func(t *testing.T) {
 		got, _ := rb.build(ctx, "INSERT INTO rb_probe (id,name,note) VALUES (7,'g','h')")
-		if got != "DELETE FROM `demo`.`rb_probe` WHERE `id` = 7;" {
+		if got != "DELETE FROM "+qualified+" WHERE `id` = 7;" {
 			t.Fatalf("回滚语句不符预期: %s", got)
 		}
 	})

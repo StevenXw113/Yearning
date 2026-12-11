@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,24 +40,30 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// Opt-in acceptance uses real HTTP routes, the retained engine and real local
-// MySQL/PostgreSQL instances. Each run retains only its own new databases.
+// Opt-in acceptance uses current protected configuration and isolated databases.
 func TestSQLRevisionLive(t *testing.T) {
-	root, evidencePath := os.Getenv("YEARNING_SQL_REVISION_ROOT"), os.Getenv("YEARNING_SQL_REVISION_EVIDENCE")
-	if root == "" || evidencePath == "" {
-		t.Skip("set YEARNING_SQL_REVISION_ROOT and YEARNING_SQL_REVISION_EVIDENCE for real-source acceptance")
+	configPath, evidencePath := os.Getenv("YEARNING_SQL_REVISION_CONFIG"), os.Getenv("YEARNING_SQL_REVISION_EVIDENCE")
+	if configPath == "" || evidencePath == "" {
+		t.Skip("set YEARNING_SQL_REVISION_CONFIG and YEARNING_SQL_REVISION_EVIDENCE for real-source acceptance")
 	}
 	var cfg model.Config
-	if _, err := toml.DecodeFile(filepath.Join(root, ".tmpgotest/postgres-refactor/conf.toml"), &cfg); err != nil {
-		t.Fatal("read retained test configuration:", err)
+	if _, err := toml.DecodeFile(configPath, &cfg); err != nil {
+		t.Fatal("read protected test configuration:", err)
 	}
-	if cfg.Mysql.Host != "127.0.0.1" || cfg.Mysql.Port != "13308" || cfg.Mysql.User != "root" || cfg.General.RpcAddr != "http://127.0.0.1:23310" {
-		t.Fatal("acceptance requires the dedicated local metadata MySQL and engine")
+	if cfg.Mysql.Host != "127.0.0.1" || !strings.HasPrefix(cfg.General.RpcAddr, "http://127.0.0.1:") || cfg.General.RpcToken == "" {
+		t.Fatal("acceptance requires loopback source/engine endpoints and a configured token")
 	}
-	var secrets struct{ PostgresPassword string }
-	data, err := os.ReadFile(filepath.Join(root, ".tmpgotest/postgres-refactor/accounts.json"))
-	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &secrets) != nil || secrets.PostgresPassword == "" {
-		t.Fatal("read retained PostgreSQL test credentials")
+	var pgSettings struct {
+		Host, Database, Admin string
+		Port                  int
+	}
+	data, err := os.ReadFile(os.Getenv("YEARNING_POSTGRES_VALIDATION"))
+	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &pgSettings) != nil || pgSettings.Admin == "" || pgSettings.Host != "127.0.0.1" {
+		t.Fatal("read protected isolated PostgreSQL configuration")
+	}
+	mysqlPort, err := strconv.Atoi(cfg.Mysql.Port)
+	if err != nil {
+		t.Fatal("invalid test MySQL port")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -68,7 +76,7 @@ func TestSQLRevisionLive(t *testing.T) {
 	password := hex.EncodeToString(random[:])
 	connConfig := mysql.NewConfig()
 	connConfig.User, connConfig.Passwd = cfg.Mysql.User, cfg.Mysql.Password
-	connConfig.Net, connConfig.Addr = "tcp", "127.0.0.1:13308"
+	connConfig.Net, connConfig.Addr = "tcp", net.JoinHostPort(cfg.Mysql.Host, cfg.Mysql.Port)
 	connConfig.ParseTime, connConfig.Timeout = true, 5*time.Second
 	myAdmin, err := sql.Open("mysql", connConfig.FormatDSN())
 	if err != nil {
@@ -95,13 +103,6 @@ func TestSQLRevisionLive(t *testing.T) {
 	cfg.Mysql.Db = metadata
 	cfg.General.SecretKey, cfg.General.SuperUsers = password+password, ""
 	cfg.General.ArchiveDays, cfg.General.SelfHealHours = 0, 0
-	if address := os.Getenv("YEARNING_SQL_REVISION_ENGINE_URL"); address != "" {
-		if address != "http://127.0.0.1:23317" || os.Getenv("YEARNING_SQL_REVISION_ENGINE_TOKEN") == "" {
-			t.Fatal("the optional current engine must use the dedicated local port and a token")
-		}
-		cfg.General.RpcAddr = address
-		cfg.General.RpcToken = os.Getenv("YEARNING_SQL_REVISION_ENGINE_TOKEN")
-	}
 	model.C, model.DefaultLogger = cfg, yeelog.DefaultLogger
 	model.UseDB(meta)
 	i18n.MakeBuild(i18n.CN)
@@ -115,7 +116,7 @@ func TestSQLRevisionLive(t *testing.T) {
 	model.GloOther.Store(&model.Other{Limit: 1000, ExQueryTime: 60})
 	model.GloMessage.Store(&model.Message{})
 	model.GloAI.Store(&model.AI{})
-	pgConfig := postgresconn.Config{Address: "127.0.0.1", Port: 15434, Database: "postgres", Username: "postgres", Password: secrets.PostgresPassword, SSLMode: "require"}
+	pgConfig := postgresconn.Config{Address: pgSettings.Host, Port: pgSettings.Port, Database: pgSettings.Database, Username: "postgres", Password: pgSettings.Admin, SSLMode: "disable"}
 	pgAdmin, err := postgresconn.Open(ctx, pgConfig)
 	if err != nil {
 		t.Fatal("connect real PostgreSQL:", err)
@@ -136,6 +137,21 @@ func TestSQLRevisionLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer my.Close()
+	defer func() {
+		if os.Getenv("YEARNING_KEEP_TEST_DATA") == "1" {
+			return
+		}
+		_ = pg.Close()
+		_ = my.Close()
+		for _, name := range []string{metadata, business} {
+			if _, err := myAdmin.Exec("DROP DATABASE IF EXISTS `" + name + "`"); err != nil {
+				t.Errorf("clean isolated MySQL database: %v", err)
+			}
+		}
+		if _, err := pgAdmin.Exec(`DROP DATABASE IF EXISTS "` + business + `" WITH (FORCE)`); err != nil {
+			t.Errorf("clean isolated PostgreSQL database: %v", err)
+		}
+	}()
 	for _, db := range []*sql.DB{my, pg} {
 		for _, q := range []string{"CREATE TABLE probe(id int PRIMARY KEY,v int NOT NULL DEFAULT 0)", "INSERT INTO probe(id,v) VALUES(1,0),(2,0),(3,0),(4,0),(5,0),(6,0),(7,0),(8,0),(9,0),(10,0)"} {
 			if _, err := db.ExecContext(ctx, q); err != nil {
@@ -155,8 +171,8 @@ func TestSQLRevisionLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	sources := []model.CoreDataSource{
-		{SourceId: "revision_mysql", Source: "Revision MySQL", DBType: 0, IP: "127.0.0.1", Port: 13308, Username: cfg.Mysql.User, Password: enc.Encrypt(cfg.General.SecretKey, cfg.Mysql.Password)},
-		{SourceId: "revision_postgres", Source: "Revision PostgreSQL", DBType: 1, Username: "postgres", Password: enc.Encrypt(cfg.General.SecretKey, secrets.PostgresPassword), Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "127.0.0.1", Port: 15434, Database: business, SSLMode: "require"}}},
+		{SourceId: "revision_mysql", Source: "Revision MySQL", DBType: 0, IP: cfg.Mysql.Host, Port: mysqlPort, Username: cfg.Mysql.User, Password: enc.Encrypt(cfg.General.SecretKey, cfg.Mysql.Password)},
+		{SourceId: "revision_postgres", Source: "Revision PostgreSQL", DBType: 1, Username: "postgres", Password: enc.Encrypt(cfg.General.SecretKey, pgSettings.Admin), Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: pgSettings.Host, Port: pgSettings.Port, Database: business, SSLMode: "disable"}}},
 	}
 	if cfg.Mysql.Password == "" {
 		sources[0].Password = ""
@@ -545,5 +561,5 @@ func TestSQLRevisionLive(t *testing.T) {
 	check("approved DDL version executes on real isolated table", ok(r) && remaining == 0 && state(ddl).Status == 1, r.Text)
 	report.Complete = true
 	save()
-	t.Logf("Retained %s and %s; %d checks; evidence %s", metadata, business, len(report.Cases), evidencePath)
+	t.Logf("Isolated SQL revision acceptance completed: %d checks", len(report.Cases))
 }

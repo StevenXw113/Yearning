@@ -7,9 +7,6 @@ import (
 )
 
 func TestOSCMethodValidation(t *testing.T) {
-	previous := model.C.General.GhOstPath
-	model.C.General.GhOstPath = "nonexistent-legacy-path"
-	t.Cleanup(func() { model.C.General.GhOstPath = previous })
 	for _, tc := range []struct {
 		name, method, sql string
 		engine, kind      int
