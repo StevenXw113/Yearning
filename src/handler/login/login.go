@@ -46,7 +46,6 @@ func UserGeneralLogin(c yee.Context) (err error) {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New(i18n.DefaultLang.Load(i18n.ER_LOGIN))))
 		}
 		if factory.DjangoCheckPassword(&account, u.Password) {
-			resetAttempts(key)
 			// MFA 启用：第一步到此为止，只发 5 分钟的 mfa ticket，
 			// 前端带动态码调 /login/mfa 换正式 JWT（两步验证）
 			if account.MfaEnabled == 1 {
@@ -71,6 +70,8 @@ func UserGeneralLogin(c yee.Context) (err error) {
 				c.Logger().Error(tokenErr.Error())
 				return err
 			}
+			// 完成全部认证后才清除失败记录，MFA 第一步不能重置动态码失败计数。
+			resetAttempts(key)
 			dataStore := map[string]interface{}{
 				"token":     token,
 				"real_name": account.RealName,

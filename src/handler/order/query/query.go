@@ -24,8 +24,8 @@ func queryListScope(mine, isRecord bool, user string) func(*gorm.DB) *gorm.DB {
 
 func FetchQueryOrder(c yee.Context) (err error) {
 	mine := c.QueryParam("tp") == "mine"
-	common.WsPageList(c, true, func(user string, claims jwt.MapClaims, u *common.PageList[[]model.CoreQueryOrder]) {
-		isRecord, _ := claims["is_record"].(bool)
+	common.WsPageList(c, true, func(user string, _ jwt.MapClaims, u *common.PageList[[]model.CoreQueryOrder]) {
+		isRecord := permission.NewPermissionService(model.DB()).CanViewRecords(user)
 		scope := queryListScope(mine, isRecord, user)
 		u.Paging().OrderBy("(status = 2) DESC, date DESC").Query(
 			// 审批人只看分派给自己的；审计员与超管看全部（原先 tp=record 时反被过滤，审计员看不到别人的记录）
@@ -50,7 +50,7 @@ func FetchQueryRecordProfile(c yee.Context) (err error) {
 	if err := model.DB().Model(model.CoreQueryOrder{}).Select("username,assigned").Where("work_id =?", u.WorkId).First(&order).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
-	if order.Username != token.Username && order.Assigned != token.Username && !token.IsRecord && !permission.IsSuperUser(token.Username) {
+	if order.Username != token.Username && order.Assigned != token.Username && !permission.NewPermissionService(model.DB()).CanViewRecords(token.Username) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RELATED)))
 	}
 	start, end := factory.Paging(u.Page, 15)

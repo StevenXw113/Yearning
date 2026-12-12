@@ -47,8 +47,8 @@ func TestMongoDisplay(t *testing.T) {
 	if got, ok := mongoDisplay(bson.M{"a": 1}).(string); !ok || !strings.Contains(got, `"a"`) {
 		t.Errorf("嵌套文档应转 JSON 文本, got %v", got)
 	}
-	if got := mongoDisplay(int64(7)); got != int64(7) {
-		t.Errorf("标量应原样返回, got %v", got)
+	if got := mongoDisplay(int64(7)); got != "7" {
+		t.Errorf("int64 应转为十进制字符串, got %v", got)
 	}
 	// Mongo 的 Date 以 UTC 存储，展示按本地时区（东八区下同一时刻是 11:04:05）
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

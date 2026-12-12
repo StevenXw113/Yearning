@@ -72,13 +72,32 @@ func (h *Token) IsAdmin() bool {
 	return h.Username == "admin"
 }
 
-// WsTokenParse 解析 websocket 子协议头中携带的令牌（v5）
+// parseSessionToken 仅接受完成登录的会话令牌，MFA 中间票据不能用于访问 API。
+func parseSessionToken(raw string, signingKey interface{}) (*jwt.Token, error) {
+	token, err := jwt.Parse(raw, func(token *jwt.Token) (interface{}, error) {
+		return signingKey, nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
+	if err != nil {
+		return nil, err
+	}
+	if token == nil || !token.Valid {
+		return nil, errors.New("invalid session jwt")
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return nil, errors.New("invalid session jwt claims")
+	}
+	username, ok := claims["name"].(string)
+	if !ok || username == "" {
+		return nil, errors.New("missing session jwt username")
+	}
+	if _, isMFATicket := claims["mfa_user"]; isMFATicket {
+		return nil, errors.New("mfa ticket is not a session jwt")
+	}
+	return token, nil
+}
+
+// WsTokenParse 解析 websocket 子协议头中携带的正式会话令牌（v5）。
 func WsTokenParse(token string) (*jwt.Token, error) {
-	return jwt.Parse(token, func(token *jwt.Token) (interface{}, error) {
-		// 显式限定 HMAC，防止 alg 混淆（如伪造 alg=none 或 RS256）
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, errors.New("unexpected signing method")
-		}
-		return model.JwtSigningKey(), nil
-	})
+	return parseSessionToken(token, model.JwtSigningKey())
 }

@@ -29,6 +29,18 @@ func NewPermissionService(db *gorm.DB) *PermissionService {
 	return &PermissionService{db: db}
 }
 
+// CanViewRecords reads current account privileges so old sessions cannot retain revoked access.
+func (service *PermissionService) CanViewRecords(user string) bool {
+	if service == nil || service.db == nil || user == "" {
+		return false
+	}
+	var account model.CoreAccount
+	if err := service.db.Select("is_recorder").Where("username = ?", user).First(&account).Error; err != nil {
+		return false
+	}
+	return account.IsRecorder == 1 || IsSuperUser(user)
+}
+
 // SuperUser 内置超级管理员用户名：始终拥有全部权限，与配置无关。
 const SuperUser = "admin"
 

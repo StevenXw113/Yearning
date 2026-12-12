@@ -9,6 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -150,11 +151,13 @@ func asSlice(v interface{}) ([]interface{}, bool) {
 }
 
 // mongoDisplay 把 bson 值转成前端表格能直接渲染的形式：
-// 标量原样返回，ObjectID / 时间给出可读字符串，嵌套文档与数组转成扩展 JSON 文本。
+// int64 转成字符串以保留精度，ObjectID / 时间与嵌套文档也返回可读字符串。
 func mongoDisplay(v interface{}) interface{} {
 	switch x := v.(type) {
-	case nil, string, bool, int32, int64, float64:
+	case nil, string, bool, int32, float64:
 		return x
+	case int64:
+		return strconv.FormatInt(x, 10)
 	case bson.ObjectID:
 		return x.Hex()
 	case bson.DateTime:

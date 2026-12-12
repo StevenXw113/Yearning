@@ -1,7 +1,6 @@
 package common
 
 import (
-	"Yearning-go/src/lib/permission"
 	"gorm.io/gorm"
 	"reflect"
 )
@@ -65,11 +64,11 @@ func AccordingToAllOrderType(state int) func(db *gorm.DB) *gorm.DB {
 }
 
 // AccordingQueryToAssigned 把查询工单限定为「当前审批人」名下的。
-// 审计员（isRecord）与内置超管不受此限：他们需要查看全部查询工单/查询记录。
+// isRecord 由调用方按当前账号校验，包含审计员和超级管理员。
 func AccordingQueryToAssigned(isRecord bool, username string) func(db *gorm.DB) *gorm.DB {
 
 	return func(db *gorm.DB) *gorm.DB {
-		if isRecord || permission.IsSuperUser(username) {
+		if isRecord {
 			return db
 		}
 		return db.Where("`assigned` = ?", username)

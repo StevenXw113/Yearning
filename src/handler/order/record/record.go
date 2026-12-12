@@ -2,6 +2,7 @@ package record
 
 import (
 	"Yearning-go/src/handler/common"
+	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
 	"fmt"
 	"github.com/cookieY/yee"
@@ -28,8 +29,12 @@ func RecordDashAxis(c yee.Context) (err error) {
 }
 
 func RecordOrderList(c yee.Context) (err error) {
-	// 审计公共视图,不鉴权;项目级工单按项目聚合分页(同批子工单不跨页),见 common.GroupedOrderPage
-	common.WsPageList(c, false, func(_ string, _ jwt.MapClaims, u *common.PageList[[]model.CoreSqlOrder]) {
+	// 每次分页重新检查权限，已有连接也不能保留被撤销的审计权限。
+	common.WsPageList(c, true, func(user string, _ jwt.MapClaims, u *common.PageList[[]model.CoreSqlOrder]) {
+		if !permission.NewPermissionService(model.DB()).CanViewRecords(user) {
+			u.Data, u.Page = nil, 0
+			return
+		}
 		common.GroupedOrderPage(u, common.QueryField,
 			common.AccordingToAllOrderType(u.Expr.Type),
 			common.AccordingToAllOrderState(u.Expr.Status),

@@ -68,13 +68,14 @@ func SuperDeleteUser(c yee.Context) (err error) {
 }
 
 func ManageUserCreateOrEdit(c yee.Context) (err error) {
+	if c.QueryParam("tp") == "mfa_reset" {
+		return login.SuperResetMFA(c)
+	}
 	u := new(CommonUserPost)
 	if err = c.Bind(u); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
 	switch c.QueryParam("tp") {
-	case "mfa_reset":
-		return login.SuperResetMFA(c)
 	case "principal":
 		// 只返回负责人下拉需要的字段，不得带出口令哈希
 		var account []model.CoreAccount

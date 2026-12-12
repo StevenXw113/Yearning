@@ -76,17 +76,14 @@ func SuperRecorderGroup() yee.HandlerFunc {
 			if !ok {
 				return c.ServerError(http.StatusForbidden, "Non-authorized operation！")
 			}
-			if name, _ := claims["name"].(string); permission.IsSuperUser(name) {
-				return nil
-			}
-			if isRecord, ok := claims["is_record"].(bool); ok && isRecord {
+			name, _ := claims["name"].(string)
+			if permission.NewPermissionService(model.DB()).CanViewRecords(name) {
 				return nil
 			}
 			return c.ServerError(http.StatusForbidden, "Non-authorized operation！")
 		}
 		role := new(factory.Token).JwtParse(c)
-		// 超级管理员拥有所有权限，可访问审计/记录模块
-		if role.IsRecord || permission.IsSuperUser(role.Username) {
+		if permission.NewPermissionService(model.DB()).CanViewRecords(role.Username) {
 			return
 		}
 		return c.ServerError(http.StatusForbidden, "Non-authorized operation！")

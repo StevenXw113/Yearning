@@ -10,6 +10,7 @@ import (
 	"github.com/cookieY/yee/logger"
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // 历史数据归档（设计评审批次 4）：orders/records/rollbacks/comments/
@@ -81,7 +82,7 @@ func archiveOrders(cutoff string) int {
 	var ids []string
 	model.DB().Model(&model.CoreSqlOrder{}).
 		Where("`status` IN ? AND `date` <= ?", model.OrderTerminalStatuses, cutoff).
-		Where("queue_state NOT IN ?",[]string{"queued","claimed","running","unknown","cancelling"}).
+		Where("queue_state NOT IN ?", []string{"queued", "claimed", "running", "unknown", "cancelling"}).
 		Order("id asc").Limit(archiveBatchLimit).
 		Pluck("work_id", &ids)
 	if len(ids) == 0 {
@@ -136,8 +137,7 @@ func archiveOneOrder(workId string) error {
 }
 
 // archiveQueryRecords 归档过期查询审计日志（与工单无关的独立日志表）。
-// 分批「INSERT IGNORE → DELETE 同批」：DELETE 的行必然已在归档表
-// （本轮插入的，或更早已归档而被 IGNORE 跳过的），循环到插不进为止。
+// 锁定同一批 ID，在事务内复制、删除；旧版本留下的重复记录也会清理。
 func archiveQueryRecords(cutoff string) int64 {
 	columns, err := archiveColumnList(model.DB(), &model.CoreQueryRecord{})
 	if err != nil {
@@ -146,23 +146,31 @@ func archiveQueryRecords(cutoff string) int64 {
 	}
 	var total int64
 	for i := 0; i < 1000; i++ { // 硬上限防意外死循环（1000 批 = 500 万行/天，足够）
-		ins := model.DB().Exec(
-			"INSERT IGNORE INTO `core_query_records_archive` ("+columns+") SELECT "+columns+" FROM `core_query_records` WHERE `time` <= ? LIMIT ?",
-			cutoff, archiveQueryBatch)
-		if ins.Error != nil {
-			logger.DefaultLogger.Errorf("归档查询日志失败（第 %d 批后停止）: %v", i, ins.Error)
+		var moved int64
+		err := model.DB().Transaction(func(tx *gorm.DB) error {
+			var ids []uint
+			if err := tx.Model(&model.CoreQueryRecord{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("`time` <= ?", cutoff).Order("id").Limit(archiveQueryBatch).Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			if len(ids) == 0 {
+				return nil
+			}
+			if err := tx.Exec("INSERT IGNORE INTO `core_query_records_archive` ("+columns+") SELECT "+columns+" FROM `core_query_records` WHERE id IN ?", ids).Error; err != nil {
+				return err
+			}
+			del := tx.Where("id IN ?", ids).Delete(&model.CoreQueryRecord{})
+			moved = del.RowsAffected
+			return del.Error
+		})
+		if err != nil {
+			logger.DefaultLogger.Errorf("归档查询日志失败（第 %d 批后停止）: %v", i, err)
 			break
 		}
-		if ins.RowsAffected == 0 {
-			break // 该段已掏空（含全部被 IGNORE 的残留）
-		}
-		del := model.DB().Exec(
-			"DELETE FROM `core_query_records` WHERE `time` <= ? LIMIT ?", cutoff, archiveQueryBatch)
-		if del.Error != nil {
-			logger.DefaultLogger.Errorf("归档查询日志后删除原表失败（已插入 %d 行，下轮 IGNORE 会跳过）: %v", ins.RowsAffected, del.Error)
+		total += moved
+		if moved == 0 {
 			break
 		}
-		total += ins.RowsAffected
 	}
 	return total
 }

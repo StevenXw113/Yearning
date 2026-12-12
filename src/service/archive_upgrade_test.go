@@ -72,12 +72,6 @@ func (*archiveSQLStore) QueryRowContext(context.Context, string, ...any) *sql.Ro
 }
 func (s *archiveSQLStore) ExecContext(_ context.Context, query string, args ...any) (sql.Result, error) {
 	s.statements = append(s.statements, archiveSQLStatement{query, append([]any(nil), args...)})
-	if strings.HasPrefix(query, "INSERT IGNORE INTO `core_query_records_archive`") {
-		s.queryBatches++
-		if s.queryBatches > 1 {
-			return driver.RowsAffected(0), nil
-		}
-	}
 	return driver.RowsAffected(1), nil
 }
 func (s *archiveSQLStore) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, error) {
@@ -96,6 +90,16 @@ func TestArchiveSQLUsesNamedColumns(t *testing.T) {
 		Logger:               logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
+		store.queryBatches++
+		ids := tx.Statement.Dest.(*[]uint)
+		if store.queryBatches == 1 {
+			*ids = []uint{1}
+			tx.RowsAffected = 1
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	previous := model.DB()
@@ -144,8 +148,8 @@ func TestArchiveSQLUsesNamedColumns(t *testing.T) {
 		}
 		seen[source] = true
 		if source == "core_query_records" {
-			if suffix != " WHERE `time` <= ? LIMIT ?" || len(statement.args) != 2 || statement.args[0] != "2025-01-01 00:00" || statement.args[1] != archiveQueryBatch {
-				t.Errorf("query archive must retain cutoff and batch limit: %#v", statement)
+			if suffix != " WHERE id IN (?)" || len(statement.args) != 1 || statement.args[0] != uint(1) {
+				t.Errorf("query archive must copy the selected batch IDs: %#v", statement)
 			}
 		} else if suffix != " WHERE work_id = ?" || len(statement.args) != 1 || statement.args[0] != "W-SQL-COLUMNS" {
 			t.Errorf("order archive must retain work ID predicate: %#v", statement)

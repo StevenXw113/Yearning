@@ -80,6 +80,8 @@ func sqlOrderPost(c yee.Context) (err error) {
 // persistSQLOrder keeps the order, display number and workflow evidence atomic.
 func persistSQLOrder(tx *gorm.DB, order *model.CoreSqlOrder, user string) error {
 	order.ID = 0
+	// Only BatchOrderPost can assign project membership.
+	order.BatchId = ""
 	if err := tx.Create(order).Error; err != nil {
 		return err
 	}

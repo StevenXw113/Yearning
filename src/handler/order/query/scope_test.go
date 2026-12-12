@@ -30,7 +30,7 @@ func TestQueryListScope(t *testing.T) {
 		{name: "auditor own queries stay restricted", user: "alice", mine: true, record: true, where: "username = ?", args: []interface{}{"alice"}},
 		{name: "username is exact and bound", user: "a_%'", mine: true, where: "username = ?", args: []interface{}{"a_%'"}},
 		{name: "ordinary approval view", user: "alice", where: "`assigned` = ?", args: []interface{}{"alice"}},
-		{name: "admin approval view", user: "admin"},
+		{name: "admin approval view", user: "admin", record: true},
 		{name: "auditor approval view", user: "alice", record: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

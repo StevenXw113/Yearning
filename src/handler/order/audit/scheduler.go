@@ -17,7 +17,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var schedulerOwner = uuid.NewString()
 var taskCancels sync.Map
 var queueConfig = governance.Defaults()
 
@@ -123,27 +122,54 @@ func RecoverExecutionQueue() error {
 		return err
 	}
 	for _, order := range orders {
-		state, reason := "unknown", "进程退出后执行结果待核对，禁止自动重放"
-		if order.Status == model.OrderStatusWaiting && order.QueueState == "claimed" {
-			state, reason = "queued", "启动恢复：尚未派发，等待执行名额"
-		}
-		if order.Status == model.OrderStatusFinished {
-			state, reason = "done", "执行完成"
-		}
-		if order.Status == model.OrderStatusFailed {
-			var unknown int64
-			if err := workOrderDB().Model(&model.CoreSqlRecord{}).Where("work_id = ? AND (execution_state = 'unknown' OR attempt_state = 'unknown')", order.WorkId).Count(&unknown).Error; err != nil {
-				return err
-			}
-			if unknown == 0 {
-				state, reason = "done", "执行已结束"
-			}
-		}
-		if err := workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ? AND queue_state = ?", order.ID, order.QueueOwner, order.QueueState).Updates(map[string]any{"queue_state": state, "queue_reason": reason, "queue_owner": ""}).Error; err != nil {
+		if err := recoverExecutionOrder(&order); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func recoverExecutionOrder(order *model.CoreSqlOrder) error {
+	state, reason := "unknown", "执行工作进程退出，结果待核对，禁止自动重放"
+	if order.Status == model.OrderStatusWaiting && order.QueueState == "claimed" {
+		state, reason = "queued", "恢复尚未派发的任务，等待执行名额"
+	}
+	if order.Status == model.OrderStatusFinished {
+		state, reason = "done", "执行完成"
+	}
+	if order.Status == model.OrderStatusFailed {
+		var unknown int64
+		if err := workOrderDB().Model(&model.CoreSqlRecord{}).Where("work_id = ? AND (execution_state = 'unknown' OR attempt_state = 'unknown')", order.WorkId).Count(&unknown).Error; err != nil {
+			return err
+		}
+		if unknown == 0 {
+			state, reason = "done", "执行已结束"
+		}
+	}
+	return workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ? AND queue_state = ?", order.ID, order.QueueOwner, order.QueueState).Updates(map[string]any{"queue_state": state, "queue_reason": reason, "queue_owner": ""}).Error
+}
+
+// Keep the worker slot until recovery is persisted; only this worker owns the claim.
+func recoverExitedWorker(ctx context.Context, id uint, owner string) {
+	for {
+		var order model.CoreSqlOrder
+		err := workOrderDB().Where("id = ? AND queue_owner = ? AND queue_state IN ?", id, owner, []string{"claimed", "running"}).First(&order).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return
+		}
+		if err == nil {
+			err = recoverExecutionOrder(&order)
+		}
+		if err == nil {
+			return
+		}
+		slog.Error("execution_queue_recovery_failed", "order_id", id)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 func RunExecutionQueue(ctx context.Context) {
@@ -177,25 +203,38 @@ func RunExecutionQueue(ctx context.Context) {
 }
 
 func runQueuedOrder(ctx context.Context, id uint) {
+	owner := uuid.NewString()
+	needsRecovery, async := false, false
+	defer func(parent context.Context) {
+		if needsRecovery && !async {
+			recoverExitedWorker(parent, id, owner)
+		}
+	}(ctx)
 	defer func() {
 		if recover() != nil {
 			slog.Error("execution_queue_worker_panicked", "order_id", id)
-			_ = workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ?", id, schedulerOwner).Updates(map[string]any{"queue_state": "unknown", "queue_reason": "执行工作进程异常，结果待核对，禁止重放"}).Error
+			_ = workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ?", id, owner).Updates(map[string]any{"queue_state": "unknown", "queue_reason": "执行工作进程异常，结果待核对，禁止重放"}).Error
 		}
 	}()
-	claim := workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_state = 'queued' AND status = ?", id, model.OrderStatusWaiting).Updates(map[string]any{"queue_state": "claimed", "queue_owner": schedulerOwner, "queue_reason": "正在申请执行名额"})
-	if claim.Error != nil || claim.RowsAffected != 1 {
+	claim := workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_state = 'queued' AND status = ?", id, model.OrderStatusWaiting).Updates(map[string]any{"queue_state": "claimed", "queue_owner": owner, "queue_reason": "正在申请执行名额"})
+	if claim.Error != nil {
+		// A lost commit response can still leave our claim in the database.
+		needsRecovery = true
 		return
 	}
+	if claim.RowsAffected != 1 {
+		return
+	}
+	needsRecovery = true
 	var order model.CoreSqlOrder
-	if err := workOrderDB().Where("id = ?", id).First(&order).Error; err != nil {
+	if err := workOrderDB().Where("id = ? AND queue_owner = ? AND queue_state = 'claimed'", id, owner).First(&order).Error; err != nil {
 		return
 	}
 	if order.BatchId != "" {
 		var predecessors int64
 		err := workOrderDB().Model(&model.CoreSqlOrder{}).Where("batch_id = ? AND id < ? AND status <> ?", order.BatchId, order.ID, model.OrderStatusFinished).Count(&predecessors).Error
 		if err != nil || predecessors > 0 {
-			_ = workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ? AND queue_state = 'claimed'", id, schedulerOwner).Updates(map[string]any{"queue_state": "queued", "queue_reason": "等待批次前序工单完成", "queue_owner": ""}).Error
+			needsRecovery = workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ? AND queue_state = 'claimed'", id, owner).Updates(map[string]any{"queue_state": "queued", "queue_reason": "等待批次前序工单完成", "queue_owner": ""}).Error != nil
 			return
 		}
 	}
@@ -209,7 +248,6 @@ func runQueuedOrder(ctx context.Context, id uint) {
 	if err == nil && order.QueueActor == "AutoTask Robot" {
 		err = validateQueuedAutoTask(&order)
 	}
-	async := false
 	if err == nil {
 		async, err = executeAdmittedOrder(ctx, &order, order.QueueActor, order.QueueLimit, model.OrderStatusWaiting)
 	}
@@ -242,7 +280,7 @@ func runQueuedOrder(ctx context.Context, id uint) {
 	if len([]rune(reason)) > 250 {
 		reason = string([]rune(reason)[:250])
 	}
-	_ = workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ? AND queue_state IN ?", id, schedulerOwner, []string{"claimed", "running"}).Updates(map[string]any{"queue_state": state, "queue_reason": reason, "queue_owner": ""}).Error
+	needsRecovery = workOrderDB().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ? AND queue_state IN ?", id, owner, []string{"claimed", "running"}).Updates(map[string]any{"queue_state": state, "queue_reason": reason, "queue_owner": ""}).Error != nil
 }
 
 func validateQueuedAutoTask(order *model.CoreSqlOrder) error {

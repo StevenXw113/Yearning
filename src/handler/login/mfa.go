@@ -19,8 +19,7 @@ import (
 // MFA（TOTP）二级认证。
 //
 // 登录两步流：密码正确且 MFA 启用时，第一步不签发正式 JWT，而是返回一张
-// 5 分钟有效的 mfa ticket（claims 里只有 mfa_user，没有 name/is_record，
-// 即使被拿去调 /api/v2 也过不了任何需要身份的接口）；
+// 5 分钟有效的 mfa ticket（使用 mfa_user 标识，正式会话校验明确拒绝此票据）；
 // 第二步带 ticket + 动态码调 /login/mfa 换取正式 JWT。
 //
 // OIDC 登录不走 MFA：二级认证由 IdP 侧负责（有 SSO 的部署不会同时用本地密码）。
@@ -45,12 +44,9 @@ func mfaTicket(username string) (string, error) {
 // mfaTicketParse 校验并解出 ticket 中的用户名。签名/过期/缺 claim 一律拒绝。
 func mfaTicketParse(ticket string) (string, error) {
 	token, err := jwt.Parse(ticket, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, errors.New("unexpected signing method")
-		}
 		return model.JwtSigningKey(), nil
-	})
-	if err != nil || !token.Valid {
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
+	if err != nil || token == nil || !token.Valid {
 		return "", errors.New("mfa ticket 无效或已过期，请重新登录")
 	}
 	claims, ok := token.Claims.(jwt.MapClaims)
@@ -97,7 +93,6 @@ func MfaLogin(c yee.Context) (err error) {
 		recordFailure(key)
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_MFA_CODE_INVALID)))
 	}
-	resetAttempts(key)
 	// 记录已用步长：同一个码在有效期内不能再次登录（防重放）
 	model.DB().Model(model.CoreAccount{}).Where("username =?", username).
 		Update("mfa_last_step", step)
@@ -110,6 +105,7 @@ func MfaLogin(c yee.Context) (err error) {
 		c.Logger().Error(tokenErr.Error())
 		return tokenErr
 	}
+	resetAttempts(key)
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
 		"token":     token,
 		"real_name": account.RealName,

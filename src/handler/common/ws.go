@@ -13,7 +13,7 @@ import (
 
 // WsPageList 是列表页共用的 websocket 分页循环：收包 → 跳过 ping → 解码分页请求
 // →（authed 时）解析 Subprotocol 头里的 JWT 取用户名 → 执行查询 → 回包。
-// record 页是审计公共视图，不走鉴权（authed=false，claims/user 为零值）。
+// 审计列表还会在 handle 中按当前账号重新校验权限。
 func WsPageList[T any](c yee.Context, authed bool, handle func(user string, claims jwt.MapClaims, u *PageList[T])) {
 	websocket.Handler(func(ws *websocket.Conn) {
 		defer ws.Close()

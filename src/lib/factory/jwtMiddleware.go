@@ -14,11 +14,9 @@
 package factory
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/cookieY/yee"
-	jwt "github.com/golang-jwt/jwt/v5"
 )
 
 // authContextKey 认证中间件往 context 注入令牌用的键(与 yee 版中间件一致)。
@@ -33,15 +31,10 @@ const bearerScheme = "Bearer"
 //   - 令牌提取:Authorization 头须带 "Bearer " 前缀;ws 升级请求浏览器会清掉
 //     自定义头,从 Sec-WebSocket-Protocol 取裸令牌;
 //   - 显式限定 HS256,防 alg 混淆;
+//   - 要求有效期和非空用户名,拒绝 MFA 中间票据;
 //   - 提取失败 → 400,解析/校验失败 → 401(yee 版同款分档,前端按 401 登出);
 //   - 成功后把 *jwt.Token(v5) 放进 context("auth"),JwtParse 按同版本断言。
 func JwtMiddleware(signingKey interface{}) yee.HandlerFunc {
-	keyFunc := func(token *jwt.Token) (interface{}, error) {
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok || token.Method.Alg() != "HS256" {
-			return nil, errors.New("unexpected jwt signing method")
-		}
-		return signingKey, nil
-	}
 	return func(c yee.Context) (err error) {
 		auth := c.Request().Header.Get(yee.HeaderAuthorization)
 		if len(auth) > len(bearerScheme) && auth[:len(bearerScheme)] == bearerScheme {
@@ -51,7 +44,7 @@ func JwtMiddleware(signingKey interface{}) yee.HandlerFunc {
 		} else {
 			return c.JSON(http.StatusBadRequest, "missing or malformed jwt")
 		}
-		token, perr := jwt.Parse(auth, keyFunc)
+		token, perr := parseSessionToken(auth, signingKey)
 		if perr != nil || token == nil || !token.Valid {
 			return c.JSON(http.StatusUnauthorized, "invalid or expired jwt")
 		}
