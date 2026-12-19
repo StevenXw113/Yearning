@@ -30,11 +30,6 @@ export interface PolicyPost extends line {
   query_source: string[];
 }
 
-export interface checkProps {
-  source: checkList[];
-  query: checkList[];
-}
-
 export interface PolicyResp {
   page: number;
   data: Policy[];

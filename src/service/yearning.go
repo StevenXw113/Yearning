@@ -15,6 +15,7 @@ package service
 
 import (
 	"Yearning-go/src/engine"
+	"Yearning-go/src/handler/login"
 	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/lib/observability"
 	"Yearning-go/src/model"
@@ -22,13 +23,20 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"engine/governance"
+	"errors"
 	"fmt"
 	"github.com/cookieY/yee"
 	"github.com/cookieY/yee/logger"
 	"github.com/cookieY/yee/middleware"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Include generated assets whose filenames begin with an underscore.
@@ -87,65 +95,85 @@ func loadDBInit() error {
 }
 
 func StartYearning(port string) {
-	if err := audit.ConfigureAdmission(os.Getenv("YEARNING_RESOURCE_CONFIG")); err != nil {
-		logger.DefaultLogger.Errorf("资源预算配置无效: %v", err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := serve(ctx, port); err != nil {
+		logger.DefaultLogger.Errorf("Yearning: %v", err)
 		os.Exit(1)
-		return
 	}
-	if err := loadDBInit(); err != nil {
-		logger.DefaultLogger.Errorf("全局配置加载失败: %v", err)
-		os.Exit(1)
-		return
-	}
-	// 单实例互斥（默认开启）：cron 统计、OSC 中止、执行自愈等均假设单实例。
-	// 抢不到锁说明另一实例在跑，直接拒绝启动，由运维排查。
-	if !model.C.General.DisableInstanceLock {
-		if err := AcquireInstanceLock(context.Background()); err != nil {
-			logger.DefaultLogger.Errorf("单实例互斥: %v", err)
-			os.Exit(1)
-			return
-		}
-		logger.DefaultLogger.Info("已获取单实例锁（MySQL GET_LOCK）")
+}
+
+func serve(parent context.Context, port string) error {
+	cors, err := corsMiddleware(model.C.General.CorsOrigins)
+	if err != nil {
+		return fmt.Errorf("跨域配置无效: %w", err)
 	}
 	if model.C.General.DisableInstanceLock {
-		logger.DefaultLogger.Error("持久执行队列要求启用主程序单实例锁")
-		os.Exit(1)
+		return errors.New("持久执行队列要求启用主程序单实例锁")
 	}
-	if err := audit.RecoverExecutionQueue(); err != nil {
-		logger.DefaultLogger.Errorf("持久执行队列启动对账失败: %v", err)
-		os.Exit(1)
+	config, err := governance.Load(os.Getenv("YEARNING_RESOURCE_CONFIG"))
+	if err != nil {
+		return fmt.Errorf("资源预算配置无效: %w", err)
 	}
-	go audit.RunExecutionQueue(context.Background())
-	go cronTabMaskQuery()
-	go cronTabTotalTickets()
-	go cronTabDelayOrder()
-	// 僵尸工单自愈：依赖单实例互斥（上方 AcquireInstanceLock 已先行完成），
-	// 多实例场景该 cron 会误杀其他实例正在执行的工单
-	go cronTabSelfHeal()
-	go reconcileOSC()
-	// 历史归档（ArchiveDays>0 时生效）：同样依赖单实例互斥（双实例会重复
-	// 迁移同一批工单，DELETE 幂等但会互相干扰批次计数）
-	go cronTabArchive()
-	go assistantRetention()
+	standby := false
+	if raw := os.Getenv("YEARNING_STANDBY"); raw != "" {
+		standby, err = strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("YEARNING_STANDBY: %w", err)
+		}
+	}
+	ln, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	gate := &primaryGate{}
+	server := &http.Server{Handler: gate, BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connKey{}, c) }}
+	stopped := make(chan error, 1)
+	go func() { err := server.Serve(ln); stopped <- err; cancel() }()
+	lock, err := elect(ctx, standby, lockInterval, func(probe context.Context) (primaryLock, error) { return grabLock(probe, model.SQLPool()) })
+	if err == nil {
+		primary := primaryTerm{gate: gate, interval: lockInterval, grace: 30 * time.Second,
+			initialize: func(ctx context.Context) (http.Handler, error) {
+				audit.ConfigureAdmission(ctx, config)
+				UpdateData()
+				if err := loadDBInit(); err != nil {
+					return nil, fmt.Errorf("全局配置加载失败: %w", err)
+				}
+				if err := audit.RecoverExecutionQueue(ctx); err != nil {
+					return nil, fmt.Errorf("持久执行队列启动对账失败: %w", err)
+				}
+				return businessHandler(cors), nil
+			},
+			tasks: []func(context.Context){audit.RunExecutionQueue, runCron, reconcileOSC, assistantRetention, login.CleanupAttempts},
+		}
+		if standby {
+			// Give the previous owner time to detect a broken session before migration.
+			primary.settle = 2*lockInterval + lockTimeout
+		}
+		err = primary.run(ctx, lock)
+		if err != nil {
+			return err
+		}
+	} else if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		err = nil
+	}
+	shutdown, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	shutdownErr := server.Shutdown(shutdown)
+	serveErr := <-stopped
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
+	}
+	return errors.Join(err, shutdownErr, serveErr)
+}
+
+func businessHandler(cors yee.HandlerFunc) http.Handler {
 	e := yee.New()
 	e.Pack("/front", f, "dist")
-	// CORS 收紧：配置了 CorsOrigins 就只放行这些来源（同源部署不受影响——
-	// 同源请求不触发 CORS）；留空保持通配 * 兼容存量部署。
-	if origins := strings.Split(strings.TrimSpace(model.C.General.CorsOrigins), ","); len(origins) > 0 && origins[0] != "" {
-		cleaned := origins[:0]
-		for _, o := range origins {
-			if o = strings.TrimSpace(o); o != "" {
-				cleaned = append(cleaned, o)
-			}
-		}
-		if len(cleaned) > 0 {
-			e.Use(middleware.CorsWithConfig(middleware.CORSConfig{Origins: cleaned}))
-		} else {
-			e.Use(middleware.Cors())
-		}
-	} else {
-		e.Use(middleware.Cors())
-	}
+	e.Use(cors)
 	e.Use(middleware.Secure())
 	e.Use(middleware.Recovery())
 	e.Use(middleware.GzipWithConfig(middleware.GzipConfig{
@@ -157,6 +185,5 @@ func StartYearning(port string) {
 		return c.HTML(http.StatusOK, html)
 	})
 	router.AddRouter(e)
-	fmt.Println("Yearning is running on port: ", port)
-	e.Run(fmt.Sprintf(":%s", port))
+	return e
 }

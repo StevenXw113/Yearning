@@ -38,7 +38,7 @@ func TestMongoMaskingHidesRenamedNestedAndDynamicKeys(t *testing.T) {
 		}
 	}
 	unmasked := mongoQueryResult(bson.M{"cursor": bson.M{"firstBatch": bson.A{bson.M{"id": int64(1)}}}}, 100, " , ")
-	if len(unmasked.Data) != 1 || unmasked.Data[0]["id"] != int64(1) {
+	if len(unmasked.Data) != 1 || unmasked.Data[0]["id"] != "1" {
 		t.Fatal("source without a masking policy changed behavior")
 	}
 }

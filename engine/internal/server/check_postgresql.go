@@ -10,13 +10,8 @@ import (
 	"engine/postgresconn"
 	"engine/queryguard"
 	"errors"
-	"strings"
 	"time"
 )
-
-func isPostgreSQLSource(src *api.DataSource) bool {
-	return src != nil && strings.EqualFold(src.GetKind(), "postgres")
-}
 
 type postgresStatement struct {
 	original, sql string

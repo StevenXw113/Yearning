@@ -12,8 +12,6 @@
 // 只用标准库：不引入 SQL 解析器，避免引擎依赖变重。
 package dorischeck
 
-import "strings"
-
 // Category 规则类别：决定文档归类与默认级别（安全类必须 error，由 archguard 护栏强制）
 type Category string
 
@@ -94,37 +92,4 @@ func All() []Rule {
 	out := make([]Rule, len(registry))
 	copy(out, registry)
 	return out
-}
-
-// Blocked 返回第一条拦截级（error）命中；没有则返回 nil（warn / observe 不阻断）
-func Blocked(findings []Finding) *Finding {
-	for i := range findings {
-		if findings[i].Level == LevelError {
-			return &findings[i]
-		}
-	}
-	return nil
-}
-
-// Severity 命中的整体严重程度，取记录用的数字：1 拦截 / 2 警告 / 3 观察
-func Severity(findings []Finding) int {
-	sev := 3
-	for _, f := range findings {
-		if f.Level == LevelError {
-			return 1
-		}
-		if f.Level == LevelWarn {
-			sev = 2
-		}
-	}
-	return sev
-}
-
-// Messages 把命中拼成一行说明
-func Messages(findings []Finding) string {
-	parts := make([]string, 0, len(findings))
-	for _, f := range findings {
-		parts = append(parts, "["+string(f.Level)+"] "+f.Message)
-	}
-	return strings.Join(parts, "；")
 }

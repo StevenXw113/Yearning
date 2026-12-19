@@ -200,11 +200,7 @@
       {
         validator: async () => {
           const name = normalizedDraft.value.product_name;
-          if (
-            !name ||
-            [...name].length > 64 ||
-            /[\u0000-\u001f\u007f-\u009f]/u.test(name)
-          ) {
+          if (!name || [...name].length > 64 || /\p{Cc}/u.test(name)) {
             throw new Error(t('setting.brand.nameInvalid'));
           }
         },

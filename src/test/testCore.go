@@ -3,7 +3,7 @@ package test
 import (
 	"encoding/json"
 	"github.com/cookieY/yee"
-	"io/ioutil"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +11,6 @@ import (
 )
 
 type Case struct {
-	Method  string
 	Uri     string
 	Handler yee.RestfulAPI
 	Rec     *httptest.ResponseRecorder
@@ -46,13 +45,8 @@ func (c *Case) Put(payload string) *Case {
 	return c
 }
 
-func (c *Case) Delete(payload string) *Case {
-	c.Req = httptest.NewRequest(http.MethodDelete, c.Uri+payload, nil)
-	return c
-}
-
 func (c *Case) Unmarshal(payload interface{}) {
-	u, _ := ioutil.ReadAll(c.Rec.Body)
+	u, _ := io.ReadAll(c.Rec.Body)
 	if err := json.Unmarshal(u, &payload); err != nil {
 		log.Fatal(err.Error())
 	}

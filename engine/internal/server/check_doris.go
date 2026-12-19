@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
 
 	"engine/api"
@@ -12,10 +11,6 @@ import (
 	"engine/internal/sqltext"
 	"engine/queryguard"
 )
-
-func isDorisSource(src *api.DataSource) bool {
-	return src != nil && strings.EqualFold(src.GetKind(), "doris")
-}
 
 func checkDoris(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

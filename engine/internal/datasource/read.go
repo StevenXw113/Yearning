@@ -16,7 +16,7 @@ func (e sqlEngine) Read(ctx context.Context, src *model.CoreDataSource, req *api
 func (e postgresqlEngine) Read(ctx context.Context, src *model.CoreDataSource, req *api.ReadRequest) (*api.QueryResult, error) {
 	return sqlRead(ctx, e, src, req)
 }
-func sqlRead(ctx context.Context, e Engine, src *model.CoreDataSource, req *api.ReadRequest) (*api.QueryResult, error) {
+func sqlRead(ctx context.Context, e SQLSession, src *model.CoreDataSource, req *api.ReadRequest) (*api.QueryResult, error) {
 	pool, err := e.OpenSQLQuery(ctx, src)
 	if err != nil {
 		return nil, err

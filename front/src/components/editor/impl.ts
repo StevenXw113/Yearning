@@ -41,7 +41,7 @@ interface UseSqlCompletionOptions {
   triggerCharacters?: string[];
 }
 
-// SQL 补全:query.vue / apply/order.vue / advisor/index.vue 原本逐字复制
+// SQL 补全:查询与工单共用
 // 「queryHighlight 取词 + registerCompletionItemProvider 注册 + dispose」三件套,收敛到这里。
 //
 // register 每次先注销上一份 provider,保证任意时刻只有一个补全源生效

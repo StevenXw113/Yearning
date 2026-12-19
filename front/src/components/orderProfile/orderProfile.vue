@@ -564,7 +564,7 @@
         },
         heartbeat: wsHeartbeat(),
         protocols: [userStore.account.token],
-        onMessage: (e, event) => {
+        onMessage: (_e, event) => {
           const status = parseInt(event.data, 10);
           if (status !== order.value.status) {
             orderStore.SET_ORDER_STATUS(status);

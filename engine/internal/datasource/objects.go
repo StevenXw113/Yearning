@@ -32,7 +32,7 @@ func objectRows(value any) (*ObjectDetail, error) {
 	return detail, err
 }
 
-func objectStructure(ctx context.Context, e Engine, src *model.CoreDataSource, r ObjectRequest) (*ObjectDetail, error) {
+func objectStructure(ctx context.Context, e TableReader, src *model.CoreDataSource, r ObjectRequest) (*ObjectDetail, error) {
 	if r.Tab == "fields" {
 		rows, err := e.TableFields(ctx, src, r.Database, r.Object)
 		if err != nil {
@@ -87,7 +87,7 @@ func scanObjectRows(rows *sql.Rows) (*ObjectDetail, error) {
 	return detail, rows.Err()
 }
 
-func objectSupported(e Engine, r ObjectRequest) error {
+func objectSupported(e ObjectReader, r ObjectRequest) error {
 	if !slices.Contains(e.ObjectTabs(), r.Tab) && !(r.Tab == "plan" && e.Policy().Query == FlavorSQL) {
 		return errors.New("该引擎不支持此对象信息")
 	}

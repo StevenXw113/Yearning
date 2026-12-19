@@ -1,86 +1,26 @@
-<div align="center">
+# Yearning
 
-<h1 style="border-bottom: none">
-    <b><a href="https://next.yearning.io">Yearning</a></b><br />
-</h1>
-</div>
+English · [简体中文](README.zh-CN.md) · [Documentation in Chinese](docs/README.md)
 
- A robust, locally deployed platform designed for seamless SQL detection and query auditing, tailored specifically for DBAs and developers. Focused on privacy and efficiency, it provides an intuitive and secure environment for database auditing across MySQL, PostgreSQL, MongoDB, Redis and Doris.
+Yearning is a self-hosted platform for database change approvals and query auditing. Developers can request query access, submit changes and track execution. Reviewers and DBAs can inspect rule findings, approve high-risk operations and trace results.
 
----
-[![OSCS Status](https://www.oscs1024.com/platform/badge/cookieY/Yearning.svg?size=small)](https://www.murphysec.com/dr/nDuoncnUbuFMdrZsh7)
-![Platform Support](https://img.shields.io/badge/-x86_x64%20ARM%20Supports%20%E2%86%92-rgb(84,56,255)?style=flat-square&logoColor=white&logo=linux)
-[![][github-license-shield]][github-license-link]
-![GitHub top language](https://img.shields.io/github/languages/top/cookieY/Yearning?color=369eff&label=golang&labelColor=black&logo=golang&logoColor=white&style=flat-square)
-[![][github-forks-shield]][github-forks-link]
-[![][github-stars-shield]][github-stars-link]
-[![Downloads](https://img.shields.io/github/downloads/cookieY/Yearning/total?labelColor=black&logo=download&logoColor=white&style=flat-square)](https://github.com/cookieY/Yearning/releases/latest)
+## How a change runs
 
-English | [简体中文](README.zh-CN.md)
+1. The **web client** shows the operations available for each data source. Supported syntax, topologies and recovery options vary across MySQL, PostgreSQL, MongoDB, Redis and Doris. See the [user guide](docs/USER_GUIDE.md).
+2. The **Yearning server** checks permissions and approvals and stores orders, the execution queue and audit evidence in the platform MySQL database. High-risk operations require DBA approval in addition to normal rules and workflow checks.
+3. The **standalone engine** connects to business databases for metadata, review, queries and changes. The server rechecks each order before dispatch. It does not automatically replay writes with uncertain outcomes. Verify the target database first. A recovery plan is not a completed rollback.
 
-## Documentation
+The [AI assistant](docs/assistant-implementation.md) answers platform questions from a local knowledge base. A configured model provider can help produce constrained drafts and optimization suggestions. The assistant never runs statements automatically. Submitted changes require manual approval and execution.
 
-- [Documentation index and maintenance conventions](docs/README.md): local guides, module contracts and design proposals (Chinese).
-- [Pending validation](docs/PENDING_VALIDATION.md): open issues, implementation status and acceptance criteria (Chinese).
-- [User guide](docs/USER_GUIDE.md) / [DBA approval policy](docs/engine-refactor/dba-approval.md): connection setup, ordinary rule levels and mandatory approval for high-risk operations.
-- [Development](docs/DEVELOPMENT.md) / [Docker deployment](docs/DEPLOY_DOCKER.md) / [Linux deployment](docs/DEPLOY_LINUX.md) / [Kubernetes deployment](docs/DEPLOY_K8S.md).
+## Deployment and development
 
+Build the web client, server and engine from the same revision. Provision the platform MySQL database, retain a stable random `SecretKey` and match the engine endpoint and authentication settings. Run `install` only on first setup with an empty database. Back up the database and keys before upgrades. The server holding the primary lock applies schema updates at startup.
 
-## ✨ Features
+- [Docker Compose](docs/DEPLOY_DOCKER.md) · [Linux / systemd](docs/DEPLOY_LINUX.md) · [Kubernetes](docs/DEPLOY_K8S.md)
+- [Architecture](docs/engine-refactor/README.md) · [Local development and testing](docs/DEVELOPMENT.md) · [Observability](docs/OBSERVABILITY.md) · [OIDC](docs/SSO_OIDC.md)
 
-- **Multi-Engine Support**: Audit and execute across MySQL, PostgreSQL, MongoDB, Redis and Doris, with engine-specific change and query capabilities. MySQL can generate rollback SQL; MongoDB/Redis recovery plans are candidates for manual review and do not guarantee transactional or concurrency-safe restoration.
+The server defaults to a single instance. Optional standby mode allows only the lock holder to serve business traffic. It is not active-active. See [pending validation](docs/PENDING_VALIDATION.md) for the remaining live failover checks.
 
-- **AI Assistant**: Our AI assistant offers real-time SQL optimization suggestions, enhancing SQL performance. It also supports text-to-SQL conversion, allowing users to input natural language and receive optimized SQL statements.
-  
-- **SQL Audit**: Create SQL audit tickets with approval workflows and automated syntax checks. Validate SQL statements for correctness, security, and compliance. Execution history records outcomes and affected quantities. Recovery support depends on the engine and operation; a generated plan does not mean data has been restored.
+## License
 
-- **Query Audit**: Audit user queries, restrict data sources and databases, and anonymize sensitive fields. Query records are saved for future reference.
-
-- **Check Rules**: Our automated syntax checker supports a wide range of check rules, suitable for most automatic checking scenarios.
-
-- **Privacy Focused**: Yearning is a locally deployable, open-source solution that ensures the security of your database and SQL statements. It includes encryption mechanisms to protect sensitive data, ensuring it remains secure even if unauthorized access occurs.
-
-- **RBAC (Role-Based Access Control)**: Create and manage roles with specific permissions, restricting access to query work orders, auditing functions, and other sensitive operations based on user roles.
-
-## ⚙️ Installation
-
-This repository contains the application, a separate audit engine and the frontend. Build and deploy matching versions from this source tree. Copy `conf.toml.template` to `conf.toml`, configure the metadata database and a random secret key, and align `RpcAddr` with the engine listener.
-
-- [Docker deployment](docs/DEPLOY_DOCKER.md): build the frontend, application, engine and metadata database with Compose.
-- [Linux binary deployment](docs/DEPLOY_LINUX.md): build the frontend and both Go programs, then manage the services with systemd.
-- [Local development](docs/DEVELOPMENT.md): configuration, build and tests for Windows and Linux.
-
-Initialize the database only on first installation. Back up metadata and secret keys before upgrades and verify service health after replacing programs. Public release images may not include the changes in this repository.
-
-For PostgreSQL database/schema configuration, MongoDB/Redis connection namespaces and recovery limitations, see the [user guide](docs/USER_GUIDE.md).
-
-## 🤖 AI Assistance
-
-Our AI Assistant leverages a large language model to provide SQL optimization suggestions and text-to-SQL conversion. Whether using default or custom prompts, the AI Assistant enhances SQL performance by optimizing statements and converting natural language inputs into SQL queries.
-
-![Text to SQL](img/text2sql.jpg)
-
-## 🔖 Automatic SQL Checker
-
-The automatic SQL checker evaluates SQL statements against predefined rules and syntax. It ensures that statements adhere to specific coding standards, best practices, and security requirements, providing a robust layer of validation.
-
-![SQL Audit](img/audit.png)
-
-## 💡 SQL Syntax Highlighting and Auto-completion
-
-Enhance your query writing efficiency with SQL syntax highlighting and auto-completion. These features help users visually distinguish different components of a SQL query, such as keywords, table names, column names, and operators, making it easier to read and understand the query structure.
-
-![SQL Query](img/query.png)
-
-## ⏺️ Order/Query Record
-
-Our platform supports the auditing of user order and query statements. This feature allows you to track and record all query operations, including data sources, databases, and the handling of sensitive fields, ensuring compliance with regulations and providing traceability for query history.
-
-![Order/Query Record](img/record.png)
-
-By focusing on these key features, Yearning enhances user experience, optimizes SQL performance, and ensures robust compliance and traceability in database operations.
-
-
-## 📋 License
-
-Yearning is licensed under the AGPL license. See [LICENSE](LICENSE) for details.
+[AGPL](LICENSE) · 2024 © Henry Yee

@@ -1,28 +1,16 @@
 import { request, COMMON_URI, Res } from '@/config/request';
 
-export interface IDBRelated {
-  results: string[];
-  highlight: { [key: string]: string }[];
-}
-
 export interface Timeline {
   desc: string;
   auditor: string[];
   type: number;
 }
 
-export interface TableArch {
-  source?: string;
-  data_base: string;
-  table: string;
-  source_id?: string;
-}
-
 export interface ISource {
   source: string;
   source_id: string;
   idc?: string;
-  // 数据源类型：0 mysql / 1 PostgreSQL / 2 mongodb / 3 redis（fetch/source 会返回）
+  // 数据源类型：0 mysql / 1 PostgreSQL / 2 mongodb / 3 redis / 4 Doris（fetch/source 会返回）
   db_type?: number;
 }
 
@@ -30,11 +18,6 @@ export interface IKindCount {
   dml: number;
   ddl: number;
   query: number;
-}
-
-export interface ITableArch {
-  rows: never[];
-  idx: never[];
 }
 
 export function querySourceList(type: string, idc?: string) {
@@ -75,12 +58,6 @@ export function queryTableList(
       source_id: source_id,
       data_base: schema,
     },
-  });
-}
-
-export function queryTableArch(source: TableArch) {
-  return request.get<Res<ITableArch>>(`${COMMON_URI}/fetch/fields`, {
-    params: source,
   });
 }
 

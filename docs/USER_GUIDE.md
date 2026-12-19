@@ -4,12 +4,19 @@
 
 本文说明 PostgreSQL、MongoDB、Redis 的连接配置，以及审核、查询和执行结果约定。MySQL / Doris 的接入能力见引擎说明。升级前备份平台配置与业务数据，并在测试环境重新验证数据源和规则。PostgreSQL、MongoDB、Redis 的旧连接配置不自动迁移；MongoDB / Redis 的旧扁平规则及旧执行结果格式不读取。MySQL 既有规则字段继续沿用。
 
+## 审批后为什么还在等待
+
+申请执行后，平台先保存请求和排队记录。等待定时时间、批次前序完成或执行名额时，工单尚未开始写入。查看排队原因即可，不要反复点击执行。派发前会重新检查当前权限、工单内容和审批条件，变更后可能被阻止。
+
+- **取消**：未派发的请求可取消；执行中的取消只是请求，仍需等待最终结果。队列结束不等于变更成功。
+- **服务切换**：页面断开后重新打开原工单查看结果，不要重新提交。平台只自动重排能确认尚未派发的中断认领，在线 DDL 通过远端日志对账。
+- **结果未知**：保留工单编号、执行记录和时间，联系 DBA 核对目标库及审计。失败或超时不能证明没有写入。详见[调度与恢复](engine-refactor/concurrency-design.md)。
 
 ## 执行失败与重试
 
 五种数据源均在派发前保存执行保护记录。断连、超时、引擎退出、响应丢失及结果落库失败，可能发生在真实写入之后；不能确认时继续保留 `unknown`，影响数量未知也不表示 0。
 
-仅当整次尝试及全部命令均明确为 `not_started` 时允许重试完整命令。MySQL 的剩余 SQL 续跑已移除。历史记录、部分完成、未知结果及已经执行的命令不能自动重放或跳过；由 DBA 核对目标数据、临时对象和审计后，为需要继续的变更重新提单审批。
+仅当整次尝试及全部命令均明确为 `not_started` 时允许重试完整命令。MySQL 也不支持按剩余 SQL 续跑。历史记录、部分完成、未知结果及已经执行的命令不能自动重放或跳过；由 DBA 核对目标数据、临时对象和审计后，为需要继续的变更重新提单审批。
 
 ## 审核与 DBA 特批
 
@@ -223,50 +230,4 @@ MongoDB 恢复候选没有并发安全恢复保障，也不能证明原变更处
 
 缺少有效源 ID 或有效的版本化连接配置时，引擎不输出恢复候选；这不代表原写入没有发生。过期时间不触发自动恢复，也不代表服务器已实现恢复执行审批或过期拦截 API。24 小时内的候选也可能因并发写入、TTL 或配置变化而失效；没有过期不能当作安全恢复的依据。
 
-## 隔离本地 Redis 集成验证
-
-仓库提供真实Redis Lua与完整引擎的显式测试入口，要求一个单独用于测试的本地Redis7+实例，只接受字面地址 `127.0.0.1:端口` 或 `[::1]:端口`。Lua测试使用DB0，引擎测试使用DB0/DB2；使用随机前缀键，执行真实写入并按注册的完整键名清理，不读取应用凭据，不执行FLUSH或通配符删除。建议仅监听loopback、关闭持久化并使用独立端口。
-
-```powershell
-Set-Location C:\hub\Yearning\engine
-$env:YEARNING_REDIS_TEST_ADDR = '127.0.0.1:6379'
-try {
-    go test ./internal/rediscmd -run '^TestRedisLuaIntegration$' -v -count=1
-    go test ./internal/server -run '^TestRedisLive' -v -count=1
-} finally {
-    Remove-Item Env:YEARNING_REDIS_TEST_ADDR -ErrorAction SilentlyContinue
-}
-```
-
-未设置该环境变量时，此集成测试会跳过。普通 Go 测试通过不能替代真实 Lua、Cluster 或云代理兼容验收。
-
-
-## 隔离 MongoDB 集成验证
-
-真实测试使用单独的连接环境变量，地址不含凭据。仅设置地址时检查连接；只有显式设置 `YEARNING_MONGO_TEST_WRITES=1` 才创建随机 `yearning_it_<24位随机ID>` 测试库并执行写入。`YEARNING_MONGO_TEST_USERS=1` 额外允许创建、授权、撤权和删除仅属于该随机库的临时用户。测试使用独立清理上下文，清理失败会令测试失败；不接受指定业务库作为写入测试目标。
-
-`engine/internal/server/mongo_live_test.go` 覆盖引擎执行、影响数量、部分写入、快照边界、索引、权限和恢复候选回放；`engine/internal/sourceconn/mongo_live_test.go` 覆盖引擎连接和元数据发现。连接与元数据测试不代表已验证服务端持久化、审批页面或归档迁移。
-
-示例在仓库根目录运行，按隔离实例填写无凭据地址：
-
-```powershell
-$env:YEARNING_MONGO_TEST_ADDRESS = 'mongodb://mongo-a:27017,mongo-b:27017/?replicaSet=rs0&authSource=admin'
-$env:YEARNING_MONGO_TEST_AUTH_DB = 'admin'
-$mongoTestCredential = Get-Credential -Message 'MongoDB 隔离测试凭据'
-$env:YEARNING_MONGO_TEST_USERNAME = $mongoTestCredential.UserName
-$env:YEARNING_MONGO_TEST_PASSWORD = $mongoTestCredential.GetNetworkCredential().Password
-$env:YEARNING_MONGO_TEST_WRITES = '1'
-$env:YEARNING_MONGO_TEST_USERS = '1'
-try {
-    Push-Location engine
-    try {
-        go test ./internal/sourceconn -run '^TestMongoLiveMetadata$' -v -count=1
-        go test ./internal/server -run '^TestMongoLiveIntegration$' -v -count=1
-    } finally {
-        Pop-Location
-    }
-} finally {
-    Remove-Item Env:YEARNING_MONGO_TEST_ADDRESS, Env:YEARNING_MONGO_TEST_AUTH_DB, Env:YEARNING_MONGO_TEST_USERNAME, Env:YEARNING_MONGO_TEST_PASSWORD, Env:YEARNING_MONGO_TEST_WRITES, Env:YEARNING_MONGO_TEST_USERS -ErrorAction SilentlyContinue
-    $mongoTestCredential = $null
-}
-```
+开发者如需验证 Redis、MongoDB 的真实行为，请使用[隔离集成测试](DEVELOPMENT.md#113-redis-与-mongodb-隔离集成测试)，不要对业务库执行测试命令。

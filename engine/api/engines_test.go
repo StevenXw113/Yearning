@@ -24,8 +24,9 @@ func TestEngineDescriptors(t *testing.T) {
 		t.Fatalf("Redis capabilities: %+v", d)
 	}
 	d.ChangeTypes[0] = 99
+	d.ObjectTabs[0] = "changed"
 	fresh, _ := EngineByKind("redis")
-	if fresh.ChangeTypes[0] == 99 {
+	if fresh.ChangeTypes[0] == 99 || fresh.ObjectTabs[0] == "changed" {
 		t.Fatal("mutable descriptor leaked")
 	}
 }

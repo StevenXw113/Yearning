@@ -1,6 +1,7 @@
 package login
 
 import (
+	"context"
 	"github.com/cookieY/yee"
 	"net"
 	"sync"
@@ -27,21 +28,25 @@ var (
 	attempts  = make(map[string]*attempt)
 )
 
-func init() {
+func CleanupAttempts(ctx context.Context) {
 	// 定期清理过期记录，避免长期运行下 map 无界增长
-	go func() {
-		ticker := time.NewTicker(time.Hour)
-		defer ticker.Stop()
-		for range ticker.C {
-			attemptMu.Lock()
-			for k, v := range attempts {
-				if time.Since(v.firstFail) > attemptWindow && time.Since(v.lockedAt) > lockDuration {
-					delete(attempts, k)
-				}
-			}
-			attemptMu.Unlock()
+
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
-	}()
+		attemptMu.Lock()
+		for k, v := range attempts {
+			if time.Since(v.firstFail) > attemptWindow && time.Since(v.lockedAt) > lockDuration {
+				delete(attempts, k)
+			}
+		}
+		attemptMu.Unlock()
+	}
 }
 
 // clientKey 以来源 IP + 用户名作为限流维度。

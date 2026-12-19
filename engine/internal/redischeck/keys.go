@@ -1,17 +1,6 @@
 package redischeck
 
-import (
-	"engine/rediscommand"
-	"strings"
-)
-
-func commandKeys(args []string) (src, dst []string, ok bool) {
-	c, err := rediscommand.ParseArgs(args)
-	if err != nil {
-		return nil, nil, false
-	}
-	return c.SourceKeys, c.DestinationKeys, true
-}
+import "strings"
 
 // allKeys 源键 + 目标键（去重）：键规范类规则用
 func allKeys(src, dst []string) []string {

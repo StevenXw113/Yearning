@@ -8,11 +8,6 @@ import (
 	"engine/rediscommand"
 )
 
-// isRedisSource 判断审核目标是否为 Redis 数据源（kind 由主程序按 db_type 映射）。
-func isRedisSource(src *api.DataSource) bool {
-	return src != nil && strings.EqualFold(src.GetKind(), "redis")
-}
-
 // checkRedis 审核 Redis 命令。
 //
 // （common.EngineSupportSQLReview(REDIS) 返回 false，advisor 目录里也没有 redis 方言），

@@ -1,5 +1,5 @@
 import { request, COMMON_URI, Res } from '@/config/request';
-import { OrderItem, OrderTableData, SQLTesting } from '@/types';
+import { OrderItem, SQLTesting } from '@/types';
 import { Dayjs } from 'dayjs';
 import type { ExecutionRecord, RecoveryRecord } from '@/types/execution';
 
@@ -37,16 +37,6 @@ export interface OrderExpr {
   work_id?: string;
   order?: string;
   source?: string;
-}
-
-export interface OrderParams {
-  find: OrderExpr;
-  page: number;
-}
-
-export interface OrderTableResp {
-  data: OrderTableData[];
-  page: number;
 }
 
 export interface Reject {
@@ -210,10 +200,6 @@ export function executeBatchOrder(batch_id: string) {
     `${COMMON_URI}/audit/order/batch`,
     { batch_id },
   );
-}
-
-export function getOrderList(args: OrderParams, tp: string) {
-  return request.put(checkUri(tp), args);
 }
 
 export function getOrderResult(

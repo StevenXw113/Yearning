@@ -110,7 +110,7 @@
 
   const { t } = useI18n();
 
-  const validPassword = async (rule: RuleObject, value: string) => {
+  const validPassword = async (_rule: RuleObject, value: string) => {
     const pPattern = /^.*(?=.{6,})(?=.*\d)(?=.*[A-Z])(?=.*[a-z]).*$/;
     if (!pPattern.test(value)) {
       return Promise.reject(t('user.form.valid.password'));

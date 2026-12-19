@@ -48,7 +48,7 @@
 
 <script lang="ts" setup>
   import type * as XLSXType from 'xlsx';
-  import { computed, ref, watch } from 'vue';
+  import { computed, ref } from 'vue';
   import { useCommonStore } from '@/store';
   import { App } from 'ant-design-vue';
   const { message } = App.useApp();

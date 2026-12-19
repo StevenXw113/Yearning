@@ -20,6 +20,8 @@ import (
 	"Yearning-go/src/model"
 	"encoding/json"
 	"github.com/cookieY/yee"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"net/http"
 )
 
@@ -133,51 +135,46 @@ func SuperDelOrder(c yee.Context) (err error) {
 	if len(u.Date) != 2 {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
-	// 删除必须整体处于同一事务中：任一环节失败都要回滚，避免留下孤儿记录
-	if u.Tp {
-		go func() {
-			var order []model.CoreQueryOrder
-			tx := model.DB().Begin()
-			if err := tx.Select("work_id").Where("`date` >= ? and `date` <= ?", u.Date[0], u.Date[1]).Find(&order).Error; err != nil {
-				tx.Rollback()
-				return
+	// Keep maintenance writes inside the tracked HTTP request. Never report
+	// success before commit or leave an untracked writer after primary handoff.
+	err = model.DB().WithContext(c.Request().Context()).Transaction(func(tx *gorm.DB) error {
+		var parent any = &model.CoreSqlOrder{}
+		children := []any{&model.CoreRollback{}, &model.CoreSqlRecord{}}
+		if u.Tp {
+			parent = &model.CoreQueryOrder{}
+			children = []any{&model.CoreQueryRecord{}}
+		}
+		rows := tx.Model(parent).Clauses(clause.Locking{Strength: "UPDATE"}).Where("`date` >= ? and `date` <= ?", u.Date[0], u.Date[1])
+		if !u.Tp {
+			rows = rows.Where("status IN ? AND queue_state NOT IN ?", model.OrderTerminalStatuses, []string{"queued", "claimed", "running", "cancelling", "unknown"})
+		}
+		var selected []struct {
+			ID     uint
+			WorkId string
+		}
+		if err := rows.Select("id", "work_id").Find(&selected).Error; err != nil {
+			return err
+		}
+		for len(selected) > 0 {
+			n := min(500, len(selected))
+			ids, workIDs := make([]uint, n), make([]string, n)
+			for i, row := range selected[:n] {
+				ids[i], workIDs[i] = row.ID, row.WorkId
 			}
-			if err := tx.Where("`date` >= ? and `date` <= ?", u.Date[0], u.Date[1]).Delete(&model.CoreQueryOrder{}).Error; err != nil {
-				tx.Rollback()
-				return
-			}
-			for _, i := range order {
-				if err := tx.Where("work_id =?", i.WorkId).Delete(&model.CoreQueryRecord{}).Error; err != nil {
-					tx.Rollback()
-					return
+			for _, table := range children {
+				if err := tx.Where("work_id IN ?", workIDs).Delete(table).Error; err != nil {
+					return err
 				}
 			}
-			tx.Commit()
-		}()
-	} else {
-		go func() {
-			var order []model.CoreSqlOrder
-			tx := model.DB().Begin()
-			if err := tx.Select("work_id").Where("`date` >= ? and `date` <= ?", u.Date[0], u.Date[1]).Find(&order).Error; err != nil {
-				tx.Rollback()
-				return
+			if err := tx.Where("id IN ?", ids).Delete(parent).Error; err != nil {
+				return err
 			}
-			for _, i := range order {
-				if err := tx.Where("work_id =?", i.WorkId).Delete(&model.CoreSqlOrder{}).Error; err != nil {
-					tx.Rollback()
-					return
-				}
-				if err := tx.Where("work_id =?", i.WorkId).Delete(&model.CoreRollback{}).Error; err != nil {
-					tx.Rollback()
-					return
-				}
-				if err := tx.Where("work_id =?", i.WorkId).Delete(&model.CoreSqlRecord{}).Error; err != nil {
-					tx.Rollback()
-					return
-				}
-			}
-			tx.Commit()
-		}()
+			selected = selected[n:]
+		}
+		return nil
+	})
+	if err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_DATABASE_CONNECTION_FAILED)))
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_DELETE)))
 }

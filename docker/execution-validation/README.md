@@ -1,6 +1,6 @@
 # 原生命令执行期间的进程故障验证
 
-本入口在 Linux Docker 测试主机运行真实主程序和引擎，通过提单、审核、必要的 DBA 特批及人工执行接口，验证 MySQL、PostgreSQL、MongoDB、Redis、Doris 的两个故障窗口：引擎强制退出，以及主程序强制退出叠加元数据库持续不可用。Kubernetes 按当前验证范围跳过。
+本入口在 Linux Docker 测试主机运行真实主程序和引擎，通过提单、审核、必要的 DBA 特批及人工执行接口，验证 MySQL、PostgreSQL、MongoDB、Redis、Doris 的两个故障窗口：引擎强制退出，以及主程序强制退出叠加元数据库持续不可用。该环境不覆盖 Kubernetes 主备切换。
 
 每个窗口先确认服务端原生命令已到达，再检查平台已提交 `unknown` 保护记录。故障恢复后核对目标值、执行记录、尝试状态及审核流水，拒绝再次执行、重试和跳过。响应不完整时继续保留 `unknown`。Doris 使用重复键表，按行数和汇总值同时检查是否发生重复写入。
 
@@ -56,4 +56,4 @@ python3 /absolute/path/execution-validation/run.py
 
 脚本输出各窗口的断言结果及 MongoDB、Redis、Doris 的原生操作标识，全部通过后返回 0。普通异常也会清理自行创建的容器、元数据库、账号、测试表和 Doris 隔离库；已有部署的业务工单、审计保留在其原元数据库。运行进程若被外部强制终止，应先按项目标签 `yearning-pv003-validation` 核对残留，再人工处理；不要删除名称相似的其他资源。
 
-`sql-faults.py` 和 `command-faults.py` 由 `run.py` 依次执行，共用本轮隔离配置及进程句柄。单独执行这些片段不构成验证入口。测试保持现有审核规则，Doris 工单 INSERT 明确列名，测试通过不依赖关闭规则或放开生产权限。
+`sql-faults.py` 和 `command-faults.py` 由 `run.py` 依次执行，共用同一次运行的隔离配置及进程句柄。单独执行这些片段不构成验证入口。测试保持现有审核规则，Doris 工单 INSERT 明确列名，测试通过不依赖关闭规则或放开生产权限。

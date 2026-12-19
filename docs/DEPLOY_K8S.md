@@ -1,8 +1,8 @@
 # Yearning Kubernetes 部署
 
-状态：部署参考。适用范围：本仓库构建的前端、主应用和引擎镜像。编写日期：2026-12-01。
+状态：部署参考。适用范围：本仓库构建的前端、主应用和引擎镜像。更新日期：2026-12-19。
 
-[文档导航](README.md) / [Docker 镜像说明](DEPLOY_DOCKER.md) / [用户指南](USER_GUIDE.md)。以下命令使用 Linux / macOS 的 POSIX shell；示例尚未在真实 Kubernetes 集群验收，统一跟踪见[PV-005](PENDING_VALIDATION.md)。
+[文档导航](README.md) / [Docker 镜像说明](DEPLOY_DOCKER.md) / [用户指南](USER_GUIDE.md)。以下命令使用 Linux / macOS 的 POSIX shell；示例尚未在真实 Kubernetes 集群验收，统一跟踪见[待验证清单](PENDING_VALIDATION.md)。
 
 ## 1. 部署结构与前置条件
 
@@ -11,11 +11,12 @@
                         ├─ 静态页面及 /front/ 资源
                         └─ yearning:8000（主应用）
                               ├─ MySQL 元数据库（外部持久化实例）
-                              ├─ yearning-engine:13307（审核及变更执行）
-                              └─ 业务数据源（元数据、查询等）
+                              └─ yearning-engine:13307（独立引擎）
+                                    ├─ 业务数据源（元数据、审核、查询与执行）
+                                    └─ MySQL 控制库（共享预算、在线 DDL，按需配置）
 ```
 
-本示例在 `yearning` namespace 中创建三个 Deployment 和三个 ClusterIP Service，元数据库使用已有 MySQL。主应用使用 `replicas: 1` 和 `strategy.type: Recreate`：当前定时任务和非 OSC 执行自愈依赖单实例，保留默认 MySQL 命名锁，不开启主应用 HPA，也不通过 `DisableInstanceLock` 绕过互斥。OSC 使用引擎共享持久日志，不解除主应用的单实例限制。更新会有短暂中断，不能视为高可用部署。
+本示例在 `yearning` namespace 中创建三个 Deployment 和三个 ClusterIP Service，元数据库使用已有 MySQL。默认主应用 `replicas: 1`、`strategy.type: Recreate`。需要备用副本时按第 5.1 节同时修改副本数和环境变量。两种模式均须保留 MySQL 命名锁，禁止关闭互斥；不启用 HPA。备用副本不分摊业务流量，升级仍可能中断服务。
 
 Recreate 控制 Deployment 更新时的新旧 Pod 顺序，不能替代应用锁或故障节点隔离。迁移现有实例时，先停旧主应用，确认没有执行中的工单和 OSC，再启动集群内主应用。
 
@@ -24,8 +25,8 @@ Recreate 控制 Deployment 更新时的新旧 Pod 顺序，不能替代应用锁
 - 当前 `kubectl` context 指向目标集群，有 namespace、Secret、ConfigMap、Job、Deployment、Service 的操作权限；需要域名访问时还需已有的 Ingress controller 和 TLS 证书。
 - 集群节点可拉取私有镜像，构建架构与节点 CPU 架构一致。三种镜像来自同一份代码，使用固定 tag 或 digest。
 - 已创建 utf8mb4 元数据库与专用账号，并可从 Pod 网络访问。首次初始化需要建表权限；升级前备份元数据库和原 `SECRET_KEY`。
-- 主应用与引擎均可访问相应业务数据源；不要将主机本地的 `127.0.0.1` 测试地址直接填入 Pod 配置。
-- 若环境使用 NetworkPolicy，应按实际地址放行 DNS、元数据库、主应用到引擎及两者到业务数据源的连接。邮件、OIDC、AI 等出口按启用功能配置。
+- 主应用访问平台 MySQL 和引擎，只有引擎访问业务数据源及可选控制库。不要把宿主机的 `127.0.0.1` 当作 Pod 内可达地址。
+- NetworkPolicy 按上述方向及实际 DNS 放行。邮件、OIDC、AI 等出口按启用功能配置。
 
 本示例不在 Pod 临时文件系统中运行 MySQL。若使用集群内 MySQL，应单独落实持久卷、数据库备份和恢复，并将 Service 地址填入 `MYSQL_ADDR`。
 
@@ -85,7 +86,7 @@ ENGINE_OSC_DSN=yearning_osc:REPLACE_WITH_CONTROL_DB_PASSWORD@tcp(mysql-control:3
 ENGINE_OSC_KEY=REPLACE_WITH_64_HEX_CHARACTERS
 ```
 
-首次安装可分别用 `openssl rand -hex 32` 生成两个随机值。迁移已有部署必须保留原 `SECRET_KEY`，否则已保存的数据源口令无法解密。凭据文件不加入版本控制，Secret 的读取权限由集群 RBAC 限制。
+首次安装分别用 `openssl rand -hex 32` 为 `SECRET_KEY`、`RPC_TOKEN` 和启用 OSC 时的 `ENGINE_OSC_KEY` 生成独立随机值。未启用 OSC 时省略其 DSN 与密钥。迁移已有部署保留原密钥和控制库，限制凭据文件和 Secret 的读取权限。
 
 ```sh
 kubectl apply -f config.yaml
@@ -97,7 +98,9 @@ kubectl -n yearning create secret generic yearning-secrets \
 
 启用 gh-ost 前单独创建持久 MySQL 控制库及账号；所有引擎副本配置相同 `ENGINE_OSC_DSN` / `ENGINE_OSC_KEY`，后者用 `openssl rand -hex 32` 生成并独立备份。此配置保存引擎任务、所有权、取消意图和加密连接信息。没有配置时拒绝启动 OSC；日志库与目标库故障时保留 unknown，Pod 重建只恢复对账，不自动续跑复制。控制库不得放在 Pod 临时文件系统。配置与清理规则见[实施指南](engine-refactor/engine-ownership-implementation.md)。
 
-`MYSQL_*`、主密钥和引擎地址使用环境变量覆盖镜像内 `/opt/conf.toml`。OIDC 可通过 `OIDC_*` 环境变量配置（见 [SSO 接入](SSO_OIDC.md)）；OSC、归档等其他设置需要另行准备 ConfigMap 并挂载配置文件到 `/opt/conf.toml`，沿用 [docker/conf.toml](../docker/conf.toml) 的结构，凭据仍由 Secret 注入。自定义配置须保持单实例锁启用。
+引擎多副本必须共享治理控制库和同一套预算、别名分组。默认复用 `ENGINE_OSC_DSN`，此时控制账号也要具备治理表所需的 DELETE 权限（见[引擎配置](../engine/README.md#并发与连接预算)）；要独立配置时，在 Secret 和引擎 Deployment 的 `env` 中增加 `ENGINE_GOVERNANCE_DSN` 映射。两个 DSN 都为空时只有进程内限额，详见[并发治理](engine-refactor/concurrency-design.md)。
+
+`MYSQL_*`、主密钥和引擎地址通过环境变量覆盖镜像内 `/opt/conf.toml`。OIDC 可通过 `OIDC_*` 环境变量配置（见 [SSO 接入](SSO_OIDC.md)）；主程序的 gh-ost 参数、归档等可通过 ConfigMap 挂载 `/opt/conf.toml`，沿用 [docker/conf.toml](../docker/conf.toml) 的结构，凭据仍由 Secret 注入。保持实例锁启用。
 
 ## 4. 首次初始化元数据库
 
@@ -268,14 +271,14 @@ spec:
             - secretRef:
                 name: yearning-secrets
           startupProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /livez, port: http}
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /readyz, port: http}
             periodSeconds: 5
           livenessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /livez, port: http}
             periodSeconds: 10
             failureThreshold: 3
           resources:
@@ -320,7 +323,7 @@ spec:
 
 资源值是起始示例，按查询结果规模、并发和业务工单调整。`terminationGracePeriodSeconds` 只是退出宽限期，不保证长时间执行的工单或 OSC 会自动续跑；更新前应停止新变更并等待在途任务结束。
 
-主应用 `/health` 在引擎降级时仍返回 HTTP 200；以上 HTTP 探针只确认进程可响应，不能把 Ready 当作数据库或引擎可用的证明。引擎 `/healthz` 同样只表示引擎进程可响应。实际依赖状态和权限需按第 7 节核对。
+主应用 `/livez` 表示进程可响应，`/readyz` 仅当前已完成初始化的主实例返回 200。`/health` 在主实例引擎降级时仍可返回 HTTP 200，不能把 Ready 当作数据库或引擎可用的证明。引擎 `/healthz` 同样只表示引擎进程可响应。实际依赖状态和权限需按第 7 节核对。
 
 ```sh
 kubectl apply --dry-run=server -f workloads.yaml
@@ -330,6 +333,36 @@ kubectl -n yearning rollout status deployment/yearning --timeout=300s
 kubectl -n yearning rollout status deployment/yearning-frontend --timeout=300s
 kubectl -n yearning get pods,svc
 ```
+
+### 5.1 可选：单主多备自动接管
+
+首次启用前停止旧版本，备份并确认所有主应用运行同一版本、相同主密钥、资源预算、元数据库和引擎配置。所有副本必须访问**同一台可写 MySQL 服务端**，连接必须保持会话，不允许读写分流或会话复用。锁名固定为 `yearning_primary_instance`，同一服务端的不同库也会竞争。命名锁不提供跨数据库写节点的强制隔离；切换数据库或出现网络分区、旧节点长时间暂停时，先在基础设施侧隔离旧写节点和旧主进程。不要以此替代数据库高可用或引擎共享治理。
+
+将以下字段合并到 `workloads.yaml` 的 **yearning Deployment**（不是完整清单）。保留前述 `Recreate`、60 秒退出宽限期、探针及 `envFrom`，将副本分散到不同节点。默认不开启；仅增加副本数而不设置开关会导致竞争失败的进程退出。
+
+```yaml
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: yearning
+          env:
+            - name: YEARNING_STANDBY
+              value: "true"
+```
+
+- 备机每 2 秒重试被占用的锁；元数据库连接或 SQL 异常按启动失败处理。备机 `/livez` 为 200，`/readyz` 和业务请求为 503。不要启用 `publishNotReadyAddresses`。主实例每 2 秒在原会话上核对锁归属，单次限时 2 秒，失败立即撤销就绪并退出，不在原进程重抢。
+- 启用开关后每次获锁先等 6 秒，再验证锁、升级、加载配置、恢复工单并复核锁。切换时间还取决于旧会话释放、迁移和端点刷新，不能按 6 秒承诺恢复时间。连接和在途登录可能中断，客户端应重新连接；禁止盲重发变更。
+- 正常停机先撤销就绪、取消调度，最多等待 30 秒收尾，在途 HTTP、WebSocket 和执行任务退出后显式释放锁。超时则非零退出，由进程退出关闭持锁会话。切换后只有确认没有派发的 `claimed` 等待工单可重新排队，`unknown` 需人工核对；远程 OSC 仅查询状态，不再次启动。
+- **验收与告警按单主判断**：稳定时两个 Pod 都 Running，只有一个 Ready。备用 Pod 长期不 Ready，Deployment 可能报告进度超时，因此本模式下第 5、8 节的 `rollout status deployment/yearning` 不作为成功条件。核对所有副本镜像、重启次数和唯一就绪端点，按第 7 节验证功能；如发布系统强制所有副本 Ready，保持默认单副本模式。
+
+```sh
+kubectl -n yearning get pods -l app=yearning -o wide
+kubectl -n yearning get endpointslice -l kubernetes.io/service-name=yearning -o yaml
+```
+
+回到单副本时按第 8 节维护窗口先停全部副本，再以 `replicas: 1` 且不设置 `YEARNING_STANDBY` 的清单启动。真实故障演练和关闭条件见[统一清单](PENDING_VALIDATION.md)。
 
 ## 6. 对外访问
 
@@ -372,15 +405,16 @@ kubectl apply -f ingress.yaml
 
 入口将 `/` 原样转发到前端，不改写 `/front/`、API 或 WebSocket 路径。WebSocket Upgrade、AI SSE 不缓冲、长连接超时和请求体大小需按所用 controller 配置；这些设置不是通用 Ingress 字段，示例不写入特定 controller 的注解。
 
-只发布前端入口，主应用 8000 和引擎 13307 保持 ClusterIP。现有前端会将 `/health` 和 `/metrics` 代理到主应用；公网部署时在入口限制这些路径的访问，仅向运维和监控网络开放。
+只发布前端入口，主应用 8000 和引擎 13307 保持 ClusterIP。前端会代理 `/livez`、`/readyz`、`/health` 和 `/metrics`；在外部入口限制这些路径，仅向运维和监控网络开放。
 
 ## 7. 上线核验
 
 在保持端口转发的终端之外，另开终端执行：
 
 ```sh
+curl -fsS http://127.0.0.1:8080/readyz
 curl -fsS http://127.0.0.1:8080/health
-kubectl -n yearning logs deployment/yearning --tail=100
+kubectl -n yearning logs -l app=yearning --prefix --tail=100
 kubectl -n yearning logs deployment/yearning-engine --tail=100
 ```
 
@@ -415,7 +449,7 @@ ConfigMap 或 Secret 中作为环境变量注入的值更新后，需要替换�
 | 现象 | 核对方向 |
 | --- | --- |
 | `ImagePullBackOff` | 镜像仓库、tag、节点架构与同 namespace 的拉取凭据 |
-| 主应用启动失败，提示实例锁 | 旧主应用尚未退出或存在重复部署；保留单副本和锁校验 |
+| 主应用启动失败，提示实例锁 | 核对旧实例是否仍在运行；默认只启动一份，热备模式检查第 5.1 节开关与探针 |
 | 初始化 Job 失败 | 元数据库网络、账号建表权限、字符集和日志；确认实际表状态再处理 |
 | Pod Ready 但审核不可用 | 检查 `/health` 的 `engine.ok`、令牌是否同值、Service 端点和真实数据源连接 |
 | 引擎容器无法执行 `sh` / `curl` | 当前镜像为 distroless，使用容器日志、HTTP 探针及集群已有调试方式 |
@@ -434,4 +468,4 @@ ConfigMap 或 Secret 中作为环境变量注入的值更新后，需要替换�
 - [启动、就绪和存活探针](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/)
 
-本文件中的资源示例仅有静态检查记录；真实集群验证范围与关闭条件统一见[待验证清单 PV-005](PENDING_VALIDATION.md)。使用前在目标集群运行示例中的 server dry-run，再完成隔离业务库测试。
+部署示例不能代替真实集群验收。使用前先在目标集群执行 server dry-run，再完成隔离业务库测试。单主多备演练与关闭条件见[待验证清单 PV-009](PENDING_VALIDATION.md)。

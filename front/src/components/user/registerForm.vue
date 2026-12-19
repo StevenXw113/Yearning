@@ -69,7 +69,7 @@
 
   const { regExpPassword } = CommonMixins();
 
-  let validPassword = async (rule: RuleObject, value: string) => {
+  let validPassword = async (_rule: RuleObject, value: string) => {
     const pPattern = /^.*(?=.{6,})(?=.*\d)(?=.*[A-Z])(?=.*[a-z]).*$/;
     if (!pPattern.test(value)) {
       return Promise.reject(t('user.form.valid.password'));

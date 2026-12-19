@@ -1,6 +1,6 @@
 # 查询与 SQL 变更的并发治理
 
-状态：已实施持久执行队列与跨引擎实例共享预算。更新日期：2026-12-11。适用范围：主程序 `src/` 与引擎 `engine/`；平台元数据库继续使用 MySQL。未完成事项统一见[待验证清单](../PENDING_VALIDATION.md)。
+状态：已实施持久执行队列与跨引擎实例共享预算。适用范围：主程序 `src/` 与引擎 `engine/`；平台元数据库继续使用 MySQL。未完成事项统一见[待验证清单](../PENDING_VALIDATION.md)。
 
 ## 准入与连接预算
 
@@ -47,9 +47,27 @@ $env:YEARNING_RESOURCE_CONFIG = $env:ENGINE_RESOURCE_CONFIG
 
 人工、最终审批立即执行、重试、批次、定时及自动任务均先提交持久执行意图；工单与排队审计同事务提交，自动任务意图参与提单事务。队列保留 actor、SQL/源/修订摘要、定时时间、等待原因、执行限额和 owner，客户端不能指定这些字段。队列已满时拒绝提交执行意图，不提前派发。
 
-worker 每 500 毫秒有界扫描，按排队时间和 ID 选择任务，复核当前权限、内容摘要、DBA 条件及自动任务启用状态，取得名额后通过数据库 CAS 抢占。批次前序须全部确认完成，失败或 unknown 不允许越过。引擎资源繁忙时，只有持久记录证明整次 `not_started` 才能重新等待；派发后的未知结果禁止自动重试。
+[队列调度器](../../src/scheduler/queue.go)每 500 毫秒扫描到期的 `Waiting` 工单，按 `queue_at, id` 排序，同轮按用户和数据源去重。先用条件更新（CAS）从 `queued` 认领为 `claimed`，工单仍为 `Waiting`。批次前序须确认完成，不能越过失败或未知的子工单。派发前由[业务回调](../../src/handler/order/audit/scheduler.go)复核权限、内容摘要、DBA 条件和自动任务状态，通过[资源准入](../../src/scheduler/admission.go)后才可转为 `running` / `Executing`。
 
-`queue_state` 为 `queued / claimed / running / blocked / done / cancelled / unknown`，`queue_reason` 直接展示等待或阻止原因。取消未派发任务与审计原子提交；原生执行中的取消传播至执行 context，实际收尾决定结果。主程序启动只重排 `Waiting + claimed` 的未派发任务；已执行任务进入 unknown 或按既有终态对账。工单终态、队列终态和自动任务流程进度同事务更新，落库失败保留保护状态。未核清队列不归档。
+`queue_state` 表示调度进度，不替代工单状态或执行证据。`queue_reason` 提供等待、阻止或收尾原因。
+
+| 队列状态 | 含义与处理 |
+| --- | --- |
+| `queued` / `claimed` | 等待调度 / 已认领但未派发。取消未派发请求时，状态与审计一同提交。 |
+| `running` | 已进入执行阶段。原生取消会通知执行上下文，不能据此认定写入已停止。 |
+| `blocked` / `cancelled` | 执行条件不满足 / 请求已取消。先核对原因，再决定是否重新申请执行。 |
+| `done` | 调度结束，可能成功也可能失败，查看工单结果和执行记录。 |
+| `unknown` | 证据不足，禁止自动重放。先核对目标数据、审计及适用的 OSC 回执。 |
+
+### 主实例启动与中断恢复
+
+持锁实例在就绪前[核对中断任务](../../src/scheduler/recovery.go)，扫描 `claimed`、`running` 及兼容状态 `cancelling`。按以下优先级判断：
+
+1. 任一命令或尝试有 `unknown` 证据，队列保持 `unknown`，即使工单已标记结束。
+2. 仅 `Waiting + claimed` 且无执行记录，或该组合下所有记录及非空尝试状态均为 `not_started`，才回到 `queued`。
+3. 无未知证据的已完成或已失败工单收尾为 `done`；其余中断状态转 `unknown`，不重派。
+
+正常收尾时工单、队列及自动任务流程进度同事务更新，落库失败保留保护状态。未核清队列不归档。主实例切换时停止本地 OSC 轮询，不向远端重发 start，也不把退出当作用户取消；接管实例按持久回执对账。见[单主部署](../DEPLOY_K8S.md#51-可选单主多备自动接管)。
 
 引擎在准入阶段拒绝 Exec 时，整单及记录明确为 `not_started`。进入派发后的网络异常、结果落库失败或未知结果仍遵守原有执行证据约定，不自动重放。OSC 的 start 成功后把名额移交实际后台 worker，迁移及收尾结束才释放；status/cancel 不申请 Change 名额。共享日志中的 unknown 目标占用继续保留，进程内准入不代替持久任务所有权。
 
@@ -85,7 +103,7 @@ Read 默认最多 1000 行，超过 10000 的请求回落到 1000；最多 100 �
 
 指标表中缩写沿用该行首个指标的公共前缀。分位数来自每实例最多 2048 个近期样本，不能跨实例相加；共享 gauge 从共同控制日志读取，也不能对副本求和。其余本地计数随进程重启清零。
 
-测试入口：`engine/governance/shared_test.go` 与 `partition_live_test.go` 覆盖真实控制库、多 owner、正常/强制退出和 TCP 分区；`engine/internal/server/concurrency_live_test.go`、`overload_live_test.go` 覆盖物理连接、分阶段过载、真实慢客户端、大结果和锁等待取消；`src/handler/order/audit/scheduler_live_test.go`、`src/acceptance/queue_live_test.go` 覆盖持久意图、审计失败、竞争、权限、未知结果及部署入口。环境说明见[引擎 README](../../engine/README.md#构建与测试)。真实测试只能连接隔离测试实例，不调整目标规格来代替治理。Kubernetes 按本轮要求跳过。
+测试入口：`engine/governance/shared_test.go` 与 `partition_live_test.go` 覆盖真实控制库、多 owner、正常/强制退出和 TCP 分区；`engine/internal/server/concurrency_live_test.go`、`overload_live_test.go` 覆盖物理连接、分阶段过载、真实慢客户端、大结果和锁等待取消；`src/handler/order/audit/scheduler_live_test.go`、`src/acceptance/queue_live_test.go` 覆盖持久意图、审计失败、竞争、权限、未知结果及部署入口。环境说明见[引擎 README](../../engine/README.md#构建与测试)。真实测试只能连接隔离测试实例，不调整目标规格来代替治理。主程序切换演练见[待验证清单](../PENDING_VALIDATION.md)。
 
 ## 未知占用的人工对账
 

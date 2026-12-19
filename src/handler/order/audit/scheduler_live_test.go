@@ -60,11 +60,10 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	i18n.MakeBuild(i18n.CN)
-	oldDB, oldClient, oldPermission, oldRules, oldQueue := workOrderDB, workOrderClient, workOrderPermission, model.GloRole.Load(), queueConfig
+	oldDB, oldClient, oldPermission, oldRules := workOrderDB, workOrderClient, workOrderPermission, model.GloRole.Load()
 	defer func() {
 		workOrderDB, workOrderClient, workOrderPermission = oldDB, oldClient, oldPermission
 		model.GloRole.Store(oldRules)
-		queueConfig = oldQueue
 	}()
 	workOrderDB = func() *gorm.DB { return db }
 	workOrderPermission = func(string, string) bool { return true }
@@ -114,7 +113,7 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 		}
 		before := calls.Load()
 		for range 12 {
-			wg.Go(func() { runQueuedOrder(t.Context(), o.ID) })
+			wg.Go(func() { orders.RunOne(t.Context(), o.ID, dispatchOrder) })
 		}
 		wg.Wait()
 		current := load(t, o)
@@ -126,10 +125,10 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 		o := create(t, "cancel")
 		queue(t, &o)
 		before := calls.Load()
-		if ok, err := cancelQueuedOrder(o.WorkId, "operator"); err != nil || !ok {
+		if ok, err := orders.CancelQueued(o.WorkId, "operator"); err != nil || !ok {
 			t.Fatal(err)
 		}
-		runQueuedOrder(t.Context(), o.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
 		current := load(t, o)
 		if calls.Load() != before || current.QueueState != "cancelled" {
 			t.Fatal("cancelled task dispatched")
@@ -164,15 +163,15 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 		if err := db.Create(&model.CoreSqlRecord{WorkId: u.WorkId, SQL: u.SQL, ExecutionState: "unknown", AttemptState: "unknown"}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := RecoverExecutionQueue(); err != nil {
+		if err := RecoverExecutionQueue(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		if load(t, o).QueueState != "queued" || load(t, u).QueueState != "unknown" {
 			t.Fatal("unsafe startup recovery")
 		}
 		before := calls.Load()
-		runQueuedOrder(t.Context(), o.ID)
-		runQueuedOrder(t.Context(), u.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
+		orders.RunOne(t.Context(), u.ID, dispatchOrder)
 		if calls.Load() != before+1 {
 			t.Fatal("unknown write replayed")
 		}
@@ -182,7 +181,7 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 		queue(t, &o)
 		before := calls.Load()
 		workOrderPermission = func(string, string) bool { return false }
-		runQueuedOrder(t.Context(), o.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
 		workOrderPermission = func(string, string) bool { return true }
 		if calls.Load() != before || load(t, o).QueueState != "blocked" {
 			t.Fatal("revoked actor dispatched")
@@ -195,7 +194,7 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := calls.Load()
-		runQueuedOrder(t.Context(), o.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
 		if calls.Load() != before || load(t, o).QueueState != "blocked" {
 			t.Fatal("unapproved content dispatched")
 		}
@@ -209,11 +208,11 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 		second = load(t, second)
 		queue(t, &second)
 		before := calls.Load()
-		runQueuedOrder(t.Context(), second.ID)
+		orders.RunOne(t.Context(), second.ID, dispatchOrder)
 		if calls.Load() != before || load(t, second).QueueState != "queued" {
 			t.Fatal("batch crossed unfinished predecessor")
 		}
-		_, _ = cancelQueuedOrder(second.WorkId, "operator")
+		_, _ = orders.CancelQueued(second.WorkId, "operator")
 	})
 	t.Run("future schedule stays durable", func(t *testing.T) {
 		o := create(t, "future")
@@ -227,7 +226,7 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 		if calls.Load() != before || load(t, o).QueueState != "queued" {
 			t.Fatal("future task dispatched early")
 		}
-		_, _ = cancelQueuedOrder(o.WorkId, "operator")
+		_, _ = orders.CancelQueued(o.WorkId, "operator")
 	})
 	t.Run("final status persistence failure remains unknown", func(t *testing.T) {
 		o := create(t, "final-status-failure")
@@ -240,16 +239,16 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := calls.Load()
-		runQueuedOrder(t.Context(), o.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
 		db.Callback().Update().Remove("pv008:finalize_fail")
 		current := load(t, o)
 		if current.Status != model.OrderStatusExecuting || current.QueueState != "unknown" {
 			t.Fatalf("uncommitted final status confirmed: status=%d queue=%s", current.Status, current.QueueState)
 		}
-		if err := RecoverExecutionQueue(); err != nil {
+		if err := RecoverExecutionQueue(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		runQueuedOrder(t.Context(), o.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
 		if calls.Load() != before+1 {
 			t.Fatal("uncommitted final status replayed")
 		}
@@ -266,14 +265,14 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 			}), nil
 		}
 		before := calls.Load()
-		runQueuedOrder(t.Context(), o.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
 		if load(t, o).QueueState != "unknown" {
 			t.Fatal("lost response was confirmed")
 		}
-		if err := RecoverExecutionQueue(); err != nil {
+		if err := RecoverExecutionQueue(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		runQueuedOrder(t.Context(), o.ID)
+		orders.RunOne(t.Context(), o.ID, dispatchOrder)
 		if calls.Load() != before+1 {
 			t.Fatal("lost response replayed")
 		}

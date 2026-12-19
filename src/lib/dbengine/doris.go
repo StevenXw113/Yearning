@@ -1,8 +1,6 @@
 package dbengine
 
 import (
-	"context"
-	"engine/api"
 	"errors"
 	"strings"
 
@@ -16,10 +14,9 @@ type dorisEngine struct{ sqlEngine }
 
 func init() {
 	register(model.DBTypeDoris, dorisEngine{sqlEngine{
-		kind:       "doris",
-		dbType:     model.DBTypeDoris,
-		dialect:    ruleset.DialectDoris,
-		sysSchemas: []string{"information_schema", "__internal_schema", "mysql"},
+		kind:    "doris",
+		dbType:  model.DBTypeDoris,
+		dialect: ruleset.DialectDoris,
 		policy: Policy{
 			SupportsDDL:    true,
 			GlobalRowLimit: true,
@@ -40,9 +37,4 @@ func (e dorisEngine) ValidateConnection(src *model.CoreDataSource) error {
 		return errors.New("Doris 账号不能为空")
 	}
 	return nil
-}
-
-func (e dorisEngine) TestConnection(ctx context.Context, src *model.CoreDataSource, password string) error {
-	_, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceTest}, &password)
-	return err
 }

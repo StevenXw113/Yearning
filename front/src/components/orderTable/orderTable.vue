@@ -2,7 +2,6 @@
   <div ref="container">
     <a-card>
       <order-table-search
-        ref="search"
         :initial-expr="initialExpr"
         @search="
           (exp) => {
@@ -127,8 +126,6 @@
     size: 'default',
     disabledBtn: false,
   });
-
-  const search = ref();
 
   const delay = ref();
 
@@ -308,7 +305,7 @@
         },
         protocols: [userStore.account.token],
         onConnected: () => tbl.value?.manual(),
-        onMessage: (e, event) => {
+        onMessage: (_e, event) => {
           let payload = JSON.parse(event.data);
           tblRef.data = groupByProject(payload.payload.data);
           tblRef.pageCount = payload.payload.page;

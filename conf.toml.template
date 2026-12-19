@@ -10,13 +10,13 @@ User = "root"
 # 必须替换为随机字符串（建议 32 字符以上），不要使用模板中的示例值，也不要提交到仓库。
 # 生成方式：openssl rand -base64 32 （或用环境变量 SECRET_KEY 注入）
 SecretKey = "CHANGE_ME_PLEASE_USE_RANDOM_32_CHARS"
-RpcAddr = "127.0.0.1:50001" # SQL checker rpc server address
-# 审核引擎 gRPC 的共享访问令牌：须与引擎启动参数一致
+RpcAddr = "127.0.0.1:50001" # 独立引擎 HTTP 地址；若使用引擎默认端口，请改为 127.0.0.1:13307
+# 审核引擎 HTTP RPC 的共享访问令牌：须与引擎启动参数一致
 # （引擎 -auth-token 或环境变量 ENGINE_AUTH_TOKEN）。两侧都留空 = 不启用认证
 # （仅限引擎完全隔离在可信内网）；跨网络/共享内网部署必须启用。
 # 生成方式：openssl rand -base64 32
 RpcToken = ""
-# 引擎 gRPC 传输加密（与 RpcToken 可叠加）：RpcTLSCA 校验引擎服务端身份（启用 TLS），
+# 引擎 HTTP RPC 传输加密（与 RpcToken 可叠加）：RpcTLSCA 校验引擎服务端身份（启用 TLS），
 # 再配 RpcTLSCert/RpcTLSKey 即 mTLS（引擎侧须配 -tls-client-ca）。
 # 证书生成：engine/scripts/gen-tls-certs.sh
 RpcTLSCA = ""
@@ -24,20 +24,24 @@ RpcTLSCert = ""
 RpcTLSKey = ""
 # 校验引擎证书的服务器名（须与签发时的 SAN 一致；留空取 RpcAddr 的 host）
 RpcTLSServerName = ""
-# 单实例互斥（默认开启）：同一元数据库只允许一个 Yearning 主实例运行，
-# 基于 MySQL GET_LOCK（实例崩溃锁自动释放；第二个实例启动直接失败）。
-# cron 统计、OSC 中止、执行超时自愈都依赖它。仅特殊部署才应置 true 关闭。
+# 生产环境建议指定允许的浏览器来源，如 https://ui.example.com，多个来源用逗号分隔。
+# 空字符串或单独的 * 兼容旧部署（允许任意来源）；不要将 * 与具体来源混用。
+CorsOrigins = ""
+# 单主互斥（必须开启）：锁名在同一 MySQL 服务端跨库共享，
+# 基于 MySQL GET_LOCK，默认第二个实例启动失败。单主多备时所有副本设置
+# 环境变量 YEARNING_STANDBY=true，统一访问同一写节点，按 /readyz 路由。
+# 持久执行队列和定时任务依赖它；设为 true 将拒绝启动。
 DisableInstanceLock = false
 # 单工单引擎执行超时（分钟），默认 5。0 = 不限制。
-# 大批量 DML / 未走 OSC 的大 DDL 可能需要更久——被超时切断的 DDL 回滚代价很高。
+# 超时不证明目标库未写入；先核对执行证据和目标状态，不要直接重放。
 ExecTimeoutMinutes = 5
-# 执行中(status=3)工单的僵尸自愈阈值（小时），默认 6：进程异常重启会留下永远
-# 「执行中」的工单，超过阈值自动置为失败并留痕，可再用重试/跳过接管。
-# 正在运行的 gh-ost 自动豁免。0 = 关闭自愈。依赖单实例互斥开启。
+# 执行中工单的自愈阈值（小时），默认 6；超过阈值置为失败并留痕。
+# 失败不等于未执行；仅执行证据明确为 not_started 时才允许整单重试。
+# gh-ost 工单单独对账，不参与超时自愈。0 = 关闭自愈。
 SelfHealHours = 6
 # 历史归档阈值（天），0 = 关闭（默认）。终态（驳回/完成/失败/撤销）且创建早于
 # N 天的工单连同执行明细/回滚语句/评论/流水、以及早于 N 天的查询审计日志，
-# 每日 03:30 迁移到同构 *_archive 表——列表只保留活跃数据。
+# 每日 03:30 迁移到同构 *_archive 表，未核清队列不归档。
 # 归档数据经 API 追溯：GET /api/v2/record/archive（需审计记录权限），参数
 # page/size/date_from/date_to/work_id；明细 GET /api/v2/record/archive_detail?work_id=
 ArchiveDays = 0

@@ -21,11 +21,6 @@ type tplTypes struct {
 	Relevant int    `json:"relevant"`
 }
 
-type ReqTpl struct {
-	Source string `json:"source"`
-	Page   int    ` json:"page"`
-}
-
 func OrderRelation(source_id string) ([]Tpl, error) {
 	var s model.CoreDataSource
 	var tpl model.CoreWorkflowTpl

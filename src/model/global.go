@@ -58,12 +58,8 @@ type general struct {
 	SuperUsers string
 	// CorsOrigins 允许的跨域来源（逗号分隔，如 https://yearning.example.com）。
 	// 空 = 保持通配 *（默认，兼容存量部署）；生产环境建议收紧到实际访问域名。
-	// 认证走 Authorization 头而非 Cookie，通配 * 的实际暴露面有限，但收紧后
-	// 连公开接口（登录页等）的跨域读取也被限制。
 	CorsOrigins string
-	// DisableInstanceLock 关闭单实例互斥（默认开启）。cron 统计、OSC 中止、
-	// 执行中超时自愈等均假设同一元数据库只有一个主实例在跑，多实例会互相破坏；
-	// 互斥基于 MySQL GET_LOCK，仅特殊部署（如主动外部调度）才应关闭。
+	// DisableInstanceLock 保留旧配置项；持久执行队列要求单主，设为 true 将拒绝启动。
 	DisableInstanceLock bool
 	// ExecTimeoutMinutes 单工单引擎执行超时（分钟），默认 5。0 = 不限制——
 	// 大批量 DML / 未走 OSC 的大 DDL 可能需要更久，被 5 分钟切断的 DDL 回滚代价很高。

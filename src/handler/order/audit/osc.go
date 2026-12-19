@@ -14,12 +14,8 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
-
-// oscRunning owns remote migration handles by work_id for progress and cancellation.
-var oscRunning sync.Map
 
 // alterStmt 匹配单条 ALTER TABLE 语句，捕获表名与变更表达式。
 // gh-ost 一次只迁移一张表，其他 DDL 应选择原生执行。
@@ -27,7 +23,7 @@ var alterStmt = regexp.MustCompile("(?is)^alter\\s+table\\s+(?:`([\\w$]+)`|([\\w
 
 // KillOSC requests cancellation; the worker remains registered until it has stopped.
 func KillOSC(workId string) bool {
-	value, ok := oscRunning.Load(workId)
+	value, ok := orders.running.Load(workId)
 	if !ok {
 		client, err := calls.Client()
 		if err != nil {
@@ -45,7 +41,7 @@ func KillOSC(workId string) bool {
 
 // IsOSCRunning reports a local polling handle, not remote execution liveness.
 func IsOSCRunning(workId string) bool {
-	_, ok := oscRunning.Load(workId)
+	_, ok := orders.running.Load(workId)
 	return ok
 }
 
@@ -100,7 +96,7 @@ func checkAlter(order *model.CoreSqlOrder, source *model.CoreDataSource, rule *e
 	if err != nil {
 		return false, fmt.Sprintf("引擎不可用: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(orders.ctx, 30*time.Second)
 	defer cancel()
 	rep, err := client.Check(ctx, &api.CheckRequest{Actor: order.Username,
 		Sql:     order.SQL,
@@ -150,16 +146,19 @@ func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, actor strin
 	if err != nil {
 		return false, err
 	}
-	if _, loaded := oscRunning.LoadOrStore(o.WorkId, migration); loaded {
+	if _, loaded := orders.running.LoadOrStore(o.WorkId, migration); loaded {
 		return false, errors.New("该工单已有运行中的 OSC")
 	}
-	go func() {
-		defer releaseOrderCapacity(o.WorkId)
+	orders.osc.Go(func() {
+		defer orders.Release(o.WorkId)
 		start := time.Now()
 		var execErr error
 		defer func() {
 			if recover() != nil {
 				execErr = errors.New("OSC 执行异常，请人工核对执行状态")
+			}
+			if errors.Is(execErr, context.Canceled) && orders.ctx.Err() != nil {
+				return
 			}
 			result := "success"
 			if execErr != nil {
@@ -173,7 +172,7 @@ func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, actor strin
 		}()
 		slog.Info("osc_execution_started", "order_id", o.WorkId, "source_id", src.SourceId)
 		execErr = runRemoteOSC(&o, actor, migration)
-	}()
+	})
 	return true, nil
 }
 

@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/stretchr/testify/assert"
-	"net/http"
 	"os"
 	"testing"
 )
@@ -29,7 +28,6 @@ func teardown() {
 }
 
 var apis = test.Case{
-	Method:  http.MethodPost,
 	Uri:     "/api/v2/manage/flow",
 	Handler: TplRestApis(),
 }

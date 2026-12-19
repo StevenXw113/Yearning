@@ -26,6 +26,11 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+// Unit fixtures invoke the executor directly; production code must go through the queue.
+func ExecuteWorkOrder(order *model.CoreSqlOrder, actor string) (bool, error) {
+	return executeWorkOrderContext(context.Background(), order, actor, 0)
+}
+
 // A GORM boundary double: no SQL driver, network or database writes are used.
 // Transactions snapshot the durable rows so a failed result write retains the guard.
 type executionStore struct {
@@ -376,7 +381,7 @@ func TestRetryAndSkipEvidencePolicy(t *testing.T) {
 				}
 				response := action.run(&Confirm{WorkId: store.order.WorkId}, "tester")
 				if store.order.QueueState == "queued" {
-					runQueuedOrder(context.Background(), store.order.ID)
+					orders.RunOne(context.Background(), store.order.ID, dispatchOrder)
 				}
 				want := 0
 				if state == "not_started" {
@@ -647,7 +652,7 @@ func TestExecuteWorkOrderPreservesAttemptRetryEvidence(t *testing.T) {
 					SkipAndContinue(&Confirm{WorkId: store.order.WorkId}, "tester")
 				}
 				if entry != "automatic" && store.order.QueueState == "queued" {
-					runQueuedOrder(context.Background(), store.order.ID)
+					orders.RunOne(context.Background(), store.order.ID, dispatchOrder)
 				}
 				want := 1
 				if state == "not_started" {

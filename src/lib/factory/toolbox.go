@@ -111,19 +111,6 @@ func JsonStringify(i interface{}) []byte {
 	return o
 }
 
-func EmptyGroup() []byte {
-	group, _ := json.Marshal([]string{})
-	return group
-}
-
-func MapOn(l []string) map[string]struct{} {
-	mp := make(map[string]struct{})
-	for _, i := range l {
-		mp[i] = struct{}{}
-	}
-	return mp
-}
-
 func ToJson(v interface{}) string {
 	b, _ := json.Marshal(v)
 	return string(b)

@@ -76,21 +76,36 @@ type Policy struct {
 // Engine 是数据源引擎在主程序侧的能力集合。
 // 未实现的能力必须显式报错，不得静默返回空——让「漏实现」在调用处立刻暴露。
 type Engine interface {
+	Identity
+	ConnectionTester
+	RuleConverter
+	MetadataReader
+	ObjectReader
+	QueryTreeReader
+	ChangeValidator
+	SQLSession
 	Read(context.Context, *model.CoreDataSource, *api.ReadRequest) (*api.QueryResult, error)
+	// SchemaSwitchSQL 会话切库语句（SQL 家族）。
+	SchemaSwitchSQL(schema string) (string, error)
+}
+
+type Identity interface {
 	// Kind 引擎方言标识（与引擎目录一致）。
 	Kind() string
 	// DBType 数据源类型编号（前端左树节点的 db_type 字段）。
 	DBType() int
 	// Policy 该引擎在主程序侧的行为策略。
 	Policy() Policy
+}
 
-	// ---- 连接 ----
+type ConnectionTester interface {
 	// ValidateConnection 校验数据源的连接配置是否符合该引擎的契约。
 	ValidateConnection(src *model.CoreDataSource) error
 	// TestConnection 用明文口令探活该引擎的连接。
 	TestConnection(ctx context.Context, src *model.CoreDataSource, password string) error
+}
 
-	// ---- 规则集 ----
+type RuleConverter interface {
 	// RuleDialect 该引擎绑定的规则集方言。
 	RuleDialect() ruleset.Dialect
 	// SupportsRuleDefinition 该引擎的规则集是否支持 Definition 形态（MongoDB）。
@@ -101,38 +116,51 @@ type Engine interface {
 	DefinitionToRole(def ruleset.Definition) (*api.AuditRole, error)
 	// RoleToDefinition 把引擎请求规则转回该引擎的规则集 Definition。
 	RoleToDefinition(role *api.AuditRole) (*ruleset.Definition, error)
+}
 
-	// ---- 元数据 ----
-	ObjectTabs() []string
-	InspectObject(ctx context.Context, src *model.CoreDataSource, request ObjectRequest) (*ObjectDetail, error)
+type MetadataReader interface {
 	// ListDatabases 列出库。hideExcluded 为真时按数据源的排除库列表过滤。
 	ListDatabases(ctx context.Context, src *model.CoreDataSource, hideExcluded bool) ([]string, error)
 	// ListCollections 列出某库下的表/集合/键。
 	ListCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]string, error)
-	// QueryTreeDatabases 列出查询页左树的「库」层节点。
-	QueryTreeDatabases(ctx context.Context, src *model.CoreDataSource) ([]map[string]any, error)
-	// QueryTreeCollections 列出查询页左树的「表/集合/键」层节点。
-	QueryTreeCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]map[string]any, error)
+	TableReader
+	// AdvisorTables 列出供 AI 审阅的表结构摘要（只取结构不取业务数据）。
+	AdvisorTables(ctx context.Context, src *model.CoreDataSource, db string, tables []string) ([]string, error)
+}
+
+type TableReader interface {
 	// TableFields 列出表字段详情（前端「表结构」契约）。
 	TableFields(ctx context.Context, src *model.CoreDataSource, db, table string) ([]FieldInfo, error)
 	// TableIndexes 列出索引行（前端「索引」契约）。
 	TableIndexes(ctx context.Context, src *model.CoreDataSource, db, table string) ([]IndexInfo, error)
-	// AdvisorTables 列出供 AI 审阅的表结构摘要（只取结构不取业务数据）。
-	AdvisorTables(ctx context.Context, src *model.CoreDataSource, db string, tables []string) ([]string, error)
+}
 
-	// ---- 补全 ----
+type ObjectReader interface {
+	Policy() Policy
+	ObjectTabs() []string
+	InspectObject(ctx context.Context, src *model.CoreDataSource, request ObjectRequest) (*ObjectDetail, error)
+}
+
+type QueryTreeReader interface {
+	// QueryTreeDatabases 列出查询页左树的「库」层节点。
+	QueryTreeDatabases(ctx context.Context, src *model.CoreDataSource) ([]map[string]any, error)
+	// QueryTreeCollections 列出查询页左树的「表/集合/键」层节点。
+	QueryTreeCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]map[string]any, error)
 	// Highlight 返回给前端 monaco 的建议：vl=插入文本，meta 仅作分组说明（Schema/Table/Fields）。
 	Highlight(src *model.CoreDataSource, isField bool, db string) []map[string]string
+}
 
-	// ---- 变更 ----
+type ChangeValidator interface {
 	// ValidateChange 提交时的硬保底：不读规则集、不依赖引擎在线。
 	ValidateChange(src *model.CoreDataSource, sql string) error
 
-	// ---- 执行 ----
 	// RequiresDBAApproval 该命令是否需要 DBA 特批。
 	RequiresDBAApproval(command string) (bool, error)
-	// SchemaSwitchSQL 会话切库语句（SQL 家族）。
-	SchemaSwitchSQL(schema string) (string, error)
+}
+
+type SQLSession interface {
+	Kind() string
+	DBType() int
 	// SQLDriver 该引擎在 database/sql 下的驱动名（仅 SQL 家族）。
 	SQLDriver() string
 	// OpenSQLQuery 打开查询连接池；口令来自持久化数据源，由实现解密。

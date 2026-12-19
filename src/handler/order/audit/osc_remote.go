@@ -12,7 +12,6 @@ import (
 	"errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"sync/atomic"
 	"time"
 )
 
@@ -25,7 +24,7 @@ type remoteOSCJob struct {
 }
 
 func (j *remoteOSCJob) call(operation string) (*api.OSCReply, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(orders.ctx, 40*time.Second)
 	defer cancel()
 	req := *j.request
 	req.Operation = operation
@@ -69,7 +68,7 @@ func newRemoteOSCJob(order *model.CoreSqlOrder, source *model.CoreDataSource, ru
 // Commit unknown evidence before asking the engine to start. Transport loss never
 // authorizes another start; numeric progress and final evidence remain host-owned.
 func runRemoteOSC(order *model.CoreSqlOrder, actor string, job *remoteOSCJob) error {
-	defer oscRunning.Delete(order.WorkId)
+	defer orders.running.Delete(order.WorkId)
 	_, err := prepareExecution(workOrderDB(), order, 0, nil)
 	if err != nil {
 		return errors.New("OSC 执行保护校验失败，禁止重复执行")
@@ -77,9 +76,18 @@ func runRemoteOSC(order *model.CoreSqlOrder, actor string, job *remoteOSCJob) er
 	if err = oscUpdate(order.WorkId, "OSC(gh-ost，引擎执行) 已派发"); err != nil {
 		return err
 	}
+	if orders.ctx.Err() != nil {
+		return context.Canceled
+	}
 	rep, err := job.call("start")
 	if err != nil {
+		if orders.ctx.Err() != nil {
+			return context.Canceled
+		}
 		rep, err = job.call("status")
+		if orders.ctx.Err() != nil {
+			return context.Canceled
+		}
 		if err != nil {
 			return errors.New("OSC 派发结果未知，等待持久日志对账，禁止重新派发")
 		}
@@ -91,8 +99,18 @@ func runRemoteOSC(order *model.CoreSqlOrder, actor string, job *remoteOSCJob) er
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for rep.State == "running" {
-		<-ticker.C
+		select {
+		case <-orders.ctx.Done():
+			return context.Canceled
+		case <-ticker.C:
+		}
+		if orders.ctx.Err() != nil {
+			return context.Canceled
+		}
 		rep, err = job.call("status")
+		if orders.ctx.Err() != nil {
+			return context.Canceled
+		}
 		if err != nil {
 			failures++
 			if failures >= 3 {
@@ -190,26 +208,24 @@ func validOSCHash(value string) bool {
 }
 
 // ReconcileOSC only reads engine state. It never recreates or dispatches a job.
-var oscReconcileCursor atomic.Uint64
-
 func ReconcileOSC(ctx context.Context) error {
-	var orders []model.CoreSqlOrder
-	if err := workOrderDB().Where("ddl_method =? AND status IN ? AND id > ?", model.DDLMethodGhost, []int{model.OrderStatusExecuting, model.OrderStatusFailed}, oscReconcileCursor.Load()).Order("id").Limit(128).Find(&orders).Error; err != nil {
+	var pending []model.CoreSqlOrder
+	if err := workOrderDB().WithContext(ctx).Where("ddl_method =? AND status IN ? AND id > ?", model.DDLMethodGhost, []int{model.OrderStatusExecuting, model.OrderStatusFailed}, orders.cursor.Load()).Order("id").Limit(128).Find(&pending).Error; err != nil {
 		return err
 	}
-	if len(orders) == 0 {
-		oscReconcileCursor.Store(0)
+	if len(pending) == 0 {
+		orders.cursor.Store(0)
 		return nil
 	}
 	client, err := calls.Client()
 	if err != nil {
 		return err
 	}
-	for _, order := range orders {
+	for _, order := range pending {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		oscReconcileCursor.Store(uint64(order.ID))
+		orders.cursor.Store(uint64(order.ID))
 		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		rep, err := client.OSC(callCtx, &api.OSCRequest{Version: api.DataSourceContractVersion, JobID: order.WorkId, Operation: "status"})
 		cancel()

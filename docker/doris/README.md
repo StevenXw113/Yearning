@@ -21,7 +21,7 @@ docker compose exec -T fe mysql --defaults-extra-file=/run/secrets/root.cnf --ba
 | SQL | 服务器 `127.0.0.1:19030` → FE 9030 |
 | 管理 HTTP | 服务器 `127.0.0.1:18030` → FE 8030 |
 | 数据库 | `yearning_doris_dev` |
-| 初始化探测表 | 启动器按需创建 `connection_checks`；本轮已按历史测试数据清理 |
+| 初始化探测表 | 启动器按需创建 `connection_checks` |
 | 变更账号 | `yearning_change`；仅开发库 SELECT/LOAD/ALTER/CREATE/DROP |
 | 查询账号 | `yearning_query`；仅开发库 SELECT |
 | 凭据 | 服务器 `private/credentials.json`，目录 0700、文件 0600 |
@@ -30,12 +30,6 @@ root 客户端配置位于 `private/root.cnf`，挂载到 FE `/run/secrets/root.
 
 ## 本地接入
 
-```sh
-ssh -N -L 19030:127.0.0.1:19030 -L 18030:127.0.0.1:18030 ubuntu@146.56.205.86
-```
+选择 Doris，分别配置变更和查询账号。引擎在同一宿主机进程中运行时可使用 `127.0.0.1:19030`；若引擎在容器或其他主机上，须从引擎所在网络配置可达的 FE 查询端点或受控转发。不要将数据库端口直接开放到公网。详见[开发指南](../../docs/DEVELOPMENT.md)。
 
-Yearning 数据源类型选择 Doris，地址填写 `127.0.0.1:19030`，分别使用变更和查询账号。当前开发启动器已经包含这两个转发，启动器运行时无需另开同端口隧道。远端容器自动重启；本地开发平台和 SSH 转发由开发启动器维持，需在 Windows 重启后重新启动。
-
-停止实例可执行 `docker compose stop`，再次启动使用 `python3 deploy.py`。本目录不修改 Docker 镜像源配置；镜像下载取决于主机网络。已部署主机使用其原有镜像加速配置。
-
-平台开发数据源登记与隧道维护见[开发数据源说明](../../docs/DEVELOPMENT_SOURCES.md)，当前验证缺口见[待验证清单](../../docs/PENDING_VALIDATION.md)。
+在本目录执行 `docker compose stop` 停止实例，使用 `python3 deploy.py` 重新启动。

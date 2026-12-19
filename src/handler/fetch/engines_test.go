@@ -49,7 +49,7 @@ func TestEngineCatalogUsesExistingJWTFetchRoute(t *testing.T) {
 	router.AddRouter(e)
 	sign := func(expires time.Time) string {
 		t.Helper()
-		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"exp": expires.Unix()}).SignedString(model.JwtSigningKey())
+		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"name": "catalog-reader", "exp": expires.Unix()}).SignedString(model.JwtSigningKey())
 		if err != nil {
 			t.Fatal(err)
 		}

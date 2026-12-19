@@ -70,7 +70,7 @@ func TestCrossEngineDBAExecutionGates(t *testing.T) {
 func TestClaimLegacyRiskRemainsWaitingForApproval(t *testing.T) {
 	store := executionHarness(t, 0, nil)
 	store.order.SQL = "DROP TABLE fixture"
-	if ClaimExecution(&store.order, model.OrderStatusWaiting) {
+	if claimExecution(t.Context(), &store.order, model.OrderStatusWaiting) {
 		t.Fatal("legacy risk claimed execution")
 	}
 	if store.order.Status != model.OrderStatusWaiting || !store.order.RequiresDBAApproval || store.order.DBAApprovalStatus != "pending" {
@@ -103,7 +103,7 @@ func TestDBARequirementStorageFailuresBlockBeforeClaim(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if ClaimExecution(&store.order, model.OrderStatusWaiting) {
+			if claimExecution(t.Context(), &store.order, model.OrderStatusWaiting) {
 				t.Fatal("claim survived unavailable baseline")
 			}
 			if _, err := ExecuteWorkOrder(&store.order, "tester"); err == nil {

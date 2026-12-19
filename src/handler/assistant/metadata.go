@@ -8,18 +8,9 @@ import (
 
 	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/permission"
-	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"github.com/cookieY/yee"
 )
-
-// This interface deliberately has no query, explain or execution method.
-type metadataReader interface {
-	ListDatabases(context.Context, *model.CoreDataSource, bool) ([]string, error)
-	ListCollections(context.Context, *model.CoreDataSource, string) ([]string, error)
-	TableFields(context.Context, *model.CoreDataSource, string, string) ([]dbengine.FieldInfo, error)
-	TableIndexes(context.Context, *model.CoreDataSource, string, string) ([]dbengine.IndexInfo, error)
-}
 
 type tableMetadata struct {
 	Name    string
@@ -71,7 +62,7 @@ func Metadata(c yee.Context) error {
 	if err != nil {
 		return respond(c, nil, err)
 	}
-	var reader metadataReader = dbengine.For(s.DBType)
+	var reader dbengine.MetadataReader = dbengine.For(s.DBType)
 	ctx := c.Request().Context()
 	dbs, err := reader.ListDatabases(ctx, s, true)
 	if err != nil {
@@ -107,7 +98,7 @@ func readTables(ctx context.Context, s *model.CoreDataSource, database string, n
 	if len(names) == 0 || len(names) > 12 || database == "" {
 		return nil, fail(6004)
 	}
-	var reader metadataReader = dbengine.For(s.DBType)
+	var reader dbengine.MetadataReader = dbengine.For(s.DBType)
 	dbs, err := reader.ListDatabases(ctx, s, true)
 	if err != nil {
 		return nil, errors.New("数据库目录读取失败")
@@ -169,12 +160,6 @@ func readTables(ctx context.Context, s *model.CoreDataSource, database string, n
 	return out, nil
 }
 
-func orderKind(operation string) int {
-	if operation == "ddl" {
-		return vars.DDL
-	}
-	return vars.DML
-}
 func mandatory(f dbengine.FieldInfo) bool {
 	return strings.EqualFold(f.Null, "NO") && f.Default == nil && !strings.Contains(strings.ToLower(f.Extra), "auto_increment") && !strings.Contains(strings.ToLower(f.Extra), "generated")
 }

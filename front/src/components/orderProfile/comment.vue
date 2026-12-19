@@ -108,7 +108,7 @@
         },
         heartbeat: wsHeartbeat(),
         protocols: [userStore.account.token],
-        onMessage: (e, event) => {
+        onMessage: (_e, event) => {
           data.value = JSON.parse(event.data);
         },
       },

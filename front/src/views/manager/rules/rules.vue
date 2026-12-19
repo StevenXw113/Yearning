@@ -49,8 +49,9 @@
           size="small"
           style="width: 100%"
           :value="
-            ruleConfig(engine, record.name, false).RuleLevel?.[record.name] ||
-            ''
+            ruleConfig(ruleValues, record.name, false).RuleLevel?.[
+              record.name
+            ] || ''
           "
           :aria-label="`${record.displayName} ${t('ruleLevelTitle')}`"
           :options="levelOptions(record)"
@@ -72,7 +73,7 @@
           :max="record.maxValue ?? Number.MAX_SAFE_INTEGER"
           :precision="0"
           :aria-label="record.displayName"
-          :value="ruleConfig(engine, record.name, false)[record.name]"
+          :value="ruleConfig(ruleValues, record.name, false)[record.name]"
           @update:value="
             (v: string | number | null) => setEngineValue(record, v)
           "
@@ -80,14 +81,14 @@
         </a-input-number>
         <a-input
           v-if="record.tp === 2"
-          :value="ruleConfig(engine, record.name, false)[record.name]"
+          :value="ruleConfig(ruleValues, record.name, false)[record.name]"
           @update:value="
             (v: string | number | null) => setEngineValue(record, v)
           "
         ></a-input>
         <a-textarea
           v-if="record.tp === 3"
-          :value="ruleConfig(engine, record.name, false)[record.name]"
+          :value="ruleConfig(ruleValues, record.name, false)[record.name]"
           @update:value="
             (v: string | number | null) => setEngineValue(record, v)
           "
@@ -249,7 +250,7 @@
   ];
 
   // 开关仍按引擎命名空间存放；DBA 策略由后端强制，页面只展示固定状态。
-  const engine = ref<Rules>({});
+  const ruleValues = ref<Rules>({});
   const currentDefinition = ref<RuleSetDefinition | null>(null);
 
   const isMongoRuleSet = computed(() => props.engine === 'mongo');
@@ -258,7 +259,7 @@
 
   const isRuleEnabled = (r: Rule) => {
     if (isDBAApprovalRule(r)) return true;
-    const config = ruleConfig(engine.value, r.name, false);
+    const config = ruleConfig(ruleValues.value, r.name, false);
     return r.catalogRule
       ? config.RuleEnabled?.[r.name] === true
       : Boolean(config[r.name]);
@@ -268,11 +269,11 @@
     if (v === null) v = 0;
     if (isDBAApprovalRule(r)) return;
     if (r.catalogRule) {
-      (ruleConfig(engine.value, r.name).RuleEnabled ??= {})[r.name] =
+      (ruleConfig(ruleValues.value, r.name).RuleEnabled ??= {})[r.name] =
         v === true;
       return;
     }
-    ruleConfig(engine.value, r.name)[r.name] = v;
+    ruleConfig(ruleValues.value, r.name)[r.name] = v;
   };
 
   // 列表 = 分类页签 × 搜索关键字 的交集;rule 是静态名单,过滤全部走计算属性
@@ -317,14 +318,14 @@
   };
 
   const applyRules = (r: Rules) => {
-    engine.value = r;
+    ruleValues.value = r;
     if (isMongoRuleSet.value) {
       // DBA 硬底线规则在 UI 与 Definition 中都不可关闭。
       for (const name of [
         'MongoForbidDropCollection',
         'MongoForbidAdminCommand',
       ]) {
-        ruleConfig(engine.value, name)[name] = true;
+        ruleConfig(ruleValues.value, name)[name] = true;
       }
     }
   };
@@ -342,7 +343,7 @@
   const setLevel = (name: string, v: string) => {
     const target = rule.find((item) => item.name === name);
     if (target?.dbaApproval) return;
-    const levels = (ruleConfig(engine.value, name).RuleLevel ??= {});
+    const levels = (ruleConfig(ruleValues.value, name).RuleLevel ??= {});
     if (v === '') {
       delete levels[name];
       return;
@@ -373,7 +374,7 @@
   };
 
   const onSave = async () => {
-    const audit = engine.value;
+    const audit = ruleValues.value;
     const definitionAudit = mongoDefinitionAudit(audit);
     if (props.isAdd) {
       await addRules({

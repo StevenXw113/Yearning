@@ -1,6 +1,8 @@
 package dbengine
 
 import (
+	"slices"
+
 	"Yearning-go/src/model"
 
 	"engine/api"
@@ -18,7 +20,7 @@ func DDLTypes() []int {
 			out = append(out, dbType)
 		}
 	}
-	sortInts(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -43,19 +45,10 @@ func SourceAddressFilter(text string) func(*gorm.DB) *gorm.DB {
 	}
 }
 
-// sortInts 原地按升序排 int 切片（registry 是 map，遍历顺序不稳定）。
-func sortInts(v []int) {
-	for i := 1; i < len(v); i++ {
-		for j := i; j > 0 && v[j-1] > v[j]; j-- {
-			v[j-1], v[j] = v[j], v[j-1]
-		}
-	}
-}
-
 // RuleSnapshot 返回该引擎在执行记录里留存的规则契约版本与规则快照。
 // 只有拥有独立规则命名空间的引擎（PostgreSQL / MongoDB / Redis）才有快照；
 // SQL 家族的规则在顶层，没有可单独留存的命名空间。
-func RuleSnapshot(e Engine, role *api.AuditRole) (int, any) {
+func RuleSnapshot(e interface{ RuleDialect() ruleset.Dialect }, role *api.AuditRole) (int, any) {
 	if role == nil {
 		return 0, nil
 	}

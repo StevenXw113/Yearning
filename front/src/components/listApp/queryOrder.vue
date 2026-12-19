@@ -8,7 +8,7 @@
             show-search
             :filter-option="filterOption"
             @select="
-              (e: string, a: any) =>
+              (_e: string, a: any) =>
                 (form.text = t('common.table.source') + `:${a.key}\n`)
             "
           >

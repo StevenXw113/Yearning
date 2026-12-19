@@ -10,16 +10,7 @@ export interface LoginRespPayload {
   is_record: number;
 }
 
-export enum OrderState {
-  REJECT = 0,
-  SUCCESS,
-  AUDIT,
-  PROCESS,
-  ERROR,
-  WAIT,
-  Undo,
-  Terminate,
-}
+export { OrderState } from './contracts.generated';
 
 export enum QueryState {
   AUDIT = 1,

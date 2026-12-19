@@ -23,14 +23,14 @@ A clear and concise description of what you expected to happen.
 **Screenshots**
 If applicable, add screenshots to help explain your problem.
 
-**Deployment**
-- [ ] Docker
-- [ ] Manual
+**Deployment and versions**
 
-**Env (please complete the following information):**
-- OS: [e.g. iOS]
-- Browser [e.g. chrome, safari]
-- Version [e.g. 22]
+- Deployment: Docker Compose / Linux binaries / Kubernetes / local development
+- Web client, server and engine versions or revisions:
+- Server mode: single instance / primary with standbys; engine replica count:
+- Data source type, version and topology, if relevant:
+- OS, browser and versions:
 
-**Additional Logs**
-Add any logs about the problem here.
+**Diagnostics**
+
+Include the time of the incident, redacted errors and relevant log excerpts. For startup or failover issues, include `/livez` and `/readyz` status codes per server instance. Do not attach configuration files, tokens, connection strings, customer data or screenshots containing them.

@@ -68,10 +68,6 @@ func (rejected) TableIndexes(context.Context, *model.CoreDataSource, string, str
 	return nil, errors.New("dbengine: 未注册的数据源类型")
 }
 
-func (rejected) AdvisorTables(context.Context, *model.CoreDataSource, string, []string) ([]string, error) {
-	return nil, errors.New("dbengine: 未注册的数据源类型")
-}
-
 func (rejected) Highlight(*model.CoreDataSource, bool, string) []map[string]string { return nil }
 
 func (rejected) ValidateChange(*model.CoreDataSource, string, int) error {

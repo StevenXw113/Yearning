@@ -11,7 +11,7 @@ import (
 )
 
 // Only plain EXPLAIN is issued; ANALYZE and data-changing statements are never accepted.
-func inspectPlan(ctx context.Context, e Engine, src *model.CoreDataSource, r ObjectRequest) (*ObjectDetail, error) {
+func inspectPlan(ctx context.Context, e SQLSession, src *model.CoreDataSource, r ObjectRequest) (*ObjectDetail, error) {
 	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(r.SQL), ";"))
 	words := strings.Fields(text)
 	if len(words) == 0 {

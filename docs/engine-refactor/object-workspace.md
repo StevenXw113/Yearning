@@ -1,6 +1,6 @@
 # 工单对象面板
 
-状态：现行功能说明。更新日期：2026-12-11。[专题索引](README.md)。
+状态：现行功能说明。[专题索引](README.md)。
 
 单工单和项目工单共用对象面板、审核结果和执行计划组件。编辑器始终显示，对象面板支持折叠、拖动高度、按需加载和刷新；切换数据源、库或对象时取消旧请求，并清理旧结果。
 
@@ -14,7 +14,7 @@
 | MongoDB | 抽样字段、索引、集合选项、概况 | 无 |
 | Redis | 键类型、TTL、长度、值预览 | 无 |
 
-`Engine.ObjectTabs` 声明页签，`Engine.InspectObject` 在内部处理方言。前端使用引擎目录的 `object_tabs` 和 `explain`；对象详情统一由 `PUT /api/v2/fetch/object` 返回。普通元数据沿用数据源权限检查，执行计划和 Redis 值预览沿用查询权限、查询审批及审计记录。
+前端按[公共能力目录](../../engine/api/engines.go)的 `object_tabs` 和 `explain` 展示入口。主程序校验权限并转发 `InspectObject`，由独立引擎处理各数据源方言；对象详情统一由 `PUT /api/v2/fetch/object` 返回。普通元数据沿用数据源权限检查，执行计划和 Redis 值预览沿用查询权限、查询审批及审计记录。
 
 ## 边界
 
@@ -24,12 +24,6 @@
 - PostgreSQL 对象定义由系统目录生成，适合查看列、约束和索引，不作为完整备份或迁移脚本。高级序列参数、继承关系、分区挂载信息及注释等不保证完整重建。
 - MongoDB 字段来自有限抽样，不代表集合的完整固定结构。MySQL / PostgreSQL 概况中的行数为估算值。
 
-## 账号创建约定
-
-账户与空权限组成员记录在一个事务中创建。管理员新建、自助注册和 OIDC 创建账户共用写入函数，数据库失败不再返回成功。用户名使用唯一索引。启动升级删除已废弃且阻塞插入的 `role` 列，修正 MFA 字段默认值；创建失败时前端保留表单。
-
-旧任务的 `base` 在通用结构迁移前迁到 `data_base`。若部分升级留下两列，仅回填空目标；非空值冲突或数据库写入失败时停止升级并保留旧值。结构迁移和废弃字段清理失败均不能输出升级成功。
-
 ## 验证入口
 
-前端交互回归见 `front/src/components/objectInspector/__tests__/workspace.test.ts`。实库入口包括 `TestMySQLObjectWorkspaceLive`、`TestPostgreSQLFunctionalLive`、`TestOtherObjectWorkspacesLive` 与 `TestPV003*Live`；各套件只使用显式配置的隔离夹具，凭据不写入测试输出。
+前端交互回归见 `front/src/components/objectInspector/__tests__/workspace.test.ts`。实库入口包括 `TestMySQLObjectWorkspaceLive`、`TestPostgreSQLFunctionalLive` 与 `TestOtherObjectWorkspacesLive`；各套件只使用显式配置的隔离夹具，凭据不写入测试输出。

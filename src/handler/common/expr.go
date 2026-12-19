@@ -161,15 +161,6 @@ func AccordingToOrderIDC(text string) func(db *gorm.DB) *gorm.DB {
 	}
 }
 
-func AccordingToOrderIP(text string) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if text == "" {
-			return db
-		}
-		return db.Where("ip LIKE ? ", "%"+text+"%")
-	}
-}
-
 func AccordingToOrderSource(text string) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		if text == "" {

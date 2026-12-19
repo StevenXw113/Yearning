@@ -1,11 +1,6 @@
 import { request, COMMON_URI, Res } from '@/config/request';
 import { CommonPage } from '@/types';
 
-export interface UserParams {
-  page: number;
-  find: UserExpr;
-}
-
 export interface UserExpr {
   dept: string;
   username: string;
@@ -35,10 +30,6 @@ export interface RegisterForm {
   email: string;
   theme?: string;
   lang?: string;
-}
-
-export interface IUserProfile {
-  user: RegisterForm;
 }
 
 export interface Password {
@@ -163,9 +154,3 @@ export function signUpUser(register: RegisterForm, isManager: boolean) {
     register,
   );
 }
-
-// export function queryMargeGroup(groups: string[]) {
-//   return request.get(`${COMMON_URI}/manage/policy`, {
-//     params: { group: groups.join(',') },
-//   });
-// }

@@ -318,7 +318,7 @@
 
   const commonStore = useCommonStore();
 
-  const regExp_Name = (rule: RuleObject, value: string) => {
+  const regExp_Name = (_rule: RuleObject, value: string) => {
     let pPattern = new RegExp(
       "[`~!@#$^&*()={}':;',\\[\\]<>/?~！@#￥……&*（）——{}【】‘；：”“'。，、？]",
     );
@@ -329,7 +329,7 @@
     }
   };
 
-  const regExp_password = (rule: RuleObject, value: string) => {
+  const regExp_password = (_rule: RuleObject, value: string) => {
     let pPattern = new RegExp('[`?？^$]');
     if (pPattern.test(value)) {
       return Promise.reject(t('db.exp.password'));

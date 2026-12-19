@@ -52,7 +52,6 @@ func Command() {
 		fs.StringVar(&port, "p", "8000", "Yearning启动端口")
 		_ = fs.Parse(os.Args[2:])
 		model.DBNew(config)
-		service.UpdateData()
 		service.StartYearning(port)
 	case "version", "-v", "-version", "--version":
 		fmt.Printf("Yearning %s %s\n", vars.Version, vars.Kind)

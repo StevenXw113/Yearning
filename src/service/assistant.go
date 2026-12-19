@@ -8,9 +8,9 @@ import (
 	"github.com/cookieY/yee/logger"
 )
 
-func assistantRetention() {
+func assistantRetention(parent context.Context) {
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(parent, time.Minute)
 		defer cancel()
 		if assistant.CleanupExpired(ctx) != nil {
 			logger.DefaultLogger.Warn("助手历史保留期清理未完成，将在下次重试")
@@ -19,7 +19,12 @@ func assistantRetention() {
 	run()
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
-	for range ticker.C {
+	for {
+		select {
+		case <-parent.Done():
+			return
+		case <-ticker.C:
+		}
 		run()
 	}
 }

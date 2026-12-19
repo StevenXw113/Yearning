@@ -11,17 +11,6 @@ import (
 	"engine/ruleset"
 )
 
-// isMongoSource 判断审核目标是否为 MongoDB 数据源（kind 由主程序按 db_type 映射）。
-func isMongoSource(src *api.DataSource) bool {
-	return src != nil && strings.EqualFold(src.GetKind(), "mongodb")
-}
-
-// checkMongo 审核 MongoDB 命令。规则集统一由 CheckRequest.RuleSet 承载，
-// 经 MongoDefinitionFromAPI 转换后强制启用 DBA 硬底线规则。
-func checkMongo(req *api.CheckRequest) *api.CheckReply {
-	return checkMongoContext(context.Background(), req)
-}
-
 func checkMongoContext(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
 	def := ruleset.MongoDefinitionFromAPI(req.RuleSet)
 	ruleset.EnforceMongoDBAApprovalRules(&def)

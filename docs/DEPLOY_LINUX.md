@@ -1,13 +1,13 @@
 # Yearning Linux 部署（二进制 + systemd）
 
-状态：现行Linux 部署指南。[文档导航](README.md) / [文档维护规范](DOCUMENTATION.md)。
+[文档导航](README.md) / [架构说明](engine-refactor/README.md)。本例为单机部署，命令使用 Bash，交叉编译使用 PowerShell。
 
 CentOS / Rocky / Ubuntu，x86_64 或 ARM64。主程序 `Yearning` + 独立审核引擎 `engine`（HTTP）+ MySQL 元数据库，前端已 `go:embed` 进主程序。
 
 > Docker 四容器部署见 [`DEPLOY_DOCKER.md`](./DEPLOY_DOCKER.md)；本地开发见 [`DEVELOPMENT.md`](./DEVELOPMENT.md)。
 
 ```
-浏览器 → :8000 Yearning（systemd: yearning）──HTTP 127.0.0.1:13307──▶ engine（systemd: yearning-engine）
+浏览器 → :8000 Yearning（systemd: yearning）──HTTP 127.0.0.1:13307──▶ engine ──▶ 业务数据源及可选控制库
                      └── MySQL :3306（元数据库 utf8mb4）
 ```
 
@@ -32,41 +32,48 @@ sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo fir
 
 ## 2. MySQL 元数据库
 
-MySQL 8.0（5.7 亦可），字符集 **utf8mb4**。8.0 下若不想改 DSN，请用 `CREATE USER ... IDENTIFIED WITH mysql_native_password BY '...'` 建账号（应用未开 `allowPublicKeyRetrieval`，caching_sha2_password 在非 TLS 下会认证失败）：
+示例使用 MySQL 8.0、utf8mb4 及平台库专用账号。按实际来源限制主机，替换口令占位符。运行前确认账号具备初始化和升级所需权限。
 
 ```sql
 CREATE DATABASE `Yearning_go` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
-CREATE USER 'yearning'@'%' IDENTIFIED WITH mysql_native_password BY '强口令';
-GRANT ALL PRIVILEGES ON `Yearning_go`.* TO 'yearning'@'%';
-FLUSH PRIVILEGES;
+CREATE USER 'yearning'@'127.0.0.1' IDENTIFIED BY '<独立随机口令>';
+GRANT ALL PRIVILEGES ON `Yearning_go`.* TO 'yearning'@'127.0.0.1';
 ```
 
 业务库账号另建（查询用只读号、执行用带 DDL/DML 的号），不要复用 root。
 
 ## 3. 编译
 
-前端产物必须先生成并拷进 `src/service/dist/`（`go:embed` 只能引用同级子目录）：
+从干净的仓库根目录构建，使用 Go 1.27.4、Node.js 24 和项目声明的 pnpm 版本。先把页面同步到 Go 内嵌目录，Windows 可按[开发指南](DEVELOPMENT.md)准备。
 
 ```bash
-cd front && pnpm install && pnpm build && cd ..
-rm -rf src/service/dist/* && cp -r front/dist/* src/service/dist/
+(cd front && pnpm install --frozen-lockfile && pnpm build) &&
+  mkdir -p src/service/dist && cp -R front/dist/. src/service/dist/
 ```
 
 **Windows 交叉编译后上传**（无需服务器装 Go）：
 
 ```powershell
-cd c:\hub\Yearning
+# 从仓库根目录执行
 $env:GOOS="linux"; $env:GOARCH="amd64"; $env:CGO_ENABLED="0"
 go build -trimpath -ldflags "-s -w" -o dist\Yearning .
 cd engine
 go build -trimpath -ldflags "-s -w" -o ..\dist\engine ./cmd\engine
+cd ..
 ```
 
 ```powershell
 scp dist\Yearning dist\engine deploy@<服务器IP>:/tmp/
 ```
 
-**Linux 上直接编译**：同上，去掉 `$env:`，改为 `CGO_ENABLED=0 go build ...`。ARM64 用 `GOARCH=arm64`。
+**Linux 直接编译**（从仓库根目录开始，目标架构与构建机一致）：
+
+```bash
+CGO_ENABLED=0 go build -trimpath -o /tmp/Yearning .
+(cd engine && CGO_ENABLED=0 go build -trimpath -o /tmp/engine ./cmd/engine)
+```
+
+确认两份产物都已生成。以下安装步骤仅用于首次部署；升级前先按第 9 节停服。
 
 ```bash
 sudo mv /tmp/Yearning /tmp/engine /opt/yearning/
@@ -77,7 +84,7 @@ sudo chown yearning:yearning /opt/yearning/Yearning /opt/yearning/engine
 ## 4. 配置 `conf.toml`
 
 ```bash
-sudo cp /path/to/repo/conf.toml.template /opt/yearning/conf.toml
+sudo cp -n /path/to/repo/conf.toml.template /opt/yearning/conf.toml
 sudo chmod 600 /opt/yearning/conf.toml && sudo chown yearning:yearning /opt/yearning/conf.toml
 ```
 
@@ -99,17 +106,20 @@ Lang = "zh_CN"
 Enable = false
 ```
 
-- `SecretKey` 长度 <16 或为模板值（`CHANGE_ME_PLEASE_USE_RANDOM_32_CHARS`、`dbcjqheupqjsuwsm`）→ 进程直接退出。
+- 用 `openssl rand -base64 32` 生成独立随机 `SecretKey`，不要使用模板值。
 - **投产后不要更换**：换了全员掉线，且已保存的数据源口令无法解密。
 
 敏感项走环境变量更安全（优先级高于配置文件）：`SECRET_KEY`、`Y_LANG`、`MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_ADDR`（`host:port`）/ `MYSQL_DB`、`RPC_ADDR` / `RPC_TOKEN`（引擎地址与共享令牌）、`IS_DOCKER`（非空时跳过 install 的交互确认）。
 
 ```bash
-sudo install -m 600 -o yearning -g yearning /dev/null /opt/yearning/yearning.env
+sudo -u yearning touch /opt/yearning/yearning.env
+sudo chmod 600 /opt/yearning/yearning.env
 # 写入 SECRET_KEY=... 与 Y_LANG=zh_CN
 ```
 
-## 5. 初始化（一次性）
+如使用环境文件，主程序的 `yearning.env` 不会自动注入手工命令。下例假设配置文件本身完整；若使用环境覆盖，请为一次性命令注入同一组配置，尤其是平台库地址和密钥。引擎另用 `engine.env`，按需设置 `ENGINE_AUTH_TOKEN`、`ENGINE_GOVERNANCE_DSN` 及成对的 `ENGINE_OSC_DSN` / `ENGINE_OSC_KEY`，不要传入主程序密钥。见[引擎说明](../engine/README.md)。
+
+## 5. 初始化（仅首次空库）
 
 ```bash
 sudo -u yearning /opt/yearning/Yearning install -c /opt/yearning/conf.toml
@@ -132,7 +142,9 @@ Type=simple
 User=yearning
 Group=yearning
 WorkingDirectory=/opt/yearning
+EnvironmentFile=-/opt/yearning/engine.env
 ExecStart=/opt/yearning/engine -addr 127.0.0.1:13307
+TimeoutStopSec=60
 Restart=always
 RestartSec=3
 LimitNOFILE=65536
@@ -154,6 +166,7 @@ Group=yearning
 WorkingDirectory=/opt/yearning
 EnvironmentFile=-/opt/yearning/yearning.env
 ExecStart=/opt/yearning/Yearning run -c /opt/yearning/conf.toml -p 8000
+TimeoutStopSec=60
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
@@ -164,11 +177,19 @@ EOF
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now yearning-engine yearning
-journalctl -u yearning -f          # 期望：Yearning is running on port:  8000
-journalctl -u yearning-engine -f   # 期望：engine ... listening on 127.0.0.1:13307
+journalctl -u yearning -u yearning-engine -n 100 --no-pager  # 主程序就绪日志：primary ready
 ```
 
-冒烟：`curl -fsS http://127.0.0.1:8000/health` 应返回 `status: ok` 且 `engine.ok: true`；`curl -fsS http://127.0.0.1:13307/healthz` 应返回 `ok`。访问首页并核对静态资源，使用 `ss -lntp` 确认 13307 只监听 127.0.0.1。
+在服务器上依次检查：
+
+```bash
+curl -fsS http://127.0.0.1:8000/livez
+curl -fsS http://127.0.0.1:8000/readyz
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:13307/healthz
+```
+
+确认 `engine.ok` 为 true，再验证静态资源、查询及工单。`/readyz` 只说明主实例就绪。跨主机单主多备要求同一可写 MySQL 会话锁和按就绪路由的负载均衡，不能简单复制本机 Nginx 配置。详见[切换条件](DEPLOY_K8S.md#51-可选单主多备自动接管)。
 
 ## 7. Nginx + HTTPS
 
@@ -188,8 +209,11 @@ server {
     ssl_certificate_key /etc/nginx/ssl/sql.example.com.key;
     client_max_body_size 50m;
 
-    # AI 助手 SSE：不能缓冲
-    location = /api/v2/chat {
+    # 公网入口不代理内部探针和监控。监控系统通过内部地址直连。
+    location ~ ^/(livez|readyz|health|metrics)$ { return 404; }
+
+    # AI 助手的阶段与完成事件通过 SSE 发送，不能缓冲
+    location ~ ^/api/v4/ai-assistant/sessions/[^/]+/messages$ {
         proxy_pass http://yearning_backend;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -220,21 +244,20 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## 8. 上线后
 
-改 `admin` 密码 → 添加数据源（区分只读/执行账号）→ 配角色权限与审核规则、审批流 →（可选）配置 AI 模型地址与 Key，需能出网 → 跑一条测试工单验证：检测 → 审批 → 执行 → 查询记录。
+修改初始密码，添加隔离测试数据源，区分查询和变更账号。设置权限组、规则和审批流，验证提单、审批、执行及查询审计。按需配置[助手 Provider 与预算](assistant-implementation.md)，只开放所需网络出口。
 
 ## 9. 运维
 
 | 操作 | 命令 |
 |---|---|
-| 重启 | `sudo systemctl restart yearning yearning-engine` |
+| 停服 | 排空后先 `sudo systemctl stop yearning`，再 `sudo systemctl stop yearning-engine` |
 | 日志 | `journalctl -u yearning -n 200 --no-pager` |
 | 重置 admin | `sudo -u yearning /opt/yearning/Yearning reset_super -c /opt/yearning/conf.toml` |
-| 结构修复 | `sudo -u yearning /opt/yearning/Yearning migrate -c /opt/yearning/conf.toml` |
 | 备份 | `mysqldump -uyearning -p --single-transaction --default-character-set=utf8mb4 Yearning_go > y_$(date +%F).sql` |
 
-升级：备份库 → `systemctl stop yearning yearning-engine` → 替换两个二进制（保留 `conf.toml` 与 `yearning.env`）→ 跨大版本才 `migrate` → 启服务看日志。**不要换 `SecretKey`**。
+升级前停止新派发，等待工单与 OSC 完成，按上表停服。备份平台库、控制库、配置和密钥；同时替换内嵌新前端的主程序与匹配引擎，先启动引擎再启动主程序，按第 6 节核验。持锁主程序自动升级表结构，不重复初始化或例行运行 `migrate`。回退时先确认表结构和队列兼容，未知结果必须核对目标库，不能重放。
 
-安全清单：`conf.toml` / `yearning.env` 600 且不入仓；改默认密码 + RBAC 最小权限；3306 与 13307 不对外；对外只开 443；定期备份并单独保管密钥。
+安全清单：`conf.toml` / `yearning.env` / `engine.env` 600 且不入仓；改默认密码 + RBAC 最小权限；3306 与 13307 不对外；对外只开 443；定期备份并单独保管密钥。
 
 ## 10. 故障排查
 
@@ -243,13 +266,13 @@ sudo nginx -t && sudo systemctl reload nginx
 | 秒退，日志 `SecretKey 强度不足或仍是模板示例值` | 换成 `openssl rand -base64 32` 的结果，或注入 `SECRET_KEY` |
 | `dial tcp 127.0.0.1:3306: connection refused` | MySQL 未起 / `bind-address` 只监听本机 / 防火墙 |
 | `Access denied for user` | 账号口令或库权限不对 |
-| install 后中文乱码 | 库不是 utf8mb4，重建库后重新 install |
+| 初始化后中文乱码 | 检查库、表及连接字符集与排序规则。已有数据先备份，在隔离副本验证转换，不重复安装 |
 | 页面白屏 | 编译时用的是占位 `src/service/dist/index.html`，重新构建前端并重编译 |
 | 检测/执行/查询报引擎连接错误 | engine 未起，或 `RpcAddr` 与 `engine -addr` 不一致 |
 | Nginx 502 | 主程序没监听 8000；先 `curl -I http://127.0.0.1:8000/` |
 | 上传 413 | `client_max_body_size` 太小 |
-| AI 助手无回复 | 模型配置/出网问题，或未对 `/api/v2/chat` 关缓冲 |
-| 定时执行时间不对 | 服务器时区非 `Asia/Shanghai` |
+| AI 助手无回复 | 模型配置/出网问题，或未对 `/api/v4/ai-assistant/sessions/{session_id}/messages` 关缓冲 |
+| 定时执行时间不对 | 核对主程序、数据库时区与预期调度时间 |
 | 登录后 `/api/v2` 全 401 | `SecretKey` 被更换，旧 token 失效，重新登录 |
 
 ## 附录

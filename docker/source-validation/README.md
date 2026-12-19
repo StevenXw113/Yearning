@@ -1,6 +1,6 @@
 # 真实数据源 Compose 验证环境
 
-此目录为独立测试环境，适用于 Linux Docker Engine 和 Compose v2 及以上版本。开发数据源登记见[开发环境说明](../../docs/DEVELOPMENT_SOURCES.md)，专项故障测试和发布验证状态统一见[待验证清单](../../docs/PENDING_VALIDATION.md)。
+此目录为独立测试环境，适用于 Linux Docker Engine 和 Compose v2 及以上版本。平台联调见[开发指南](../../docs/DEVELOPMENT.md)。
 
 | 服务 | 服务器本机端点 | 持久化 |
 | --- | --- | --- |
@@ -14,11 +14,11 @@ Redis 使用 Linux host 网络并绑定 loopback，供同机测试程序跟随�
 
 ## 部署
 
-将本目录文件放到一个新的专用目录，例如 `/home/ubuntu/yearning-source-validation-20261204`。先检查现有容器、可用资源和上述端口，然后在有 Docker 权限的用户下运行：
+将本目录文件放到一个新的专用目录，例如 `/path/to/yearning-source-validation`。先检查现有容器、可用资源和上述端口，然后在有 Docker 权限的用户下运行：
 
 ```sh
-chmod 700 /home/ubuntu/yearning-source-validation-20261204
-cd /home/ubuntu/yearning-source-validation-20261204
+chmod 700 /path/to/yearning-source-validation
+cd /path/to/yearning-source-validation
 sh deploy.sh
 ```
 
@@ -64,7 +64,7 @@ YEARNING_COMPOSE_FAULT_TESTS=1 ./bin/engine-server -test.run='^TestRedisClusterF
 python3 restart-check.py
 ```
 
-故障测试确认停止后的操作未提交、未自动重放，副本晋升后的新操作恰好执行一次。重启检查保留并核对随机 canary 数据。执行后再次运行 `sh deploy.sh`、`python3 run.py`，检查恢复后的完整拓扑和业务行为。`capture.py` 用于本次留存流程的最终证据汇总，会核对 `evidence/cluster-failover.log` 和 `evidence/restart-check.log` 的成功标记。
+故障测试确认停止后的操作未提交、未自动重放，副本晋升后的新操作恰好执行一次。重启检查保留并核对随机 canary 数据。执行后再次运行 `sh deploy.sh`、`python3 run.py`，检查恢复后的完整拓扑和业务行为。`capture.py` 用于汇总测试证据，会核对 `evidence/cluster-failover.log` 和 `evidence/restart-check.log` 的成功标记。
 
 停止时运行 `docker compose stop`，保留全部卷。恢复时运行 `sh deploy.sh`。本流程不执行 `down -v`。
 
@@ -86,4 +86,4 @@ docker compose -f compose.yaml -f compose.mongo.yaml stop mongodb
 sh deploy-mongo.sh
 ```
 
-本地开发通过 SSH 转发 `127.0.0.1:27317` 到服务器同端口；MongoDB 数据保存在服务器，隧道维护见[开发数据源说明](../../docs/DEVELOPMENT_SOURCES.md)。
+通过平台联调时，确保独立引擎可以访问 MongoDB 端点。仅当引擎与转发监听端处于同一网络命名空间时，才使用回环地址。

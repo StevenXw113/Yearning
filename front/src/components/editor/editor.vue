@@ -24,13 +24,10 @@
   <div class="editor-actions">
     <a-button
       type="primary"
-      :title="isAdvisor ? t('common.editor.adv') : t('common.editor.tips')"
+      :title="t('common.editor.tips')"
       @click="btnGetValue"
       >{{ getValBtnName }}</a-button
     >
-    <a-button v-if="props.isAdvisor" @click="btnGenSQL">{{
-      $t('query.editor.text2sql')
-    }}</a-button>
     <a-button @click="btnSetValue">{{ $t('query.editor.beauty') }}</a-button>
     <slot name="actions" />
   </div>
@@ -58,7 +55,6 @@
     containerId?: string;
     readonly?: boolean;
     isQuery?: boolean;
-    isAdvisor?: boolean;
   }
 
   const props = withDefaults(defineProps<Props>(), {
@@ -71,22 +67,15 @@
 
   const getValBtnName = props.isQuery
     ? t('query.editor.query')
-    : props.isAdvisor
-      ? t('query.editor.advisor')
-      : t('query.editor.test');
+    : t('query.editor.test');
 
-  const emit = defineEmits(['getValues', 'changeContent', 'getSQLGen']);
+  const emit = defineEmits(['getValues', 'changeContent']);
 
   let model = {} as monaco.editor.IStandaloneCodeEditor;
 
   const btnGetValue = () => {
     const sel = emitSelectedOrAllValues(model);
     sel !== '' ? emit('getValues', sel) : emit('getValues', model.getValue());
-  };
-
-  const btnGenSQL = () => {
-    const sel = emitSelectedOrAllValues(model);
-    sel !== '' ? emit('getSQLGen', sel) : emit('getSQLGen', model.getValue());
   };
 
   const btnSetValue = () => {
@@ -142,17 +131,6 @@
     contextMenuOrder: 1.5,
     run: function () {
       btnGetValue();
-    },
-  };
-
-  const GetSQLGenFunc: monaco.editor.IActionDescriptor = {
-    id: 'ms-gen',
-    label: t('query.editor.text2sql'),
-    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Digit1],
-    contextMenuGroupId: 'navigation',
-    contextMenuOrder: 1.5,
-    run: function () {
-      btnGenSQL();
     },
   };
 
@@ -236,10 +214,8 @@
         accessibilityHelpUrl: 'https://next.yearning.io',
       },
     );
-    // Add a valid expression here
     model.addAction(GetValueFunc);
     props.isQuery ? null : model.addAction(mergeDDL);
-    props.isAdvisor ? model.addAction(GetSQLGenFunc) : null;
 
     model.addAction(beautyFunc);
     model.focus();

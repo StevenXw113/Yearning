@@ -17,14 +17,6 @@ import (
 	mysql "github.com/go-sql-driver/mysql"
 )
 
-func dorisDSN(src *api.DataSource, schema string) (string, error) {
-	cfg, err := mysqlConfig(src, schema)
-	if err != nil {
-		return "", err
-	}
-	return cfg.FormatDSN(), nil
-}
-
 // Legacy helper: entry points use sqltext.Split and retain its diagnostics.
 func splitDorisStatements(text string) []string {
 	statements, _ := sqltext.Split(text, sqltext.Options{Dialect: sqltext.MySQL})

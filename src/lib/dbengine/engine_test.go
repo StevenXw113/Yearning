@@ -1,9 +1,11 @@
 package dbengine
 
 import (
+	"context"
 	"testing"
 
 	"Yearning-go/src/model"
+	"engine/api"
 )
 
 // TestFor 核对 db_type → 引擎方言的注册关系（与 model.DBType* 常量一一对应）。
@@ -13,6 +15,7 @@ func TestFor(t *testing.T) {
 		model.DBTypePostgreSQL: "postgres",
 		model.DBTypeMongoDB:    "mongodb",
 		model.DBTypeRedis:      "redis",
+		model.DBTypeDoris:      "doris",
 	}
 	for dbType, want := range cases {
 		if got := For(dbType).Kind(); got != want {
@@ -50,5 +53,27 @@ func TestRedisValidateChange(t *testing.T) {
 	}
 	if err := e.ValidateChange(nil, "FLUSHALL", 1); err == nil {
 		t.Error("FLUSHALL 应被硬保底拦下")
+	}
+}
+
+func TestRemoteSourceRespectsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, desc := range api.Engines() {
+		t.Run(desc.Kind, func(t *testing.T) {
+			e := For(desc.DBType)
+			if err := e.TestConnection(ctx, nil, ""); err != context.Canceled {
+				t.Errorf("test: %v", err)
+			}
+			if _, err := e.ListDatabases(ctx, nil, false); err != context.Canceled {
+				t.Errorf("databases: %v", err)
+			}
+			if _, err := e.ListCollections(ctx, nil, "db0"); err != context.Canceled {
+				t.Errorf("collections: %v", err)
+			}
+			if _, err := e.InspectObject(ctx, nil, ObjectRequest{}); err != context.Canceled {
+				t.Errorf("inspect: %v", err)
+			}
+		})
 	}
 }

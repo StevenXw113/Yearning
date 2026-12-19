@@ -13,6 +13,7 @@ import (
 	"Yearning-go/src/lib/pusher"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
+	"Yearning-go/src/scheduler"
 	"context"
 	"encoding/json"
 	"engine/api"
@@ -67,7 +68,7 @@ func (e *Confirm) GetTPL() []flow.Tpl {
 // from 为允许抢占的起始状态（末级审批刚通过的 2、等待执行的 5）；
 // 并发触发/状态已变化时 UPDATE 命中 0 行，返回 false，调用方必须放弃执行——
 // 这是防止同一工单被重复执行（双击审批、人工执行与定时 cron 撞车）的唯一闸门。
-func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
+func claimExecution(ctx context.Context, order *model.CoreSqlOrder, from ...int) bool {
 	if order == nil || order.WorkId == "" || len(from) == 0 {
 		return false
 	}
@@ -78,7 +79,7 @@ func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
 		return false
 	}
 	// DBA 特批条件同时写进 UPDATE 谓词，避免内存快照过期导致审批与执行竞态。
-	query := workOrderDB().Model(&model.CoreSqlOrder{}).
+	query := workOrderDB().WithContext(ctx).Model(&model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", order.WorkId, from).
 		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", order.SQLRevision)
 	updates := map[string]interface{}{
@@ -86,7 +87,7 @@ func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
 		"execute_time": time.Now().Format("2006-01-02 15:04"),
 	}
 	if order.QueueOwner != "" {
-		query = query.Where("queue_state = 'claimed' AND queue_owner = ? AND queue_hash = ?", order.QueueOwner, orderFingerprint(order))
+		query = query.Where("queue_state = 'claimed' AND queue_owner = ? AND queue_hash = ?", order.QueueOwner, scheduler.Fingerprint(order))
 		updates["queue_state"], updates["queue_reason"] = "running", "正在执行"
 	} else {
 		query = query.Where("queue_state NOT IN ?", []string{"queued", "claimed", "running", "unknown", "cancelling"})
@@ -96,15 +97,6 @@ func claimExecution(order *model.CoreSqlOrder, from ...int) bool {
 	}
 	res := query.Updates(updates)
 	return res.Error == nil && res.RowsAffected == 1
-}
-
-// ClaimExecution is the delayed scheduler's guarded 5→3 transition. The DBA guard is in
-// the UPDATE predicate so approval cannot race with a stale in-memory order snapshot.
-func ClaimExecution(order *model.CoreSqlOrder, from ...int) bool {
-	if order == nil || order.AssistantOrigin {
-		return false
-	}
-	return claimExecution(order, from...)
 }
 
 // dbaApprovalSatisfied keeps the DBA approval invariant in one place. A required approval
@@ -119,37 +111,8 @@ func dbaApprovalSatisfied(order *model.CoreSqlOrder) bool {
 
 // FinalizeExecution 执行收尾：已抢占（status=3）的工单按结果置 1（完成）或 4（失败）。
 // 带 status=3 守卫，避免覆盖执行期间被其他操作改写的状态。
-// 导出供 cron（src/service）延迟调度共用。
 func FinalizeExecution(workId string, execErr error) {
-	status := model.OrderStatusFinished
-	if execErr != nil {
-		status = model.OrderStatusFailed
-	}
-	err := workOrderDB().Transaction(func(tx *gorm.DB) error {
-		state, reason := "done", "执行已结束"
-		var unknown int64
-		if err := tx.Model(&model.CoreSqlRecord{}).Where("work_id = ? AND (execution_state = 'unknown' OR attempt_state = 'unknown')", workId).Count(&unknown).Error; err != nil {
-			return err
-		}
-		if unknown > 0 {
-			state, reason = "unknown", "执行结果待核对，禁止自动重放"
-			status = model.OrderStatusFailed
-		}
-		result := tx.Model(&model.CoreSqlOrder{}).Where("work_id =? AND `status` =?", workId, model.OrderStatusExecuting).Update("status", status)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return nil
-		}
-		if err := tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND queue_state IN ?", workId, []string{"running", "claimed", "cancelling"}).Updates(map[string]any{"queue_state": state, "queue_reason": reason, "queue_owner": ""}).Error; err != nil {
-			return err
-		}
-		if status == model.OrderStatusFinished {
-			return tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND queue_actor = 'AutoTask Robot' AND queue_step > 0", workId).Update("current_step", gorm.Expr("queue_step")).Error
-		}
-		return nil
-	})
+	err := orders.Finalize(workId, execErr)
 	if err != nil {
 		metrics.AuditPersistenceFailuresTotal.Inc()
 		slog.Error("order_finalize_failed", "order_id", workId)
@@ -163,14 +126,9 @@ func executeClaimedOrder(order *model.CoreSqlOrder, actor string, from ...int) (
 	return err == nil, err
 }
 
-// ExecuteAdmittedOrder is the shared manual, scheduled, batch and automatic gate.
-// Capacity is acquired before the guarded state change.
-func ExecuteAdmittedOrder(order *model.CoreSqlOrder, actor string, maxAffectRows uint32, from ...int) (oscAsync bool, err error) {
-	return executeAdmittedOrder(context.Background(), order, actor, maxAffectRows, from...)
-}
-
+// Admission and final authorization precede the guarded transition to running.
 func executeAdmittedOrder(ctx context.Context, order *model.CoreSqlOrder, actor string, maxAffectRows uint32, from ...int) (oscAsync bool, err error) {
-	release, err := admitOrderContext(ctx, order, actor)
+	release, err := orders.Admit(ctx, order, actor)
 	if err != nil {
 		return false, err
 	}
@@ -196,7 +154,10 @@ func executeAdmittedOrder(ctx context.Context, order *model.CoreSqlOrder, actor 
 	if order != nil && !dbaApprovalSatisfied(order) {
 		return false, errors.New("高危操作尚未完成 DBA 特批")
 	}
-	if !claimExecution(order, from...) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !claimExecution(ctx, order, from...) {
 		return false, errors.New(i18n.DefaultLang.Load(i18n.ER_ORDER_EXECUTING_CONFLICT))
 	}
 	oscAsync, err = executeWorkOrderContext(ctx, order, actor, maxAffectRows)
@@ -206,7 +167,7 @@ func executeAdmittedOrder(ctx context.Context, order *model.CoreSqlOrder, actor 
 			if err := tx.Where("work_id = ?", order.WorkId).Find(&records).Error; err != nil {
 				return err
 			}
-			if err := checkExecutionRecords(records); err != nil {
+			if err := scheduler.CheckExecutionRecords(records); err != nil {
 				return err
 			}
 			result := tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND status = ? AND queue_owner = ?", order.WorkId, model.OrderStatusExecuting, order.QueueOwner).Updates(map[string]any{"status": model.OrderStatusWaiting, "queue_state": "queued", "queue_reason": "引擎资源繁忙，等待名额后重试；已确认未派发", "queue_after": time.Now().Add(time.Minute).Format("2006-01-02 15:04"), "queue_owner": ""})
@@ -276,35 +237,18 @@ func withTxMode(rule *engine.AuditRole, tx uint) *engine.AuditRole {
 // execContext 构造引擎执行用的上下文：超时取 [General].ExecTimeoutMinutes
 // （分钟），未配置默认 5 分钟，0 = 不限制。大批量 DML / 未走 OSC 的大 DDL
 // 可能需要远超 5 分钟——被超时切断的 DDL 回滚代价极高，按环境放宽。
-func execContext() (context.Context, context.CancelFunc) {
+func execContext(parent context.Context) (context.Context, context.CancelFunc) {
 	timeout := time.Duration(model.C.General.ExecTimeoutMinutes) * time.Minute
 	if model.C.General.ExecTimeoutMinutes == 0 {
-		return context.WithCancel(context.Background())
+		return context.WithCancel(parent)
 	}
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	return context.WithTimeout(context.Background(), timeout)
+	return context.WithTimeout(parent, timeout)
 }
 
-// ExecuteWorkOrder 执行单个工单并落明细/回滚/流水（引擎 Exec 或 gh-ost 二选一）。
-// 回复缺少 ExecutionState 时，即使旧 Ok/Status 表示成功，
-// 仍保存为 unknown 并返回待人工核对错误，后续自动执行、重试和跳过均拒绝。
-// 调用方（人工执行、末级审批立即执行、定时 cron、批次执行、autoTask）必须先完成
-// 状态校验与原子抢占（executeClaimedOrder / cron 的 5→3），本函数自身不动工单状态。
-// 返回 oscAsync=true 表示本次由 gh-ost 在后台执行（收尾在其 goroutine），调用方
-// 不得再调 FinalizeExecution；actor 为操作者标识（审批人用户名、DelayScheduler 或
-// AutoTask Robot）。
-func ExecuteWorkOrder(order *model.CoreSqlOrder, actor string) (oscAsync bool, err error) {
-	return ExecuteWorkOrderWithLimit(order, actor, 0)
-}
-
-// ExecuteWorkOrderWithLimit 保留自动任务的影响数限制；0 表示仅使用规则集上限。
-// SQL 执行器读取 Rules.MaxAffectRows，取两者中更严格的非零值；Mongo/Redis 保留自身规则。
-func ExecuteWorkOrderWithLimit(order *model.CoreSqlOrder, actor string, maxAffectRows uint32) (oscAsync bool, err error) {
-	return executeWorkOrderContext(context.Background(), order, actor, maxAffectRows)
-}
-
+// Only the queue worker may dispatch. An asynchronous OSC owns its own finalization.
 func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, actor string, maxAffectRows uint32) (oscAsync bool, err error) {
 	var source model.CoreDataSource
 	if order == nil || order.WorkId == "" {
@@ -413,10 +357,8 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	if err != nil {
 		return false, err
 	}
-	ctx, cancel := execContext()
+	ctx, cancel := execContext(parent)
 	defer cancel()
-	stop := context.AfterFunc(parent, cancel)
-	defer stop()
 	var dbaApproval *api.DBAApproval
 	if order.RequiresDBAApproval {
 		dbaApproval = &api.DBAApproval{
@@ -489,7 +431,7 @@ func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *a
 			return err
 		}
 		if len(records) > 0 || order.Status == model.OrderStatusFailed || current.Status == model.OrderStatusFailed || current.Status == model.OrderStatusFinished {
-			if err := checkExecutionRecords(records); err != nil {
+			if err := scheduler.CheckExecutionRecords(records); err != nil {
 				return err
 			}
 		}
@@ -499,17 +441,6 @@ func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *a
 		return nil, fmt.Errorf("工单执行保护失败: %w", err)
 	}
 	return marker, nil
-}
-
-func checkExecutionRecords(records []model.CoreSqlRecord) error {
-	states := make([]string, 0, len(records)*2)
-	for _, r := range records {
-		states = append(states, r.ExecutionState)
-		if r.AttemptState != "" {
-			states = append(states, r.AttemptState)
-		}
-	}
-	return engine.CheckExecutionRetry(states)
 }
 
 func normalizedExecutionState(state string) string {
@@ -628,7 +559,7 @@ func retryExecutionSQL(db *gorm.DB, order *model.CoreSqlOrder, _ bool) (string, 
 	if err := db.Where("work_id =?", order.WorkId).Order("id asc").Find(&records).Error; err != nil {
 		return "", err
 	}
-	if err := checkExecutionRecords(records); err != nil {
+	if err := scheduler.CheckExecutionRecords(records); err != nil {
 		return "", err
 	}
 	return order.SQL, nil

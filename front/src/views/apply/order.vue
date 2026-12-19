@@ -574,7 +574,7 @@
     };
   });
 
-  onBeforeRouteLeave((to, from, next) => {
+  onBeforeRouteLeave((_to, _from, next) => {
     if (editor.value.GetValue() !== '') {
       modal.warning({
         content: t('common.leave'),

@@ -29,7 +29,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/cookieY/yee"
-	"github.com/cookieY/yee/logger"
 	"gorm.io/gorm"
 	"net/http"
 	"strings"
@@ -227,19 +226,6 @@ func insertOrderRelevants(tx *gorm.DB, workId string, relevant model.JSON) error
 		return nil
 	}
 	return tx.Create(&rows).Error
-}
-
-func decodeRelation(sourceId string) []string {
-	var relevant []string
-	r, err := flow.OrderRelation(sourceId)
-	if err != nil {
-		logger.DefaultLogger.Error(err)
-		return []string{}
-	}
-	for _, i := range r {
-		relevant = append(relevant, i.Auditor...)
-	}
-	return relevant
 }
 
 func markDBAApproval(order *model.CoreSqlOrder, dbType int) error {

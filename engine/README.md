@@ -20,10 +20,12 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 - 同一工单中新建表后立即写入该表，可能因审核时对象尚不存在而被原生检查拒绝，应拆为建表与后续变更工单。审核不会为了让后续语句通过而创建模拟对象。
 - SET、USE、动态执行、过程、函数、触发器和事件正文暂不提供完整审核，明确拒绝。MySQL 可执行注释也会被拒绝，需展开为普通 SQL 后提交。普通字符串、注释、PostgreSQL dollar quote 与嵌套块注释按方言处理。
 - PostgreSQL 表/列注释使用同工单的 `COMMENT ON TABLE/COLUMN ... IS ...` 检查；MySQL 使用定义内 COMMENT。保留字检查从目标数据库目录读取。
-- 原先缺少消费者的 9 项规则已补齐，只有废弃的 3 个 OSC 参数删除；当前范围见[规则补齐与参数说明](../docs/engine-refactor/rule-completion-and-postgres-parameters.md)。当前 SQL 规则映射见 [RULES.md](./RULES.md)。
+- 适用范围见[审核规则与 PostgreSQL 参数](../docs/engine-refactor/rule-completion-and-postgres-parameters.md)，字段映射见 [RULES.md](./RULES.md)。
 - Doris 的建表策略保留在 `internal/dorischeck`；MongoDB、Redis 分别使用各自规则包与驱动。
 
 ## 接口
+
+`GET /v1/engines` 返回[公共能力目录](api/engines.go)。主程序的 `GET /api/v2/fetch/engines` 直接读取同版目录，不探测远端实例。目录声明用于展示能力，不替代身份鉴权、资源准入和连接检查。接口版本与读写路径见[调用契约](../src/lib/dbengine/design.md)。
 
 引擎通过 HTTP 提供 `Source`、`Read`、`Check`、`Query`、`Exec`、`OSC`、`MergeAlterTables`，按 mysql / postgres / mongodb / redis / doris 分派，未知类型拒绝。`Source` 负责元数据和连接操作，`Read` 负责实际查询，`OSC` 管理引擎内的 gh-ost。接口、运行边界与新增数据源步骤见[实施指南](../docs/engine-refactor/engine-ownership-implementation.md)。
 
@@ -45,7 +47,7 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 
 ## MySQL 回滚
 
-OSC 使用 `ENGINE_OSC_DSN` 指向独立持久 MySQL 控制库，`ENGINE_OSC_KEY` 为 `openssl rand -hex 32` 生成的密钥；全部引擎副本共用。库需预先创建，账号需该库的 SELECT、INSERT、UPDATE、CREATE、INDEX 权限；引擎初始化自身 `osc_*` 表。保持 InnoDB 提交与备份的持久性，不回退或丢弃任务日志。未配置时拒绝 start；只配置一项、配置错误或密钥不匹配时引擎拒绝启动。元数据库继续使用 MySQL。
+OSC 使用 `ENGINE_OSC_DSN` 指向独立持久 MySQL 控制库，`ENGINE_OSC_KEY` 为 `openssl rand -hex 32` 生成的密钥；全部引擎副本共用。库需预先创建，账号需该库的 SELECT、INSERT、UPDATE、CREATE、INDEX 权限；引擎初始化自身 `osc_*` 表。若治理日志复用 OSC 控制库，账号还需具备上节所列的 DELETE 权限。保持 InnoDB 提交与备份的持久性，不回退或丢弃任务日志。未配置时拒绝 start；只配置一项、配置错误或密钥不匹配时引擎拒绝启动。元数据库继续使用 MySQL。
 
 源端持久切表回执要求 MySQL 8.x / InnoDB。任意副本可读状态或保存取消意图，启动及接管只恢复对账，不重新复制。证据不足保留 unknown 和目标占用。完整状态机与证据清理规则见[实施指南](../docs/engine-refactor/engine-ownership-implementation.md)。
 
@@ -55,7 +57,7 @@ OSC 使用 `ENGINE_OSC_DSN` 指向独立持久 MySQL 控制库，`ENGINE_OSC_KEY
 
 SQL 策略写在 `internal/sqlcheck`，在 `internal/server/rules.go` 中连接现有开关；补充正反用例与方言边界测试。删除库、表等通用策略见 [customrules/README.md](./internal/customrules/README.md)。MongoDB / Redis / Doris 规则清单见 [SELF_RULES.md](./SELF_RULES.md)。
 
-规则全部随引擎编译，不再从外部项目同步。通用 SQL 语法校验依赖目标数据库原生协议；局部 DDL 字段分析不替代数据库执行语义。MySQL TIMESTAMP 默认值检查补充原生 PREPARE 的审核边界，按真实会话设置判定。`go-mysql` 的间接 parser 常量依赖用于 binlog 协议，不承担 SQL 审核解析。
+规则随引擎编译。通用 SQL 语法校验依赖目标数据库原生协议；局部 DDL 字段分析不替代数据库执行语义。MySQL TIMESTAMP 默认值检查补充原生 PREPARE 的审核边界，按真实会话设置判定。`go-mysql` 的间接 parser 常量依赖用于 binlog 协议，不承担 SQL 审核解析。
 
 ## 构建与测试
 

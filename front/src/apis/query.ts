@@ -18,15 +18,6 @@ export interface QueryExpr {
   picker?: RangeValue | string[];
 }
 
-export interface QueryResp {
-  work_id: string;
-  username: string;
-  status: number;
-  real_name: string;
-  date: string;
-  export: number;
-}
-
 export interface QueryPost {
   source_id: string;
   text: string;
@@ -45,13 +36,6 @@ export interface IQueryListResp {
 
 export function checkIsQuery() {
   return request.get<Res<IQueryStatus>>(`${COMMON_URI}/fetch/is_query`);
-}
-
-export function queryList(args: QueryParams, tp: string) {
-  return request.put<Res<IQueryListResp>>(
-    `${COMMON_URI}/audit/query/list?tp=${tp}`,
-    args,
-  );
 }
 
 export function queryPostOrder(args: QueryPost) {

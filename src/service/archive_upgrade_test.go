@@ -106,10 +106,10 @@ func TestArchiveSQLUsesNamedColumns(t *testing.T) {
 	model.UseDB(db)
 	t.Cleanup(func() { model.UseDB(previous) })
 
-	if err := archiveOneOrder("W-SQL-COLUMNS"); err != nil {
+	if err := archiveOneOrder(t.Context(), "W-SQL-COLUMNS"); err != nil {
 		t.Fatal(err)
 	}
-	if got := archiveQueryRecords("2025-01-01 00:00"); got != 1 {
+	if got := archiveQueryRecords(t.Context(), "2025-01-01 00:00"); got != 1 {
 		t.Fatalf("archived query records = %d, want 1", got)
 	}
 

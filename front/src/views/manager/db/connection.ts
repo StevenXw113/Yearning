@@ -85,10 +85,11 @@ export function sourcePayload(
     auth_database,
     ip,
     port,
-    connection: _connection,
-    redis_mode: _deprecatedRedisMode,
     ...common
   } = form as SourceForm & { redis_mode?: unknown };
+  // Only the selected engine may populate connection fields in the payload.
+  delete common.connection;
+  delete common.redis_mode;
   if (kind === 'postgres') {
     return {
       ...common,

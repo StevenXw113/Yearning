@@ -65,3 +65,77 @@ func CatalogFields(ctx context.Context, src *model.CoreDataSource, database, obj
 func PreviewObject(ctx context.Context, src *model.CoreDataSource, request ObjectRequest, actor string, rules *api.AuditRole) (*api.SourceReply, error) {
 	return sourceCall(ctx, src, api.SourceRequest{Operation: api.SourcePreview, Inspect: request, Actor: actor, RuleSet: rules}, nil)
 }
+
+// remoteSource 只负责公共 Source RPC 的参数和结果映射。方言差异由引擎处理，
+// 未注册的类型不嵌入它，仍由 rejected 在本地拒绝请求。
+type remoteSource struct{}
+
+func (remoteSource) TestConnection(ctx context.Context, src *model.CoreDataSource, password string) error {
+	_, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceTest}, &password)
+	return err
+}
+
+func (remoteSource) ListDatabases(ctx context.Context, src *model.CoreDataSource, hideExcluded bool) ([]string, error) {
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceDatabases, HideExcluded: hideExcluded}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Names, nil
+}
+
+func (remoteSource) ListCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]string, error) {
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceCollections, Database: db}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Names, nil
+}
+
+func (remoteSource) QueryTreeDatabases(ctx context.Context, src *model.CoreDataSource) ([]map[string]any, error) {
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceTreeDatabases}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Nodes, nil
+}
+
+func (remoteSource) QueryTreeCollections(ctx context.Context, src *model.CoreDataSource, db string) ([]map[string]any, error) {
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceTreeCollections, Database: db}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Nodes, nil
+}
+
+func (remoteSource) TableFields(ctx context.Context, src *model.CoreDataSource, db, table string) ([]FieldInfo, error) {
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceFields, Database: db, Object: table}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Fields, nil
+}
+
+func (remoteSource) TableIndexes(ctx context.Context, src *model.CoreDataSource, db, table string) ([]IndexInfo, error) {
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceIndexes, Database: db, Object: table}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Indexes, nil
+}
+
+func (remoteSource) Highlight(src *model.CoreDataSource, isField bool, db string) []map[string]string {
+	ctx := context.Background()
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceHighlight, Database: db, IsField: isField}, nil)
+	if err != nil {
+		return nil
+	}
+	return rep.Suggestions
+}
+
+func (remoteSource) InspectObject(ctx context.Context, src *model.CoreDataSource, request ObjectRequest) (*ObjectDetail, error) {
+	rep, err := sourceCall(ctx, src, api.SourceRequest{Operation: api.SourceInspect, Inspect: request}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Detail, nil
+}

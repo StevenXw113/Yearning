@@ -1,7 +1,7 @@
-# Yearning 部署：frontend + yearning(API) + engine + mysql，镜像全部由本仓库源码构建
+# Yearning：从源码构建 frontend、yearning 和 engine，另使用 MySQL 镜像保存平台数据。
 #
 # 首次部署：
-#   cp .env.example .env && vi .env
+#   cp -n .env.example .env && chmod 600 .env && vi .env
 #   docker compose build
 #   docker compose run --rm yearning /opt/Yearning install   # 仅一次，勿写进常驻 command
 #   docker compose up -d
@@ -19,8 +19,7 @@ services:
             - --character-set-server=utf8mb4
             - --collation-server=utf8mb4_general_ci
             - --default-time-zone=+08:00
-            # 8.0 默认 caching_sha2_password，而应用 DSN 未开 allowPublicKeyRetrieval，
-            # 非 TLS 首连会认证失败；让新建账号用 native 插件（8.0 支持，8.4 起移除）
+            # 下列认证参数仅对应本示例选用的 MySQL 8.0 镜像。
             - --default-authentication-plugin=mysql_native_password
         environment:
             MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?.env 中缺少 MYSQL_ROOT_PASSWORD}
@@ -108,7 +107,7 @@ services:
         # volumes:
         #     - ./conf.toml:/opt/conf.toml:ro
         healthcheck:
-            # 无专用健康接口，探活 GET /
+            # 单实例示例检查根路径；主备部署应区分 /livez 存活和 /readyz 就绪。
             test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/ || exit 1"]
             interval: 30s
             timeout: 5s

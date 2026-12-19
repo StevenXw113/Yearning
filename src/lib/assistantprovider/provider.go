@@ -24,14 +24,7 @@ type Error struct {
 	Text string
 }
 
-func (e *Error) Error() string { return e.Text }
-func ErrorCode(err error) int {
-	var e *Error
-	if errors.As(err, &e) {
-		return e.Code
-	}
-	return 6004
-}
+func (e *Error) Error() string            { return e.Text }
 func failure(code int, text string) error { return &Error{Code: code, Text: text} }
 
 type Message struct {

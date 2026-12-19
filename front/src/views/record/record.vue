@@ -38,7 +38,7 @@
 
   const current = ref<string>('order');
 
-  const orderTypeChart = async (id: string, data: any) => {
+  const orderTypeChart = async (data: any) => {
     const { Chart } = await import('@antv/g2');
     const chart = new Chart({
       container: 'g2-container',
@@ -140,7 +140,7 @@
 
   onMounted(async () => {
     const { data } = await getRecordAxis();
-    orderTypeChart('container', data.payload);
+    orderTypeChart(data.payload);
   });
 </script>
 

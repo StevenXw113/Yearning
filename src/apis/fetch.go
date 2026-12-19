@@ -59,9 +59,7 @@ func FetchResourceForPut(y yee.Context) (err error) {
 		return fetch.FetchSQLTest(y)
 	case "merge":
 		return fetch.FetchMergeDDL(y)
-	case "advisor":
-		return assistant.LegacyUnavailable(y)
-	case "text2sql":
+	case "advisor", "text2sql":
 		return assistant.LegacyUnavailable(y)
 	}
 	return y.JSON(http.StatusOK, "Illegal")

@@ -1,94 +1,26 @@
-<div align="center">
+# Yearning
 
-<h1 style="border-bottom: none">
-    <b><a href="https://next.yearning.io">Yearning</a></b><br />
-</h1>
-</div>
+简体中文 · [English](README.md) · [文档导航](docs/README.md)
 
-一个强大且本地部署的平台，专为数据库管理员（DBA）和开发人员设计，提供无缝的SQL检测和查询审计。专注于隐私和效率，为 MySQL、PostgreSQL、MongoDB、Redis、Doris 多类数据源提供直观且安全的审计环境。
+Yearning 是可自托管的数据库变更审批与查询审计平台。开发者可以申请查询、提交变更并跟踪执行结果；审批人和 DBA 可以查看规则命中、复核高危操作并追溯执行记录。
 
----
-[![OSCS 状态](https://www.oscs1024.com/platform/badge/cookieY/Yearning.svg?size=small)](https://www.murphysec.com/dr/nDuoncnUbuFMdrZsh7)
-![平台支持](https://img.shields.io/badge/-x86_x64%20ARM%20Supports%20%E2%86%92-rgb(84,56,255)?style=flat-square&logoColor=white&logo=linux)
-[![][github-license-shield]][github-license-link]
-![GitHub 顶级语言](https://img.shields.io/github/languages/top/cookieY/Yearning?color=369eff&label=golang&labelColor=black&logo=golang&logoColor=white&style=flat-square)
-[![][github-forks-shield]][github-forks-link]
-[![][github-stars-shield]][github-stars-link]
-[![下载次数](https://img.shields.io/github/downloads/cookieY/Yearning/total?labelColor=black&logo=download&logoColor=white&style=flat-square)](https://github.com/cookieY/Yearning/releases/latest)
+## 一次变更如何执行
 
+1. **前端**根据数据源能力展示可用的查询、对象和变更入口。MySQL、PostgreSQL、MongoDB、Redis、Doris 的语法、拓扑与恢复能力不同，详见[用户指南](docs/USER_GUIDE.md)。
+2. **Yearning 主程序**校验权限和审批流程，把工单、执行队列及审计证据写入平台 MySQL。需要 DBA 特批的操作还须通过普通规则与流程审批。
+3. **独立引擎**连接业务数据源，读取元数据、审核语句、执行查询和变更。主程序在派发前复核工单；执行结果不确定时不自动重放，须先核对目标库。恢复候选不等于已经回滚。
 
-[英文](README.md) | 简体中文
+[AI 助手](docs/assistant-implementation.md)使用本地知识库回答平台问题。配置模型服务后可生成受控草稿或提供优化建议。助手不自动执行语句；确认变更草稿后仍须人工审批和执行。
 
-## 文档入口
+## 部署与开发
 
-- [文档导航与维护规范](docs/README.md)：使用、开发、部署、规则和设计方案的统一入口。
-- [待验证问题与待实施事项](docs/PENDING_VALIDATION.md)：当前证据、剩余缺口和验收标准。
-- [用户指南](docs/USER_GUIDE.md) / [DBA 特批](docs/engine-refactor/dba-approval.md)：连接配置、普通审核级别与高危操作审批。
-- [本地开发](docs/DEVELOPMENT.md) / [Docker 部署](docs/DEPLOY_DOCKER.md) / [Linux 部署](docs/DEPLOY_LINUX.md) / [Kubernetes 部署](docs/DEPLOY_K8S.md)。
+从同一版本构建前端、主程序和引擎。准备平台 MySQL，保存稳定的随机 `SecretKey`，确保主程序与引擎的地址和认证配置匹配。仅首次安装到空库时执行 `install`；升级前备份数据库和密钥，持锁主程序启动时自动升级表结构。
 
+- [Docker Compose](docs/DEPLOY_DOCKER.md) · [Linux / systemd](docs/DEPLOY_LINUX.md) · [Kubernetes](docs/DEPLOY_K8S.md)
+- [架构与调用关系](docs/engine-refactor/README.md) · [本地开发与测试](docs/DEVELOPMENT.md) · [可观测性](docs/OBSERVABILITY.md) · [OIDC 登录](docs/SSO_OIDC.md)
 
-非 MySQL 旧连接配置需要重新填写。PostgreSQL 的连接 database 与工单 schema 分开配置；MongoDB / Redis 使用各自连接与规则命名空间。详细字段、升级要求及恢复边界见[用户指南](docs/USER_GUIDE.md)。
+主程序默认单实例。可选单主多备模式只允许持锁主实例接收业务流量，不支持多主写入。真实环境切换的验证范围见[待验证清单](docs/PENDING_VALIDATION.md)。
 
-## ✨ 功能
+## 许可证
 
-- **多数据源支持**：支持 MySQL、PostgreSQL、MongoDB、Redis、Doris 的审计与执行，具体变更与查询能力按引擎区分。MySQL 可生成回滚 SQL；MongoDB / Redis 恢复计划仅是人工核对候选，不保证事务性或并发安全恢复。
-
-- **AI 助手**：我们的AI助手提供实时SQL优化建议，提升SQL性能。同时支持文本到SQL的转换，允许用户输入自然语言并接收优化后的SQL语句。
-  
-- **SQL 审计**：创建具有审批工作流和自动语法检查的SQL审计工单。验证SQL语句的正确性、安全性和合规性。历史记录保留执行结果与影响数量；恢复能力取决于引擎和操作，生成计划不代表数据已经还原。
-
-- **查询审计**：审计用户查询，限制数据源和数据库，并匿名化敏感字段。查询记录被保存以供将来参考。
-
-- **检查规则**：我们的自动语法检查器支持多种检查规则，适用于大多数自动检查场景。
-
-- **隐私保护**：Yearning是一个本地部署的开源解决方案，确保您的数据库和SQL语句的安全。它包括加密机制以保护敏感数据，即使在未经授权的访问情况下也能确保数据安全。
-
-- **RBAC（基于角色的访问控制）**：创建和管理具有特定权限的角色，根据用户角色限制对查询工单、审计功能和其他敏感操作的访问。
-
-## ⚙️ 安装
-
-本仓库版本由主应用、独立审核引擎和前端组成，使用仓库源码构建并按同一版本部署。`conf.toml` 从 `conf.toml.template` 复制，填写元数据库、随机主密钥，并将 `RpcAddr` 与引擎监听地址对齐。
-
-- [Docker 部署](docs/DEPLOY_DOCKER.md)：通过 Compose 构建并启动前端、主应用、引擎和元数据库。
-- [Linux 二进制部署](docs/DEPLOY_LINUX.md)：构建前端及两个 Go 程序，使用 systemd 管理。
-- [本地开发](docs/DEVELOPMENT.md)：Windows / Linux 开发配置、构建和测试。
-- [企业 SSO 登录](docs/SSO_OIDC.md)：接入 Keycloak、Microsoft Entra ID 等通用 OIDC 认证平台。
-
-仅首次安装时执行数据库初始化。升级前备份元数据库和密钥，按部署指南替换程序并核对健康状态；公开发行镜像不保证包含本仓库当前改动。
-
-## 🤖 AI 助手
-
-我们的AI助手利用大型语言模型提供SQL优化建议和文本到SQL的转换。无论是使用默认还是自定义提示词，AI助手都能通过优化语句和将自然语言输入转换为SQL查询来提升SQL性能。
-
-![文本到SQL](img/text2sql.jpg)
-
-## 🔖 自动SQL检查器
-
-自动SQL检查器根据预定义的规则和语法评估SQL语句。确保语句符合特定的编码标准、最佳实践和安全要求，提供了强大的验证层。
-
-![SQL 审计](img/audit.png)
-
-## 💡 SQL 语法高亮和自动补全
-
-通过SQL语法高亮和自动补全功能提高查询编写效率。这些功能帮助用户在视觉上区分SQL查询的不同部分，如关键字、表名、列名和运算符，使阅读和理解查询结构变得更容易。
-
-![SQL 查询](img/query.png)
-
-## ⏺️ 订单/查询记录
-
-我们的平台支持对用户订单和查询语句的审计。该功能允许您跟踪和记录所有查询操作，包括数据源、数据库和敏感字段的处理，确保查询操作符合规定并提供查询历史的可追溯性。
-
-![订单/查询记录](img/record.png)
-
-通过关注这些关键功能，Yearning提升了用户体验，优化了SQL性能，并确保数据库操作的强大合规性和可追溯性。
-
-
-## 📋 许可证
-
-Yearning 采用 AGPL 许可证。详情请参阅 [LICENSE](LICENSE)。
-
-2024 © Henry Yee
-
----
-
-通过 Yearning，体验流畅、安全且高效的SQL审计和优化方法。
+[AGPL](LICENSE) · 2024 © Henry Yee

@@ -61,11 +61,10 @@ var (
 const marker = "FT-"
 
 var (
-	metaDB  *sql.DB
-	target  *sql.DB
-	fails   []string
-	pass    int
-	skipped int
+	metaDB *sql.DB
+	target *sql.DB
+	fails  []string
+	pass   int
 )
 
 func check(id, name string, ok bool, detail string) {
@@ -76,12 +75,6 @@ func check(id, name string, ok bool, detail string) {
 	}
 	fails = append(fails, strings.TrimSpace(id+" "+name+" "+detail))
 	fmt.Printf("%-8s %-44s FAIL %s\n", id, name, detail)
-}
-
-// skip 用于「依赖外部环境、当前不可用」的用例，不计入失败
-func skip(id, name, detail string) {
-	skipped++
-	fmt.Printf("%-8s %-44s SKIP %s\n", id, name, detail)
 }
 
 func fatal(msg string) {
@@ -753,7 +746,7 @@ func main() {
 	check("T8.5", "状态混合的项目里子工单仍严格按 -1、-2、-3… 排列",
 		len(gotSeq) == 3 && seqOK, fmt.Sprintf("batch=%s 序号=%v", sortBid, gotSeq))
 
-	fmt.Printf("\n=== 汇总：用例 %d，PASS %d，SKIP %d，FAIL %d ===\n", pass+skipped+len(fails), pass, skipped, len(fails))
+	fmt.Printf("\n=== 汇总：用例 %d，PASS %d，FAIL %d ===\n", pass+len(fails), pass, len(fails))
 	fmt.Printf("测试数据保留（工单文本前缀 %q），可在界面上核对；配置类改动已还原。\n", marker)
 	for _, f := range fails {
 		fmt.Println("  FAIL", f)

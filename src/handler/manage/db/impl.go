@@ -169,13 +169,6 @@ func SuperCreateSource(source *model.CoreDataSource) common.Resp {
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.DB_SAVE_SUCCESS))
 }
 
-func SuperTestDBConnect(source *model.CoreDataSource) common.Resp {
-	if err := ConnTest(source); err != nil {
-		return common.ERR_COMMON_MESSAGE(connectionTestError(err, source))
-	}
-	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.CONN_TEST_SUCCESS))
-}
-
 // grantSourceToAllGroups 把新数据源按读写属性追加进所有已有权限组。
 // IsQuery 语义（与 SuperEditSource 的清理逻辑一致）：0 = 可变更（ddl/dml）、
 // 1 = 只读（query）、2 = 读写（三者都给）。组里已存在则跳过，不重复添加。

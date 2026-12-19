@@ -536,31 +536,6 @@ func documentIDs(cmd bson.D) []interface{} {
 	return ids
 }
 
-// indexNames 取 createIndexes 里声明的索引名
-func indexNames(cmd bson.D) []string {
-	v, ok := executionField(cmd, "indexes")
-	if !ok {
-		return nil
-	}
-	arr, ok := toArray(v)
-	if !ok {
-		return nil
-	}
-	var names []string
-	for _, item := range arr {
-		idx, ok := toDoc(item)
-		if !ok {
-			continue
-		}
-		if n, ok := executionField(idx, "name"); ok {
-			if s, ok := n.(string); ok {
-				names = append(names, s)
-			}
-		}
-	}
-	return names
-}
-
 // affected 从命令响应里取影响行数。
 // 不同命令/版本的 n 形态不一：数字（{n:3}）或文档（{n:{inserted:2}}），两种都认。
 func affected(name string, raw bson.M) int64 {

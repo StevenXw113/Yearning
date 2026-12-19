@@ -1,12 +1,12 @@
 # 主程序与数据源引擎契约
 
-状态：现行调用契约。更新日期：2026-12-11。详细接入步骤见[实施与扩展指南](../../../docs/engine-refactor/engine-ownership-implementation.md)，未关闭事项统一见[待验证清单](../../../docs/PENDING_VALIDATION.md)。平台元数据数据库继续使用 MySQL。
+状态：现行调用契约。更新日期：2026-12-19。详细接入步骤见[实施与扩展指南](../../../docs/engine-refactor/engine-ownership-implementation.md)，未关闭事项统一见[待验证清单](../../../docs/PENDING_VALIDATION.md)。平台元数据数据库继续使用 MySQL。
 
 ## 职责
 
 主程序管理身份、权限、审批、工单、规则加载、调度、执行证据、结果持久化和通知。主程序从元数据库重新加载数据源，解密口令，构造服务端请求；不能使用浏览器传来的连接参数替换持久化配置。
 
-引擎管理业务数据源连接、TLS、会话、元数据、补全、查询预检、实际取数、变更执行及恢复产物。连接仅存在于引擎操作期间。主程序的 `lib/dbengine` 是业务策略与远程访问门面；其中五种适配器的元数据、连接探活、对象检查、补全方法统一调用 `sourceCall`。
+引擎管理业务数据源连接、TLS、会话、元数据、补全、查询预检、实际取数、变更执行及恢复产物。SQL 连接池由引擎按[资源预算](../../../docs/engine-refactor/concurrency-design.md)缓存和复用；请求结束不代表物理连接已关闭。主程序的 `lib/dbengine` 是业务策略与远程访问门面；其中五种适配器通过 `remoteSource` 共用元数据、连接探活、对象检查与补全转发。注册表保留组合接口 `Engine`，调用方按职责使用 `MetadataReader`、`RuleConverter`、`ChangeValidator` 等能力。对象页签、在线变更和执行计划展示字段以 `engine/api.EngineDescriptor` 为准，更新字段后执行 `go generate ./tools/contracts`。
 
 ## 调用路径
 
@@ -21,13 +21,16 @@ flowchart LR
 
 | 用途 | 契约 | 说明 |
 | --- | --- | --- |
+| 能力目录 | `GET /v1/engines` | 主程序的 `GET /api/v2/fetch/engines` 经 JWT 鉴权后返回同版 `api.Engines()`，不是对远端引擎的健康检查 |
+| 查询预检 | `POST /v1/query` | 检查与准备查询，不返回业务行 |
+| 合并 ALTER | `POST /v1/merge-alter-tables` | 合并语句，不执行变更 |
 | 探活、元数据、补全、对象信息 | `SourceRequest` / `SourceReply`，`/v1/source` | 五种数据源共用操作枚举与 DTO |
 | 实际只读查询 | `ReadRequest` / `ReadReply`，`/v1/read` | 引擎先审核，再执行受预算限制的读取 |
 | 提交及执行前审核 | `CheckRequest` / `CheckReply`，`/v1/check` | 沿用公共审核接口与规则结果 |
 | 原生变更 | `ExecRequest` / `ExecReply`，`/v1/exec` | 保留既有执行证据、事务与恢复语义 |
 | MySQL 在线 DDL | `OSCRequest` / `OSCReply`，`/v1/osc` | 主程序保存证据并轮询；引擎运行 gh-ost |
 
-新增 Source、Read、OSC 请求必须携带 `DataSourceContractVersion=1`。旧 `/v1/query` 只保留预检语义，不作为实际取数接口。新接口没有本地连接回退，也不会在传输失败后自动重放。
+除能力目录使用 GET 外，表中引擎操作均为 POST。Source、Read、OSC 请求必须携带 `version=1`（`DataSourceContractVersion`）。没有本地连接回退，传输失败不自动重放。
 
 ## 查询与授权
 
@@ -45,11 +48,11 @@ Redis 对象预览由引擎生成受限命令，通过同一个 Read 审核取�
 
 `not_started` 才表示确认没有开始。已派发、响应丢失、引擎重启或迁移失败而无法确认时保留 `unknown`，主程序禁止自动重放。平台元数据库更新失败仍按结果无法确认处理，不降级为成功。
 
-五种适配器统一声明 `RetryByEvidence`：派发前提交持久保护记录，结果和成功审计事务落库。全部命令和尝试均为 `not_started` 才可重试完整命令。MySQL 不再按 SQL 文本推算剩余语句；历史记录缺少执行证据时需要人工核对并另行提单。
+五种适配器统一声明 `RetryByEvidence`：派发前提交持久保护记录，结果和成功审计事务落库。全部命令和尝试均为 `not_started` 才可重试完整命令。MySQL 不能按 SQL 文本推算剩余语句；历史记录缺少执行证据时需要人工核对并另行提单。
 
 ## 实现边界
 
-主程序内的原生查询 runner、连接 helper、对象查询 helper 和嵌入式 gh-ost 实现已删除，相关原生行为测试移入引擎模块。`TestHostDoesNotImportBusinessDatasourceClients` 检查主程序生产代码的依赖边界，禁止重新引入原生业务数据源客户端。共享策略只做输入和风险分类；实际连接、查询及变更统一由引擎执行。
+原生连接、SQL 会话、对象查询和 gh-ost 的实现与测试位于引擎模块。`TestHostDoesNotImportBusinessDatasourceClients` 检查主程序生产代码的依赖边界，禁止重新引入原生业务数据源客户端。共享策略只做输入和风险分类；实际连接、查询及变更统一由引擎执行。
 
 ## 扩展约束
 

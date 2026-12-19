@@ -181,61 +181,6 @@ func emptyFilter(cmd bson.D) bool {
 	return false
 }
 
-// filtersOf 取出一条改删命令里所有的查询条件（用于抓前镜像）
-func filtersOf(cmd bson.D) []bson.D {
-	name := CommandName(cmd)
-	var out []bson.D
-
-	collect := func(field string) bool {
-		v, ok := lookup(cmd, field)
-		if !ok {
-			return false
-		}
-		arr, ok := toArray(v)
-		if !ok {
-			return false
-		}
-		for _, item := range arr {
-			clause, ok := toDoc(item)
-			if !ok {
-				continue
-			}
-			if q, ok := lookup(clause, "q"); ok {
-				if d, ok := toDoc(q); ok {
-					out = append(out, d)
-				}
-			}
-		}
-		return true
-	}
-
-	switch name {
-	case "update":
-		if !collect("updates") {
-			if q, ok := lookup(cmd, "q"); ok {
-				if d, ok := toDoc(q); ok {
-					out = append(out, d)
-				}
-			}
-		}
-	case "delete":
-		if !collect("deletes") {
-			if q, ok := lookup(cmd, "q"); ok {
-				if d, ok := toDoc(q); ok {
-					out = append(out, d)
-				}
-			}
-		}
-	case "findandmodify":
-		if q, ok := lookup(cmd, "query"); ok {
-			if d, ok := toDoc(q); ok {
-				out = append(out, d)
-			}
-		}
-	}
-	return out
-}
-
 // ---------- bson 小工具 ----------
 
 func lookup(d bson.D, key string) (interface{}, bool) {

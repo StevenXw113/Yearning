@@ -1,6 +1,6 @@
 # 助手知识库与数据源覆盖
 
-状态：现行知识与能力说明。更新日期：2026-12-10。指南和代码随同一版本发布，来源版本使用后端 Version。
+[助手使用与接口](assistant-implementation.md) · 指南和代码随同一版本发布，来源版本使用后端 Version。
 
 ## 平台知识
 
@@ -11,7 +11,7 @@
 | 查询 | 申请、导出、过期、脱敏、隐藏结果 | front/src/views/apply、src/handler/personal、src/lib/dbengine |
 | 工单 | 提交、批量、示例 SQL、DBA 修订、审批、失败、未知结果、恢复候选、高危特批、审计 | src/handler/personal、src/handler/order、engine/dba |
 | 迁移 | Go 内嵌 gh-ost 的 MySQL 单表 ALTER、进度及重试限制 | engine/internal/third_party/gh-ost、engine/internal/osc、src/lib |
-| 管理 | 用户、权限组、流程、五类数据源、规则、自动任务、公告、通知、品牌 | front/src/views/manager、src/handler/manager |
+| 管理 | 用户、权限组、流程、五类数据源、规则、自动任务、公告、通知、品牌 | front/src/views/manager、src/handler/manage |
 | 个人 | 资料、密码、主题、MFA | front/src/views/home |
 | AI | Provider、双轨、预算、计价、对账、会话、生成、优化、工单、安全、404 | src/handler/assistant、src/lib/assistantprovider |
 | 报错 | 6001–6007、1012、2010，2001/2008/5555 的保守排查 | 对应处理器；没有确定映射时不编造原因 |
@@ -30,16 +30,14 @@
 
 PostgreSQL 暂不接受多表、别名、CTE、子查询、窗口、任意函数、类型转换或任意 DDL。MongoDB 不接受聚合、跨集合、脚本、账号管理或删除库/集合。Redis 禁用无明确目标键的实例命令、脚本、事务、代理写入及集群多键写入；其他命令仍受既有解析器约束。长键超过工单现有 50 字符目标字段限制时不能提单，需要人工通过平台原有入口处理。
 
-PostgreSQL 使用 `github.com/wasilibs/go-pgquery` 的原生解析/反解析能力，无需目标库做语法探测。新增三类原生链路仅把匿名结构交给模型，模型只返回固定 statement_1 引用与白名单建议码；服务端再由已校验的不可变语法树生成草稿。优化提供受控原因码和待验证项，不允许模型自由改写后直接拼回文本。为保持此边界，这三类引擎在 san 轨道也继续匿名化。
+PostgreSQL 使用 `github.com/wasilibs/go-pgquery` 的原生解析/反解析能力，无需目标库做语法探测。PostgreSQL、MongoDB、Redis 三类原生链路仅把匿名结构交给模型，模型只返回固定 statement_1 引用与白名单建议码；服务端再由已校验的不可变语法树生成草稿。优化提供受控原因码和待验证项，不允许模型自由改写后直接拼回文本。为保持此边界，这三类引擎在 san 轨道也继续匿名化。
 
 所有引擎都先鉴权，再读受控元数据。不会自动执行 SELECT、EXPLAIN 或变更命令，也不抽样业务行。MongoDB 现有通用字段探测含文档抽样，助手明确使用独立 catalog 读取路径，禁止复用抽样接口。
 
-只读数据源未绑定审批流程时仍可生成查询草稿；变更草稿需要有效审批流程。已登记的真实数据源继续保留。
+只读数据源未绑定审批流程时仍可生成查询草稿；变更草稿需要有效审批流程。
 
 编辑与提交草稿时按实际引擎再次校验操作权限、语法、元数据摘要及流程摘要；引擎变化使草稿失效。读操作不能创建变更工单。提交继续使用现有人工审批、特批与人工执行流程，没有独立 AI 预审。
 
 ## 维护
 
 修改页面路由、错误码、权限、字段配额、Provider 行为或数据源能力时，同时维护文章与本表。指南描述必须有当前源码依据，避免把规划中的功能写成已上线。
-
-真实模型链路的现有证据、验证步骤与关闭条件统一见[待验证清单 PV-006](PENDING_VALIDATION.md)。

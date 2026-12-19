@@ -1,6 +1,6 @@
 # 真实拓扑切换验证
 
-此入口在 Linux Docker 主机新建 `yearning-topology-validation` 隔离项目，顺序验证四种源。既有数据源、平台元数据库配置及工单不参与拓扑调整。Kubernetes 相关场景按要求跳过。
+此入口在 Linux Docker 主机新建 `yearning-topology-validation` 隔离项目，顺序验证四种源。既有数据源、平台元数据库配置及工单不参与拓扑调整。该环境不覆盖 Kubernetes 主备切换。
 
 | 引擎 | 隔离拓扑及故障 |
 | --- | --- |
@@ -29,7 +29,7 @@ Doris 默认每个 BE 的容器限额为 1792 MiB、原生内存检查限额为 
 `--credentials` 指向现有专用 `docker/source-validation` 环境目录，其中 `prepare.py` 从受保护配置读取独立元数据库账号；该 MySQL 固定监听 `127.0.0.1:13306`。凭据不作为命令行参数传入。每次新建 `topology_meta_<随机编号>` 库并自动删除。
 
 ```sh
-export YEARNING_TOPOLOGY_ROOT=/home/ubuntu/yearning-topology-validation
+export YEARNING_TOPOLOGY_ROOT=/absolute/path/yearning-topology-validation
 python3 run.py run \
   --engine /absolute/path/topology-engine \
   --tests /absolute/path/topology-audit.test \

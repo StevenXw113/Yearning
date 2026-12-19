@@ -7,8 +7,8 @@ import (
 
 	"Yearning-go/src/model"
 
+	"context"
 	"github.com/cookieY/yee/logger"
-	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -48,28 +48,19 @@ var archiveOrderTables = []struct {
 	{"core_workflow_details", "core_workflow_details_archive", &model.CoreWorkflowDetail{}},
 }
 
-// cronTabArchive 每日 03:30 执行归档（避开 TotalTickets 的 02:15）。
-func cronTabArchive() {
-	crontab := cron.New()
-	if _, err := crontab.AddFunc("30 3 * * *", func() {
-		_, _ = RunArchiveOnce()
-	}); err != nil {
-		logger.DefaultLogger.Error(err)
-		return
-	}
-	crontab.Start()
-}
-
 // RunArchiveOnce 执行一轮归档，返回归档的工单数与查询日志行数。导出供测试。
 func RunArchiveOnce() (orders int, queryRecords int64) {
+	return runArchiveOnce(context.Background())
+}
+func runArchiveOnce(ctx context.Context) (orders int, queryRecords int64) {
 	days := model.C.General.ArchiveDays
 	if days <= 0 {
 		return 0, 0
 	}
 	cutoff := time.Now().AddDate(0, 0, -days).Format("2006-01-02 15:04")
 
-	orders = archiveOrders(cutoff)
-	queryRecords = archiveQueryRecords(cutoff)
+	orders = archiveOrders(ctx, cutoff)
+	queryRecords = archiveQueryRecords(ctx, cutoff)
 	if orders > 0 || queryRecords > 0 {
 		logger.DefaultLogger.Infof("归档完成：工单 %d 单（含明细），查询日志 %d 行（阈值 %d 天）", orders, queryRecords, days)
 	}
@@ -77,10 +68,10 @@ func RunArchiveOnce() (orders int, queryRecords int64) {
 }
 
 // archiveOrders 归档终态工单及其全部明细，返回本轮归档的单数。
-func archiveOrders(cutoff string) int {
+func archiveOrders(ctx context.Context, cutoff string) int {
 	// 终态白名单（model.OrderTerminalStatuses：驳回/完成/失败/撤销）
 	var ids []string
-	model.DB().Model(&model.CoreSqlOrder{}).
+	model.DB().WithContext(ctx).Model(&model.CoreSqlOrder{}).
 		Where("`status` IN ? AND `date` <= ?", model.OrderTerminalStatuses, cutoff).
 		Where("queue_state NOT IN ?", []string{"queued", "claimed", "running", "unknown", "cancelling"}).
 		Order("id asc").Limit(archiveBatchLimit).
@@ -91,7 +82,10 @@ func archiveOrders(cutoff string) int {
 
 	moved := 0
 	for _, wid := range ids {
-		if err := archiveOneOrder(wid); err != nil {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := archiveOneOrder(ctx, wid); err != nil {
 			logger.DefaultLogger.Errorf("归档工单 %s 失败（跳过，下轮重试）: %v", wid, err)
 			continue
 		}
@@ -116,8 +110,8 @@ func archiveColumnList(db *gorm.DB, row any) (string, error) {
 
 // archiveOneOrder 单工单归档：五表 insert-ignore-select + delete 同一事务。
 // 任一步失败整体回滚——要么全在原表、要么全部收进归档表。
-func archiveOneOrder(workId string) error {
-	return model.DB().Transaction(func(tx *gorm.DB) error {
+func archiveOneOrder(ctx context.Context, workId string) error {
+	return model.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, t := range archiveOrderTables {
 			columns, err := archiveColumnList(tx, t.row)
 			if err != nil {
@@ -138,16 +132,16 @@ func archiveOneOrder(workId string) error {
 
 // archiveQueryRecords 归档过期查询审计日志（与工单无关的独立日志表）。
 // 锁定同一批 ID，在事务内复制、删除；旧版本留下的重复记录也会清理。
-func archiveQueryRecords(cutoff string) int64 {
-	columns, err := archiveColumnList(model.DB(), &model.CoreQueryRecord{})
+func archiveQueryRecords(ctx context.Context, cutoff string) int64 {
+	columns, err := archiveColumnList(model.DB().WithContext(ctx), &model.CoreQueryRecord{})
 	if err != nil {
 		logger.DefaultLogger.Errorf("归档查询日志列清单失败: %v", err)
 		return 0
 	}
 	var total int64
-	for i := 0; i < 1000; i++ { // 硬上限防意外死循环（1000 批 = 500 万行/天，足够）
+	for i := 0; i < 1000 && ctx.Err() == nil; i++ { // 硬上限防意外死循环（1000 批 = 500 万行/天，足够）
 		var moved int64
-		err := model.DB().Transaction(func(tx *gorm.DB) error {
+		err := model.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var ids []uint
 			if err := tx.Model(&model.CoreQueryRecord{}).Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("`time` <= ?", cutoff).Order("id").Limit(archiveQueryBatch).Pluck("id", &ids).Error; err != nil {

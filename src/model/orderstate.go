@@ -2,8 +2,8 @@ package model
 
 // 工单状态机常量（core_sql_orders.status）。
 //
-// 与前端 front/src/types/index.ts 的 OrderState 枚举一一对应，契约由
-// src/archguard 的测试锁死：改这里（或前端）必须同步另一端。
+// 与前端 front/src/types/contracts.generated.ts 的 OrderState 枚举一一对应，契约由
+// src/archguard 的测试锁死：改动后运行 go generate ./tools/contracts。
 // 放在 model 包（最底层）：audit → flow 已有依赖，常量放 audit 会让
 // flow 反向引用成环；所有按状态操作工单的包统一引用此处，禁止裸值。
 const (

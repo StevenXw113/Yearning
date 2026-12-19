@@ -83,15 +83,6 @@ func importsOf(t *testing.T, path string) []string {
 	return out
 }
 
-func mustRel(t *testing.T, base, target string) string {
-	t.Helper()
-	rel, err := filepath.Rel(base, target)
-	if err != nil {
-		t.Fatalf("计算相对路径失败: %v", err)
-	}
-	return rel
-}
-
 func TestNoVendoredAuditEngine(t *testing.T) {
 	root := moduleRoot(t)
 	if _, err := os.Stat(filepath.Join(root, "internal", "bytebase")); !os.IsNotExist(err) {

@@ -51,12 +51,3 @@ func RuleID(legacy string) string {
 	}
 	return ids[0]
 }
-
-// KnownLegacyRules 返回已声明稳定 ID 的规则名，供规则清单与回归测试使用。
-func KnownLegacyRules() []string {
-	out := make([]string, 0, len(legacyRuleIDs))
-	for name := range legacyRuleIDs {
-		out = append(out, name)
-	}
-	return out
-}

@@ -242,23 +242,6 @@ func decodePost(cmd *redis.Cmd, keys []string) ([]PostImage, error) {
 	return post, nil
 }
 
-// ExecuteQuery 执行一条只读命令，返回原始结果（供查询页使用）。
-// 走同一套硬保底校验：查询页出现写命令在这里就被挡住。
-func ExecuteQuery(ctx context.Context, client redis.UniversalClient, line string) (interface{}, error) {
-	command, err := rediscommand.Parse(line)
-	if err != nil {
-		return nil, err
-	}
-	if command.Kind != rediscommand.KindQuery {
-		return nil, errors.New("查询页只能执行只读命令，变更请到工单申请页提交")
-	}
-	iface := make([]interface{}, 0, len(command.Args))
-	for _, a := range command.Args {
-		iface = append(iface, a)
-	}
-	return client.Do(ctx, iface...).Result()
-}
-
 // clientDB rejects retrying clients before any write. Options are checked after
 // go-redis initialization: standalone MaxRetries:-1 is normalized to zero.
 func clientDB(client redis.UniversalClient, keys []string, writing bool) (int, error) {

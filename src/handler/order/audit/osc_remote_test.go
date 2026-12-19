@@ -4,6 +4,7 @@ import (
 	"Yearning-go/src/model"
 	"context"
 	"engine/api"
+	"engine/governance"
 	"errors"
 	"strings"
 	"testing"
@@ -81,5 +82,25 @@ func TestRemoteOSCStatusDoesNotTransmitCredentials(t *testing.T) {
 	}
 	if job.request.Execution == nil {
 		t.Fatal("status mutated the job's original request")
+	}
+}
+
+func TestRemoteOSCShutdownPreservesEvidenceWithoutRemoteCancel(t *testing.T) {
+	store := executionHarness(t, 0, nil)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	previous := orders
+	orders = newRuntime(ctx, governance.Defaults())
+	t.Cleanup(func() { orders = previous })
+	job := &remoteOSCJob{request: &api.OSCRequest{JobID: store.order.WorkId}, client: oscRPC(func(ctx context.Context, r *api.OSCRequest) (*api.OSCReply, error) {
+		if r.Operation != "start" {
+			t.Fatalf("unexpected operation %s", r.Operation)
+		}
+		stop()
+		return &api.OSCReply{Ok: true, State: "running"}, nil
+	})}
+	err := runRemoteOSC(&store.order, "tester", job)
+	if !errors.Is(err, context.Canceled) || len(store.records) != 1 || store.records[0].AttemptState != "unknown" {
+		t.Fatalf("lost evidence on shutdown: %v", err)
 	}
 }

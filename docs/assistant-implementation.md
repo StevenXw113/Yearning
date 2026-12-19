@@ -1,11 +1,11 @@
 # 数据库 AI 助手实施说明
 
-状态：现行实施说明。更新日期：2026-12-10。包含平台咨询、SQL 生成和 SQL 优化。用户确认草稿后进入现有工单系统，继续人工审批和人工执行。
+平台咨询使用本地知识库。SQL 生成和优化提供受控草稿，用户确认变更后进入现有工单系统，继续人工审批和人工执行。
 
 ## 入口与界面
 
 - 工作台右下角 `dots-02` 悬浮入口，独立页 `/assistant`；旧 `/advisor/ai` 跳转到助手。
-- 按参考图采用紧凑标题、三项任务页签、居中空状态和固定底部输入区。浮层目标尺寸 540 × 720，随视口缩小。
+- 页签区分平台咨询、SQL 生成和 SQL 优化。
 - 数据源、表结构、字段值及手工执行计划按需展开；支持历史会话、新建、删除、`/clear`、停止、草稿编辑与确认提单。
 - Provider：`/admin/review-engine/providers`；预算：`/admin/review-engine/ai-budget`。服务端校验管理员权限，旧设置页提供迁移入口。
 
@@ -19,7 +19,7 @@
 | 手工 EXPLAIN | MySQL 表格（Tab/竖线分隔）和 JSON 中的受控访问类型、索引、估算统计 | 只处理用户粘贴内容；不运行 EXPLAIN，无法安全解析的文本不发送模型 |
 | 工单衔接 | 草稿编辑产生不可变新版本，确认后事务幂等创建真实工单及详情链接 | SELECT 不提交变更工单；助手创建的工单固定人工执行，禁止定时或自动执行 |
 
-当前能力已扩展至 MySQL、PostgreSQL、Doris、MongoDB、Redis。引擎各有受控语法范围，PostgreSQL、MongoDB、Redis 的优化保留原句并给出静态建议；MongoDB、Redis 使用原生命令。详细能力矩阵、安全路径与限制见 [知识库与数据源覆盖](assistant-knowledge.md)。
+各数据源的语法、元数据与优化限制见[知识库与数据源覆盖](assistant-knowledge.md)。
 
 ## 隐私与安全链路
 
@@ -40,7 +40,7 @@
 - 预算按配置时区每日核算，币种支持 CNY/USD，使用整数微货币单位和配置汇率。已发生用量后不能切换结算币种或预算时区以重置限额。
 - 调用前原子预留，按 Provider 用量结算；超时、停止或用量缺失时保留待核算预留，管理员可以经影响确认并填写原因后对账。
 - 默认预算 100 CNY/日，80% 告警，强制阻断默认关闭；开启需要确认影响范围。达到强制上限后新模型调用返回 `2010 AI_DAILY_BUDGET_EXHAUSTED`，已有工单继续正常审批。
-- 旧 `/api/v2/chat`、advisor、text2sql 外发入口已关闭，防止绕过隐私和预算链路。旧 AI 配置不自动启用为新 Provider，历史配置不在本次迁移中删除；旧设置接口不再接受新 API Key。
+- 兼容边界：旧 `/api/v2/chat`、advisor、text2sql 入口不提供模型调用；旧配置不自动启用为 Provider，旧设置接口不接受新 API Key。
 
 ## 接口与部署
 
@@ -55,6 +55,6 @@
 
 提交草稿必须带 UUID v4 `Idempotency-Key`、`revision` 和 `sql_hmac`。同一个键重试返回原工单，键与内容冲突返回 6005。没有独立 AI 预审接口、预审通过状态或预审提交门禁。
 
-启动升级会检查新增助手表与工单来源字段的迁移结果，失败时中断启动。加密依赖现有 `SecretKey`，须保持稳定。前端沿用现有 Vite 开发服务及 `/api` 代理，不改变 5173 开发入口；生产打包仍需把 `front/dist` 同步到 Go 内嵌资源目录后构建。
+持锁主程序在启动时核对助手表与工单来源字段，迁移失败则中断启动。加密依赖稳定的 `SecretKey`。本地开发由 Vite 代理 `/api`；[Linux 二进制](DEPLOY_LINUX.md)构建前同步 `front/dist` 到内嵌目录，[Docker](DEPLOY_DOCKER.md) 则由独立前端容器提供页面。
 
-当前引擎职责与接入方式见[实施指南](engine-refactor/engine-ownership-implementation.md)；真实模型链路的验证缺口统一见[待验证清单 PV-006](PENDING_VALIDATION.md)。
+助手按[主程序与引擎职责](engine-refactor/engine-ownership-implementation.md)读取授权元数据，不直接连接业务库。

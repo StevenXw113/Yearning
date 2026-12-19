@@ -65,11 +65,15 @@ func objectAuthRequest(t *testing.T, method, path, body string) *httptest.Respon
 
 // Retired AI routes return their migration response before any datasource access.
 func TestRetiredAIAdviceDoesNotAccessDataSources(t *testing.T) {
-	for _, endpoint := range []string{"advisor", "text2sql"} {
-		t.Run(endpoint, func(t *testing.T) {
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPut, "/api/v2/fetch/advisor"},
+		{http.MethodPut, "/api/v2/fetch/text2sql"},
+		{http.MethodPost, "/api/v2/chat"},
+	} {
+		t.Run(route.path, func(t *testing.T) {
 			reads := 0
 			objectAuthDB(t, func(tx *gorm.DB) { reads++; tx.AddError(errors.New("must not query")) }, nil)
-			response := objectAuthRequest(t, http.MethodPut, "/api/v2/fetch/"+endpoint, `{"source_id":"private-source","data_base":"private"}`)
+			response := objectAuthRequest(t, route.method, route.path, `{"source_id":"private-source","data_base":"private"}`)
 			if reads != 0 || response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":6001`) {
 				t.Fatal("retired route accessed metadata or failed to return migration response")
 			}

@@ -7,14 +7,11 @@ import (
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/cookieY/yee"
 )
-
-const ()
 
 // checkSourcePerm 校验当前登录用户是否拥有该数据源的任意权限
 func checkSourcePerm(c yee.Context, sourceId string) bool {
@@ -71,29 +68,6 @@ type _FetchBind struct {
 	Rows     []common.FieldInfo `json:"rows"`
 	Idx      []common.IndexInfo `json:"idx"`
 	Hide     bool               `json:"hide"`
-}
-
-type advisorFrom struct {
-	SourceID string   `json:"source_id"`
-	Schema   string   `json:"data_base"`
-	Tables   []string `json:"tables"`
-	SQL      string   `json:"sql"`
-	Desc     string   `json:"desc"`
-	// Mongo 标记目标数据源是 MongoDB，用于挑选合适的提示词模板（不参与请求绑定）
-	Mongo bool `json:"-"`
-}
-
-func (a *advisorFrom) Go() ([]string, error) {
-	var source model.CoreDataSource
-	if a.SourceID == "" {
-		return nil, errors.New("数据源不存在或暂时不可用")
-	}
-	if err := model.DB().Where("source_id =?", a.SourceID).First(&source).Error; err != nil || source.SourceId == "" {
-		return nil, errors.New("数据源不存在或暂时不可用")
-	}
-	adapter := dbengine.For(source.DBType)
-	a.Mongo = adapter.Policy().DocumentModel
-	return adapter.AdvisorTables(context.Background(), &source, a.Schema, a.Tables)
 }
 
 // FetchTableFieldsOrIndexes 通过公共引擎接口读取结构，保留现有前端契约。

@@ -1,6 +1,6 @@
 # HBase 数据源接入方案
 
-状态：待实施设计，尚未接入或进行真实 HBase 验收。更新日期：2026-12-10（Asia/Shanghai）。实施与验证状态统一见[待验证清单 PV-010](../PENDING_VALIDATION.md)。
+状态：待评估，未实施。当前没有可配置的 HBase 数据源。见[待验证清单 PV-010](../PENDING_VALIDATION.md)。
 
 适用范围：当前 Yearning 主程序、独立审核执行引擎及 Vue 前端。本文参考现有 PostgreSQL、MongoDB、Redis、Doris 的接入方式，提出 HBase 的实现边界、接口契约及验收要求。现行公共边界见[主程序引擎契约](../../src/lib/dbengine/design.md)，本文中的新增字段、规则和文件均为设计。
 
@@ -34,7 +34,7 @@
 
 | 层次 | 当前入口 | HBase 接入方式 |
 | --- | --- | --- |
-| 能力目录 | [engine/api/engines.go](../../engine/api/engines.go)、[fetch/engines.go](../../src/handler/fetch/engines.go) | 新增描述符；查询、变更、页签等能力按阶段发布 |
+| 能力目录 | [engine/api/engines.go](../../engine/api/engines.go)、[fetch/engines.go](../../src/handler/fetch/engines.go) | 在公共目录声明能力和对象页签，按阶段发布；契约变更后从仓库根目录执行 `go generate ./tools/contracts` |
 | 持久化及连接 | [CoreDataSource](../../src/model/modal.go)、[ConnectionConfig](../../engine/api/connection.go) | 复用 `connection` JSON、公共 TLS 字段、账号字段与密码加密存储；增加严格 HBase 分支 |
 | 主程序适配 | [Engine / Policy](../../src/lib/dbengine/engine.go)、[registry](../../src/lib/dbengine/registry.go)、[remote](../../src/lib/dbengine/remote.go) | 新增 `hbaseEngine` 和 `FlavorHBase`；注册业务策略，通过 Source/Read 请求引擎完成探活、目录、补全和读取 |
 | 引擎数据源适配 | [datasource](../../engine/internal/datasource)、[sourceconn](../../engine/internal/sourceconn) | 新建 HBase 适配器及 `engine/hbaseconn`；原生客户端、RPC 与关闭逻辑仅在引擎运行 |
@@ -43,7 +43,7 @@
 | 查询通道 | [personal/query.go](../../src/handler/personal/query.go)、[engine_read.go](../../src/handler/personal/engine_read.go) | 复用查询授权、审批有效期及留痕，通过 Read 请求引擎执行有界原生读取 |
 | 对象面板 | [objects.go](../../src/lib/dbengine/objects.go)、[对象面板约定](object-workspace.md) | 沿用 `InspectObject`；列族、表属性走元数据，业务值预览走查询权限与审计 |
 | 规则与高危审批 | [ruleset](../../engine/ruleset/ruleset.go)、[dba.Check](../../engine/dba/approval.go)、[RuleSnapshot](../../src/lib/dbengine/common.go) | 新增 HBase 规则命名空间、方言、快照及高危分类；执行前重新校验 |
-| 工单生命周期 | [audit/impl.go](../../src/handler/order/audit/impl.go) | 继续共用人工、定时、自动任务和批量执行链路，保留执行抢占及 unknown 保护 |
+| 工单生命周期 | [持久队列](../../src/scheduler)、[业务回调](../../src/handler/order/audit/scheduler.go) | 人工、定时、自动及批量执行共用认领、复检与 unknown 保护 |
 
 需要特别处理三处现有边界：
 
@@ -62,7 +62,7 @@
 | 表 / `table` | namespace 内的表名 | 用户填非限定表名；服务端由已授权 namespace 构造完整表标识，拒绝嵌入另一 namespace |
 | 字段结构 | RowKey、列族描述符 | 列限定符来自数据，不当成固定 schema；首版不扫描业务数据来补字段 |
 | 索引 | 首版不提供 | `indexes=false`，不虚构关系型索引或主键结构 |
-| 表结构页签 | 建议 `families`、`properties` | 使用现有 `ObjectTabs` / `InspectObject` 扩展；页面同步增加标签和渲染 |
+| 表结构页签 | 建议 `families`、`properties` | 在公共目录声明 `object_tabs`，通过 `InspectObject` 读取详情；页面同步增加标签和渲染 |
 | 查询值 | `row + family + qualifier + timestamp + value` | 使用单元格长表，避免稀疏列和多版本被覆盖成一个值 |
 
 HBase 的列限定符、RowKey 和值按字节处理；版本可见性受 timestamp、时间范围、列族保留策略等影响。时间范围下界包含、上界不包含 [H2][H4]。平台的“负责人”公共字段 `principal` 继续表示负责人，不能拿它存 Kerberos principal。
@@ -243,7 +243,7 @@ P2 采用现有 `RetryByEvidence`：仅当所有持久化执行证据均证明 `
 | `engine/internal/server/registry.go` 及 HBase handler（新增） | 静态/实时预检、拒绝未开放能力、受控 Exec、错误与状态映射 |
 | `engine/internal/datasource/`、`internal/sourceconn/` 的 HBase 适配（新增） | Source/Read 分派、原生连接、目录、预算、脱敏和结果转换 |
 | `engine/dba/`、`engine/ruleset/`、`src/engine/`、`manage/roles/` | 方言、特批、双侧规则契约、默认值、导入导出和规则配置页数据 |
-| `src/model/hbase.go`（新增）、`src/lib/dbengine/hbase.go`、`objects_hbase.go`（新增） | 类型常量、持久化配置校验、远程门面与业务策略；不创建原生连接 |
+| `src/model/hbase.go`、`src/lib/dbengine/hbase.go`（拟新增） | 类型常量、持久化配置校验、远程门面与业务策略；对象页签取公共能力目录，不创建原生连接 |
 | `src/lib/dbengine/engine.go`、`common.go`、`src/lib/calls/` | Flavor、策略、规则快照、地址筛选、请求构造和凭据净化 |
 | `src/handler/personal/query.go`、`engine_read.go` 及必要的 HBase 入口（新增） | 查询/续页请求、准入、取消、授权与审计；实际读取及脱敏归引擎 |
 | `front/src/apis/db.ts`、`engines.ts`、`views/manager/db/connection.ts`、`dbModal.vue` | 连接联合类型、专属配置、测试反馈；禁止按现有 SQL 表单直接发送公共 ip/port |

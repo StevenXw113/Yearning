@@ -112,7 +112,7 @@
     autoExpandParent.value = false;
   });
 
-  const onLoadData = async (keys: string, { expanded, node }: any) => {
+  const onLoadData = async (_keys: string, { expanded, node }: any) => {
     if (expanded) {
       if (node.dataRef.meta === 'Table') {
         return;

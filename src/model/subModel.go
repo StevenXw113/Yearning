@@ -16,27 +16,23 @@ type Other struct {
 	ProductionAuditTags []string `json:"production_audit_tags"`
 }
 
+// AI 保留旧设置的存储格式；新助手使用独立的 AssistantProvider。
 type AI struct {
-	BaseUrl          string  `json:"base_url"`
-	APIKey           string  `json:"api_key"`
-	FrequencyPenalty float32 `json:"frequency_penalty"`
-	MaxTokens        int     `json:"max_tokens"`
-	PresencePenalty  float32 `json:"presence_penalty"`
-	Temperature      float32 `json:"temperature"`
-	TopP             float32 `json:"top_p"`
-	Model            string  `json:"model"`
-	AdvisorPrompt    string  `json:"advisor_prompt"`
-	SQLGenPrompt     string  `json:"sql_gen_prompt"`
-	SQLAgentPrompt   string  `json:"sql_agent_prompt"`
-	ProxyURL         string  `json:"proxy_url"`
-	// MongoAdvisorPrompt / MongoSQLGenPrompt 是 MongoDB 数据源专用的提示词模板，
-	// 留空时由后端使用内置默认（见 handler/fetch/ai.go 的 defaultMongo*Prompt）。
-	MongoAdvisorPrompt string `json:"mongo_advisor_prompt"`
-	MongoSQLGenPrompt  string `json:"mongo_sql_gen_prompt"`
-	// Protocol 接入协议：openai（默认，OpenAI 兼容，含 Ollama / vLLM 等）、
-	// deepseek（DeepSeek，同为 OpenAI 兼容）、anthropic（Claude Messages API）、
-	// responses（OpenAI Responses API）
-	Protocol string `json:"protocol"`
+	BaseUrl            string  `json:"base_url"`
+	APIKey             string  `json:"api_key"`
+	FrequencyPenalty   float32 `json:"frequency_penalty"`
+	MaxTokens          int     `json:"max_tokens"`
+	PresencePenalty    float32 `json:"presence_penalty"`
+	Temperature        float32 `json:"temperature"`
+	TopP               float32 `json:"top_p"`
+	Model              string  `json:"model"`
+	AdvisorPrompt      string  `json:"advisor_prompt"`
+	SQLGenPrompt       string  `json:"sql_gen_prompt"`
+	SQLAgentPrompt     string  `json:"sql_agent_prompt"`
+	ProxyURL           string  `json:"proxy_url"`
+	MongoAdvisorPrompt string  `json:"mongo_advisor_prompt"`
+	MongoSQLGenPrompt  string  `json:"mongo_sql_gen_prompt"`
+	Protocol           string  `json:"protocol"`
 }
 
 type Message struct {

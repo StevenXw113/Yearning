@@ -20,12 +20,7 @@
       </a-select>
     </a-form-item>
   </a-form>
-  <Editor
-    ref="query_editor"
-    :container-id="props.id"
-    is-query
-    @get-values="getValues"
-  ></Editor>
+  <Editor :container-id="props.id" is-query @get-values="getValues"></Editor>
   <br />
   <Table :id="id" ref="tbl" :height="300"></Table>
 </template>
@@ -41,8 +36,6 @@
   const props = defineProps<{
     id: string;
   }>();
-
-  const query_editor = ref();
 
   const orderStore = useOrderStore();
   const commonStore = useCommonStore();

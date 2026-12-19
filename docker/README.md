@@ -1,59 +1,31 @@
-# Yearning Docker 部署（速查）
+# Yearning Docker 部署速查
 
-四容器：`frontend`（Nginx 静态 + 反代）、`yearning`（仅 API）、`engine`（审核引擎）、`mysql`。
-镜像全部由本仓库源码构建，不用官方镜像。完整说明见 [`../docs/DEPLOY_DOCKER.md`](../docs/DEPLOY_DOCKER.md)。
+[Compose 文件](docker-compose.yml)从源码构建 `frontend`、`yearning` 和 `engine`，另使用 MySQL 镜像保存平台数据。默认是单主程序、单引擎。浏览器访问前端 Nginx，主程序连接平台 MySQL 和独立引擎，只有引擎连接业务数据源。
 
-> ⚠️ `docker-compose.yml` 的 `build.context` 相对 compose 文件解析，请在仓库 `docker/` 目录执行，或改成源码绝对路径。
+## 首次安装
+
+从仓库根目录执行（Bash）。仅在没有既有配置和平台数据时创建 `.env` 并初始化空库。填写 `MYSQL_*` 账号口令、随机 `SECRET_KEY` 和独立 `RPC_TOKEN`，妥善备份。
 
 ```bash
 cd docker
-cp .env.example .env && chmod 600 .env    # 必改 SECRET_KEY（openssl rand -base64 32）与 MYSQL_* 口令
-docker compose build                      # frontend + yearning + engine
-docker compose run --rm yearning /opt/Yearning install   # 仅一次
+cp -n .env.example .env && chmod 600 .env
+vi .env
+docker compose build
+docker compose run --rm yearning /opt/Yearning install
 docker compose up -d
+docker compose ps
 ```
 
-访问 `http://<服务器IP>:8000`，默认 `admin` / `Yearning_admin`（登录后改）。
+默认入口 `http://127.0.0.1:8000`。检查 `/readyz` 和 `/health`，登录后立即修改初始密码。需要在线 DDL 时先配置持久控制库和密钥。详见[部署、备份与升级](../docs/DEPLOY_DOCKER.md)。
 
-## 常用命令
+## 日常命令
+
+以下命令在 `docker/` 中按需执行，不是升级脚本。
 
 ```bash
-docker compose logs -f frontend yearning engine
-docker compose down                                    # 保留 ./data/mysql
-docker compose run --rm yearning /opt/Yearning reset_super
-docker compose run --rm yearning /opt/Yearning migrate # 跨大版本升级，先备份
-
-# 备份元数据库
-docker compose exec -T mysql sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction "$MYSQL_DB"' > backup.sql
+docker compose logs --tail=100 yearning engine frontend
+curl -fsS http://127.0.0.1:8000/readyz
+curl -fsS http://127.0.0.1:8000/health
 ```
 
-只发前端（后端不重启）：
-
-```bash
-docker build -f docker/frontend.Dockerfile -t yearning-frontend:1.0.1 .
-sed -i 's/^FRONTEND_IMAGE=.*/FRONTEND_IMAGE=yearning-frontend:1.0.1/' .env
-docker compose up -d frontend
-```
-
-全量升级同理：三个镜像用新 tag 构建 → 改 `.env` 的 `*_IMAGE` → `docker compose up -d frontend yearning engine`。旧 tag 保留即可回滚。
-
-## 要点
-
-- 入口只有 `frontend` 的 `8000`（容器内 80）；后端 `8000` 与引擎 `13307` 都不映射宿主机。
-- 前端容器启动时把 `yearning` 解析成 IP，后端重建换 IP 后要 `docker compose restart frontend`，否则 502。
-- 引擎与后端同网络，地址由 `RPC_ADDR` 环境变量给（默认 `yearning-engine:13307`），容器名必须一致。
-- 引擎默认不认证；跨不信任网络时设 `RPC_TOKEN`（后端）与 `ENGINE_AUTH_TOKEN`（引擎）为同一随机串。
-- `gh-ost` 已作为 Go 库编入后端，无需安装外部可执行文件。DDL 默认原生执行，MySQL 工单可明确选择 gh-ost，执行方式随工单保存。
-- 前端构建用 pnpm（`front/pnpm-lock.yaml`）；镜像加速走 `/etc/docker/daemon.json` 的 `registry-mirrors`。
-- 生产建议前置 Nginx + HTTPS 指向 `127.0.0.1:8000`，并把 `FRONT_BIND_ADDR` 改为 `127.0.0.1`。
-
-## 默认值
-
-| 项 | 值 |
-|---|---|
-| 前端入口 | `http://<IP>:8000`（Nginx 80） |
-| 后端 API | `yearning:8000`（容器内） |
-| 引擎 | `yearning-engine:13307`（容器内） |
-| 元数据库 | MySQL 8.0，`Yearning_go`，utf8mb4 |
-| 初始账号 | `admin` / `Yearning_admin` |
-| 后端配置 | `/opt/conf.toml`（可挂载覆盖） |
+仅替换兼容的前端静态资源时，可在此目录执行 `docker compose build frontend`，再执行 `docker compose up -d --no-deps frontend`。接口或契约变更须三组件配套发布。升级不重复执行 `install` 或例行运行 `migrate`。固定容器名与环境映射不支持直接用 `--scale` 配置主备或引擎共享预算。

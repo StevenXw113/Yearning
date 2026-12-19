@@ -9,55 +9,51 @@ import (
 	"fmt"
 	"github.com/cookieY/yee/logger"
 	"github.com/robfig/cron/v3"
+	"gorm.io/gorm"
 	"log/slog"
-	"sync/atomic"
 	"time"
 )
 
-// cronOnce 分钟级 cron 的防重入保护：robfig/cron 每次触发起独立 goroutine
-// （startJob），上一轮没跑完下一轮照发——延迟工单执行一轮可能超过 1 分钟
-// （大工单），无保护时并发度随重入轮数无界增长。
-type cronOnce struct{ inFlight atomic.Bool }
-
-func (o *cronOnce) begin() bool { return o.inFlight.CompareAndSwap(false, true) }
-func (o *cronOnce) end()        { o.inFlight.Store(false) }
-
-var (
-	delayCronOnce    cronOnce
-	selfHealCronOnce cronOnce
-	maskQueryOnce    cronOnce
-)
-
-// cronTabDelayOrder 每分钟扫描到期的延迟执行工单(status=5)并触发执行。
-// 原子抢占(status 5→3「执行中」)避免与人工执行/重复触发并发；执行结束由
-// FinalizeExecution 置 1（成功）或 4（失败）。
-//
-// 工单间并发执行：抢占闸门保证同一工单绝不被重复执行，因此逐条 goroutine
-// 并发是安全的——此前串行循环里一条慢工单会阻塞当天后续全部延迟工单。
-// 并发度取 min(4, len(orders))，避免审批通过瞬间大批工单同时压向引擎与目标库。
-func cronTabDelayOrder() {
-	crontab := cron.New()
-	if _, err := crontab.AddFunc("* * * * *", func() {
-		if !delayCronOnce.begin() {
-			return // 上一轮仍在执行，本轮跳过
-		}
-		defer delayCronOnce.end()
-		var orders []model.CoreSqlOrder
-		now := time.Now().Format("2006-01-02 15:04")
-		// delay 为 'YYYY-MM-DD HH:MM' 到点即执行；delay='manual' 是人工执行、
-		// 'handled' 是人工处理模式（DBA 自行处理），都必须排除
-		model.DB().Model(model.CoreSqlOrder{}).
-			Where("queue_state = '' AND `status` =? AND needs_dba_input = false AND `delay` != '' AND `delay` != 'none' AND `delay` != 'manual' AND `delay` != 'handled' AND `delay` <= ?", model.OrderStatusWaiting, now).
-			Order("delay, id").Limit(128).Find(&orders)
-		for _, o := range orders {
-			if err := audit.QueueOrder(&o, "DelayScheduler", 0, "", model.OrderStatusWaiting); err != nil {
-				slog.Error("scheduled_order_enqueue_failed", "order_id", o.WorkId)
+// Each job gets its own non-overlap guard. Stop waits for callbacks already running.
+func runCron(ctx context.Context) {
+	c := cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
+	for _, job := range []struct {
+		spec string
+		run  func(context.Context)
+	}{
+		{"* * * * *", cronTabDelayOrder}, {"* * * * *", cronTabSelfHeal}, {"* * * * *", cronTabMaskQuery},
+		{"15 2 * * *", cronTabTotalTickets}, {"30 3 * * *", func(ctx context.Context) { runArchiveOnce(ctx) }},
+	} {
+		if _, err := c.AddFunc(job.spec, func() {
+			if ctx.Err() == nil {
+				job.run(ctx)
 			}
+		}); err != nil {
+			panic(err)
 		}
-	}); err != nil {
-		logger.DefaultLogger.Error(err)
 	}
-	crontab.Start()
+	c.Start()
+	<-ctx.Done()
+	<-c.Stop().Done()
+}
+
+// Enqueue only; the durable queue owns all actual dispatch and concurrency limits.
+func cronTabDelayOrder(ctx context.Context) {
+	var orders []model.CoreSqlOrder
+	now := time.Now().Format("2006-01-02 15:04")
+	// delay 为 'YYYY-MM-DD HH:MM' 到点即执行；delay='manual' 是人工执行、
+	// 'handled' 是人工处理模式（DBA 自行处理），都必须排除
+	model.DB().WithContext(ctx).Model(model.CoreSqlOrder{}).
+		Where("queue_state = '' AND `status` =? AND needs_dba_input = false AND `delay` != '' AND `delay` != 'none' AND `delay` != 'manual' AND `delay` != 'handled' AND `delay` <= ?", model.OrderStatusWaiting, now).
+		Order("delay, id").Limit(128).Find(&orders)
+	for _, o := range orders {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := audit.QueueOrder(&o, "DelayScheduler", 0, "", model.OrderStatusWaiting); err != nil {
+			slog.Error("scheduled_order_enqueue_failed", "order_id", o.WorkId)
+		}
+	}
 }
 
 // cronTabSelfHeal 执行中(status=3)工单的僵尸自愈：进程崩溃会留下永远「执行中」
@@ -71,89 +67,76 @@ func cronTabDelayOrder() {
 //   - 状态迁移带 status=3 守卫：与收尾竞态时（刚好跑完）最多漏一次自愈，不会误改。
 //
 // SelfHealHours=0 关闭（默认 6 小时）。
-func cronTabSelfHeal() {
-	crontab := cron.New()
-	if _, err := crontab.AddFunc("* * * * *", func() {
-		if !selfHealCronOnce.begin() {
-			return
-		}
-		defer selfHealCronOnce.end()
-		hours := model.C.General.SelfHealHours
-		if hours <= 0 {
-			return
-		}
-		cutoff := time.Now().Add(-time.Duration(hours) * time.Hour).Format("2006-01-02 15:04")
-		var orders []model.CoreSqlOrder
-		// 只取所需列:整行会拖出 SQL/OSCInfo 等 longtext 大列
-		model.DB().Model(model.CoreSqlOrder{}).Select("work_id", "status", "execute_time").
-			Where("`status` =? AND ddl_method != ? AND `execute_time` != '' AND `execute_time` <= ?", model.OrderStatusExecuting, model.DDLMethodGhost, cutoff).
-			Find(&orders)
-		for _, o := range orders {
-			if audit.IsOSCRunning(o.WorkId) {
-				continue // 长时 OSC 在本进程正常执行中，豁免
-			}
-			res := model.DB().Model(&model.CoreSqlOrder{}).
-				Where("work_id =? AND `status` =?", o.WorkId, model.OrderStatusExecuting).
-				Updates(map[string]interface{}{"status": model.OrderStatusFailed})
-			if res.Error != nil || res.RowsAffected != 1 {
-				continue // 刚被收尾（竞态）或已被处理
-			}
-			detail := fmt.Sprintf(i18n.DefaultLang.Load(i18n.ORDER_SELF_HEAL_MESSAGE), hours)
-			model.DB().Create(&model.CoreWorkflowDetail{
-				WorkId:   o.WorkId,
-				Username: "SelfHealScheduler",
-				Time:     time.Now().Format("2006-01-02 15:04"),
-				Action:   detail,
-			})
-			logger.DefaultLogger.Errorf("工单 %s 执行超过 %d 小时仍为「执行中」，已自愈置为失败（进程可能崩溃过）", o.WorkId, hours)
-		}
-	}); err != nil {
-		logger.DefaultLogger.Error(err)
+func cronTabSelfHeal(ctx context.Context) {
+	hours := model.C.General.SelfHealHours
+	if hours <= 0 {
+		return
 	}
-	crontab.Start()
+	cutoff := time.Now().Add(-time.Duration(hours) * time.Hour).Format("2006-01-02 15:04")
+	var orders []model.CoreSqlOrder
+	// 只取所需列:整行会拖出 SQL/OSCInfo 等 longtext 大列
+	model.DB().WithContext(ctx).Model(model.CoreSqlOrder{}).Select("work_id", "status", "execute_time").
+		Where("`status` =? AND ddl_method != ? AND `execute_time` != '' AND `execute_time` <= ?", model.OrderStatusExecuting, model.DDLMethodGhost, cutoff).
+		Find(&orders)
+	for _, o := range orders {
+		if ctx.Err() != nil {
+			return
+		}
+		if audit.IsOSCRunning(o.WorkId) {
+			continue // 长时 OSC 在本进程正常执行中，豁免
+		}
+		changed := false
+		err := model.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&model.CoreSqlOrder{}).Where("work_id =? AND `status` =?", o.WorkId, model.OrderStatusExecuting).Update("status", model.OrderStatusFailed)
+			if res.Error != nil || res.RowsAffected != 1 {
+				return res.Error
+			}
+			changed = true
+			return tx.Create(&model.CoreWorkflowDetail{WorkId: o.WorkId, Username: "SelfHealScheduler", Time: time.Now().Format("2006-01-02 15:04"), Action: fmt.Sprintf(i18n.DefaultLang.Load(i18n.ORDER_SELF_HEAL_MESSAGE), hours)}).Error
+		})
+		if err != nil {
+			slog.Error("self_heal_failed", "order_id", o.WorkId)
+			continue
+		}
+		if !changed {
+			continue
+		}
+		logger.DefaultLogger.Errorf("工单 %s 执行超过 %d 小时仍为「执行中」，已自愈置为失败（进程可能崩溃过）", o.WorkId, hours)
+	}
 }
 
-func reconcileOSC() {
+func cronTabMaskQuery(ctx context.Context) {
+	var queryOrder []model.CoreQueryOrder
+	model.DB().WithContext(ctx).Model(model.CoreQueryOrder{}).Where("`status` =?", 2).Find(&queryOrder)
+	for _, i := range queryOrder {
+		if ctx.Err() != nil {
+			return
+		}
+		if factory.TimeDifference(i.ApprovalTime) {
+			model.DB().WithContext(ctx).Model(model.CoreQueryOrder{}).Where("work_id =?", i.WorkId).Updates(&model.CoreQueryOrder{Status: 3})
+		}
+	}
+}
+
+func cronTabTotalTickets(ctx context.Context) {
+	var totalOrder int64
+	var totalQuery int64
+	model.DB().WithContext(ctx).Model(model.CoreSqlOrder{}).Where("DATE(date) = CURDATE() - INTERVAL 1 DAY").Count(&totalOrder)
+	model.DB().WithContext(ctx).Model(model.CoreQueryOrder{}).Where("DATE(date) = CURDATE() - INTERVAL 1 DAY").Count(&totalQuery)
+	model.DB().WithContext(ctx).Model(model.CoreTotalTickets{}).Create(&model.CoreTotalTickets{TotalOrder: totalOrder, TotalQuery: totalQuery, Date: time.Now().Format("2006-01-02")})
+}
+
+func reconcileOSC(parent context.Context) {
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 		if err := audit.ReconcileOSC(ctx); err != nil {
 			slog.Error("osc_reconcile_failed")
 		}
 		cancel()
-		time.Sleep(10 * time.Second)
-	}
-}
-
-func cronTabMaskQuery() {
-	crontab := cron.New()
-	if _, err := crontab.AddFunc("* * * * *", func() {
-		if !maskQueryOnce.begin() {
+		select {
+		case <-parent.Done():
 			return
+		case <-time.After(10 * time.Second):
 		}
-		defer maskQueryOnce.end()
-		var queryOrder []model.CoreQueryOrder
-		model.DB().Model(model.CoreQueryOrder{}).Where("`status` =?", 2).Find(&queryOrder)
-		for _, i := range queryOrder {
-			if factory.TimeDifference(i.ApprovalTime) {
-				model.DB().Model(model.CoreQueryOrder{}).Where("work_id =?", i.WorkId).Updates(&model.CoreQueryOrder{Status: 3})
-			}
-		}
-	}); err != nil {
-		logger.DefaultLogger.Error(err)
 	}
-	crontab.Start()
-}
-
-func cronTabTotalTickets() {
-	crontab := cron.New()
-	if _, err := crontab.AddFunc("15 2 * * *", func() {
-		var totalOrder int64
-		var totalQuery int64
-		model.DB().Model(model.CoreSqlOrder{}).Where("DATE(date) = CURDATE() - INTERVAL 1 DAY").Count(&totalOrder)
-		model.DB().Model(model.CoreQueryOrder{}).Where("DATE(date) = CURDATE() - INTERVAL 1 DAY").Count(&totalQuery)
-		model.DB().Model(model.CoreTotalTickets{}).Create(&model.CoreTotalTickets{TotalOrder: totalOrder, TotalQuery: totalQuery, Date: time.Now().Format("2006-01-02")})
-	}); err != nil {
-		logger.DefaultLogger.Error(err)
-	}
-	crontab.Start()
 }

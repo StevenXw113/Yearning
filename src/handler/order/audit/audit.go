@@ -139,13 +139,13 @@ func DelayKill(c yee.Context) (err error) {
 	//  - 审核中/等待执行(2/5)的延迟工单：直接置为失败(4)
 	//  - 正在执行的 OSC(gh-ost)：取消迁移上下文，保留结果未知保护；工单状态由执行链路
 	//    的 FinalizeExecution 落到 4，这里不抢写
-	if cancelled, cancelErr := cancelQueuedOrder(u.WorkId, user.Username); cancelErr != nil {
+	if cancelled, cancelErr := orders.CancelQueued(u.WorkId, user.Username); cancelErr != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(cancelErr))
 	} else if cancelled {
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("已取消排队执行请求，未派发"))
 	}
 	msg, killed := delayKill(u.WorkId)
-	if cancelled, cancelErr := cancelRunningOrder(u.WorkId, user.Username); cancelErr != nil {
+	if cancelled, cancelErr := orders.CancelRunning(u.WorkId, user.Username); cancelErr != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(cancelErr))
 	} else if cancelled {
 		killed = true

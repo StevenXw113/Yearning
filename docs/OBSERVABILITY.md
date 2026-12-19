@@ -1,6 +1,6 @@
 # 日志、指标与告警
 
-状态：现行接口及监控模板。更新日期：2026-12-11。剩余验证统一见[待验证清单](PENDING_VALIDATION.md)。
+状态：现行接口及监控模板。剩余验证统一见[待验证清单](PENDING_VALIDATION.md)。
 
 ## 安全日志
 
@@ -9,6 +9,17 @@ HTTP 日志记录固定路由模板、白名单方法、状态码和耗时，不
 GORM 日志只记录固定事件和耗时，SQL formatter 不被调用，包括 `.Debug()` 场景。这样既不输出绑定参数，也不输出原始 SQL 中的字面量。原始业务 SQL、执行结果和回滚 SQL 仍属于受权限控制的工单/审计数据，并非被删除。
 
 查询执行记录 `query_execution_completed`；工单记录 `order_execution_started` / `order_execution_completed`，gh-ost 异步迁移记录 `osc_execution_started` / `osc_execution_completed`，包含工单号、结果及耗时。审计写入失败记录固定事件和工单号，原始 SQL、驱动错误、连接串不进入这些日志。日志输出需由部署平台采集、限制访问及设置保留期。
+
+## 主程序探针与切换
+
+| 路径 | 用途 | 解释 |
+| --- | --- | --- |
+| `/livez` | 进程存活 | HTTP 监听后主、备均可返回 200；不检查业务就绪或引擎可用性。 |
+| `/readyz` | 业务路由 | 仅完成初始化和队列恢复的持锁主实例返回 200。启动、备用和排空阶段返回 503。 |
+| `/health` | 主程序与引擎状态摘要 | 主实例就绪后查看 `engine.ok`；HTTP 200 不代表真实业务源可用。 |
+| `/metrics` | 主程序指标 | 只抓取就绪主实例。备用返回 503 属预期行为，不要按抓取失败告警。 |
+
+按实例采集存活和就绪状态，核对同一部署只有一个就绪主实例。建议对持续无主、同时多主及主实例失锁异常退出单独告警；失锁后检查持锁会话、写节点路由与进程重启记录。切换期间可短暂没有就绪端点，不要用 `/livez` 代替 `/readyz` 分发流量。详见[部署约束](DEPLOY_K8S.md#51-可选单主多备自动接管)。
 
 ## 指标覆盖
 
@@ -22,7 +33,7 @@ GORM 日志只记录固定事件和耗时，SQL formatter 不被调用，包括 
 | 引擎业务接口 | `engine_rpc_total{method,result}`、`engine_rpc_duration_seconds`、`engine_active_execs` | 含 400/401 和业务失败；历史 rpc 指标名保留兼容，实际为 HTTP |
 | 审计写入 | `yearning_query_audit_failures_total`、`yearning_audit_persistence_failures_total` | 查询和工单结果持久化失败分别计数 |
 
-所有 duration 均为 count/sum/max（部分有 last），**不能计算 p95/p99**；平均耗时可用 `rate(..._sum[5m]) / clamp_min(rate(..._count[5m]), 0.001)`。WS 的 HTTP 时长不进入普通 HTTP 耗时统计。
+上表的请求时长汇总只提供 count/sum/max（部分有 last），不能从这些值计算 p95/p99。平均耗时可用 `rate(..._sum[5m]) / clamp_min(rate(..._count[5m]), 0.001)`。引擎资源治理单独提供等待和执行分位数；WS 的 HTTP 时长不进入普通 HTTP 耗时统计。
 
 count/sum 属于 summary，max/last 各自声明为独立 gauge，并提供 HELP/TYPE 元数据。
 
@@ -30,7 +41,7 @@ count/sum 属于 summary，max/last 各自声明为独立 gauge，并提供 HELP
 
 主应用在 `/metrics` 导出指标。引擎需要显式增加 `-metrics-addr 127.0.0.1:13309`，在独立监听口导出 `/metrics`；实际端口按部署配置选择并检查占用。
 
-[Prometheus 配置示例](../monitoring/prometheus.yml) 默认抓取本机 8000 和 13309。容器/K8S 中需替换为服务 DNS、端口及内部网络访问策略；监控进程不在同一主机时不能照搬 loopback 地址。仅向可信监控网络开放指标；现有 `/health` 返回进程存活，不能据 HTTP 200 推断引擎健康。
+[Prometheus 示例](../monitoring/prometheus.yml)默认抓取本机 8000 和 13309。容器或 Kubernetes 中替换为实际服务 DNS、端口及访问策略。主程序通过就绪端点发现，引擎按实例抓取。引擎业务端口的 `/healthz` 与独立指标端口不同。仅向可信运维网络开放探针和指标。
 
 [告警规则](../monitoring/yearning-alerts.yml) 包含应用/引擎不可抓取、引擎通道不可用、引擎失败率、工单失败、查询失败率、审计写入失败和频繁鉴权拒绝。阈值是起始值，应依据真实流量调整。规则需要 Prometheus 加载，并配置 Alertmanager 收件通道后才能发送通知；放入仓库不会自动产生告警。
 
