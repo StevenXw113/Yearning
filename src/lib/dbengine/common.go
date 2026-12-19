@@ -3,6 +3,7 @@ package dbengine
 import (
 	"slices"
 
+	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 
 	"engine/api"
@@ -24,6 +25,17 @@ func DDLTypes() []int {
 	return out
 }
 
+// DMLTypes excludes read-only engines even for administrators with all source IDs.
+func DMLTypes() []int {
+	var out []int
+	for _, d := range api.Engines() {
+		if d.Execute && slices.Contains(d.ChangeTypes, int32(vars.DML)) {
+			out = append(out, d.DBType)
+		}
+	}
+	return out
+}
+
 // SourceAddressFilter searches each engine's persisted address representation.
 // Typed connections never fall back to an unrelated legacy IP.
 func SourceAddressFilter(text string) func(*gorm.DB) *gorm.DB {
@@ -41,7 +53,10 @@ func SourceAddressFilter(text string) func(*gorm.DB) *gorm.DB {
    WHEN ? THEN CASE
     WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'postgres'
     THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.postgres.address')) END
-   ELSE ip END LIKE ?`, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypePostgreSQL, "%"+text+"%")
+   WHEN ? THEN CASE
+    WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'hbase'
+    THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.hbase.address')) END
+   ELSE ip END LIKE ?`, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypePostgreSQL, model.DBTypeHBase, "%"+text+"%")
 	}
 }
 

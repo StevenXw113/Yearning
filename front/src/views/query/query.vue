@@ -52,7 +52,12 @@
                     :closable="pane.closable"
                   >
                     <div class="editor_border">
-                      <Input :id="pane.title" @on-change="fetchFields" />
+                      <Input
+                        :key="String(dbType === 5)"
+                        :hbase="dbType === 5"
+                        :id="pane.title"
+                        @on-change="fetchFields"
+                      />
                     </div>
                   </a-tab-pane>
                 </a-tabs>
@@ -229,6 +234,7 @@
 
   // SQL 补全:字段级(带 schema)注册时并入 nonFields 里缓存的库/表名词条
   const fetchFields = () => {
+    if (dbType.value === 5) return;
     registerCompletion(
       route.query.source_id as string,
       commonStore.schema,
@@ -237,13 +243,14 @@
     );
   };
 
-  const initial = (source_id: string) => {
+  const initial = (source_id: string, type = dbType.value) => {
+    if (type === 5) return;
     registerCompletion(source_id, source_id, false, []);
   };
 
   onBeforeRouteUpdate((to) => {
     disposeCompletion();
-    initial(to.query.source_id as string);
+    initial(to.query.source_id as string, Number(to.query.db_type));
     initQuery(to.query.source_id as string);
   });
 

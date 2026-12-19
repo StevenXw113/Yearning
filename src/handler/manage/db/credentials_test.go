@@ -17,7 +17,7 @@ func TestEditSourceTLSFieldPresence(t *testing.T) {
 		{"replace-cert", `,"cert":"replacement-cert"`, "saved-ca", "replacement-cert", "saved-private-key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := sourceHarness(t, model.CoreDataSource{SourceId: "saved", CAFile: "saved-ca", Cert: "saved-cert", KeyFile: "saved-private-key"})
+			store := sourceHarness(t, model.CoreDataSource{SourceId: "saved", DBType: model.DBTypeRedis, CAFile: "saved-ca", Cert: "saved-cert", KeyFile: "saved-private-key"})
 			body := `{"tp":"edit","db":{"source_id":"saved","source":"renamed","db_type":3,"connection":{"kind":"redis","redis":{"address":"new-host","port":6379,"mode":"standalone"}}` + tc.fields + "}}"
 			response := sourceRequest(t, http.MethodPost, body)
 			if responseCode(t, response) != 1200 {
@@ -130,7 +130,7 @@ func TestEditSourcePasswordPreserveAndReplace(t *testing.T) {
 	for _, password := range []string{"", "replacement", "v1$literal-password"} {
 		t.Run(password, func(t *testing.T) {
 			encrypted := enc.Encrypt(model.C.General.SecretKey, "original-password")
-			store := sourceHarness(t, model.CoreDataSource{SourceId: "saved", Password: encrypted})
+			store := sourceHarness(t, model.CoreDataSource{SourceId: "saved", DBType: model.DBTypeRedis, Password: encrypted})
 			response := sourceRequest(t, http.MethodPost, sourceBody(t, "edit", model.CoreDataSource{SourceId: "saved", DBType: model.DBTypeRedis, Connection: redisConfig("standalone"), Password: password}))
 			if responseCode(t, response) != 1200 {
 				t.Fatalf("edit failed: %s", response.Body)

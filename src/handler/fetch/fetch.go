@@ -82,14 +82,17 @@ func FetchSource(c yee.Context) (err error) {
 	permission := permission.NewPermissionService(model.DB()).CreatePermissionList(user)
 	switch u.Tp {
 	case "count":
-		var ddl int64
+		var ddl, dml int64
+		if err := model.DB().Model(model.CoreDataSource{}).Where("source_id IN (?) AND db_type IN (?)", permission.DMLSource, dbengine.DMLTypes()).Count(&dml).Error; err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
 		if err := model.DB().Model(model.CoreDataSource{}).
 			Where("source_id IN (?) AND db_type IN (?)", permission.DDLSource, dbengine.DDLTypes()).Count(&ddl).Error; err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"ddl": ddl, "dml": len(permission.DMLSource), "query": len(permission.QuerySource)}))
+		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"ddl": ddl, "dml": dml, "query": len(permission.QuerySource)}))
 	case "dml":
-		model.DB().Select("source,id_c,source_id,db_type").Where("source_id IN (?)", permission.DMLSource).Find(&source)
+		model.DB().Select("source,id_c,source_id,db_type").Where("source_id IN (?) AND db_type IN (?)", permission.DMLSource, dbengine.DMLTypes()).Find(&source)
 	case "ddl":
 		model.DB().Select("source,id_c,source_id,db_type").
 			Where("source_id IN (?) AND db_type IN (?)", permission.DDLSource, dbengine.DDLTypes()).

@@ -11,6 +11,8 @@ export type SourceForm = Source & {
   ip: string;
   port: number;
   auth_database: string;
+  hbaseNamespace?: string;
+  hbaseProbeTable?: string;
   redisMode?: RedisMode;
   pgDatabase?: string;
   pgSSLMode?: 'disable' | 'require' | 'verify-full';
@@ -19,9 +21,15 @@ export type SourceForm = Source & {
 // Lists and forms use the engine namespace; legacy addresses are not a fallback.
 export function sourceAddress(source: Source): string {
   const kind = dbTypeKind(source.db_type);
-  if (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') {
+  if (
+    kind === 'hbase' ||
+    kind === 'mongodb' ||
+    kind === 'redis' ||
+    kind === 'postgres'
+  ) {
     const config = source.connection;
     if (!config || config.kind !== kind) return '';
+    if (config.kind === 'hbase') return config.hbase?.address ?? '';
     if (config.kind === 'postgres') return config.postgres.address;
     return config.kind === 'mongodb'
       ? (config.mongodb?.address ?? '')
@@ -48,14 +56,24 @@ export function sourceForm(
   for (const key of ['ca_file', 'cert', 'key_file'] as const) {
     if (form[key] === '') delete (form as Partial<Source>)[key];
   }
-  // 连接配置只属于目录里声明了连接形态的引擎（MongoDB / Redis / PostgreSQL）；
+  // 连接配置只属于目录里声明了连接形态的引擎（MongoDB / Redis / PostgreSQL / HBase）；
   // 其它引擎用地址/端口字段，目录缺项时保持原样，由调用方按未知引擎拒绝提交。
-  if (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') {
+  if (
+    kind === 'hbase' ||
+    kind === 'mongodb' ||
+    kind === 'redis' ||
+    kind === 'postgres'
+  ) {
     form.ip = '';
     form.port = dbTypePort(source.db_type, 0);
     const config = source.connection;
     if (config && config.kind === kind) {
-      if (config.kind === 'mongodb' && config.mongodb) {
+      if (config.kind === 'hbase' && config.hbase) {
+        form.ip = config.hbase.address;
+        form.port = config.hbase.port;
+        form.hbaseNamespace = config.hbase.namespace;
+        form.hbaseProbeTable = config.hbase.probe_table;
+      } else if (config.kind === 'mongodb' && config.mongodb) {
         form.ip = config.mongodb.address;
         form.port = config.mongodb.port;
         form.auth_database = config.mongodb.auth_db;
@@ -79,6 +97,8 @@ export function sourcePayload(
   kind: string | undefined,
 ): Source {
   const {
+    hbaseNamespace,
+    hbaseProbeTable,
     redisMode,
     pgDatabase,
     pgSSLMode,
@@ -90,6 +110,33 @@ export function sourcePayload(
   // Only the selected engine may populate connection fields in the payload.
   delete common.connection;
   delete common.redis_mode;
+  if (kind === 'hbase') {
+    return {
+      ...common,
+      username: '',
+      password: '',
+      ca_file: '',
+      cert: '',
+      key_file: '',
+      is_query: 1,
+      is_production: false,
+      environment_tag: 'test',
+      rule_id: 0,
+      flow_id: 0,
+      connection: {
+        kind,
+        hbase: {
+          address: ip,
+          port,
+          namespace: hbaseNamespace ?? '',
+          probe_table: hbaseProbeTable ?? '',
+          transport: 'buffered',
+          protocol: 'binary',
+          auth_mode: 'simple',
+        },
+      },
+    };
+  }
   if (kind === 'postgres') {
     return {
       ...common,
@@ -133,6 +180,22 @@ export function connectionProblem(
 ): string {
   const english = locale === 'en_US';
   if (!kind) return english ? 'Unknown datasource engine.' : '未知数据源引擎。';
+  if (kind === 'hbase') {
+    if (
+      !form.ip ||
+      /[\s/@?=#\\]/.test(form.ip) ||
+      !Number.isInteger(form.port) ||
+      form.port < 1 ||
+      form.port > 65535 ||
+      !/^[A-Za-z0-9_]{1,128}$/.test(form.hbaseNamespace ?? '') ||
+      form.hbaseNamespace?.toLowerCase() === 'hbase' ||
+      !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(form.hbaseProbeTable ?? '')
+    )
+      return english
+        ? 'Enter a Thrift2 host, port, non-system namespace and unqualified probe table.'
+        : '请填写 Thrift2 主机、端口、非系统命名空间及不含命名空间的探测表名。';
+    return '';
+  }
   if (kind !== 'mongodb' && kind !== 'redis' && kind !== 'postgres') return '';
   if (
     kind === 'postgres' &&
@@ -196,6 +259,8 @@ export function connectionFields(
   const isRedis = kind === 'redis';
   const isPostgres = kind === 'postgres';
   return {
+    isHBase: kind === 'hbase',
+    probeLabel: english ? 'Probe table' : '探测表',
     isMongo,
     isPostgres,
     databaseLabel: english ? 'Connection database' : '连接数据库',
@@ -241,15 +306,20 @@ export function connectionFields(
       : isRedis
         ? 'host1:6379,host2:6379'
         : '',
-    hint: isMongo
-      ? english
-        ? 'Accepts mongodb:// or mongodb+srv:// URI, or comma-separated host:port seeds. Use the separate username/password fields for credentials; URI credentials are not allowed.'
-        : '支持 mongodb://、mongodb+srv:// URI 或逗号分隔的 host:port seeds。凭据请填写在独立的用户名和密码字段中，URI 不允许携带凭据。'
-      : isRedis
+    hint:
+      kind === 'hbase'
         ? english
-          ? 'Comma-separated host:port seeds. Standalone: one node; Cluster: cluster seeds; Proxy: one proxy endpoint, currently limited to connection and read-only queries; work-order writes are unavailable. Select the mode explicitly.'
-          : '支持逗号分隔的 host:port seeds。Standalone：单节点；Cluster：集群种子；Proxy：单个代理入口，当前仅连接与只读查询，不支持工单写入。请明确选择模式。'
-        : '',
+          ? 'Read-only test gateway (buffered/binary/simple). Enable ENGINE_HBASE_TEST_ENABLED=true on the engine and grant query access explicitly.'
+          : '仅限 test 隔离环境只读网关（buffered/binary/simple）。引擎需设置 ENGINE_HBASE_TEST_ENABLED=true，保存后须单独授权查询。'
+        : isMongo
+          ? english
+            ? 'Accepts mongodb:// or mongodb+srv:// URI, or comma-separated host:port seeds. Use the separate username/password fields for credentials; URI credentials are not allowed.'
+            : '支持 mongodb://、mongodb+srv:// URI 或逗号分隔的 host:port seeds。凭据请填写在独立的用户名和密码字段中，URI 不允许携带凭据。'
+          : isRedis
+            ? english
+              ? 'Comma-separated host:port seeds. Standalone: one node; Cluster: cluster seeds; Proxy: one proxy endpoint, currently limited to connection and read-only queries; work-order writes are unavailable. Select the mode explicitly.'
+              : '支持逗号分隔的 host:port seeds。Standalone：单节点；Cluster：集群种子；Proxy：单个代理入口，当前仅连接与只读查询，不支持工单写入。请明确选择模式。'
+            : '',
   };
 }
 

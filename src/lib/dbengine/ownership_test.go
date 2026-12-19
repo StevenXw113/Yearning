@@ -31,7 +31,7 @@ func TestHostDoesNotImportBusinessDatasourceClients(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for _, prefix := range []string{"engine/mongoconn", "engine/redisconn", "engine/postgresconn", "github.com/jackc/pgx", "github.com/redis/go-redis", "github.com/github/gh-ost", "go.mongodb.org/mongo-driver/v2/mongo"} {
+			for _, prefix := range []string{"engine/mongoconn", "engine/redisconn", "engine/postgresconn", "github.com/apache/thrift", "github.com/jackc/pgx", "github.com/redis/go-redis", "github.com/github/gh-ost", "go.mongodb.org/mongo-driver/v2/mongo"} {
 				if strings.HasPrefix(name, prefix) {
 					t.Errorf("host production code imports a native business datasource client: %s: %s", path, name)
 				}

@@ -19,6 +19,11 @@ func sourceCall(ctx context.Context, src *model.CoreDataSource, req api.SourceRe
 	if src == nil {
 		return nil, errors.New("数据源为空")
 	}
+	if password != nil && src.DBType == model.DBTypeHBase {
+		if err := src.ValidateHBase(); err != nil {
+			return nil, err
+		}
+	}
 	if password != nil {
 		wire = &api.DataSource{Kind: calls.DataSourceKind(src.DBType), SourceID: src.SourceId, Connection: src.Connection, Ip: src.IP, Port: int32(src.Port), Username: src.Username, Password: *password, Ca: src.CAFile, Cert: src.Cert, Key: src.KeyFile, AuthDb: src.AuthDatabase}
 	} else {

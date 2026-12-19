@@ -115,6 +115,10 @@ func SourceEndpoint(s *api.DataSource) string {
 	if s == nil {
 		return "missing"
 	}
+	if s.Connection != nil && s.Connection.HBase != nil {
+		p := s.Connection.HBase
+		return Endpoint(net.JoinHostPort(p.Address, fmt.Sprint(p.Port)))
+	}
 	if s.Connection != nil && s.Connection.Postgres != nil {
 		p := s.Connection.Postgres
 		return Endpoint(net.JoinHostPort(p.Address, fmt.Sprint(p.Port)))

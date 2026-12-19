@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"engine/api"
+	"engine/internal/hbase"
 	"fmt"
 	"strings"
 )
@@ -45,7 +46,7 @@ func (e *Engine) handler(kind string) (engineHandler, error) {
 	}
 	kind = normalizeKind(kind)
 	if kind == "" {
-		return engineHandler{}, fmt.Errorf("引擎暂不支持空数据源类型，请显式配置数据源类型（mysql / postgres / mongodb / redis / doris）")
+		return engineHandler{}, fmt.Errorf("引擎暂不支持空数据源类型，请显式配置数据源类型（mysql / postgres / mongodb / redis / doris / hbase）")
 	}
 	h, ok := r.handlers[kind]
 	if !ok {
@@ -67,5 +68,16 @@ var builtinEngines = func() *engineRegistry {
 	r.register(engineHandler{kind: "doris", check: func(ctx context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
 		return checkDoris(ctx, r), nil
 	}, exec: (*Engine).execDoris, query: queryDoris})
+	r.register(engineHandler{kind: "hbase", check: func(_ context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
+		if r.Mode != "query" {
+			return &api.CheckReply{Error: api.HBaseReadOnly}, nil
+		}
+		if err := hbase.Preflight(r.Source, r.Schema, r.Sql); err != nil {
+			return &api.CheckReply{Error: err.Error()}, nil
+		}
+		return &api.CheckReply{Ok: true, Records: []*api.Record{{Sql: r.Sql}}}, nil
+	}, exec: func(_ *Engine, _ context.Context, _ *api.ExecRequest) (*api.ExecReply, error) {
+		return &api.ExecReply{Error: api.HBaseReadOnly, ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "row"}, nil
+	}})
 	return r
 }()

@@ -26,7 +26,7 @@ import (
 type FieldInfo = api.FieldInfo
 type IndexInfo = api.IndexInfo
 
-// Flavor 查询页的执行通道：SQL 走 database/sql，MongoDB / Redis 走各自的命令执行器。
+// Flavor 查询页的执行通道：SQL 走 database/sql，MongoDB / Redis / HBase 走各自的命令执行器。
 type Flavor int
 
 const (
@@ -38,6 +38,7 @@ const (
 	FlavorMongo
 	// FlavorRedis Redis 命令执行器。
 	FlavorRedis
+	FlavorHBase
 )
 
 // RetryMode 失败工单的重试/跳过策略。

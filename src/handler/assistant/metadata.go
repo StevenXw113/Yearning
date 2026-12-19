@@ -34,7 +34,7 @@ func allowedSource(user, id, operation string) (*model.CoreDataSource, error) {
 		return nil, fail(6002)
 	}
 	var source model.CoreDataSource
-	if model.DB().Where("source_id = ?", id).First(&source).Error != nil {
+	if model.DB().Where("source_id = ?", id).First(&source).Error != nil || source.DBType == model.DBTypeHBase {
 		return nil, fail(6002)
 	}
 	return &source, nil
@@ -52,6 +52,9 @@ func Sources(c yee.Context) error {
 	}
 	out := []map[string]any{}
 	for _, s := range rows {
+		if s.DBType == model.DBTypeHBase {
+			continue
+		}
 		out = append(out, map[string]any{"source_id": s.SourceId, "source": s.Source, "db_type": s.DBType, "kind": dbengine.For(s.DBType).Kind(), "can_query": slices.Contains(p.QuerySource, s.SourceId) || slices.Contains(p.DMLSource, s.SourceId) || slices.Contains(p.DDLSource, s.SourceId), "can_dml": slices.Contains(p.DMLSource, s.SourceId), "can_ddl": slices.Contains(p.DDLSource, s.SourceId) && dbengine.For(s.DBType).Policy().SupportsDDL, "supported": s.DBType >= 0 && s.DBType <= 4})
 	}
 	return respond(c, map[string]any{"sources": out, "dialects": []string{"mysql", "postgres", "mongodb", "redis", "doris"}, "is_admin": permission.IsSuperUser(user)}, nil)

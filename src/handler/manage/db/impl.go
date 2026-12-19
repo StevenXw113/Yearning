@@ -77,6 +77,15 @@ func SuperEditSource(source *model.CoreDataSource, fields tlsFields) common.Resp
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	source.EnvironmentTag = strings.TrimSpace(source.EnvironmentTag)
+	// Engine selection is immutable: validate the submitted profile against the
+	// stored type before changing either connection settings or group grants.
+	var saved model.CoreDataSource
+	if err := model.DB().Select("db_type").Where("source_id = ?", source.SourceId).Take(&saved).Error; err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
+	if saved.DBType != source.DBType {
+		return common.ERR_COMMON_TEXT_MESSAGE("不允许修改数据源类型")
+	}
 	// Map updates bypass GORM's struct serializer; encode the same JSON format
 	// explicitly so list/edit reads can use CoreDataSource.Connection's serializer.
 	var connection interface{}
@@ -114,7 +123,7 @@ func SuperEditSource(source *model.CoreDataSource, fields tlsFields) common.Resp
 		}
 		updates["password"] = pwd
 	}
-	if err := model.DB().Model(&model.CoreDataSource{}).Where("source_id =?", source.SourceId).Updates(updates).Error; err != nil {
+	if err := model.DB().Model(&model.CoreDataSource{}).Where("source_id =? AND db_type = ?", source.SourceId, source.DBType).Updates(updates).Error; err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	model.DB().Model(model.CoreQueryOrder{}).Where("status =? and source_id =?", 1, source.SourceId).Updates(&model.CoreQueryOrder{Assigned: source.Principal})
@@ -165,7 +174,9 @@ func SuperCreateSource(source *model.CoreDataSource) common.Resp {
 	// 新建数据源默认授权给所有权限组：数据源是团队资源，默认可见、再按需收紧，
 	// 比「默认谁都看不到、要逐个组去勾」更符合直觉，也避免漏授权导致「看不到数据源」。
 	// （曾出现过：新加的 MongoDB 源只有 admin 可见，因为超管走特判、其余组没勾。）
-	grantSourceToAllGroups(source.SourceId, int(source.IsQuery))
+	if source.DBType != model.DBTypeHBase { // HBase gateway uses a shared identity; require explicit grants.
+		grantSourceToAllGroups(source.SourceId, int(source.IsQuery))
+	}
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.DB_SAVE_SUCCESS))
 }
 

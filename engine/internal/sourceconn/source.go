@@ -8,6 +8,7 @@ import (
 )
 
 type CoreDataSource struct {
+	Production                                                            bool
 	Context                                                               context.Context
 	DBType                                                                int
 	SourceId, IP, Username, Password, CAFile, Cert, KeyFile, AuthDatabase string
@@ -18,7 +19,7 @@ type CoreDataSource struct {
 
 func FromAPI(s *api.DataSource) *CoreDataSource {
 	d, _ := api.EngineByKind(s.Kind)
-	return &CoreDataSource{DBType: d.DBType, SourceId: s.SourceID, IP: s.Ip, Port: int(s.Port), Username: s.Username, Password: s.Password, CAFile: s.Ca, Cert: s.Cert, KeyFile: s.Key, AuthDatabase: s.AuthDb, Connection: s.Connection, ExcludeDbList: s.ExcludeDbList, InsulateWordList: s.InsulateWordList}
+	return &CoreDataSource{Production: s.Production, DBType: d.DBType, SourceId: s.SourceID, IP: s.Ip, Port: int(s.Port), Username: s.Username, Password: s.Password, CAFile: s.Ca, Cert: s.Cert, KeyFile: s.Key, AuthDatabase: s.AuthDb, Connection: s.Connection, ExcludeDbList: s.ExcludeDbList, InsulateWordList: s.InsulateWordList}
 }
 
 // RequestContext carries the RPC deadline into native metadata helpers.

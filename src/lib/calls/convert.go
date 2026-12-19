@@ -20,6 +20,10 @@ func DataSourceToAPI(source *model.CoreDataSource) (*api.DataSource, error) {
 	}
 	// Validate the common transport shape without opening a native connection.
 	switch descriptor.Kind {
+	case "hbase":
+		if err := source.ValidateHBase(); err != nil {
+			return nil, err
+		}
 	case "mongodb", "redis", "postgres":
 		if err := source.Connection.Validate(descriptor.Kind); err != nil {
 			return nil, err
@@ -46,7 +50,7 @@ func DataSourceToAPI(source *model.CoreDataSource) (*api.DataSource, error) {
 }
 
 // DataSourceKind 将数据源 DBType 映射为引擎方言标识。
-// Yearning 约定：0=mysql、1=postgres、2=mongodb、3=redis、4=doris。
+// Yearning 约定：0=mysql、1=postgres、2=mongodb、3=redis、4=doris、5=hbase。
 // SQL 侧使用目标数据库的原生校验与项目规则；其他数据源使用专属规则。
 // 其余类型返回 unknown，由引擎拒绝。
 func DataSourceKind(dbType int) string {

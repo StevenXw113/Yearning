@@ -44,7 +44,11 @@
         >
       </a-select>
     </a-form-item>
-    <a-form-item class="field-half" :label="$t('db.environment.tag')">
+    <a-form-item
+      v-if="!connection.isHBase"
+      class="field-half"
+      :label="$t('db.environment.tag')"
+    >
       <a-auto-complete
         v-model:value="dbForm.environment_tag"
         style="width: 100%"
@@ -52,7 +56,11 @@
         :placeholder="$t('db.environment.tag.tips')"
       />
     </a-form-item>
-    <a-form-item class="field-half" :label="$t('common.rules')">
+    <a-form-item
+      v-if="!connection.isHBase"
+      class="field-half"
+      :label="$t('common.rules')"
+    >
       <!-- 新建时即可指定规则集,与编辑弹窗对齐;0 = 全局规则 -->
       <a-select v-model:value="dbForm.rule_id" style="width: 100%">
         <a-select-option :key="-1" :value="0">{{
@@ -91,6 +99,17 @@
         :disabled="connection.usesURI"
       ></a-input-number>
     </a-form-item>
+    <template v-if="connection.isHBase">
+      <a-form-item label="Namespace" name="hbaseNamespace" required
+        ><a-input v-model:value="dbForm.hbaseNamespace" placeholder="demo"
+      /></a-form-item>
+      <a-form-item
+        :label="connection.probeLabel"
+        name="hbaseProbeTable"
+        required
+        ><a-input v-model:value="dbForm.hbaseProbeTable" placeholder="events"
+      /></a-form-item>
+    </template>
     <template v-if="connection.isPostgres">
       <a-form-item
         :label="connection.databaseLabel"
@@ -106,14 +125,14 @@
         />
       </a-form-item>
     </template>
-    <a-form-item :label="$t('db.kind')">
+    <a-form-item v-if="!connection.isHBase" :label="$t('db.kind')">
       <a-switch
         v-model:checked="checked"
         :checked-children="$t('db.ssl')"
         :un-checked-children="$t('user.password')"
       />
     </a-form-item>
-    <template v-if="checked">
+    <template v-if="checked && !connection.isHBase">
       <a-form-item :label="$t('db.ssl.ca')">
         <a-button @click="open.ca = true">
           {{ $t('db.upload') }}
@@ -131,6 +150,7 @@
       </a-form-item>
     </template>
     <a-form-item
+      v-if="!connection.isHBase"
       :label="$t('user.username')"
       class="field-half"
       name="username"
@@ -138,6 +158,7 @@
       <a-input v-model:value="dbForm.username"></a-input>
     </a-form-item>
     <a-form-item
+      v-if="!connection.isHBase"
       :label="$t('user.password')"
       class="field-half"
       name="password"
@@ -155,6 +176,7 @@
       ></a-input>
     </a-form-item>
     <a-form-item
+      v-if="!connection.isHBase"
       :label="$t('menu.manage.flow')"
       class="field-half"
       name="flow_id"
@@ -184,7 +206,11 @@
       </a-select>
     </a-form-item>
     <a-form-item :label="$t('common.table.type')" name="is_query">
-      <a-radio-group v-model:value="dbForm.is_query" name="radioGroup">
+      <a-radio-group
+        :disabled="connection.isHBase"
+        v-model:value="dbForm.is_query"
+        name="radioGroup"
+      >
         <a-radio :value="2">{{ $t('db.rw') }}</a-radio>
         <a-radio :value="0">{{ $t('db.w') }}</a-radio>
         <a-radio :value="1">{{ $t('db.r') }}</a-radio>
@@ -346,7 +372,9 @@
     ],
     ip: [{ required: true, message: t('db.check.addr'), trigger: 'blur' }],
     username:
-      connection.value.isRedis || connection.value.isMongo
+      connection.value.isHBase ||
+      connection.value.isRedis ||
+      connection.value.isMongo
         ? []
         : [
             {
@@ -363,9 +391,9 @@
         type: 'number',
       },
     ],
-    flow_id: [
-      { required: true, message: t('db.check.flow'), trigger: 'change' },
-    ],
+    flow_id: connection.value.isHBase
+      ? []
+      : [{ required: true, message: t('db.check.flow'), trigger: 'change' }],
     principal: [
       { required: true, message: t('db.check.principal'), trigger: 'change' },
     ],
@@ -378,6 +406,7 @@
       },
     ],
     password:
+      connection.value.isHBase ||
       connection.value.isRedis ||
       connection.value.isMongo ||
       connection.value.isPostgres
@@ -471,6 +500,24 @@
   // 切换类型时带出该类型的默认端口（端口来自目录里的 kind）
   const onTypeChange = (v: number) => {
     dbForm.value.port = dbTypePort(v, dbForm.value.port);
+    if (dbTypeKind(v) === 'hbase') {
+      checked.value = false;
+      Object.assign(dbForm.value, {
+        is_query: 1,
+        environment_tag: 'test',
+        rule_id: 0,
+        flow_id: null,
+        username: '',
+        password: '',
+        ca_file: '',
+        cert: '',
+        key_file: '',
+        auth_database: '',
+        ip: '',
+      });
+    }
+    dbForm.value.hbaseNamespace = '';
+    dbForm.value.hbaseProbeTable = '';
     dbForm.value.redisMode = 'standalone';
     dbForm.value.pgDatabase = '';
     dbForm.value.pgSSLMode = 'disable';

@@ -1,6 +1,6 @@
 # 主程序与引擎职责及数据源接入
 
-状态：现行职责与接入指南。范围：MySQL、PostgreSQL、MongoDB、Redis、Doris 五种业务数据源。平台元数据继续使用 MySQL。未验证问题和待实施能力统一见[待验证清单](../PENDING_VALIDATION.md)。
+状态：现行职责与接入指南。范围：MySQL、PostgreSQL、MongoDB、Redis、Doris 五种常规源及隔离只读 HBase。平台元数据继续使用 MySQL。未验证问题和待实施能力统一见[待验证清单](../PENDING_VALIDATION.md)。
 
 ## 职责划分
 
@@ -14,14 +14,14 @@ MongoDB 的拓扑事实、当前与预计最终集合快照、真实 queryPlanne
 | 主程序生命周期 | `src/service` | 单主互斥、就绪、升级、定时任务和排空 |
 | 调度与业务复检 | `src/scheduler`、`src/handler/order/audit/scheduler.go` | 队列认领、资源准入、恢复；审核层处理权限、指纹和回调 |
 | 主程序传输 | `src/lib/calls/client.go`、`convert.go` | 持久化数据源转换、口令解密、HTTP、错误与指标 |
-| 主程序元数据门面 | `src/lib/dbengine/remote.go` | 五种适配器统一派发；不持有目标连接 |
+| 主程序元数据门面 | `src/lib/dbengine/remote.go` | 各适配器统一派发；不持有目标连接 |
 | 主程序查询入口 | `src/handler/personal/query.go`、`engine_read.go` | 每条命令复核审批与权限、请求引擎、落审计 |
 | 引擎入口 | `engine/internal/server/source.go`、`read.go`、`osc.go` | RPC 校验、规则审核、超时和结果预算 |
-| 引擎适配器 | `engine/internal/datasource` | 五种数据源元数据、读取及结果转换 |
+| 引擎适配器 | `engine/internal/datasource` | 各数据源元数据、读取及结果转换 |
 | 引擎连接 | `engine/internal/sourceconn` | 原生连接、TLS、会话与资源释放 |
 | 在线 DDL | `engine/internal/osc` | gh-ost 任务、取消、数值进度和完成状态 |
 
-业务源类型编号为 `0=mysql`、`1=postgres`、`2=mongodb`、`3=redis`、`4=doris`。主程序和引擎均按职责组合 `Engine`，调用方只依赖所需能力；原生 SQL 会话只在引擎使用。
+业务源类型编号为 `0=mysql`、`1=postgres`、`2=mongodb`、`3=redis`、`4=doris`、`5=hbase`。主程序和引擎均按职责组合 `Engine`，调用方只依赖所需能力；原生 SQL 会话只在引擎使用。
 
 ## 公共操作
 
@@ -36,13 +36,13 @@ Source、Read、OSC 共用 `version=1`、`Source` 身份及连接结构，未知
 | `POST /v1/read` | actor、source、rules、schema、SQL/命令、limit | 审核后的查询结果、审计说明、分页标志 |
 | `POST /v1/osc` | `validate`、`start`、`status`、`cancel` | 任务标识、状态、数值进度 |
 
-`/v1/check` 负责提交审核，`/v1/exec` 负责原生变更；`/v1/query` 仅供预检，五源实际查询走 `/v1/read`。Source、Read、OSC 客户端单次派发，业务层可再查 status，不能因网络异常重新 start 或 Exec。
+`/v1/check` 负责提交审核，`/v1/exec` 负责原生变更；`/v1/query` 仅供预检，各源实际查询走 `/v1/read`。Source、Read、OSC 客户端单次派发，业务层可再查 status，不能因网络异常重新 start 或 Exec。
 
 ## 权限、预算与资源
 
 查询入口使用服务端加载的数据源；WebSocket 建立后的每条命令重新复核 token、审批、数据源绑定和权限。规则不可用时阻断读取。元数据入口继续使用原有资源授权，平台数据库错误不得触发目标数据源连接。
 
-Source 超时 30 秒；Read 总超时 60 秒，主程序调用期限 65 秒。默认行数 1000，超过 10000 的请求回落到 1000；PostgreSQL、MongoDB 和 Redis 继续应用各自更严格的规则或部署预算。单次 Read 最多 100 条语句，总结果 JSON 预算 20 MiB；Redis 对象预览最多 256 KiB。JSON 编码、原生响应和进程内存并不是同一个预算指标，这些限制不代表跨请求的总连接或内存准入。
+Source 超时 30 秒；Read 总超时 60 秒，主程序调用期限 65 秒。默认行数 1000，超过 10000 的请求回落到 1000；PostgreSQL、MongoDB、Redis 和 HBase 继续应用各自更严格的规则或部署预算。单次 Read 最多 100 条语句，总结果 JSON 预算 20 MiB；Redis 对象预览最多 256 KiB。JSON 编码、原生响应和进程内存并不是同一个预算指标，这些限制不代表跨请求的总连接或内存准入。
 
 如需覆盖 Redis 查询预算，在**引擎进程或引擎容器**配置以下环境变量：
 
@@ -52,12 +52,12 @@ Source 超时 30 秒；Read 总超时 60 秒，主程序调用期限 65 秒。�
 
 读取和元数据操作结束后归还 SQL lease，关闭请求游标和专用客户端，取消与超时沿 RPC 传入原生操作。读取、元数据、审核及执行使用统一 SQL 缓存：最多 64 项、每池最多一个 idle socket、无借用 5 分钟回收；关闭 lease 不关闭其他请求使用的池。带会话状态的固定连接结束时丢弃。共享池的 MaxOpenConns 为 0，实际物理连接由统一 Dial 预算限制，避免查询和监控借用同池时循环等待。
 
-引擎 Source、Read、Check、Query、Exec 和 OSC 接入用户、源、资源组及类别准入；socket 预算覆盖 SQL、MongoDB、Redis、复制流和 gh-ost。主程序人工、立即审批、定时、自动和批量变更先提交持久执行队列与审计，调度器先认领，再复核权限、内容与准入条件，最后原子转入执行，未知写入不重放。引擎通过共同 MySQL 控制日志在副本间共享预算并保持同源变更排他，分区或强退后的未确认占用继续保留；OSC 后台退出后才释放已确认名额。配置、默认值、别名映射、指标及人工对账见[并发治理指南](concurrency-design.md)。主程序不持有业务数据源连接池。
+引擎 Source、Read、Check、Query、Exec 和 OSC 接入用户、源、资源组及类别准入；socket 预算覆盖 SQL、MongoDB、Redis、HBase、复制流和 gh-ost。主程序人工、立即审批、定时、自动和批量变更先提交持久执行队列与审计，调度器先认领，再复核权限、内容与准入条件，最后原子转入执行，未知写入不重放。引擎通过共同 MySQL 控制日志在副本间共享预算并保持同源变更排他，分区或强退后的未确认占用继续保留；OSC 后台退出后才释放已确认名额。配置、默认值、别名映射、指标及人工对账见[并发治理指南](concurrency-design.md)。主程序不持有业务数据源连接池。
 
 
 ## 原生变更的持久执行保护
 
-主程序在派发五种数据源的原生变更前锁定工单行并提交 `unknown` 执行记录。记录同时保存本次尝试状态；主程序未能提交保护记录时不调用引擎。结果、恢复候选和成功流程流水在同一事务保存，任何一步失败都保留原来的未知记录。工单失败状态表示流程中止，实际是否生效须结合 `ExecutionState`、`AttemptState` 和目标数据核对。
+主程序在派发五种可写源的原生变更前锁定工单行并提交 `unknown` 执行记录。记录同时保存本次尝试状态；主程序未能提交保护记录时不调用引擎。结果、恢复候选和成功流程流水在同一事务保存，任何一步失败都保留原来的未知记录。工单失败状态表示流程中止，实际是否生效须结合 `ExecutionState`、`AttemptState` 和目标数据核对。
 
 仅当所有命令记录与尝试状态均明确为 `not_started` 时，才可重新派发完整命令。MySQL 也不能按 SQL 文本定位续跑；旧记录、缺失证据、`partial`、`unknown` 和已确认执行的结果均不得自动重放。需要继续处理的变更应由 DBA 核对现场后重新提单审批。普通原生变更没有 OSC 的共享目标占用、租约和源端持久回执；不能把其 unknown 保护理解为可自动接管执行。
 
@@ -108,7 +108,7 @@ start/status/cancel 可到任一共享日志的引擎实例。查询直接读取
 5. 主程序注册该源的业务策略及远程门面，补充配置保存、规则选择、工单类型、权限绑定、重试策略和必要的界面/编辑器语言。复用统一审批、调度、审计、Read 和 Source 通道。主程序不添加原生客户端或目标连接。
 6. 从仓库根目录执行 `go generate ./tools/contracts` 与 `go test ./tools/contracts ./src/archguard`，核对前端生成文件和能力展示。补充用户说明与运维配置。上线验收应覆盖权限撤销、只读绕过、规则失败、预算、脱敏、取消、结果未知及恢复限制，再进行真实源验证。每个新增源均需自身的协议、故障和恢复验收，进展统一记录在待验证清单中。
 
-增加数据源不等于主程序零改动：新的连接表单、规则配置及业务能力可能需要主程序和前端配合；稳定的业务流程和引擎传输契约应复用。现有[HBase 方案](hbase-datasource-design.md)尚未实施，落地时也必须将 Thrift2 等原生操作放在引擎内。
+增加数据源不等于主程序零改动：新的连接表单、规则配置及业务能力可能需要主程序和前端配合；稳定的业务流程和引擎传输契约应复用。[HBase 只读接入](hbase-datasource-design.md)仅在引擎内收发 Thrift2 请求，不走 SQL 通道。
 
 ## 升级与验证入口
 
@@ -116,4 +116,4 @@ start/status/cancel 可到任一共享日志的引擎实例。查询直接读取
 
 可重复验收入口是 `src/acceptance/engine_live_test.go`：`YEARNING_ACCEPTANCE_CONFIG` 指向隔离环境的受保护配置，`YEARNING_ACCEPTANCE_URL` 指向主程序，`YEARNING_ACCEPTANCE_TARGETS` 为显式指定的测试数据源和数据库，`YEARNING_ACCEPTANCE_EVIDENCE` 指向脱敏结果文件。测试创建临时申请人，管理员通过现有流程审批；结束后删除临时身份和目标对象，保留测试审批、执行及查询审计记录。
 
-主程序架构测试禁止生产代码导入原生 PostgreSQL、MongoDB、Redis 客户端和 gh-ost，原生 MySQL 驱动仅允许用于平台元数据连接。原生数据源测试在引擎模块单独运行。
+主程序架构测试禁止生产代码导入原生 PostgreSQL、MongoDB、Redis、Thrift 客户端和 gh-ost，原生 MySQL 驱动仅允许用于平台元数据连接。原生数据源测试在引擎模块单独运行。

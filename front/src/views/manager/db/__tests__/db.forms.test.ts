@@ -88,6 +88,103 @@ beforeEach(() => {
 });
 
 describe('source engine forms', () => {
+  it('creates and edits a read-only HBase source without credentials or a change workflow', async () => {
+    catalogResponse = async () => ({
+      data: {
+        code: 1200,
+        payload: [
+          ...catalog,
+          {
+            ...catalog[0],
+            db_type: 5,
+            kind: 'hbase',
+            name: 'HBase',
+            language: 'json',
+            execute: false,
+            change_types: [],
+            indexes: false,
+          },
+        ],
+      },
+    });
+    const wrapper = await mountForm();
+    await (
+      wrapper.vm as unknown as { fill: (source: object) => Promise<void> }
+    ).fill({
+      db_type: 0,
+      idc: 'lab',
+      source: 'events',
+      principal: 'admin',
+      username: 'old',
+      password: 'old',
+      is_query: 2,
+      flow_id: 1,
+    });
+    await selectType(wrapper, 5);
+    for (const key of ['username', 'password', 'flow_id'])
+      expect(field(wrapper, key)).toBeUndefined();
+    expect(
+      field(wrapper, 'is_query')
+        .findComponent({ name: 'ARadioGroup' })
+        .props('disabled'),
+    ).toBe(true);
+    for (const [name, value] of Object.entries({
+      ip: 'gateway',
+      hbaseNamespace: 'demo',
+      hbaseProbeTable: 'events',
+    })) {
+      await field(wrapper, name)
+        .findComponent({ name: 'AInput' })
+        .vm.$emit('update:value', value);
+    }
+    await wrapper
+      .findAllComponents({ name: 'AButton' })
+      .find(
+        (b) =>
+          b.text().replace(/\s/g, '') ===
+          i18n.global.t('common.create').replace(/\s/g, ''),
+      )!
+      .trigger('click');
+    await vi.waitFor(() => expect(request.post).toHaveBeenCalled());
+    const created = (submitted[0].body as { db: Record<string, unknown> }).db;
+    expect(created).toMatchObject({
+      db_type: 5,
+      is_query: 1,
+      environment_tag: 'test',
+      flow_id: 0,
+      password: '',
+      username: '',
+      connection: {
+        hbase: {
+          address: 'gateway',
+          port: 9090,
+          namespace: 'demo',
+          probe_table: 'events',
+        },
+      },
+    });
+    const modal = mount(DBModal, {
+      props: { rules: [] },
+      global: { plugins: [createPinia(), Antd, i18n] },
+    });
+    await (
+      modal.vm as unknown as { fillInfo: (s: object) => Promise<void> }
+    ).fillInfo({ ...created, source_id: 'hb' });
+    await flushPromises();
+    expect(field(modal, 'username')).toBeUndefined();
+    await field(modal, 'hbaseProbeTable')
+      .findComponent({ name: 'AInput' })
+      .vm.$emit('update:value', 'other');
+    await modal.findComponent({ name: 'AModal' }).vm.$emit('ok');
+    await flushPromises();
+    expect(submitted[1].body).toMatchObject({
+      tp: 'edit',
+      db: {
+        source_id: 'hb',
+        connection: { hbase: { namespace: 'demo', probe_table: 'other' } },
+      },
+    });
+  });
   it('creates PostgreSQL with an explicit database, TLS mode and separate credentials', async () => {
     const wrapper = await mountForm();
     (wrapper.vm as unknown as { fill: (source: object) => void }).fill({
@@ -512,7 +609,9 @@ describe('source engine forms', () => {
     await flushPromises();
     await wrapper
       .findAllComponents({ name: 'ASwitch' })
-      .find((item) => item.props('checkedChildren') === i18n.global.t('db.ssl'))!
+      .find(
+        (item) => item.props('checkedChildren') === i18n.global.t('db.ssl'),
+      )!
       .vm.$emit('update:checked', true);
     await flushPromises();
     await field(wrapper, 'source')
@@ -554,7 +653,9 @@ describe('source engine forms', () => {
     await flushPromises();
     await wrapper
       .findAllComponents({ name: 'ASwitch' })
-      .find((item) => item.props('checkedChildren') === i18n.global.t('db.ssl'))!
+      .find(
+        (item) => item.props('checkedChildren') === i18n.global.t('db.ssl'),
+      )!
       .vm.$emit('update:checked', true);
     await flushPromises();
     const inputs = wrapper.findAllComponents({ name: 'ATextarea' });

@@ -3,6 +3,7 @@ module engine
 go 1.27.4
 
 require (
+	github.com/apache/thrift v0.22.0
 	github.com/cookieY/sqlx v1.3.0
 	github.com/github/gh-ost v1.1.11
 	github.com/go-mysql-org/go-mysql v1.16.0

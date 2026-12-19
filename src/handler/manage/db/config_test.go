@@ -239,7 +239,7 @@ func TestSaveConnection(t *testing.T) {
 			{"postgres", model.DBTypePostgreSQL, &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "pg.internal", Port: 5432, Database: "business", SSLMode: "verify-full"}}},
 		} {
 			t.Run(action+"/"+tc.name, func(t *testing.T) {
-				store := sourceHarness(t, model.CoreDataSource{SourceId: "source", Connection: mongoConfig("old")})
+				store := sourceHarness(t, model.CoreDataSource{SourceId: "source", DBType: tc.dbType, Connection: mongoConfig("old")})
 				source := model.CoreDataSource{SourceId: "source", DBType: tc.dbType, IP: "legacy-ignored", Port: 1234, Connection: tc.config}
 				response := sourceRequest(t, http.MethodPost, sourceBody(t, action, source))
 				if responseCode(t, response) != 1200 {
@@ -343,12 +343,29 @@ func TestConnectTestReceivesRedisMode(t *testing.T) {
 func TestSaveReportsPersistenceFailure(t *testing.T) {
 	for _, action := range []string{"create", "edit"} {
 		t.Run(action, func(t *testing.T) {
-			store := sourceHarness(t, model.CoreDataSource{})
+			store := sourceHarness(t, model.CoreDataSource{DBType: model.DBTypeRedis})
 			store.failWrite = true
 			response := sourceRequest(t, http.MethodPost, sourceBody(t, action, model.CoreDataSource{DBType: model.DBTypeRedis, Connection: redisConfig("standalone")}))
 			if responseCode(t, response) == 1200 {
 				t.Fatalf("write failure reported success: %s", response.Body)
 			}
 		})
+	}
+}
+
+func TestHBaseSaveAndEdit(t *testing.T) {
+	source := model.CoreDataSource{SourceId: "demo", DBType: model.DBTypeHBase, IsQuery: 1, EnvironmentTag: "test", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: &api.HBaseConnectionConfig{Address: "localhost", Port: 9090, Namespace: "demo", ProbeTable: "events", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}}}
+	for _, action := range []string{"create", "edit"} {
+		t.Run(action, func(t *testing.T) {
+			store := sourceHarness(t, model.CoreDataSource{SourceId: "demo", DBType: model.DBTypeHBase})
+			response := sourceRequest(t, http.MethodPost, sourceBody(t, action, source))
+			if responseCode(t, response) != 1200 || store.source.IsQuery != 1 || !reflect.DeepEqual(store.source.Connection, source.Connection) {
+				t.Fatalf("save failed: %s", response.Body)
+			}
+		})
+	}
+	store := sourceHarness(t, model.CoreDataSource{SourceId: "demo", DBType: model.DBTypeRedis})
+	if responseCode(t, sourceRequest(t, http.MethodPost, sourceBody(t, "edit", source))) == 1200 || store.writes != 0 {
+		t.Fatal("changed engine type")
 	}
 }

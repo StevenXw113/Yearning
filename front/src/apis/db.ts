@@ -6,6 +6,22 @@ export type RedisMode = 'standalone' | 'cluster' | 'proxy';
 
 export type ConnectionConfig =
   | {
+      kind: 'hbase';
+      hbase: {
+        address: string;
+        port: number;
+        namespace: string;
+        probe_table: string;
+        transport: 'buffered';
+        protocol: 'binary';
+        auth_mode: 'simple';
+      };
+      mongodb?: never;
+      redis?: never;
+      postgres?: never;
+    }
+  | {
+      hbase?: never;
       kind: 'mongodb';
       mongodb: { address: string; port: number; auth_db: string };
       redis?: never;
@@ -14,6 +30,7 @@ export type ConnectionConfig =
   | {
       kind: 'redis';
       redis: { address: string; port: number; mode: RedisMode };
+      hbase?: never;
       mongodb?: never;
       postgres?: never;
     }
@@ -25,6 +42,7 @@ export type ConnectionConfig =
         database: string;
         ssl_mode: 'disable' | 'require' | 'verify-full';
       };
+      hbase?: never;
       mongodb?: never;
       redis?: never;
     };
@@ -70,6 +88,7 @@ const defaultPorts: Record<string, number> = {
   mongodb: 27017,
   redis: 6379,
   doris: 9030,
+  hbase: 9090,
 };
 
 export const DB_TYPES = computed(() =>
@@ -94,7 +113,7 @@ export const dbTypeLabel = (value: number) =>
 
 export const dbTypeKind = (value: number) => dbTypeDescriptor(value)?.kind;
 
-// 规则集 dialect 直接取目录里的 kind：五种引擎同一套映射，目录缺项时返回空串，
+// 规则集 dialect 直接取目录里的 kind：各引擎使用同一套映射，目录缺项时返回空串，
 // 由调用方按「未知引擎」拒绝绑定，不再默认 MySQL。
 export const dbTypeDialect = (value: number): string => dbTypeKind(value) ?? '';
 

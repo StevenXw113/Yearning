@@ -6,7 +6,7 @@ Yearning is a self-hosted platform for database change approvals and query audit
 
 ## How a change runs
 
-1. The **web client** shows the operations available for each data source. Supported syntax, topologies and recovery options vary across MySQL, PostgreSQL, MongoDB, Redis and Doris. See the [user guide](docs/USER_GUIDE.md).
+1. The **web client** shows the operations available for each data source. Supported syntax, topologies and recovery options vary across MySQL, PostgreSQL, MongoDB, Redis and Doris. See the [user guide](docs/USER_GUIDE.md). The experimental [HBase Thrift2 adapter](docs/engine-refactor/hbase-datasource-design.md) is read-only, disabled by default and limited to isolated tests.
 2. The **Yearning server** checks permissions and approvals and stores orders, the execution queue and audit evidence in the platform MySQL database. High-risk operations require DBA approval in addition to normal rules and workflow checks.
 3. The **standalone engine** connects to business databases for metadata, review, queries and changes. The server rechecks each order before dispatch. It does not automatically replay writes with uncertain outcomes. Verify the target database first. A recovery plan is not a completed rollback.
 

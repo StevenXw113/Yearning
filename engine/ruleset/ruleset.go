@@ -15,6 +15,7 @@ const (
 	DialectPostgres Dialect = "postgres"
 	DialectMongoDB  Dialect = "mongodb"
 	DialectRedis    Dialect = "redis"
+	DialectHBase    Dialect = "hbase"
 	DialectDoris    Dialect = "doris"
 )
 

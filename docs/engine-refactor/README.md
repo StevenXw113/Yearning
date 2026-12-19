@@ -23,7 +23,7 @@ flowchart LR
 
 | 文档 | 内容 |
 | --- | --- |
-| [职责划分与新数据源接入](engine-ownership-implementation.md) | 主程序编排流程，引擎独占业务数据源操作，五种源共用契约 |
+| [职责划分与新数据源接入](engine-ownership-implementation.md) | 主程序编排流程，引擎独占业务数据源操作，各数据源共用契约 |
 | [公共契约](../../src/lib/dbengine/design.md) | Source、Read、Check、Exec、OSC 的职责和错误语义 |
 | [DBA 特批](dba-approval.md) | 高危操作的审批及执行门禁 |
 | [DDL 与执行进度](ddl-execution-and-progress.md) | 原生变更、远程 gh-ost、进度及防重放 |
@@ -31,13 +31,13 @@ flowchart LR
 | [对象工作区](object-workspace.md) | 对象浏览与受限预览 |
 | [规则和 PostgreSQL 参数](rule-completion-and-postgres-parameters.md) | 规则目录及资源预算参数 |
 
-[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)仅为待评估提案。
+[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)已实现隔离环境只读链路，默认关闭网关，实机待验证。
 
 ## 主程序职责与运行约束
 
 主程序负责编排，引擎负责访问业务数据源；队列沿用元数据库事务，不引入额外消息服务。
 
-- **能力接口与契约。** [主程序](../../src/lib/dbengine/engine.go)和[引擎](../../engine/internal/datasource/engine.go)按连接、规则、元数据、对象、查询树和变更等职责组合 `Engine`。只读助手依赖 `MetadataReader`，不需要执行能力。五种数据源的对象页签、在线变更和执行计划能力来自[公共目录](../../engine/api/engines.go)，权限和审批仍由服务端判定。更新类型和工单状态后按[开发指南](../DEVELOPMENT.md)生成前端契约。
+- **能力接口与契约。** [主程序](../../src/lib/dbengine/engine.go)和[引擎](../../engine/internal/datasource/engine.go)按连接、规则、元数据、对象、查询树和变更等职责组合 `Engine`。只读助手依赖 `MetadataReader`，不需要执行能力。各数据源的对象页签、在线变更和执行计划能力来自[公共目录](../../engine/api/engines.go)，权限和审批仍由服务端判定。更新类型和工单状态后按[开发指南](../DEVELOPMENT.md)生成前端契约。
 - **持久队列。** [审核层](../../src/handler/order/audit/scheduler.go)负责业务预检、权限及执行回调；[队列](../../src/scheduler/queue.go)持有认领、取消、容量和收尾状态，[资源准入](../../src/scheduler/admission.go)独立管理并发名额。入队意图和流水同事务提交，派发前再次验证指纹和审批；远程 OSC 任务保留名额至本地轮询结束。
 - **单主生命周期。** [主程序](../../src/service/yearning.go)先监听探针，再竞争[命名锁](../../src/service/instancelock.go)。只有持锁实例执行升级、加载设置和[队列恢复](../../src/scheduler/recovery.go)。[主实例生命周期](../../src/service/primary.go)统一管理 HTTP、队列、[定时任务](../../src/service/cron.go)、OSC 对账和清理。默认单实例，可选择单主多备；并非多主调度。部署限制与切换步骤见 [Kubernetes 指南](../DEPLOY_K8S.md#51-可选单主多备自动接管)，实机验证缺口见[统一清单](../PENDING_VALIDATION.md)。
 

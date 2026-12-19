@@ -57,7 +57,10 @@
               }}</a-select-option>
             </a-select>
           </a-form-item>
-          <a-form-item :label="$t('db.environment.tag')">
+          <a-form-item
+            v-if="!connection.isHBase"
+            :label="$t('db.environment.tag')"
+          >
             <a-auto-complete
               v-model:value="dbForm.environment_tag"
               :options="productionTagOptions"
@@ -100,6 +103,21 @@
               :precision="0"
             />
           </a-form-item>
+          <template v-if="connection.isHBase">
+            <a-form-item label="Namespace" name="hbaseNamespace" required
+              ><a-input
+                v-model:value="dbForm.hbaseNamespace"
+                placeholder="demo"
+            /></a-form-item>
+            <a-form-item
+              :label="connection.probeLabel"
+              name="hbaseProbeTable"
+              required
+              ><a-input
+                v-model:value="dbForm.hbaseProbeTable"
+                placeholder="events"
+            /></a-form-item>
+          </template>
           <template v-if="connection.isPostgres">
             <a-form-item
               :label="connection.databaseLabel"
@@ -123,10 +141,18 @@
 
         <h3 class="source-editor-section">{{ copy.credentials }}</h3>
         <div class="source-editor-grid">
-          <a-form-item :label="$t('user.username')" name="username">
+          <a-form-item
+            v-if="!connection.isHBase"
+            :label="$t('user.username')"
+            name="username"
+          >
             <a-input v-model:value="dbForm.username" autocomplete="off" />
           </a-form-item>
-          <a-form-item :label="$t('common.password')" name="password">
+          <a-form-item
+            v-if="!connection.isHBase"
+            :label="$t('common.password')"
+            name="password"
+          >
             <a-input-password
               v-model:value="dbForm.password"
               :placeholder="copy.passwordHint"
@@ -153,13 +179,20 @@
             name="is_query"
             class="source-editor-wide"
           >
-            <a-radio-group v-model:value="dbForm.is_query" name="radioGroup">
+            <a-radio-group
+              :disabled="connection.isHBase"
+              v-model:value="dbForm.is_query"
+              name="radioGroup"
+            >
               <a-radio :value="2">{{ $t('db.rw') }}</a-radio>
               <a-radio :value="0">{{ $t('db.w') }}</a-radio>
               <a-radio :value="1">{{ $t('db.r') }}</a-radio>
             </a-radio-group>
           </a-form-item>
-          <a-form-item :label="$t('menu.manage.flow')">
+          <a-form-item
+            v-if="!connection.isHBase"
+            :label="$t('menu.manage.flow')"
+          >
             <a-select v-model:value="dbForm.flow_id" @change="mergeFlow">
               <a-select-option v-for="i in flow" :key="i.id" :value="i.id">{{
                 i.source
@@ -204,6 +237,7 @@
           <a-collapse-panel key="advanced" :header="copy.advanced">
             <div class="source-editor-grid">
               <a-form-item
+                v-if="!connection.isHBase"
                 :label="$t('common.rules')"
                 class="source-editor-wide"
               >
@@ -247,7 +281,10 @@
                   :max-tag-count="3"
                 />
               </a-form-item>
-              <a-form-item :label="$t('db.is.production')">
+              <a-form-item
+                v-if="!connection.isHBase"
+                :label="$t('db.is.production')"
+              >
                 <a-switch v-model:checked="dbForm.is_production" />
               </a-form-item>
               <a-form-item
@@ -257,14 +294,18 @@
               >
                 <a-switch v-model:checked="dbForm.allow_diag_commands" />
               </a-form-item>
-              <a-form-item :label="$t('db.kind')" class="source-editor-wide">
+              <a-form-item
+                v-if="!connection.isHBase"
+                :label="$t('db.kind')"
+                class="source-editor-wide"
+              >
                 <a-switch
                   v-model:checked="checked"
                   :checked-children="$t('db.ssl')"
                   :un-checked-children="$t('user.password')"
                 />
               </a-form-item>
-              <template v-if="checked">
+              <template v-if="checked && !connection.isHBase">
                 <a-form-item
                   :label="$t('db.ssl.ca')"
                   class="source-editor-wide"
@@ -517,7 +558,10 @@
       const kind = dbTypeKind(pendingSource.db_type);
       dbForm.value = sourceForm(pendingSource, kind);
       needsConfiguration.value =
-        (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') &&
+        (kind === 'hbase' ||
+          kind === 'mongodb' ||
+          kind === 'redis' ||
+          kind === 'postgres') &&
         (!pendingSource.connection || pendingSource.connection.kind !== kind);
       // 目录里仍没有这个引擎：按未知引擎提示，保存按钮保持禁用。
       connectionError.value = kind
@@ -534,7 +578,10 @@
     const kind = dbTypeKind(vl.db_type);
     dbForm.value = sourceForm(vl, kind);
     needsConfiguration.value =
-      (kind === 'mongodb' || kind === 'redis' || kind === 'postgres') &&
+      (kind === 'hbase' ||
+        kind === 'mongodb' ||
+        kind === 'redis' ||
+        kind === 'postgres') &&
       (!vl.connection || vl.connection.kind !== kind);
     // 目录里没有这个引擎：不猜类型，按未知引擎拒绝保存。
     connectionError.value = kind
@@ -551,6 +598,8 @@
       .filter(Boolean);
     if (!needsConfiguration.value && !catalogFailed.value && kind)
       fetchSchema();
+    steps.value = [];
+    if (kind === 'hbase' || !dbForm.value.flow_id) return;
     const { data } = await getFlowProfile(dbForm.value.flow_id);
     steps.value = data.payload.steps;
   };

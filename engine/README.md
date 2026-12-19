@@ -21,6 +21,7 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 - SET、USE、动态执行、过程、函数、触发器和事件正文暂不提供完整审核，明确拒绝。MySQL 可执行注释也会被拒绝，需展开为普通 SQL 后提交。普通字符串、注释、PostgreSQL dollar quote 与嵌套块注释按方言处理。
 - PostgreSQL 表/列注释使用同工单的 `COMMENT ON TABLE/COLUMN ... IS ...` 检查；MySQL 使用定义内 COMMENT。保留字检查从目标数据库目录读取。
 - 适用范围见[审核规则与 PostgreSQL 参数](../docs/engine-refactor/rule-completion-and-postgres-parameters.md)，字段映射见 [RULES.md](./RULES.md)。
+- [HBase Thrift2](../docs/engine-refactor/hbase-datasource-design.md) 仅供隔离只读测试。`ENGINE_HBASE_TEST_ENABLED=true` 才允许连接网关，`internal/hbase` 只提供元数据、Get 与有界 Scan。
 - Doris 的建表策略保留在 `internal/dorischeck`；MongoDB、Redis 分别使用各自规则包与驱动。
 
 ## 接口

@@ -38,7 +38,11 @@
           </template>
           <template #overlay>
             <a-menu v-if="meta === 'Table'">
-              <a-menu-item key="1" @click="showTableData(treeKey)">
+              <a-menu-item
+                v-if="dbType !== 5"
+                key="1"
+                @click="showTableData(treeKey)"
+              >
                 {{
                   dbType === 3 ? $t('query.show.key') : $t('query.show.table')
                 }}</a-menu-item
@@ -57,9 +61,23 @@
       </template>
     </a-tree>
   </a-spin>
+  <a-modal
+    v-model:open="fieldsOpen"
+    :title="fieldsTitle"
+    :footer="null"
+    width="740px"
+  >
+    <a-table
+      :data-source="fields"
+      :columns="fieldColumns"
+      :pagination="false"
+      size="small"
+    />
+  </a-modal>
 </template>
 
 <script lang="ts" setup>
+  import { inspectObject } from '@/apis/objects';
   import { onMounted, ref, watch } from 'vue';
   import { queryRedisKey, querySchemaList, queryTable } from '@/apis/query';
   import { onBeforeRouteUpdate, useRoute } from 'vue-router';
@@ -149,6 +167,7 @@
   const dbType = ref(0);
 
   const showTableData = async (key: string) => {
+    if (dbType.value === 5) return;
     if (dbType.value === 3) {
       // Redis 没有表，也没有「一条命令看所有类型」的读法（GET 对 hash 会 WRONGTYPE）：
       // 先问后端这个键是什么类型，再执行对应的那条只读命令
@@ -223,7 +242,39 @@
     return [{ label: t('query.key.meta'), field, data: rows }];
   };
 
-  const showTableArch = (key: string) => {
+  const fieldsOpen = ref(false);
+  const fieldsTitle = ref('');
+  const fields = ref<Record<string, unknown>[]>([]);
+  const fieldColumns = ['field', 'type', 'comment', 'extra'].map(
+    (dataIndex) => ({ dataIndex, title: dataIndex }),
+  );
+  const showTableArch = async (key: string) => {
+    if (dbType.value === 5) {
+      const source_id = route.query.source_id as string;
+      const data_base = schema.value;
+      try {
+        const { data } = await inspectObject({
+          source_id,
+          data_base,
+          object: key,
+          tab: 'fields',
+        });
+        if (source_id !== route.query.source_id) return;
+        if (data.code !== 1200 || !data.payload) {
+          message.error(data.text);
+          return;
+        }
+        fields.value = data.payload.rows.map((field, i) => ({
+          ...field,
+          key: i,
+        }));
+        fieldsTitle.value = `${data_base}:${key}`;
+        fieldsOpen.value = true;
+      } catch {
+        message.error(t('query.show.arch') + ' · HBase Thrift2');
+      }
+      return;
+    }
     emit('showTableRef', {
       source_id: commonStore.queryInfo.source_id,
       schema: schema.value,
@@ -253,7 +304,7 @@
           source: route.query.source as string,
           source_id: route.query.source_id as string,
         });
-        commonStore.SET_SCHEMA('');
+        commonStore.SET_SCHEMA(dbType.value === 5 ? list[0].key : '');
       }
     } finally {
       spin();
@@ -261,6 +312,7 @@
   };
 
   onBeforeRouteUpdate((to) => {
+    fieldsOpen.value = false;
     initial(to.query.source_id as string);
   });
 

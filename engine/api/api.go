@@ -19,7 +19,7 @@ type DataSource struct {
 	Ca               string            `json:"ca"`
 	Cert             string            `json:"cert"`
 	Key              string            `json:"key"`
-	Kind             string            `json:"kind"` // "mysql" / "mongodb" / "redis" / "postgres" / "doris"
+	Kind             string            `json:"kind"` // "mysql" / "mongodb" / "redis" / "postgres" / "doris" / "hbase"
 	// AuthDb MongoDB 认证库(连接串 authSource)。空 = 默认 admin;
 	// 账号建在业务库上的部署(authSource=业务库名)必须显式指定,否则连不上。
 	AuthDb string `json:"auth_db"`

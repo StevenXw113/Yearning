@@ -27,11 +27,12 @@ var engineDescriptors = []EngineDescriptor{
 	{DBType: 2, Kind: "mongodb", Name: "MongoDB", Language: "json", Resource: "collection", ChangeTypes: []int32{0, 1}, Query: true, Check: true, Execute: true, Indexes: true, Recovery: "manual_review", AffectUnit: "document", ObjectTabs: []string{"fields", "indexes", "options", "overview"}},
 	{DBType: 3, Kind: "redis", Name: "Redis", Language: "redis", Resource: "key", ChangeTypes: []int32{1}, Query: true, Check: true, Execute: true, Indexes: false, Recovery: "manual_review", AffectUnit: "key", ObjectTabs: []string{"key", "preview"}},
 	{DBType: 4, Kind: "doris", Name: "Doris", Language: "sql", Resource: "table", ChangeTypes: []int32{0, 1}, Query: true, Check: true, Execute: true, Indexes: true, Recovery: "none", AffectUnit: "row", ObjectTabs: []string{"fields", "indexes", "definition", "partitions", "properties"}, Explain: true},
+	{DBType: DBTypeHBase, Kind: "hbase", Name: "HBase", Language: "json", Resource: "table", ChangeTypes: []int32{}, Query: true, Check: true, Recovery: "none", AffectUnit: "row", ObjectTabs: []string{"fields"}},
 }
 
 func cloneDescriptor(d EngineDescriptor) EngineDescriptor {
 	d.ObjectTabs = append([]string(nil), d.ObjectTabs...)
-	d.ChangeTypes = append([]int32(nil), d.ChangeTypes...)
+	d.ChangeTypes = append([]int32{}, d.ChangeTypes...)
 	return d
 }
 

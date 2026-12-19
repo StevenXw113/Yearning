@@ -37,12 +37,9 @@
 | 主题 | 入口 |
 | --- | --- |
 | 未验证问题、验证缺口与待实施状态 | [统一清单](PENDING_VALIDATION.md) |
-| 主程序职责、五源契约与新增源接入 | [引擎架构与专题索引](engine-refactor/README.md) |
+| 主程序职责、数据源契约与新增源接入 | [引擎架构与专题索引](engine-refactor/README.md) |
 | 连接池、并发准入与调度预算 | [并发治理指南](engine-refactor/concurrency-design.md)，持久队列、跨实例共享预算及未知占用对账 |
-
-## 待评估设计
-
-[HBase 接入提案](engine-refactor/hbase-datasource-design.md)讨论 Thrift2、只读与受控写入分期，尚未接入，不属于当前五源能力。
+| HBase 隔离环境只读试用 | [配置、Get / Scan 与实机验收](engine-refactor/hbase-datasource-design.md) |
 
 ## 阅读约定
 

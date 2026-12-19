@@ -28,7 +28,9 @@
       @click="btnGetValue"
       >{{ getValBtnName }}</a-button
     >
-    <a-button @click="btnSetValue">{{ $t('query.editor.beauty') }}</a-button>
+    <a-button v-if="!props.jsonQuery" @click="btnSetValue">{{
+      $t('query.editor.beauty')
+    }}</a-button>
     <slot name="actions" />
   </div>
 </template>
@@ -55,6 +57,7 @@
     containerId?: string;
     readonly?: boolean;
     isQuery?: boolean;
+    jsonQuery?: boolean;
   }
 
   const props = withDefaults(defineProps<Props>(), {
@@ -205,7 +208,7 @@
     model = monaco.editor.create(
       document.getElementById(props.containerId) as HTMLElement,
       {
-        language: 'sql',
+        language: props.jsonQuery ? 'json' : 'sql',
         fontSize: 16,
         theme:
           localStorage.getItem('theme') === 'light' ? 'vs-light' : 'vs-dark',
@@ -217,7 +220,7 @@
     model.addAction(GetValueFunc);
     props.isQuery ? null : model.addAction(mergeDDL);
 
-    model.addAction(beautyFunc);
+    if (!props.jsonQuery) model.addAction(beautyFunc);
     model.focus();
     model.onDidChangeModelContent(() => {
       emit('changeContent');

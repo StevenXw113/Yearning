@@ -35,8 +35,8 @@ func TestFetchEnginesReturnsPublicCapabilities(t *testing.T) {
 	if response.Code != 1200 || !reflect.DeepEqual(response.Payload, api.Engines()) {
 		t.Fatalf("unexpected engine catalog: %s", w.Body.String())
 	}
-	if len(response.Payload) != 5 {
-		t.Fatalf("got %d engines, want 5", len(response.Payload))
+	if len(response.Payload) != 6 || response.Payload[5].Execute || response.Payload[5].Kind != "hbase" {
+		t.Fatalf("expected six engines including read-only HBase, got %d", len(response.Payload))
 	}
 	redis := response.Payload[3]
 	if redis.Kind != "redis" || redis.Indexes || !reflect.DeepEqual(redis.ChangeTypes, []int32{1}) {
