@@ -22,7 +22,6 @@ export interface QueryInfo {
   schema: string;
 }
 
-// pinia 迁移（原 vuex common 模块）：不持久化
 export const useCommonStore = defineStore('common', {
   state: (): commonStore => ({
     idc: [] as string[],

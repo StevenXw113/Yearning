@@ -1,10 +1,6 @@
-// pinia 入口（vuex → pinia 迁移）。
-// 各模块在 store/module/*.ts 用 defineStore 定义。
-//
-// 组件内直接调用 useXxxStore()；axios 拦截器/路由守卫等非 setup 上下文
-// 必须传全局实例：useUserStore(pinia)。
 import { createPinia } from 'pinia';
 
+// 路由守卫和拦截器等非 setup 代码需显式传入该实例。
 export const pinia = createPinia();
 
 export { useUserStore } from './module/user';

@@ -1,78 +1,70 @@
 <template>
   <main class="profile-page">
     <PageHeader :title="$t('common.profile.title')" />
-    <div class="profile-layout">
-      <a-card class="profile-card">
-        <a-form
-          ref="formRef"
-          :model="formItem"
-          layout="vertical"
-          :rules="rules"
-        >
-          <div class="profile-fields">
-            <a-form-item :label="$t('user.form.user')" name="username">
-              <a-input :value="userStore.account.user" disabled />
-            </a-form-item>
-            <a-form-item :label="$t('user.form.dept')" name="department">
-              <a-input v-model:value="formItem.department" />
-            </a-form-item>
-            <a-form-item :label="$t('user.form.real_name')" name="real_name">
-              <a-input v-model:value="formItem.real_name" />
-            </a-form-item>
-            <a-form-item :label="$t('user.form.email')" name="email">
-              <a-input v-model:value="formItem.email" />
-            </a-form-item>
-          </div>
-          <div class="profile-fields profile-section">
-            <a-form-item :label="$t('common.theme')" name="theme">
-              <a-select v-model:value="formItem.theme" @change="changeTheme">
-                <a-select-option value="dark">{{
-                  $t('common.theme.dark')
-                }}</a-select-option>
-                <a-select-option value="light">{{
-                  $t('common.theme.light')
-                }}</a-select-option>
-              </a-select>
-            </a-form-item>
-            <a-form-item :label="$t('common.lang')" name="lang">
-              <a-select v-model:value="formItem.lang" @change="changeLang">
-                <a-select-option value="zh_CN">{{
-                  $t('common.lang.cn')
-                }}</a-select-option>
-                <a-select-option value="en_US">{{
-                  $t('common.lang.us')
-                }}</a-select-option>
-              </a-select>
-            </a-form-item>
-          </div>
-          <div class="profile-fields profile-section">
-            <a-form-item :label="$t('user.password.new')" name="password">
-              <a-input-password
-                v-model:value="formItem.password"
-                autocomplete="new-password"
-              />
-            </a-form-item>
-            <a-form-item
-              :label="$t('user.password.confirm')"
-              name="confirm_password"
-            >
-              <a-input-password
-                v-model:value="formItem.confirm_password"
-                autocomplete="new-password"
-              />
-            </a-form-item>
-          </div>
-          <div class="profile-actions">
-            <a-button
-              type="primary"
-              @click="() => updateUserInfo(formItem, false)"
-              >{{ $t('common.save') }}</a-button
-            >
-          </div>
-        </a-form>
-      </a-card>
-      <MfaCard class="profile-security" />
-    </div>
+    <a-card class="profile-card">
+      <a-form ref="formRef" :model="formItem" layout="vertical" :rules="rules">
+        <div class="profile-fields">
+          <a-form-item :label="$t('user.form.user')" name="username">
+            <a-input :value="userStore.account.user" disabled />
+          </a-form-item>
+          <a-form-item :label="$t('user.form.dept')" name="department">
+            <a-input v-model:value="formItem.department" />
+          </a-form-item>
+          <a-form-item :label="$t('user.form.real_name')" name="real_name">
+            <a-input v-model:value="formItem.real_name" />
+          </a-form-item>
+          <a-form-item :label="$t('user.form.email')" name="email">
+            <a-input v-model:value="formItem.email" />
+          </a-form-item>
+        </div>
+        <div class="profile-fields profile-section">
+          <a-form-item :label="$t('common.theme')" name="theme">
+            <a-select v-model:value="formItem.theme" @change="changeTheme">
+              <a-select-option value="dark">{{
+                $t('common.theme.dark')
+              }}</a-select-option>
+              <a-select-option value="light">{{
+                $t('common.theme.light')
+              }}</a-select-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item :label="$t('common.lang')" name="lang">
+            <a-select v-model:value="formItem.lang" @change="changeLang">
+              <a-select-option value="zh_CN">{{
+                $t('common.lang.cn')
+              }}</a-select-option>
+              <a-select-option value="en_US">{{
+                $t('common.lang.us')
+              }}</a-select-option>
+            </a-select>
+          </a-form-item>
+        </div>
+        <div class="profile-fields profile-section">
+          <a-form-item :label="$t('user.password.new')" name="password">
+            <a-input-password
+              v-model:value="formItem.password"
+              autocomplete="new-password"
+            />
+          </a-form-item>
+          <a-form-item
+            :label="$t('user.password.confirm')"
+            name="confirm_password"
+          >
+            <a-input-password
+              v-model:value="formItem.confirm_password"
+              autocomplete="new-password"
+            />
+          </a-form-item>
+        </div>
+        <div class="profile-actions">
+          <a-button
+            type="primary"
+            @click="() => updateUserInfo(formItem, false)"
+            >{{ $t('common.save') }}</a-button
+          >
+        </div>
+      </a-form>
+    </a-card>
   </main>
 </template>
 
@@ -81,7 +73,6 @@
   import { onMounted, ref } from 'vue';
   import CommonMixins from '@/mixins/common';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
-  import MfaCard from '@/components/mfa/mfaCard.vue';
   import { RuleObject } from 'ant-design-vue/lib/form/interface';
   import { getUserInfo, RegisterForm, updateUserInfo } from '@/apis/user';
   import { useI18n } from 'vue-i18n';
@@ -148,16 +139,6 @@
     max-width: 1120px;
     margin: 0 auto;
   }
-  .profile-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 300px;
-    align-items: start;
-    gap: 16px;
-  }
-  .profile-card,
-  .profile-security {
-    min-width: 0;
-  }
   .profile-card :deep(.ant-card-body) {
     padding: 20px;
   }
@@ -184,11 +165,6 @@
   }
   .profile-actions .ant-btn {
     min-width: 88px;
-  }
-  @media (max-width: 1199px) {
-    .profile-layout {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
   @media (max-width: 575px) {
     .profile-fields {

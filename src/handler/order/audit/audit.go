@@ -209,6 +209,9 @@ func FetchExecutionProgressAPI(c yee.Context) (err error) {
 		defer ws.Close()
 		var msg string
 		for {
+			if _, err := factory.WsRequestToken(ws.Request()); err != nil {
+				return
+			}
 			if !common.CanViewOrder(workId, user) {
 				break
 			}

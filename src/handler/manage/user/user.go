@@ -2,7 +2,6 @@ package user
 
 import (
 	"Yearning-go/src/handler/common"
-	"Yearning-go/src/handler/login"
 	"Yearning-go/src/handler/manage/flow"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
@@ -68,9 +67,6 @@ func SuperDeleteUser(c yee.Context) (err error) {
 }
 
 func ManageUserCreateOrEdit(c yee.Context) (err error) {
-	if c.QueryParam("tp") == "mfa_reset" {
-		return login.SuperResetMFA(c)
-	}
 	u := new(CommonUserPost)
 	if err = c.Bind(u); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))

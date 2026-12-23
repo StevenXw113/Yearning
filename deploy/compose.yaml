@@ -1,0 +1,57 @@
+name: yearning-app
+
+services:
+  engine:
+    build:
+      context: ../engine
+      dockerfile: Dockerfile
+    image: ${ENGINE_IMAGE:-yearning-engine:local}
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      ENGINE_AUTH_TOKEN: ${RPC_TOKEN:?RPC_TOKEN is required}
+      ENGINE_OSC_DSN: ${ENGINE_OSC_DSN:-}
+      ENGINE_OSC_KEY: ${ENGINE_OSC_KEY:-}
+      TZ: ${TZ:-Asia/Shanghai}
+
+  yearning:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: ${YEARNING_IMAGE:-yearning:local}
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      - engine
+    env_file: .env
+    environment:
+      MYSQL_ADDR: ${MYSQL_ADDR:?MYSQL_ADDR is required}
+      MYSQL_DB: ${MYSQL_DB:?MYSQL_DB is required}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      RPC_ADDR: engine:13307
+      RPC_TOKEN: ${RPC_TOKEN:?RPC_TOKEN is required}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+    image: ${FRONTEND_IMAGE:-yearning-frontend:local}
+    restart: unless-stopped
+    depends_on:
+      yearning:
+        condition: service_healthy
+    ports:
+      - "${FRONT_BIND_ADDR:-0.0.0.0}:${FRONT_PORT:-8000}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6

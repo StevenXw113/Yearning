@@ -1,6 +1,6 @@
 # 跨引擎高危操作 DBA 特批
 
-状态：现行策略。更新日期：2026-12-10。[用户指南](../USER_GUIDE.md) / [专题索引](README.md) / [待验证清单](../PENDING_VALIDATION.md)。
+[用户指南](../USER_GUIDE.md) / [专题索引](README.md) / [待验证清单](../PENDING_VALIDATION.md)。
 
 ## 生效策略
 
@@ -11,6 +11,7 @@
 | MySQL / PostgreSQL / Doris | DROP DATABASE / SCHEMA / TABLE / VIEW / MATERIALIZED VIEW / SEQUENCE；TRUNCATE（含分区）；分区交换、表替换、DISCARD；RENAME TABLE；ALTER TABLE 等对象的 RENAME TO / AS；删除字段、分区；账号、角色及 GRANT / REVOKE / 默认权限；对象所有权、POLICY、行级安全和触发器权限；实例全局配置；动态 SQL / 存储过程调用 |
 | MongoDB | 删除集合、重命名集合、账号权限变更，保留原有硬底线 |
 | Redis | 清库、关闭实例、交换 DB；重命名键、COPY REPLACE；账号权限、实例配置、连接管理、模块、集群和主从变更；脚本 / 函数执行与管理；跨实例迁移与恢复 |
+| [HBase](hbase-datasource-design.md) | 受控 DML、增量 DDL 和管理工单均须特批，执行前复核审批绑定 |
 
 特批识别独立于规则开关和级别，不能通过关闭开关或降为 observe 绕过。规则页对应高危项固定显示 DBA 特批，历史配置字段继续兼容，读写不强制改写成新的开关值。
 

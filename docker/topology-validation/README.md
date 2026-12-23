@@ -46,4 +46,4 @@ python3 run.py run \
 python3 run.py cleanup
 ```
 
-现有 Redis Cluster 的真实节点退出入口见[开发指南](../../docs/DEVELOPMENT.md#112-故障重验)。未覆盖事项统一见[待验证清单](../../docs/PENDING_VALIDATION.md)。
+现有 Redis Cluster 的真实节点退出入口见[开发指南](../../docs/DEVELOPMENT.md#故障重验)。未覆盖事项统一见[待验证清单](../../docs/PENDING_VALIDATION.md)。

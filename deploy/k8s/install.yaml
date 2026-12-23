@@ -1,0 +1,25 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: yearning-install
+  namespace: yearning
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: yearning-install
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: install
+          image: REGISTRY_PATH/yearning:RELEASE_TAG
+          args: ["/opt/Yearning", "install", "-c", "/opt/conf.toml"]
+          envFrom:
+            - secretRef:
+                name: yearning-secrets
+          resources:
+            requests: {cpu: "100m", memory: "128Mi"}
+            limits: {cpu: "1", memory: "1Gi"}

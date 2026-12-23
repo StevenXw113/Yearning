@@ -14,8 +14,11 @@
 package factory
 
 import (
+	"Yearning-go/src/lib/sso"
 	"Yearning-go/src/model"
 	"errors"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/cookieY/yee"
@@ -23,13 +26,13 @@ import (
 )
 
 type Token struct {
-	Username string
-	RealName string
-	IsRecord bool
+	Username   string
+	RealName   string
+	IsRecord   bool
+	SSOSession string
 }
 
 // JwtAuth 签发登录令牌（HS256，8 小时）。
-// v5 产物与 v3 在线上格式上完全一致（JWT 标准），yee 中间件照常解析校验。
 func JwtAuth(h Token) (t string, err error) {
 	claims := jwt.MapClaims{
 		"name":      h.Username,
@@ -38,6 +41,9 @@ func JwtAuth(h Token) (t string, err error) {
 		"iat":       time.Now().Unix(),
 		"exp":       time.Now().Add(time.Hour * 8).Unix(),
 	}
+	if h.SSOSession != "" {
+		claims["sso"] = h.SSOSession
+	}
 	t, err = jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(model.JwtSigningKey())
 	if err != nil {
 		return "", errors.New("JWT Generate Failure")
@@ -45,8 +51,7 @@ func JwtAuth(h Token) (t string, err error) {
 	return t, nil
 }
 
-// JwtParse 从请求上下文中提取身份（token 由 JwtMiddleware 注入，v5）。
-// 任何一步失败都返回零值 Token，调用方据此判断为未认证，而不是让类型断言 panic。
+// JwtParse 从中间件已验证的会话中读取身份。
 func (h *Token) JwtParse(c yee.Context) *Token {
 	user, ok := c.Get(authContextKey).(*jwt.Token)
 	if !ok || user == nil || !user.Valid {
@@ -72,8 +77,23 @@ func (h *Token) IsAdmin() bool {
 	return h.Username == "admin"
 }
 
-// parseSessionToken 仅接受完成登录的会话令牌，MFA 中间票据不能用于访问 API。
-func parseSessionToken(raw string, signingKey interface{}) (*jwt.Token, error) {
+func parseSessionToken(raw string, signingKey interface{}, r *http.Request) (*jwt.Token, error) {
+	// SSO 的请求配对值必须与 HttpOnly Cookie 中的签名会话匹配。
+	var session string
+	if strings.HasPrefix(raw, "sso.") {
+		if r == nil || !model.C.SSO.Enable {
+			return nil, sso.ErrInvalid
+		}
+		cookie, err := r.Cookie(sso.CookieName)
+		if err != nil {
+			return nil, sso.ErrInvalid
+		}
+		session = strings.TrimPrefix(raw, "sso.")
+		if session == "" {
+			return nil, sso.ErrInvalid
+		}
+		raw = cookie.Value
+	}
 	token, err := jwt.Parse(raw, func(token *jwt.Token) (interface{}, error) {
 		return signingKey, nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
@@ -91,13 +111,48 @@ func parseSessionToken(raw string, signingKey interface{}) (*jwt.Token, error) {
 	if !ok || username == "" {
 		return nil, errors.New("missing session jwt username")
 	}
-	if _, isMFATicket := claims["mfa_user"]; isMFATicket {
-		return nil, errors.New("mfa ticket is not a session jwt")
+	if id, present := claims["sso"]; present || session != "" {
+		if session == "" || id != session {
+			return nil, sso.ErrInvalid
+		}
 	}
 	return token, nil
 }
 
-// WsTokenParse 解析 websocket 子协议头中携带的正式会话令牌（v5）。
+func requestToken(raw string, signingKey interface{}, r *http.Request) (*jwt.Token, error) {
+	token, err := parseSessionToken(raw, signingKey, r)
+	if err != nil {
+		return nil, err
+	}
+	if session, ok := token.Claims.(jwt.MapClaims)["sso"].(string); ok {
+		if err := sso.Check(r.Context(), session, r.Header.Get("X-Yearning-Activity") == "1"); err != nil {
+			return nil, err
+		}
+	}
+	return token, nil
+}
+
+// Logout must also work when the platform check endpoint is unavailable.
+func SSOLogoutKey(r *http.Request) (string, error) {
+	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return "", sso.ErrInvalid
+	}
+	token, err := parseSessionToken(raw, model.JwtSigningKey(), r)
+	if err != nil {
+		return "", err
+	}
+	key, ok := token.Claims.(jwt.MapClaims)["sso"].(string)
+	if !ok {
+		return "", sso.ErrInvalid
+	}
+	return key, nil
+}
+
 func WsTokenParse(token string) (*jwt.Token, error) {
-	return parseSessionToken(token, model.JwtSigningKey())
+	return parseSessionToken(token, model.JwtSigningKey(), nil)
+}
+
+func WsRequestToken(r *http.Request) (*jwt.Token, error) {
+	return requestToken(r.Header.Get(yee.HeaderSecWebSocketProtocol), model.JwtSigningKey(), r)
 }

@@ -44,6 +44,7 @@ export default defineConfig({
       '/downlaod/*': {
         target: 'http://127.0.0.1:8000',
       },
+      '/sso': { target: 'http://127.0.0.1:8000' },
       '/oidc': {
         target: 'http://127.0.0.1:8000',
       },

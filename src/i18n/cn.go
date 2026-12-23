@@ -102,11 +102,4 @@ var zh_CN = map[int]string{
 	ORDER_SKIP_MESSAGE:                                        "人工介入处理：跳过失败语句，继续执行后续语句",
 	ER_ORDER_SKIP_EMPTY:                                       "失败语句之后没有待执行的语句，无需继续（如需收口请手动标记完成）",
 	ORDER_AGREE_WAIT_HANDLED:                                  "审核已通过，工单为「人工处理」模式：请 DBA 自行处理 SQL，完成后在工单详情「标记完成」并填写处理说明",
-	ER_MFA_CODE_INVALID:                                       "动态码错误或已过期（每 30 秒更新一次，注意服务器与手机的时间偏差）",
-	ER_MFA_NOT_ENABLED:                                        "该账号未启用 MFA 二级认证",
-	ER_MFA_ALREADY_ENABLED:                                    "该账号已启用 MFA，如需更换认证器请先解绑",
-	ER_MFA_SECRET_INVALID:                                     "MFA 密钥无效，请重新绑定",
-	INFO_MFA_ENABLED:                                          "MFA 二级认证已启用",
-	INFO_MFA_DISABLED:                                         "MFA 二级认证已解绑",
-	INFO_MFA_RESET:                                            "已重置用户 %s 的 MFA 绑定（下次登录仅需密码，可重新绑定）",
 }

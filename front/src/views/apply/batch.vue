@@ -3,8 +3,6 @@
   <a-row :gutter="24" type="flex" justify="center">
     <a-col :span="24">
       <a-card>
-        <!-- 标签放控件上方 + 一行多列：原来「标签列 4/24 + 控件列 16/24」左右各留一截空白，
-            四个字段还竖向排成四行。现在短字段一行三个、说明独占一行 -->
         <a-form layout="vertical">
           <a-row :gutter="16">
             <a-col :xs="24" :sm="12" :xl="6">
@@ -72,7 +70,6 @@
         </a-form>
       </a-card>
 
-      <!-- 明细卡片与提交按钮提到页面层级：原来嵌在「提交项目工单」卡片里，卡片套卡片显重 -->
       <a-card
         v-for="(b, i) in blocks"
         :key="b.uid"
@@ -91,10 +88,6 @@
             >删除</a-button
           >
         </template>
-        <!-- 左：数据源/目标库/上传；右：SQL 编辑器。左栏只占 5/24（标签在控件上方，
-             不需要横向标签列），省下的宽度都给编辑器；下拉宽度跟着左栏一起收窄。
-             左栏内容竖向拉伸、上传按钮贴底，跟右侧编辑器+操作条的高度对齐，不在下方留空洞。
-             xl 以下两栏各自占满整行（退化回上下排） -->
         <SQLFileDropZone @file="(file) => loadBlockFile(file, b.uid)">
           <a-row :gutter="16">
             <a-col :xs="24" :xl="5" class="block-side">
@@ -217,7 +210,6 @@
         </SQLFileDropZone>
       </a-card>
 
-      <!-- 页面级动作条：加明细在左、提交在右，明细增删时位置固定好找 -->
       <div class="batch-actions">
         <a-button @click="addBlock">+ 添加明细</a-button>
         <a-button
@@ -297,7 +289,6 @@
 </template>
 
 <script lang="ts" setup>
-  // 页面文案暂未走 i18n（项目工单为新增页面，先中文落地）
   import { onMounted, reactive, ref, watch } from 'vue';
   import { tableRef } from '@/components/table';
   import { useRoute } from 'vue-router';
@@ -311,7 +302,7 @@
   import SQLFileDropZone from '@/components/sqlFileDropZone/sqlFileDropZone.vue';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import { querySourceList, querySchemaList } from '@/apis/source';
-  import { readSQLFile } from '@/lib';
+  import { mongoCollection, readSQLFile } from '@/lib';
   import { getEngines, type EngineDescriptor } from '@/apis/engines';
   import { isBlockingAuditRecord } from '@/lib/dba';
   import {
@@ -326,9 +317,7 @@
     auditRecords: import('@/types').SQLTesting[];
     auditVersion: number;
     needs_dba_input: boolean;
-    // 稳定 id：列表 key / 编辑器 ref / container-id 都用它。
-    // 原来用数组下标，删中间一条明细时 Vue 会就地复用组件（keys 0,1,2 → 0,1），
-    // monaco 实例（onMounted 时按当时的 id 建好、之后不再重建）就跟着错位，SQL 会串台。
+    // 列表和 Monaco 共用稳定 ID，删除明细时避免复用其他行的编辑器。
     uid: number;
     ddl_method: 'native' | 'gh-ost';
     source_id: string;
@@ -431,7 +420,6 @@
     { title: '执行时间', dataIndex: 'execute_time', key: 'execute_time' },
   ];
 
-  // 批次子工单列表（项目工单页：可拖列宽、截断内容悬停看全文）；不分页
   const batchRef = reactive<tableRef>({
     col: batchColumns as any,
     data: [] as any[],
@@ -452,9 +440,7 @@
     dbTypeMap.value = map;
   };
 
-  // 切换工单类型：数据源列表按类型重新拉取（dml/ddl 权限不同），已选数据源可能
-  // 不在新列表里（如某库只授了 DDL 权限），连带目标库与检测状态一起重置，
-  // 避免带着旧类型下的检测结论提交
+  // DDL 与 DML 授权不同，切换时清空目标和审核结果。
   watch(type, () => {
     fetchSources();
     blocks.value.forEach((b) => {
@@ -467,19 +453,7 @@
     });
   });
 
-  // MongoDB 数据源类型（与后端 model.DBTypeMongoDB 一致）
   const isMongoBlock = (b: Block) => dbTypeMap.value[b.source_id] === 2;
-
-  // 从 MongoDB 命令里取集合名（命令形如 {"update":"users",...} → users）
-  const mongoCollection = (text: string): string => {
-    try {
-      const obj = JSON.parse(text);
-      const v = obj[Object.keys(obj)[0]];
-      return typeof v === 'string' ? v : '';
-    } catch {
-      return '';
-    }
-  };
 
   const onSourceChange = async (b: Block) => {
     b.ddl_method = 'native';
@@ -496,8 +470,6 @@
       b.dbList = data.payload as string[];
   };
 
-  // 上传 SQL 文件：浏览器端读入该条明细的编辑器，文件名随子工单保存。
-  // 类型/大小/是否文本的校验统一在 readSQLFile 内完成
   const loadBlockFile = async (file: File, uid: number) => {
     const b = findBlock(uid);
     if (!b) return false;
@@ -516,7 +488,6 @@
 
   const removeBlock = (i: number) => blocks.value.splice(i, 1);
 
-  // 与单工单一致：错误级规则（level===1）阻断提交
   const checkBlock = async (uid: number, sql: string) => {
     const b = findBlock(uid);
     if (!b || b.needs_dba_input || !sql.trim()) return;
@@ -551,8 +522,7 @@
     }
   };
 
-  // 换目标库后对已有 SQL 重新检测：审核/影响行数估算是按库算的，
-  // 先写 SQL 再选库的场景此前会带着空检测结论直接放行
+  // 影响行数和审核结果依赖目标库，切换后重新检测。
   const recheckBlock = (b: Block) => {
     b.auditVersion++;
     b.auditRecords = [];
@@ -613,7 +583,6 @@
     try {
       const { data } = await getBatchOrders(batchId.value);
       if (data.code !== 1200) {
-        // 批次不存在 / 无权限（跨数据源批次仅相关人可查）：给原因，别只显示空表
         message.error(data.text);
         batchRef.data = [];
         return;

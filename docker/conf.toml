@@ -18,6 +18,20 @@ RpcToken = ""
 LogLevel = "info"
 Lang = "zh_CN" # en_US / zh_CN
 
+# 企业统一登录平台 HTTP 协议，详见 docs/SSO_HTTP.md。密钥只从 SSO_CLIENT_SECRET 读取。
+[SSO]
+Enable = false
+DisplayName = ""
+BrowserBaseURL = "" # 浏览器登录门户，不是服务端 API 地址
+ServerBaseURL = "" # 生产 https://login-sdk.jooanlink.com:8443；测试 https://login-test-sdk.jooanlink.com:8443
+RedirectURI = "" # https://yearning.example.com/sso/callback 或 http://192.168.2.100:8000/sso/callback
+AllowHTTP = false # 仅受控内网联调时设为 true，允许使用私有 IP 的 HTTP 回调
+AppCode = ""
+ClientID = ""
+KeyID = "" # 平台登出通知签名的密钥标识
+MinACR = 1
+DisableAutoCreate = false
+
 # 企业 SSO 支持 OIDC_* 环境变量，无需挂载配置；参见 docs/SSO_OIDC.md。
 [Oidc]
 Enable = false

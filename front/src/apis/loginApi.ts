@@ -1,12 +1,11 @@
 import { request } from '@/config/request';
 
-export interface LoginFrom {
+export interface LoginForm {
   username: string;
   password: string;
-  is_oidc: boolean;
 }
 
-export function signIn(login: LoginFrom) {
+export function signIn(login: LoginForm) {
   return request.post('/login', login);
 }
 
@@ -18,15 +17,16 @@ export function systemLang() {
   return request.get('/lang');
 }
 
-export function getOIDCState() {
-  return request.get('/oidc/state', { feedback: 'local' });
+export type LoginProvider = 'sso' | 'oidc';
+
+export function getLoginState(provider: LoginProvider) {
+  return request.get(`/${provider}/state`, { feedback: 'local' });
 }
 
-export function oidcSession() {
-  return request.post('/oidc/session', {}, { feedback: 'local' });
+export function getLoginSession(provider: LoginProvider) {
+  return request.post(`/${provider}/session`, {}, { feedback: 'local' });
 }
 
-// MFA 登录第二步：携带第一步返回的 ticket + 认证器动态码换取正式 JWT
-export function mfaSignIn(ticket: string, code: string) {
-  return request.post('/login/mfa', { ticket, code });
+export function ssoLogout() {
+  return request.post('/sso/logout', {}, { feedback: 'local' });
 }

@@ -227,7 +227,6 @@
                   {{ checkStepState(i.type) }}
                 </a-tooltip>
               </template>
-              <!-- <template v-slot:description>{{ $t('common.relevant') }}: {{ i.auditor.join(' ') }}</template> -->
             </a-step>
           </a-steps>
         </a-card>
@@ -262,7 +261,7 @@
     userPostOrder,
   } from '@/apis/orderPostApis';
   import CommonMixins from '@/mixins/common';
-  import { readSQLFile } from '@/lib';
+  import { mongoCollection, readSQLFile } from '@/lib';
   import router from '@/router';
   import { useCommonStore } from '@/store';
   import { useI18n } from 'vue-i18n';
@@ -271,9 +270,7 @@
 
   const { t } = useI18n();
 
-  // 标签列 7/24：6/24 时在 1366 窗口下只有 ~55px，而「执行方式」+ 冒号要 ~64px，
-  // 会被 antd 裁掉（原有问题）。7/24 让 1366 下也有 ~68px；控件区仍有 165px+，
-  // 1600 窗口下 207px 够「执行方式」两行排布
+  // 给窄屏上的执行方式标签留足宽度。
 
   const currentEngine = ref<EngineDescriptor>();
   const planRef = ref<InstanceType<typeof ExecutionPlan>>();
@@ -304,7 +301,6 @@
 
   const { col, orderItems } = JunoMixin();
 
-  // 三张表：SQL 检测结果 / 表结构 / 索引（工单填写页：可拖列宽、截断内容悬停看全文）
   const sqlRef = reactive<tableRef>({
     col: col as any,
     data: [] as SQLTesting[],
@@ -312,7 +308,6 @@
     defaultPageSize: 10,
     resizable: true,
   });
-  // 前端本地数据：总条数 = 数据条数（分页在表格内完成）
   const fillTable = (ref: any, rows: any[]) => {
     ref.data = rows;
     ref.pageCount = rows.length;
@@ -320,7 +315,6 @@
 
   const { orderProfileArch, editor } = FetchMixins();
 
-  // 数据源类型（2 = MongoDB、3 = Redis）：决定编辑器提示与审核方言
   const dbType = ref(0);
 
   const {
@@ -330,12 +324,10 @@
   } = useSqlCompletion();
 
   const disabledDate = (current: Dayjs) => {
-    // Can not select days before today and today
     return current && current.valueOf() < dayjs().startOf('day').valueOf();
   };
 
   const disabledTime = (current: Dayjs) => {
-    // 禁用当前时间之前的时间
     const now = dayjs();
     if (current && current.isSame(now, 'day')) {
       return {
@@ -365,8 +357,7 @@
     return result;
   };
 
-  // 执行方式（提交时决定）：now=审批通过即执行、schedule=定时执行、manual=人工执行。
-  // 后端只认 orderItems.delay：'none' / 'YYYY-MM-DD HH:mm' / 'manual'
+  // delay 对应立即执行 none、定时 YYYY-MM-DD HH:mm 或人工 manual。
   const execMode = ref('now');
 
   // 工单级事务模式（默认关闭）：仅 DML + SQL 类数据源显示，提交时随工单落库
@@ -405,9 +396,6 @@
   };
 
   const testResults = useDebounceFn(async (sql: string) => {
-    // SQL、MongoDB、Redis 都交给引擎审核：引擎按数据源的 kind 选方言，
-    // MongoDB / Redis 走的是上游没有、本仓库自研的规则
-    // （engine/internal/mongocheck、engine/internal/redischeck）
     if (needsDBAInput.value || !sql.trim()) {
       return;
     }
@@ -443,20 +431,7 @@
     }
   }, 200);
 
-  // 从 MongoDB 命令里取集合名（命令形如 {"update":"users",...} → users）
-  const mongoCollection = (text: string): string => {
-    try {
-      const obj = JSON.parse(text);
-      const key = Object.keys(obj)[0];
-      const v = obj[key];
-      return typeof v === 'string' ? v : '';
-    } catch {
-      return '';
-    }
-  };
-
-  // 从 Redis 命令里取键名（命令形如 SET user:1 alice → user:1）。
-  // 只取第 2 段并剥掉引号：带空格的键需要完整解析引号，这里不值得为它写一个词法分析器。
+  // 只提取简单键名用于展示，不解析带空格的引号键。
   const redisKey = (text: string): string => {
     const m = text.trim().match(/^\S+\s+(\S+)/);
     return m ? m[1].replace(/^["']|["']$/g, '') : '';
@@ -480,8 +455,7 @@
           currentEngine.value?.kind === 'hbase' ? 0 : txMode.value;
         if (currentEngine.value?.kind === 'hbase') wrapper.backup = 0;
         wrapper.ddl_method = ddlMethod.value;
-        // 命令式数据源：工单的「表」字段用命令里的集合名 / 键名，
-        // 便于详情页与审计日志辨识（Redis 取的是键名，不是真实的表）
+        // 命令式数据源用集合名或键名标识工单目标。
         if (dbType.value === 2 && !wrapper.table) {
           wrapper.table = mongoCollection(wrapper.sql || '');
         } else if (dbType.value === 3 && !wrapper.table) {
@@ -499,9 +473,7 @@
       .finally(() => (loadingPostBtn.value = !loadingPostBtn.value));
   };
 
-  // 上传 SQL 文件：在浏览器端直接读入编辑器（不落服务端、不新增上传接口），
-  // 文件名随工单保存（core_sql_orders.file），便于审批时追溯 SQL 来源。
-  // 类型/大小/是否文本的校验统一在 readSQLFile 内完成
+  // 浏览器本地读取文件，工单保留文件名供追溯。
   const loadSQLFile = async (file: File) => {
     try {
       const sql = await readSQLFile(file);
@@ -542,9 +514,7 @@
   const fetchTimeline = async () => {
     const { data } = await queryTimeline(orderItems.source_id, '');
     if (data.code === 5555) {
-      // 该数据源没配审核流程，本页提交不了工单。
-      // 原来直接 router.go(-1)：刷新/直接打开链接时没有可回退的历史，会跳到上一个站点或乱跳，
-      // 页面上也不给任何解释。改成提示原因 + 回可操作的工单申请页（用 replace 避免后退又回到这页）
+      // 无审批流程时返回申请页，避免直接打开链接时回退到站外。
       message.error(data.text);
       router.replace('/apply/list');
       return;
@@ -590,8 +560,6 @@
         onOk: () => {
           next();
         },
-        // 点「取消」= 不离开，直接终止这次导航（原来写的是 router.go(11)，
-        // 那是让浏览器历史前进 11 条，会跳到完全不相干的页面）
         onCancel: () => {
           next(false);
         },

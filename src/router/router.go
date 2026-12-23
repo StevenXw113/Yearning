@@ -68,7 +68,7 @@ func SuperRecorderGroup() yee.HandlerFunc {
 	return func(c yee.Context) (err error) {
 		// websocket 请求无法走 JWT 中间件注入的 claims，需自行解析 Sec-WebSocket-Protocol 上的令牌
 		if c.IsWebsocket() {
-			token, terr := factory.WsTokenParse(c.Request().Header.Get(yee.HeaderSecWebSocketProtocol))
+			token, terr := factory.WsRequestToken(c.Request())
 			if terr != nil || token == nil || !token.Valid {
 				return c.ServerError(http.StatusForbidden, "Non-authorized operation！")
 			}
@@ -92,13 +92,20 @@ func SuperRecorderGroup() yee.HandlerFunc {
 
 func AddRouter(e *yee.Core) {
 	e.POST("/login", login.UserGeneralLogin)
-	e.POST("/login/mfa", login.MfaLogin)
 	e.POST("/register", login.UserRegister)
 	e.GET("/fetch", login.UserReqSwitch)
 	e.GET("/lang", login.SystemLang)
 	e.GET("/oidc/_token-login", login.OidcLogin)
 	e.GET("/oidc/state", login.OidcState)
 	e.POST("/oidc/session", login.OidcSession)
+	e.GET("/sso/state", login.SSOState)
+	if model.C.SSO.Enable {
+		e.GET("/sso/login", login.SSOLogin)
+		e.GET("/sso/callback", login.SSOCallback)
+		e.POST("/sso/session", login.SSOSession)
+		e.POST("/sso/logout", login.SSOLogout)
+		e.POST("/sso/backchannel-logout", login.SSOBackchannel)
+	}
 	// 探针与指标：JWT 之外（探针/Prometheus 不带用户令牌），仅暴露状态与聚合计数
 	apis.RegisterProbeRoutes(e)
 	// 校验 key 必须与 factory.JwtAuth 的签名 key 一致：两者都用派生自 SecretKey 的
@@ -109,7 +116,6 @@ func AddRouter(e *yee.Core) {
 	r.POST("/chat", assistant.LegacyUnavailable)
 	assistant.Register(e)
 	r.Restful("/common/:tp", personal.PersonalRestFulAPis())
-	r.Restful("/mfa/:tp", login.MfaRestFulAPis())
 	r.Restful("/dash/:tp", apis.YearningDashApis())
 	r.Restful("/fetch/:tp", apis.YearningFetchApis())
 	r.Restful("/query/:tp", apis.YearningQueryApis())

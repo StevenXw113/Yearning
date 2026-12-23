@@ -5,7 +5,6 @@ export interface menuStore {
   activeKey: string;
 }
 
-// pinia 迁移（原 vuex menu 模块）：整模块持久化到 sessionStorage
 export const useMenuStore = defineStore('menu', {
   state: (): menuStore => ({
     selectedKey: ['/home'],

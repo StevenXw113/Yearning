@@ -4,7 +4,7 @@
 
 ## 入口与界面
 
-- 工作台右下角 `dots-02` 悬浮入口，独立页 `/assistant`；旧 `/advisor/ai` 跳转到助手。
+- 工作台右下角悬浮入口，独立页 `/assistant`；旧 `/advisor/ai` 跳转到助手。
 - 页签区分平台咨询、SQL 生成和 SQL 优化。
 - 数据源、表结构、字段值及手工执行计划按需展开；支持历史会话、新建、删除、`/clear`、停止、草稿编辑与确认提单。
 - Provider：`/admin/review-engine/providers`；预算：`/admin/review-engine/ai-budget`。服务端校验管理员权限，旧设置页提供迁移入口。
@@ -44,7 +44,7 @@
 
 ## 接口与部署
 
-统一前缀 `/api/v4/ai-assistant`，沿用现有 JWT。
+统一前缀 `/api/v4/ai-assistant`，使用当前登录会话。
 
 - `GET /sources`、`GET /metadata`
 - `GET/POST /sessions`、`GET/DELETE /sessions/{session_id}`
@@ -53,8 +53,6 @@
 - `POST /sessions/{session_id}/drafts/{draft_id}/revisions|submit`
 - 管理配置统一在 `/admin/providers` 与 `/admin/budget` 下。
 
-提交草稿必须带 UUID v4 `Idempotency-Key`、`revision` 和 `sql_hmac`。同一个键重试返回原工单，键与内容冲突返回 6005。没有独立 AI 预审接口、预审通过状态或预审提交门禁。
+提交草稿必须带 UUID v4 `Idempotency-Key`、`revision` 和 `sql_hmac`。同一个键重试返回原工单，键与内容冲突返回 6005。提交时走工单审核。
 
-持锁主程序在启动时核对助手表与工单来源字段，迁移失败则中断启动。加密依赖稳定的 `SecretKey`。本地开发由 Vite 代理 `/api`；[Linux 二进制](DEPLOY_LINUX.md)构建前同步 `front/dist` 到内嵌目录，[Docker](DEPLOY_DOCKER.md) 则由独立前端容器提供页面。
-
-助手按[主程序与引擎职责](engine-refactor/engine-ownership-implementation.md)读取授权元数据，不直接连接业务库。
+主实例启动时升级助手表和工单来源字段，失败则中断启动。升级须保留 `SecretKey`。助手通过[独立引擎](engine-refactor/engine-ownership-implementation.md)读取授权元数据。

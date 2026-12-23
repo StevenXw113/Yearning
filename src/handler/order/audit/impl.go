@@ -234,9 +234,7 @@ func withTxMode(rule *engine.AuditRole, tx uint) *engine.AuditRole {
 	return &copied
 }
 
-// execContext 构造引擎执行用的上下文：超时取 [General].ExecTimeoutMinutes
-// （分钟），未配置默认 5 分钟，0 = 不限制。大批量 DML / 未走 OSC 的大 DDL
-// 可能需要远超 5 分钟——被超时切断的 DDL 回滚代价极高，按环境放宽。
+// execContext 按分钟限制执行时间，零值仅继承上游取消信号。
 func execContext(parent context.Context) (context.Context, context.CancelFunc) {
 	timeout := time.Duration(model.C.General.ExecTimeoutMinutes) * time.Minute
 	if model.C.General.ExecTimeoutMinutes == 0 {

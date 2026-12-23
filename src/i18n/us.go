@@ -102,11 +102,4 @@ var en_US = map[int]string{
 	ORDER_SKIP_MESSAGE:                                        "Manual intervention: skip the failed statement and continue with the rest",
 	ER_ORDER_SKIP_EMPTY:                                       "No statements left after the failed one; nothing to continue (mark the order as finished to close it)",
 	ORDER_AGREE_WAIT_HANDLED:                                  "Approved. The order is in manual-handling mode: the DBA handles the SQL outside the platform, then marks it finished with a note",
-	ER_MFA_CODE_INVALID:                                       "Invalid or expired verification code (it rotates every 30 seconds; check clock skew)",
-	ER_MFA_NOT_ENABLED:                                        "MFA is not enabled for this account",
-	ER_MFA_ALREADY_ENABLED:                                    "MFA is already enabled; unbind first to re-enroll",
-	ER_MFA_SECRET_INVALID:                                     "Invalid MFA secret, please re-enroll",
-	INFO_MFA_ENABLED:                                          "MFA two-factor authentication enabled",
-	INFO_MFA_DISABLED:                                         "MFA two-factor authentication unbound",
-	INFO_MFA_RESET:                                            "MFA binding of user %s has been reset (password-only login next time; can re-enroll)",
 }

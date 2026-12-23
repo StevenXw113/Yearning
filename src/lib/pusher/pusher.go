@@ -62,9 +62,7 @@ func NewMessagePusher(orderId string) *Msg {
 	return &Msg{orderId: orderId}
 }
 
-// SystemAlert 基础设施级告警（引擎不可用/自愈动作等），与工单无关、没有明确的
-// 单个收件人，走钉钉群 WebHook（配置了才发）+ 日志。不随工单邮件骚扰个人。
-// 防风暴由调用方负责（健康翻转只各告警一次）。
+// SystemAlert 通过日志和已配置的钉钉群通知基础设施异常，调用方负责去重。
 func SystemAlert(subject, content string) {
 	msg := *model.GloMessage.Load()
 	if msg.Ding && msg.WebHook != "" {
@@ -161,7 +159,7 @@ func (tpl *OrderTPL) Push() {
 	}
 }
 
-// SendMail 经 SMTP 推送告警邮件(go-mail,替代 2016 年起停更的 gomail.v2)。
+// SendMail 通过 SMTP 发送告警邮件。
 func SendMail(addr string, cfg model.Message, tmpl string) {
 	m := mail.NewMsg()
 	if err := m.From(cfg.User); err != nil {

@@ -1,6 +1,6 @@
 # 日志、指标与告警
 
-状态：现行接口及监控模板。剩余验证统一见[待验证清单](PENDING_VALIDATION.md)。
+[文档导航](README.md) · [主实例后台任务](engine-refactor/README.md#主实例的后台任务)
 
 ## 安全日志
 

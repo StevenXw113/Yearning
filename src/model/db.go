@@ -60,12 +60,15 @@ func initConfig(cPath string) {
 	if lang != "" {
 		C.General.Lang = lang
 	}
-	// 引擎接入相关：容器部署用环境变量注入比挂载 conf.toml 顺手（SECRET_KEY 同款惯例）
 	if v := os.Getenv("RPC_ADDR"); v != "" {
 		C.General.RpcAddr = v
 	}
 	if v := strings.TrimSpace(os.Getenv("RPC_TOKEN")); v != "" {
 		C.General.RpcToken = v
+	}
+	if err := configureSSO(); err != nil {
+		logger.DefaultLogger.Error(err.Error())
+		os.Exit(1)
 	}
 	if err := configureOIDC(); err != nil {
 		logger.DefaultLogger.Error(err.Error())
@@ -86,17 +89,13 @@ func DBNew(cPath string) {
 	if os.Getenv("MYSQL_USER") == "" {
 		dsn = fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local", C.Mysql.User, C.Mysql.Password, C.Mysql.Host, C.Mysql.Port, C.Mysql.Db)
 	}
-	// 自己开池再交给 gorm（不用 DSN 让 dialector 自己开），为的是能挂上读重试：
-	// 元数据库在远端，链路上有代理/NAT 会掐掉空闲连接（服务端 wait_timeout 有 8 小时，
-	// 掐连接的不是 MySQL 自己），被掐掉的连接下次被取出来用时会报 invalid connection。
+	// 保留原始连接池供实例锁使用，GORM 通过包装层重试断开的读连接。
 	pool, err := sql.Open("mysql", dsn)
 	if err != nil {
 		logger.DefaultLogger.Error(i18n.DefaultLang.Load(i18n.ER_MYSQL_CONNECTION_FAILED))
 		os.Exit(1)
 		return
 	}
-	// 空闲连接由我们自己先回收，不等对端来关；空闲 1 分钟即释放（代价是冷启动多一次握手），
-	// 寿命 3 分钟封顶，空闲连接数不需要 15 个那么多
 	pool.SetConnMaxIdleTime(time.Minute)
 	pool.SetConnMaxLifetime(time.Minute * 3)
 	pool.SetMaxOpenConns(50)
@@ -121,13 +120,7 @@ type readQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error)
 }
 
-// queryWithReadRetry 读查询失败时重试一次，只认「连接已被对端关掉」这一类错误。
-//
-// go-sql-driver 对「请求已经写出去、读结果时连接已断」返回 ErrInvalidConn，
-// 而 database/sql 只会自动重试 driver.ErrBadConn —— 驱动仅在「一个字节都没写出去」时
-// 才那样标记（connection.go 的 markBadConn），所以这种错误会直接冒到业务层
-// （日志里的 packets.go:58 unexpected EOF + invalid connection 就是它）。
-// 只重试读：写重试可能把同一条 UPDATE 打两遍。
+// queryWithReadRetry 仅对断连的读请求重试一次。写请求可能已经执行，不能重发。
 func queryWithReadRetry(ctx context.Context, q readQuerier, query string, args ...interface{}) (*sql.Rows, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if errors.Is(err, mmsql.ErrInvalidConn) {

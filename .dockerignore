@@ -5,6 +5,9 @@
 # 密钥 / 运行时配置（不得进上下文/镜像）；保留 docker/conf.toml 作为镜像内兜底配置
 /conf.toml
 /conf.toml.template
+/deploy/.env
+/docker/.env
+/.runtime/
 
 # 前端依赖与本地产物
 front/node_modules

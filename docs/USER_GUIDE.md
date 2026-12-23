@@ -1,14 +1,27 @@
-# 数据源配置、审核与执行结果
+# 登录、数据源配置与工单审核
 
-状态：现行用户指南。[文档导航](README.md) / [引擎技术说明](../engine/README.md)。
+使用本地用户名和密码登录。企业登录按管理员配置显示[平台 SSO](SSO_HTTP.md)和[通用 OIDC](SSO_OIDC.md)入口。
 
-本文说明 PostgreSQL、MongoDB、Redis 的连接配置，以及审核、查询和执行结果约定。MySQL / Doris 的接入能力见引擎说明。升级前备份平台配置与业务数据，并在测试环境重新验证数据源和规则。PostgreSQL、MongoDB、Redis 的旧连接配置不自动迁移；MongoDB / Redis 的旧扁平规则及旧执行结果格式不读取。MySQL 既有规则字段继续沿用。
+- **连接与授权**：[MySQL / Doris](../engine/README.md)、[PostgreSQL](#postgresql-连接)、[MongoDB / Redis](#mongodb--redis-连接)、[HBase](#hbase)。
+- **工单操作**：[审核入口](#工单审核入口与按钮)、[示例 SQL 修订](engine-refactor/sql-example-revision.md)、[在线 DDL 进度](engine-refactor/engine-ownership-implementation.md#在线-ddl-的运行条件)、[失败与重试](#执行失败与重试)。
+- **升级**：先备份平台配置和业务数据，在隔离环境复核连接和规则。PostgreSQL、MongoDB、Redis 的旧连接需重新配置；MongoDB / Redis 不读取旧扁平规则和旧执行结果。MySQL 沿用原规则字段。
+
+## 企业账号授权
+
+平台 SSO 和 OIDC 负责登录，Yearning 不同步企业角色或部门权限。默认首次登录会创建普通账号，没有数据源权限。同名本地账号不会自动合并；已绑定账号再次登录时沿用原有权限。
+
+1. 让用户先通过企业入口登录一次。若关闭了自动建号（`DisableAutoCreate = true`），需先绑定已有账号。
+2. 管理员在「管理 → 数据源」确认目标数据源已添加。在「管理 → 权限组 → 新建权限组」中将数据源移到对应的「已选」栏：只读用户只选 Query，申请数据变更选 DML，申请结构变更选 DDL。已有合适的组可直接复用。
+3. 在「管理 → 用户」找到该用户名，点击「权限」，将权限组移到「已选」并保存。多个组的权限取并集。用户刷新页面即可查看；开启查询审批时仍需按流程申请。
+
+审批人、执行人在「管理 → 流程」设置，并在「管理 → 数据源」绑定流程。查看审计记录需在「管理 → 用户 → 编辑」将「审计人」设为「是」。[高危工单特批](#审核与-dba-特批)在权限组单独勾选。
 
 ## HBase
 
-先由管理员按[接入指南](engine-refactor/hbase-datasource-design.md)按用途启用网关，填写主机、端口、命名空间、探测表和负责人。保存后单独给普通权限组授予查询权限。默认使用全局 HBase 规则，也可绑定[专用查询规则集](engine-refactor/hbase-datasource-design.md#审核规则)替代全局设置。若 Scan 被拒绝，请按错误中的规则编号核对表、列族、投影、前缀和 `limit`，不要通过扩大网关权限解决。网关允许读取描述符时，可右键表名查看列族。只有读取权限时，向业务方确认列族和限定符即可查询，不必授予管理权限。在空编辑器点 **Get JSON** 或 **Scan JSON**，修改表、行键和列再运行。结果按单元格显示，二进制字段采用 Base64，启用脱敏时会遮蔽行键、列限定符和值。查询源禁止变更，HBase 不支持助手。原生明文网关仅用于隔离测试，生产模式须先部署[安全网关](../engine/hbase-gateway/README.md)。
-
-提交变更需新建独立 DML、增量 DDL 或管理源，绑定审批流及专用规则集，显式授权。普通变更支持指定版本的单元格写入和删除、建表、新增列族。删表、截断、删除或修改列族、ACL、namespace 与集群开关使用[管理工单](engine-refactor/hbase-datasource-design.md#管理工单)，须填写完整确认目标。先由 DBA 特批，再通过末级审批。见[命令示例与异常处理](engine-refactor/hbase-datasource-design.md#p2--p3-变更工单)。
+- **接入**：管理员按用途启用[网关](engine-refactor/hbase-datasource-design.md)，填写主机、端口、命名空间、探测表和负责人，另给权限组授权。明文网关仅限隔离测试，生产使用[安全网关](../engine/hbase-gateway/README.md)。
+- **查询**：在空编辑器选择 **Get JSON** 或 **Scan JSON**，填写表、行键和列。能读描述符时右键表名查看列族，否则向业务方确认列族和限定符。结果按单元格显示，二进制字段使用 Base64；脱敏会遮蔽行键、限定符和值。查询源禁止变更，HBase 不支持 AI 助手。
+- **Scan 被拒绝**：按错误编号核对表、列族、投影、前缀和 `limit`。默认用全局规则，绑定[专用规则集](engine-refactor/hbase-datasource-design.md#审核规则)后以专用设置为准。
+- **变更**：分别创建 DML、增量 DDL 或管理源，绑定审批流、专用规则并显式授权。[普通变更](engine-refactor/hbase-datasource-design.md#dml-与增量-ddl-工单)可操作指定版本的单元格、建表或新增列族。删表、截断、删除或修改列族、ACL、命名空间及集群开关走[管理工单](engine-refactor/hbase-datasource-design.md#管理工单)，须确认完整目标。先由 DBA 特批，再通过末级审批。
 
 ## 审批后为什么还在等待
 
@@ -236,4 +249,4 @@ MongoDB 恢复候选没有并发安全恢复保障，也不能证明原变更处
 
 缺少有效源 ID 或有效的版本化连接配置时，引擎不输出恢复候选；这不代表原写入没有发生。过期时间不触发自动恢复，也不代表服务器已实现恢复执行审批或过期拦截 API。24 小时内的候选也可能因并发写入、TTL 或配置变化而失效；没有过期不能当作安全恢复的依据。
 
-开发者如需验证 Redis、MongoDB 的真实行为，请使用[隔离集成测试](DEVELOPMENT.md#113-redis-与-mongodb-隔离集成测试)，不要对业务库执行测试命令。
+开发者如需验证 Redis、MongoDB 的真实行为，请使用[隔离集成测试](DEVELOPMENT.md#redis-与-mongodb-隔离集成测试)，不要对业务库执行测试命令。

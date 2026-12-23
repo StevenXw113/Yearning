@@ -117,7 +117,7 @@
 - 每个单元格一条结果：`row_key`、`qualifier`、`value` 用 Base64，`family` 为文本，`timestamp` 为十进制字符串，`value_encoding` 为 `base64`。行数上限按 RowKey 计算，不是前端显示的单元格数。空 Get 返回空结果。
 - 启用 `HBaseForceMask` 或非空 `insulate_word_list` 时遮蔽 RowKey、qualifier 和 value，`value_encoding=masked`。**结果脱敏不改写输入命令**；查询记录会保留原始 JSON，不要把真实敏感行键或凭据放入测试命令。
 
-## P2 / P3 变更工单
+## DML 与增量 DDL 工单
 
 **先配置独立变更集群，不得扩大原查询账号权限。** 每个数据源的 `connection.hbase.access` 创建后不可切换；缺省或空字符串为查询源。以下步骤以原生测试网关为例，安全网关见下文。各类变更源要求 `is_query=0`、非零审批流 `flow_id`、非零专用规则集 `rule_id`。查询、DML、DDL 不能共用一个源。使用简单认证时网关本身就是共享身份，必须限制网络可达范围，不能将端口暴露给用户。
 
@@ -125,12 +125,12 @@
 2. 写入身份只授目标范围的 WRITE 和必要的目录可见性，不依赖 READ 或描述符权限。结构身份只在独立测试 namespace 内授予建表及列族管理所需权限。验证环境分别使用 namespace 级 `W` 和 `CA`，不是生产授权模板。不绑定超级用户。变更网关不能启用 `-ro`。
 3. 新建 HBase 专用规则集，必须同时填写 `HBaseAllowedTables`、`HBaseAllowedFamilies`，并按下表开启必要开关。建议 DML、DDL 各用一套。数据源管理中选择对应的 DML 或 DDL 用途、审批流和规则集，测试并保存。给普通组单独授予对应源的 DML 或 DDL 权限，DBA 特批另行授权。变更源不能用于 Get / Scan。
 
-| 阶段 / access | 操作 | 默认关闭的规则 | 语义 |
+| `access` | 操作 | 默认关闭的规则 | 语义 |
 | --- | --- | --- | --- |
-| P2 / `dml` | `put` | `HBaseAllowPut` | 单行、单列、显式版本。相同坐标和时间戳可能覆盖已有值，不是仅插入。 |
-| P2 / `dml` | `delete_version` | `HBaseAllowDeleteVersion` | 仅向指定行、列族、限定符和时间戳写入删除标记。成功不证明该值曾存在，影响数未知。 |
-| P3 / `ddl` | `create_table` | `HBaseAllowCreateTable` | 仅建不存在的表和一个初始列族，不指定切分键。 |
-| P3 / `ddl` | `add_family` | `HBaseAllowAddFamily` | 已有表增加一个不存在的列族，审批绑定当前可见列族名、版本数和 TTL。 |
+| `dml` | `put` | `HBaseAllowPut` | 单行、单列、显式版本。相同坐标和时间戳可能覆盖已有值，不是仅插入。 |
+| `dml` | `delete_version` | `HBaseAllowDeleteVersion` | 仅向指定行、列族、限定符和时间戳写入删除标记。成功不证明该值曾存在，影响数未知。 |
+| `ddl` | `create_table` | `HBaseAllowCreateTable` | 仅建不存在的表和一个初始列族，不指定切分键。 |
+| `ddl` | `add_family` | `HBaseAllowAddFamily` | 已有表增加一个不存在的列族，审批绑定当前可见列族名、版本数和 TTL。 |
 
 每笔工单只接受一个 JSON 对象，最大 128 KiB。工单表名、namespace 各不超过 50 字符。DML 行键和限定符沿用查询编码，非空、解码后各不超过 4096 字节；值非空且最多 64 KiB。`timestamp` 是正整数 Unix 毫秒，不得晚于引擎当前时间。已有 TTL、版本保留和删除标记可能影响写入后的可见性。DDL 必填 `max_versions`（1–10）和 `ttl_seconds`（60–31536000），TTL 到期会影响数据保留。下列命令分别提单；执行前把示例时间戳改为测试数据的实际版本。
 
@@ -269,4 +269,4 @@ go test ./src/handler/order/audit -run '^TestHBaseChangesLive$' -count=1 -v
 
 仅在**独立可销毁**的 HBase 2.5.11 集群中开启。要求至少两台在线 RegionServer、ACL 可用、初始 `pv010change` 不存在、两个集群开关均开启，四个回环网关分别绑定 read、dml、ddl、admin，管理网关仅在该夹具中允许全部测试命令。Engine 按上述安全模式配置四个端点。复用 `TestHBaseChangesLive` 及空 MySQL 夹具；测试进程的 `ENGINE_HBASE_DML_GATEWAY`、`ENGINE_HBASE_DDL_GATEWAY`、`YEARNING_HBASE_TEST_READ`、`YEARNING_HBASE_TEST_ADMIN` 指向对应回环端点，另设 `YEARNING_HBASE_DISPOSABLE_CLUSTER` 为该测试集群 ID。设置 `YEARNING_HBASE_DISPOSABLE_KERBEROS=true` 可在临时 KDC 下走生产策略，必须关闭 Engine 测试开关。**禁止指向真实生产集群**。
 
-该模式由工单新建 namespace 和唯一表，验证读写、ACL、列族修改与删除、截断前后 Get、删表、删空 namespace 及集群开关切换、恢复。使用额外管理连接确认测试 namespace 不存在，两个开关均恢复。中断时先核对工单与现场，不自动恢复未知结果。此次验收使用同主机多容器、独立 ZooKeeper、单 Master 和双 RegionServer，共享测试文件系统，不代表多机 HDFS、HA 或企业环境已经验收。
+该模式由工单新建 namespace 和唯一表，验证读写、ACL、列族修改与删除、截断前后 Get、删表、删空 namespace 及集群开关切换、恢复。使用额外管理连接确认测试 namespace 不存在，两个开关均恢复。中断时先核对工单与现场，不自动恢复未知结果。生产环境验收范围见[待验证清单](../PENDING_VALIDATION.md)。

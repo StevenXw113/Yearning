@@ -143,21 +143,16 @@ func TestPV003LegacyAccountMigrationLive(t *testing.T) {
 	if err := db.Create(&model.CoreAccount{Username: "legacy", Password: "preserved", IsRecorder: 2}).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{
-		"ALTER TABLE core_accounts ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'legacy'",
-		"ALTER TABLE core_accounts DROP COLUMN mfa_secret, DROP COLUMN mfa_enabled, DROP COLUMN mfa_last_step",
-	} {
-		if err := db.Exec(q).Error; err != nil {
-			t.Fatal(err)
-		}
+	if err := db.Exec("ALTER TABLE core_accounts ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'legacy'").Error; err != nil {
+		t.Fatal(err)
 	}
 	UpdateData()
 	var account model.CoreAccount
 	if err := db.Where("username='legacy'").First(&account).Error; err != nil {
 		t.Fatal(err)
 	}
-	if db.Migrator().HasColumn(&account, "role") || account.Password != "preserved" || account.MfaEnabled != 0 || account.MfaSecret != "" || account.MfaLastStep != 0 {
-		t.Fatal("legacy account/MFA upgrade changed credentials or defaults")
+	if db.Migrator().HasColumn(&account, "role") || account.Password != "preserved" {
+		t.Fatal("legacy account upgrade failed to remove role or preserve credentials")
 	}
 	if err := db.Exec("CREATE VIEW pv003_blocked_ddl AS SELECT 1 AS id").Error; err != nil {
 		t.Fatal(err)
@@ -274,7 +269,7 @@ func TestPV003AccountCreationLive(t *testing.T) {
 					}
 				}
 				endpoint := server.URL + "/register"
-				body := map[string]any{"username": username, "password": "fixture-password", "real_name": "PV003", "is_recorder": 1, "mfa_enabled": 1, "group": []string{"admin"}}
+				body := map[string]any{"username": username, "password": "fixture-password", "real_name": "PV003", "is_recorder": 1, "group": []string{"admin"}}
 				if entry == "admin" {
 					endpoint = server.URL + "/api/v2/manage/user?tp=add"
 				}
@@ -325,7 +320,7 @@ func TestPV003AccountCreationLive(t *testing.T) {
 			if err := db.Where("username=?", username).First(&membership).Error; err != nil {
 				t.Fatal(err)
 			}
-			if account.IsRecorder != 2 || account.MfaEnabled != 0 || string(membership.Group) != "[]" {
+			if account.IsRecorder != 2 || string(membership.Group) != "[]" {
 				t.Fatal("creation accepted caller-supplied privileges")
 			}
 			if entry == "oidc" {

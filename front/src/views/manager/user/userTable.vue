@@ -2,7 +2,7 @@
   <a-card>
     <UserTableSearch @search="search"></UserTableSearch>
     <!-- x 取各列宽度之和：容器不够宽时出现横向滚动，而不是把操作按钮挤出可视区 -->
-    <c-table ref="tbl" :tbl-ref="tblRef" :scroll="{ x: 1170 }">
+    <c-table ref="tbl" :tbl-ref="tblRef" :scroll="{ x: 1090 }">
       <template #bodyCell="{ column, text, record }">
         <template v-if="column.dataIndex === 'action'">
           <!-- 所有操作按钮统一用 primary 描边：无 type 的 ghost 按钮在深色主题下几乎不可见 -->
@@ -46,14 +46,6 @@
             >
               {{ $t('common.policy') }}</a-button
             >
-            <a-popconfirm
-              :title="$t('user.mfa.reset.tips')"
-              @confirm="resetMfa(record.username)"
-            >
-              <a-button type="primary" size="small" ghost>
-                {{ $t('user.mfa.reset') }}
-              </a-button>
-            </a-popconfirm>
             <a-popconfirm
               :title="$t('user.form.delete.tips')"
               @confirm="deleteUser(record.username)"
@@ -130,11 +122,8 @@
     deleteUserAccount,
     getUserList,
     updateUserInfo,
-    resetUserMfa,
   } from '@/apis/user';
   import ChangePassword from '@/components/user/changePassword.vue';
-  import { App } from 'ant-design-vue';
-  const { message } = App.useApp();
   import { useI18n } from 'vue-i18n';
   import { tableRef } from '@/components/table';
   import { CommonPage } from '@/types';
@@ -166,9 +155,7 @@
       {
         title: t('common.action'),
         dataIndex: 'action',
-        // 5 个操作按钮（编辑/密码/权限/重置MFA/删除）需要足够宽度，
-        // 否则 auto 布局下被其它列挤压、按钮跑到可视区外
-        width: 420,
+        width: 340,
       },
     ],
     data: [] as UserTableData[],
@@ -204,17 +191,6 @@
     r.value.turnState();
   };
 
-  const is_edit = ref(false);
-
-  const resetMfa = async (user: string) => {
-    const { data } = await resetUserMfa(user);
-    if (data.code === 1200) {
-      message.success(data.text);
-    } else {
-      message.error(data.text);
-    }
-  };
-
   const deleteUser = async (user: string) => {
     await deleteUserAccount(user);
     tbl.value.manual();
@@ -228,7 +204,6 @@
   const editUserInfo = async (user: RegisterForm) => {
     await updateUserInfo(user, true);
     tbl.value.manual();
-    is_edit.value = false;
   };
 
   const handlePassword = async (formItem: Password) => {

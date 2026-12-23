@@ -2,16 +2,12 @@
 name: Feature request
 about: Suggest an idea for this project
 title: "[Feature] "
-labels: ''
-assignees: ''
-
 ---
 
-**Describe the Feature**
-A clear and concise description of what you expected to happen.
+**Use case**
 
-**Your idea**
-A clear and concise description of what the idea is.
+What limits your current workflow?
 
-**Screenshots**
-If applicable, add screenshots to help explain your idea.
+**Proposed behavior**
+
+Describe the desired action and outcome. Redact any screenshots.

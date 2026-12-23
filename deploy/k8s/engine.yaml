@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: yearning-engine
+  namespace: yearning
+spec:
+  selector: {app: yearning-engine}
+  ports:
+    - name: http
+      port: 13307
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yearning-engine
+  namespace: yearning
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: yearning-engine}
+  template:
+    metadata:
+      labels: {app: yearning-engine}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: engine
+          image: REGISTRY_PATH/yearning-engine:RELEASE_TAG
+          args: ["-addr", ":13307"]
+          ports:
+            - name: http
+              containerPort: 13307
+          env:
+            - name: ENGINE_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: yearning-secrets
+                  key: RPC_TOKEN
+            - name: ENGINE_OSC_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: yearning-engine-options
+                  key: ENGINE_OSC_DSN
+                  optional: true
+            - name: ENGINE_OSC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: yearning-engine-options
+                  key: ENGINE_OSC_KEY
+                  optional: true
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: "250m", memory: "256Mi"}
+            limits: {cpu: "2", memory: "2Gi"}

@@ -27,6 +27,9 @@ export default {
   'common.login.continue': 'Sign in to continue to your workspace.',
   'common.login.footer': 'Yearning · Database changes & audit',
   'common.login.or': 'Or use your organization account',
+  'common.login.oidc': 'Sign in with OIDC',
+  'common.login.ssoLogoutFailed':
+    'Local sign-in cleared. Could not confirm sign-out from your organization.',
   'common.login.sso': 'Enterprise SSO sign-in',
   'common.login.ssoExpired':
     'Your SSO session expired. Start enterprise sign-in again.',
@@ -38,7 +41,6 @@ export default {
     'Enterprise sign-in failed. Ask your administrator to check account access and authentication settings.',
   'common.login.usernameRequired': 'Enter your username',
   'common.login.passwordRequired': 'Enter your password',
-  'common.login.codeRequired': 'Enter a 6-digit verification code',
   'common.login.networkError':
     'Unable to sign in. Check your connection and try again.',
   'common.home.welcome': 'Hello, {name}',

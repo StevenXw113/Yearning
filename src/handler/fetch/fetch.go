@@ -411,6 +411,9 @@ func FetchOrderComment(c yee.Context) (err error) {
 		defer ws.Close()
 		var msg string
 		for {
+			if _, err := factory.WsRequestToken(ws.Request()); err != nil {
+				return
+			}
 			if workId != "" {
 				var comment []model.CoreOrderComment
 				model.DB().Model(model.CoreOrderComment{}).Where("work_id =?", workId).Find(&comment)
@@ -477,6 +480,9 @@ func FetchOrderState(c yee.Context) (err error) {
 		defer ws.Close()
 		var msg string
 		for {
+			if _, err := factory.WsRequestToken(ws.Request()); err != nil {
+				return
+			}
 			if workId != "" {
 				var order model.CoreSqlOrder
 				model.DB().Model(model.CoreSqlOrder{}).Select("status").Where("work_id =?", workId).First(&order)
@@ -498,14 +504,13 @@ func FetchUserInfo(c yee.Context) (err error) {
 	t := new(factory.Token).JwtParse(c)
 	var userInfo model.CoreAccount
 	var sources []model.CoreDataSource
-	model.DB().Select("department,username,real_name,email,mfa_enabled").Model(model.CoreAccount{}).Where("username =?", t.Username).First(&userInfo)
+	model.DB().Select("department,username,real_name,email").Model(model.CoreAccount{}).Where("username =?", t.Username).First(&userInfo)
 	model.DB().Model(model.CoreDataSource{}).Select("source_id,source").Where("source_id IN ?", permission.NewPermissionService(model.DB()).CreatePermissionList(t.Username).QuerySource).Find(&sources)
 	p := userProfile{
 		Department: userInfo.Department,
 		RealName:   userInfo.RealName,
 		Username:   userInfo.Username,
 		Email:      userInfo.Email,
-		MfaEnabled: userInfo.MfaEnabled == 1,
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"user": p, "source": sources}))
 }

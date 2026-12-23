@@ -14,10 +14,10 @@ Yearning 是可自托管的数据库变更审批与查询审计平台。开发�
 
 ## 部署与开发
 
-从同一版本构建前端、主程序和引擎。准备平台 MySQL，保存稳定的随机 `SecretKey`，确保主程序与引擎的地址和认证配置匹配。仅首次安装到空库时执行 `install`；升级前备份数据库和密钥，持锁主程序启动时自动升级表结构。
+使用同一版本的前端、主程序和引擎。将已有平台连接信息填入[环境变量模板](deploy/.env.example)，升级时沿用原 `SECRET_KEY`。内网可通过服务器 IP 和端口访问前端。
 
-- [Docker Compose](docs/DEPLOY_DOCKER.md) · [Linux / systemd](docs/DEPLOY_LINUX.md) · [Kubernetes](docs/DEPLOY_K8S.md)
-- [架构与调用关系](docs/engine-refactor/README.md) · [本地开发与测试](docs/DEVELOPMENT.md) · [可观测性](docs/OBSERVABILITY.md) · [OIDC 登录](docs/SSO_OIDC.md)
+- [Docker Compose 单机部署](docs/DEPLOY_DOCKER.md) · [Kubernetes 集群部署](docs/DEPLOY_K8S.md) · [Linux / systemd](docs/DEPLOY_LINUX.md)
+- [架构与调用关系](docs/engine-refactor/README.md) · [本地开发与测试](docs/DEVELOPMENT.md) · [可观测性](docs/OBSERVABILITY.md) · [OIDC 登录](docs/SSO_OIDC.md) · [企业平台 SSO 登录](docs/SSO_HTTP.md)
 
 主程序默认单实例。可选单主多备模式只允许持锁主实例接收业务流量，不支持多主写入。真实环境切换的验证范围见[待验证清单](docs/PENDING_VALIDATION.md)。
 

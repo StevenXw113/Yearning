@@ -71,6 +71,8 @@
 
 <script setup lang="ts">
   import { computed } from 'vue';
+  import { ssoLogout } from '@/apis/loginApi';
+  import { antdFeedback } from '@/config/antdApp';
   import { useRouter } from 'vue-router';
   import { useI18n } from 'vue-i18n';
   import { useFullscreen } from '@vueuse/core';
@@ -92,10 +94,18 @@
   const userStore = useUserStore();
   const isDark = computed(() => currentTheme.value === 'dark');
   const { isFullscreen, toggle } = useFullscreen();
-  const changeUser = (event: { key: string | number }) => {
+  const changeUser = async (event: { key: string | number }) => {
     if (event.key === '/exist') {
-      sessionStorage.clear();
-      userStore.account.token = '';
+      if (userStore.account.token.startsWith('sso.')) {
+        try {
+          await ssoLogout();
+        } catch {
+          antdFeedback.notification.warning({
+            message: t('common.login.ssoLogoutFailed'),
+          });
+        }
+      }
+      userStore.clearSession();
       router.push('/login');
     } else router.push(String(event.key));
     emit('navigate');

@@ -1,6 +1,6 @@
 # 主程序与引擎职责及数据源接入
 
-状态：现行职责与接入指南。范围：MySQL、PostgreSQL、MongoDB、Redis、Doris 五种常规源及 HBase。平台元数据继续使用 MySQL。未验证问题和待实施能力统一见[待验证清单](../PENDING_VALIDATION.md)。
+[专题索引](README.md) · [公共能力目录](../../engine/api/engines.go)
 
 ## 职责划分
 
@@ -63,9 +63,13 @@ Source 超时 30 秒；Read 总超时 60 秒，主程序调用期限 65 秒。�
 
 主程序强制退出并叠加元数据库不可用时，已提交的保护记录仍保留 `unknown`。元数据库恢复及进程重启不构成成功证明，普通原生执行不自动重放、重试或跳过。MongoDB、Redis、Doris 的目标写入可能在引擎退出后完成，仍需人工核对现场；工单流程状态不能单独推导提交结果。
 
-可重复的故障测试入口及隔离要求见[开发指南](../DEVELOPMENT.md#112-故障重验)和[原生命令进程故障验证](../../docker/execution-validation/README.md)。
+可重复的故障测试入口及隔离要求见[开发指南](../DEVELOPMENT.md#故障重验)和[原生命令进程故障验证](../../docker/execution-validation/README.md)。
 
 ## 在线 DDL 的运行条件
+
+默认使用 `native`，不按行数切换。MySQL 普通工单或批量子工单可在「DDL 方式」选择 `gh-ost`，审批人在详情核对 `ddl_method`。引擎[内嵌 gh-ost](../../engine/internal/third_party/gh-ost/README.yearning.md)，仅接受单条、单表 `ALTER TABLE`，列和索引定义不允许字面量、表达式或注释。提交时校验语句，运行时检查权限和 binlog。端口映射导致连接端口与 `@@port` 不同时，确认实例后可将 `[General].GhOstArgs` 设为 `--skip-port-validation`。
+
+工单详情「执行进度」通过 WebSocket `/api/v2/audit/order/progress?work_id=...` 读取，每次复核查看权限。原生执行不估算百分比，gh-ost 的 `Copy` 只表示复制进度。完成以工单状态为准，错误见「结果」。升级前暂停新变更并等待在途迁移结束；主程序排空仅停止本地轮询。
 
 主程序在 start 前保存未知执行证据，使用 `work_id` 作为任务标识。引擎执行前重新校验安全 ALTER 白名单、连接配置、规则和 DBA 特批。引擎运行 gh-ost；主程序轮询并持久化数值进度，只有明确完成且结果和流程记录落库成功才标记成功。派发或轮询失败、迁移失败、中止、引擎重启均不能作为重新执行依据。
 
@@ -97,7 +101,7 @@ start/status/cancel 可到任一共享日志的引擎实例。查询直接读取
 
 恢复结果绑定工单 ID、数据源 ID、数据库、原始 SQL 和 SQLRevision 的摘要，缺少绑定、owner/epoch 或有效结构哈希时拒绝确认。平台确认在工单行锁保护下，将 `core_sql_records` 的状态及 `osc_receipt`、工单完成状态和执行流水放进同一事务。并发确认须保持幂等；事务失败保持原 unknown 证据，下一轮继续对账。平台不连接目标数据源。引擎恢复成功不能替代平台审计落库，只有平台事务提交后页面才显示完成。主程序定时任务只由持锁主实例执行，备用实例接管流程见[部署指南](../DEPLOY_K8S.md)。
 
-可重复验证入口：引擎 `internal/osc/persistence_live_test.go`、`faults_live_test.go`，主程序 `osc_confirmation_live_test.go` 和 `src/acceptance/engine_live_test.go`。隔离环境与覆盖边界见[故障重验](../DEVELOPMENT.md#112-故障重验)。
+可重复验证入口：引擎 `internal/osc/persistence_live_test.go`、`faults_live_test.go`，主程序 `osc_confirmation_live_test.go` 和 `src/acceptance/engine_live_test.go`。隔离环境与覆盖边界见[故障重验](../DEVELOPMENT.md#故障重验)。
 
 ## 新数据源接入步骤
 

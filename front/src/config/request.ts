@@ -2,10 +2,6 @@ import axios, { AxiosInstance } from 'axios';
 import { antdFeedback } from '@/config/antdApp';
 import { pinia, useUserStore } from '@/store';
 
-// 惰性取实例：本模块处于 store→apis→request→router→store 的循环依赖链上，
-// 顶层立即 useUserStore(pinia) 在部分加载顺序下（如测试环境）会读到未初始化的
-// pinia；拦截器只在请求时执行，届时必然已初始化。
-const userStore = () => useUserStore(pinia);
 import router from '@/router';
 import i18n from '@/lang';
 
@@ -32,17 +28,8 @@ const request: AxiosInstance = axios.create({
   },
 });
 
-// 会话失效后统一清理本地凭据，避免残留的失效 token 导致页面反复跳登录/死循环
-const resetSession = () => {
-  userStore().USER_STORE({
-    token: '',
-    real_name: '',
-    user: '',
-    rule: '',
-    is_record: 2,
-  });
-  sessionStorage.clear();
-};
+// 延迟取实例，避免 store、API 和路由循环导入时 Pinia 尚未初始化。
+const userStore = () => useUserStore(pinia);
 
 const errorHandler = (error: {
   response: { data: { message: string }; status: number };
@@ -50,16 +37,18 @@ const errorHandler = (error: {
 }) => {
   if (error.response) {
     if (error.response.status === 401) {
-      // 若仍持有失效凭据，先清理，避免“跳登录后守卫仍放行 → 再次 401”的死循环
-      if (userStore().account?.token) {
-        resetSession();
-      }
+      // 先清除失效凭据，避免路由守卫再次放行。
+      const user = userStore();
+      if (user.account?.token) user.clearSession();
       antdFeedback.notification.error({
         message: t('common.session.title'),
         description: t('common.session.desc'),
       });
       if (router.currentRoute.value.name !== 'login') {
-        router.replace('/login');
+        router.replace({
+          name: 'login',
+          query: { returnTo: router.currentRoute.value.fullPath },
+        });
       }
       return Promise.reject(error);
     }
@@ -89,13 +78,31 @@ const responseInject = (res: Res<never>) => {
   }
 };
 
+// Consume a recent trusted interaction once; timer requests alone never renew SSO.
+let activityUntil = 0;
+const markActivity = (event: Event) => {
+  if (event.isTrusted && document.visibilityState === 'visible') {
+    activityUntil = Date.now() + 3000;
+  }
+};
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', markActivity, true);
+  window.addEventListener('keydown', markActivity, true);
+}
+
 request.interceptors.request.use((config) => {
   // 每个请求都从 store 实时取 token，避免模块加载时快照到失效/空凭据
   const token = userStore().account?.token;
   if (token) {
     config.headers.set('Authorization', 'Bearer ' + token);
-    // 供同源内嵌页（如 AI 聊天 iframe）读取，避免把 JWT 放进 URL
-    sessionStorage.setItem('yrn_jwt', token);
+    if (
+      token.startsWith('sso.') &&
+      config.url?.startsWith('/api/') &&
+      activityUntil > Date.now()
+    ) {
+      config.headers.set('X-Yearning-Activity', '1');
+      activityUntil = 0;
+    }
   }
   return config;
 }, errorHandler);

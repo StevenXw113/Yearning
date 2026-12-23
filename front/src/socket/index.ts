@@ -1,8 +1,6 @@
 import { useIntervalFn } from '@vueuse/core';
 
-// ws 保活配置(@vueuse 12+ 移除 heartbeat.interval,改 scheduler 注入)。
-// pongTimeout 默认 1s 无回包即断线重连,而后端不回显 ping——旧版语义是
-// 「仅保活不判死」,因此关掉判死,保留 5s 一次的 keep-alive(穿透代理空闲超时)。
+// 后端不保证回复 pong，心跳仅用于防止代理空闲断连。
 export function wsHeartbeat() {
   return {
     scheduler: (cb: () => void) =>

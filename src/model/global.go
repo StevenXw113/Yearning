@@ -61,20 +61,11 @@ type general struct {
 	CorsOrigins string
 	// DisableInstanceLock 保留旧配置项；持久执行队列要求单主，设为 true 将拒绝启动。
 	DisableInstanceLock bool
-	// ExecTimeoutMinutes 单工单引擎执行超时（分钟），默认 5。0 = 不限制——
-	// 大批量 DML / 未走 OSC 的大 DDL 可能需要更久，被 5 分钟切断的 DDL 回滚代价很高。
+	// 时间阈值为 0 时禁用；gh-ost 由远端日志对账，不参与超时自愈。
 	ExecTimeoutMinutes int
-	// SelfHealHours 执行中(status=3)工单的僵尸自愈阈值（小时），默认 6。
-	// 进程崩溃会留下永远「执行中」的工单；超过阈值且 gh-ost 不在本进程运行
-	// （豁免长时 OSC）即置为失败并留痕。0 = 关闭自愈。
-	SelfHealHours int
-	// ArchiveDays 历史归档阈值（天），0 = 关闭（默认）。
-	// 终态（驳回/完成/失败/撤销）且创建时间早于 N 天的工单连同全部明细、
-	// 以及早于 N 天的查询审计日志，由每日归档 cron 迁移到同构 *_archive 表。
-	// 列表因此只保留活跃数据；归档数据经审计记录的归档接口查询。
-	ArchiveDays int
-	// GhOstArgs 内嵌 gh-ost 参数（空格分隔），通过白名单映射到迁移上下文。
-	// 例如数据源账号没有 performance_schema 权限时需加 "--skip-metadata-lock-check"
+	SelfHealHours      int
+	ArchiveDays        int
+	// 引擎仅接受白名单内的 gh-ost 参数。
 	GhOstArgs string
 }
 
@@ -100,6 +91,7 @@ type Config struct {
 	General general
 	Mysql   mysql
 	Oidc    oidc
+	SSO     SSOConfig
 }
 
 var C Config

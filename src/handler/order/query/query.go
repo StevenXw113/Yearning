@@ -28,7 +28,7 @@ func FetchQueryOrder(c yee.Context) (err error) {
 		isRecord := permission.NewPermissionService(model.DB()).CanViewRecords(user)
 		scope := queryListScope(mine, isRecord, user)
 		u.Paging().OrderBy("(status = 2) DESC, date DESC").Query(
-			// 审批人只看分派给自己的；审计员与超管看全部（原先 tp=record 时反被过滤，审计员看不到别人的记录）
+			// 审批人只看分派给自己的工单，审计员与超管可查看全部。
 			scope,
 			common.AccordingToUsername(u.Expr.Username),
 			common.AccordingToRealName(u.Expr.RealName),

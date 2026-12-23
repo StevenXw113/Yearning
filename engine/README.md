@@ -1,6 +1,6 @@
 # Yearning 数据引擎
 
-状态：现行引擎说明。[文档导航](../docs/README.md) / [主程序引擎边界](../src/lib/dbengine/design.md) / [待验证清单](../docs/PENDING_VALIDATION.md)。
+[文档导航](../docs/README.md) / [主程序引擎边界](../src/lib/dbengine/design.md) / [待验证清单](../docs/PENDING_VALIDATION.md)。
 
 MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议负责语法校验，项目自身维护审核规则；审核不执行待审变更。
 
@@ -28,11 +28,11 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 
 `GET /v1/engines` 返回[公共能力目录](api/engines.go)。主程序的 `GET /api/v2/fetch/engines` 直接读取同版目录，不探测远端实例。目录声明用于展示能力，不替代身份鉴权、资源准入和连接检查。接口版本与读写路径见[调用契约](../src/lib/dbengine/design.md)。
 
-引擎通过 HTTP 提供 `Source`、`Read`、`Check`、`Query`、`Exec`、`OSC`、`MergeAlterTables`，按 mysql / postgres / mongodb / redis / doris 分派，未知类型拒绝。`Source` 负责元数据和连接操作，`Read` 负责实际查询，`OSC` 管理引擎内的 gh-ost。接口、运行边界与新增数据源步骤见[实施指南](../docs/engine-refactor/engine-ownership-implementation.md)。
+引擎通过 HTTP 提供 `Source`、`Read`、`Check`、`Query`、`Exec`、`OSC`、`MergeAlterTables`，按[能力目录](api/engines.go)中的数据源类型分派，未知类型拒绝。`Source` 负责元数据和连接操作，`Read` 负责实际查询，`OSC` 管理引擎内的 gh-ost。接口、运行边界与新增数据源步骤见[实施指南](../docs/engine-refactor/engine-ownership-implementation.md)。
 
 高危操作必须提供完整 DBA 特批凭据，应用和引擎均在执行前校验；普通错误与特批记录分开，特批不豁免普通 error，也不扩大已支持语法或命令范围。详见 [DBA 特批策略](../docs/engine-refactor/dba-approval.md)。
 
-`Exec` 使用原生预处理后执行，固定连接贯穿逐条执行；DML 事务开启时，失败或真实影响行数超限回滚事务。未开启事务的已生效语句仍可能保留变更。
+MySQL 和 PostgreSQL 的 `Exec` 使用原生预处理后执行，固定连接贯穿逐条执行；DML 事务开启时，失败或真实影响行数超限回滚事务。未开启事务的已生效语句仍可能保留变更。
 
 `MergeAlterTables` 只做词法拼接及已知冲突检查，结果须经过后续原生审核；自身接口不宣称提供完整语法校验。
 

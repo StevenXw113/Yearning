@@ -4,7 +4,7 @@
 
 ## 平台知识
 
-内容在 `src/handler/assistant/knowledge_articles.go`，匹配与角色过滤在 `knowledge.go`。错误码优先，其次具体关键词和组合词。英文词使用边界匹配，中文标签允许 SQL 前后空格。管理员指南只向超级管理员返回步骤和站内引用；普通用户仅得到联系管理员的提示。
+[知识条目](../src/handler/assistant/knowledge_articles.go)由[检索模块](../src/handler/assistant/knowledge.go)匹配并按角色过滤。错误码优先，其次具体关键词和组合词。英文词使用边界匹配，中文标签允许 SQL 前后空格。管理员指南只向超级管理员返回步骤和站内引用；普通用户仅得到联系管理员的提示。
 
 | 领域 | 覆盖内容 | 主要依据 |
 | --- | --- | --- |
@@ -12,11 +12,11 @@
 | 工单 | 提交、批量、示例 SQL、DBA 修订、审批、失败、未知结果、恢复候选、高危特批、审计 | src/handler/personal、src/handler/order、engine/dba |
 | 迁移 | Go 内嵌 gh-ost 的 MySQL 单表 ALTER、进度及重试限制 | engine/internal/third_party/gh-ost、engine/internal/osc、src/lib |
 | 管理 | 用户、权限组、流程、五类常规数据源及使用独立网关的 HBase（不接入助手）、规则、自动任务、公告、通知、品牌 | front/src/views/manager、src/handler/manage |
-| 个人 | 资料、密码、主题、MFA | front/src/views/home |
+| 个人 | 资料、密码、主题 | front/src/views/home |
 | AI | Provider、双轨、预算、计价、对账、会话、生成、优化、工单、安全、404 | src/handler/assistant、src/lib/assistantprovider |
 | 报错 | 6001–6007、1012、2010，2001/2008/5555 的保守排查 | 对应处理器；没有确定映射时不编造原因 |
 
-未覆盖但明确属于 Yearning 的问题要求补充页面与脱敏错误，不假装已经找到答案。业务问题仍限于数据库任务。知识库不使用通用模型补写未经确认的平台功能。
+平台问题未命中时，提示补充页面和脱敏错误，不交给通用模型补写。
 
 ## 数据源能力
 

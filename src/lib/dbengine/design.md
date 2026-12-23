@@ -1,6 +1,6 @@
 # 主程序与数据源引擎契约
 
-状态：现行调用契约。更新日期：2026-12-19。详细接入步骤见[实施与扩展指南](../../../docs/engine-refactor/engine-ownership-implementation.md)，未关闭事项统一见[待验证清单](../../../docs/PENDING_VALIDATION.md)。平台元数据数据库继续使用 MySQL。
+[实施与扩展指南](../../../docs/engine-refactor/engine-ownership-implementation.md) · [引擎接口](../../../engine/README.md#接口)
 
 ## 职责
 

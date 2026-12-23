@@ -53,7 +53,6 @@ func dropValue(items []string, flag string) []string {
 }
 
 // GetRandom 生成密码学安全的随机盐值。
-// 原先使用 math/rand + 时间种子，salt 可被预测，拖库后可预先构造彩虹表。
 func GetRandom() []byte {
 	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	b := make([]byte, 16)

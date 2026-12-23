@@ -87,18 +87,14 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 		model.DB().Create(&o)
 		// 编号 = 自增 id：先落库拿到 id 再回填
 		model.DB().Model(&o).Update("work_id", factory.OrderNo(o.ID, 0))
-		// 必须有回包：原先直接 return，前端拿到空响应，表现为「点了没反应」
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_QUERY_AUDIT_DISABLED)))
 	}
 
-	// 去重只针对「待审核」的申请：status=1 才是待审核，status=2 是已通过的查询权限
-	// （SocketQueryResults 依据它判定该用户可查询哪个数据源）。用 status=2 去重会让
-	// 曾经查询过的用户（含审核关闭时自动生成的工单）永远无法再提交申请。
+	// 仅对待审核申请去重，已批准的查询权限不阻止再次申请。
 	if err := model.DB().Model(model.CoreQueryOrder{}).Where("username =? and status =?", user.Username, 1).First(&t).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		var principal model.CoreDataSource
 		model.DB().Model(model.CoreDataSource{}).Where("source_id = ?", d.SourceId).First(&principal)
-		// 数据源未配置查询审批人时兜底给 admin：assigned 为空会让审批页按 assigned 过滤时
-		// 谁都匹配不到，工单变成无人可见、无法审批的孤儿单。
+		// 空负责人会导致工单无法在审批列表中显示。
 		assigned := principal.Principal
 		if assigned == "" {
 			assigned = "admin"
@@ -202,7 +198,7 @@ func SocketQueryResults(c yee.Context) (err error) {
 	}
 	websocket.Handler(func(ws *websocket.Conn) {
 		defer ws.Close()
-		token, err := factory.WsTokenParse(ws.Request().Header.Get("Sec-WebSocket-Protocol"))
+		token, err := factory.WsRequestToken(ws.Request())
 		if err != nil || token == nil || !token.Valid {
 			return
 		}
@@ -258,7 +254,7 @@ func SocketQueryResults(c yee.Context) (err error) {
 				continue
 			}
 			// 长连接可能跨过令牌有效期，每条查询都重新验证签名和有效期。
-			currentToken, err := factory.WsTokenParse(ws.Request().Header.Get("Sec-WebSocket-Protocol"))
+			currentToken, err := factory.WsRequestToken(ws.Request())
 			if err != nil || currentToken == nil || !currentToken.Valid {
 				return
 			}

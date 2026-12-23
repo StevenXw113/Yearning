@@ -1,6 +1,6 @@
 # 查询与 SQL 变更的并发治理
 
-状态：已实施持久执行队列与跨引擎实例共享预算。适用范围：主程序 `src/` 与引擎 `engine/`；平台元数据库继续使用 MySQL。未完成事项统一见[待验证清单](../PENDING_VALIDATION.md)。
+[主程序与引擎职责](engine-ownership-implementation.md) · [待验证清单](../PENDING_VALIDATION.md)
 
 ## 准入与连接预算
 

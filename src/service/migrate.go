@@ -169,7 +169,6 @@ func DataInit(o *engine.AuditRole, other *model.Other, message *model.Message, a
 }
 
 // confirm 交互式确认：默认拒绝——回车、EOF 或非 y/yes 输入都视为否。
-// 原先用 gcli 的 interact.Confirm，为这一个函数不值得背一整个 CLI 框架。
 func confirm(question string) bool {
 	fmt.Printf("%s [y/N]: ", question)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -255,14 +254,14 @@ func UpdateData() {
 	if err := migrateLegacyTaskDatabase(model.DB()); err != nil {
 		panic(fmt.Errorf("任务数据库字段迁移失败: %w", err))
 	}
-	// Permissions now live in role groups; the obsolete required column blocks new accounts.
-	if model.DB().Migrator().HasColumn(&model.CoreAccount{}, "role") {
-		if err := model.DB().Migrator().DropColumn(&model.CoreAccount{}, "role"); err != nil {
-			panic(fmt.Errorf("删除账户废弃 role 字段失败: %w", err))
+	// 清理旧账号列后再按当前模型升级，避免历史必填列阻止创建账号。
+	migrator := model.DB().Migrator()
+	for _, column := range []string{"role", "mfa_secret", "mfa_enabled", "mfa_last_step"} {
+		if migrator.HasColumn(&model.CoreAccount{}, column) {
+			if err := migrator.DropColumn(&model.CoreAccount{}, column); err != nil {
+				panic(fmt.Errorf("删除账户废弃字段 %s 失败: %w", column, err))
+			}
 		}
-	}
-	if err := model.DB().AutoMigrate(&model.CoreAccount{}); err != nil {
-		panic(fmt.Errorf("账户结构升级失败: %w", err))
 	}
 	autoMigrate(coreModels...)
 	migrateAssistant()
@@ -291,8 +290,8 @@ func UpdateData() {
 		{&model.CoreSqlOrder{}, "uuid"}, {&model.CoreWorkflowDetail{}, "rejected"},
 		{&model.CoreSqlOrder{}, "time"}, {&model.CoreSqlOrder{}, "query_password"},
 	} {
-		if model.DB().Migrator().HasColumn(obsolete.model, obsolete.column) {
-			if err := model.DB().Migrator().DropColumn(obsolete.model, obsolete.column); err != nil {
+		if migrator.HasColumn(obsolete.model, obsolete.column) {
+			if err := migrator.DropColumn(obsolete.model, obsolete.column); err != nil {
 				panic(fmt.Errorf("废弃字段清理失败 (%T.%s): %w", obsolete.model, obsolete.column, err))
 			}
 		}

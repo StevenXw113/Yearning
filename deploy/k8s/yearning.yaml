@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: yearning
+  namespace: yearning
+spec:
+  selector: {app: yearning}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yearning
+  namespace: yearning
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: yearning}
+  template:
+    metadata:
+      labels: {app: yearning}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: yearning
+          image: REGISTRY_PATH/yearning:RELEASE_TAG
+          args: ["/opt/Yearning", "run", "-c", "/opt/conf.toml", "-p", "8000"]
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: RPC_ADDR
+              value: yearning-engine:13307
+          envFrom:
+            - secretRef:
+                name: yearning-secrets
+          startupProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: "100m", memory: "128Mi"}
+            limits: {cpu: "1", memory: "1Gi"}

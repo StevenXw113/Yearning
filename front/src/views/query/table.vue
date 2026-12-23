@@ -63,8 +63,7 @@
 
   const activeKey = ref(0);
 
-  // legacy: 内网 http 部署没有 navigator.clipboard(安全上下文限制),
-  // 退回 execCommand,与原 vue-clipboard3 行为一致
+  // 内网 HTTP 可能无法使用 Clipboard API，保留复制回退。
   const { copy } = useClipboard({ legacy: true });
 
   const commonStore = useCommonStore();
@@ -81,7 +80,6 @@
     col.width = w;
   };
 
-  // xlsx 动态 import:只有点导出才加载,查询路由不必常驻这份代码
   const downloadXLS = async (data: any, title: any) => {
     const XLSX = await import('xlsx');
     const options = {
@@ -105,10 +103,7 @@
 
   const sock = computed(() => commonStore.sock);
 
-  // 消息单通道:onmessage 直接挂 recv(幂等覆写)。vueuse 的 data ref 曾有
-  // 第二条 watch 通道,但它把裸 Blob 当事件传(取 .data 恒 undefined),从未生效;
-  // 覆写后 vueuse 仅保留发包/重连/心跳职责(服务端不回 ping,pongTimeout 已禁)。
-  // 随本次命令一起展示的额外结果集（如 Redis 的键信息）：本地构造，不需要再发命令
+  // 额外结果集复用当前命令的元数据，无需重复请求。
   let pendingExtras: any[] = [];
 
   const runResults = (schema: string, sql: string, extras: any[] = []) => {
@@ -135,7 +130,7 @@
       if (resp.heartbeat === 'pong') {
         return;
       }
-      // 查询权限过期：留在当前页给出原因，别直接跳走——跳走会让人以为「命令没结果」
+      // 查询权限过期时留在当前页提示原因。
       if (resp.status) {
         message.error(t('query.expire'));
         results.value = [];

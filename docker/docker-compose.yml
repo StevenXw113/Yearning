@@ -1,13 +1,4 @@
-# Yearning：从源码构建 frontend、yearning 和 engine，另使用 MySQL 镜像保存平台数据。
-#
-# 首次部署：
-#   cp -n .env.example .env && chmod 600 .env && vi .env
-#   docker compose build
-#   docker compose run --rm yearning /opt/Yearning install   # 仅一次，勿写进常驻 command
-#   docker compose up -d
-#
-# 访问 http://<服务器IP>:8000 ；默认账号 admin / Yearning_admin
-# 详见 docs/DEPLOY_DOCKER.md 与同目录 README.md
+# 兼容已有四服务部署。新部署见 ../deploy/compose.yaml 和 ../docs/DEPLOY_DOCKER.md。
 
 services:
     mysql:
@@ -100,6 +91,21 @@ services:
             # 引擎地址与共享令牌；令牌两侧一致才生效（内网可信可留空）
             RPC_ADDR: yearning-engine:13307
             RPC_TOKEN: ${RPC_TOKEN:-}
+            # 企业 SSO（仅主程序；参见 docs/SSO_HTTP.md）
+            SSO_ENABLE: ${SSO_ENABLE:-}
+            SSO_DISPLAY_NAME: ${SSO_DISPLAY_NAME:-}
+            SSO_BROWSER_BASE_URL: ${SSO_BROWSER_BASE_URL:-}
+            SSO_SERVER_BASE_URL: ${SSO_SERVER_BASE_URL:-}
+            SSO_REDIRECT_URI: ${SSO_REDIRECT_URI:-}
+            SSO_ALLOW_HTTP: ${SSO_ALLOW_HTTP:-}
+            SSO_APP_CODE: ${SSO_APP_CODE:-}
+            SSO_CLIENT_ID: ${SSO_CLIENT_ID:-}
+            SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+            SSO_KEY_ID: ${SSO_KEY_ID:-}
+            SSO_PREVIOUS_KEY_ID: ${SSO_PREVIOUS_KEY_ID:-}
+            SSO_PREVIOUS_SECRET: ${SSO_PREVIOUS_SECRET:-}
+            SSO_MIN_ACR: ${SSO_MIN_ACR:-}
+            SSO_DISABLE_AUTO_CREATE: ${SSO_DISABLE_AUTO_CREATE:-}
         # 后端不对外；调试可临时用 127.0.0.1:18000:8000（宿主机 8000 已给 frontend）
         expose:
             - "8000"

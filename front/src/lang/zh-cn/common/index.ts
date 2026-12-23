@@ -24,6 +24,9 @@ export default {
   'common.login.continue': '登录你的账号，进入工作空间。',
   'common.login.footer': 'Yearning · 数据库变更与审计平台',
   'common.login.or': '或使用企业账号',
+  'common.login.oidc': '使用 OIDC 登录',
+  'common.login.ssoLogoutFailed':
+    '已清除本地登录信息，未能确认企业账号是否已退出。',
   'common.login.sso': '企业 SSO 登录',
   'common.login.ssoExpired': '企业登录会话已过期，请重新点击企业 SSO 登录。',
   'common.login.ssoDenied':
@@ -34,7 +37,6 @@ export default {
     '企业登录失败，请联系管理员检查账号授权和认证配置。',
   'common.login.usernameRequired': '请输入用户名',
   'common.login.passwordRequired': '请输入密码',
-  'common.login.codeRequired': '请输入 6 位数字验证码',
   'common.login.networkError': '暂时无法登录，请检查网络后重试。',
   'common.home.welcome': '你好，{name}',
   'common.home.welcomeHint': '关注待办、了解变更进展，从这里开始今天的工作。',

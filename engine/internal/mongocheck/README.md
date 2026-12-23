@@ -2,7 +2,7 @@
 
 MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 MongoDB 驱动。
 
-状态：现行模块说明。更新日期：2026-12-11。配置与执行边界见[用户指南](../../../docs/USER_GUIDE.md)，高危操作见 [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)。未完成事项统一见[待验证清单](../../../docs/PENDING_VALIDATION.md)。
+[用户指南](../../../docs/USER_GUIDE.md) · [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)
 
 ## 设计目标
 

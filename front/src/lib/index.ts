@@ -102,9 +102,18 @@ export const StateQueryUsage = (state: number) => {
   }
 };
 
-// ---- SQL 文件上传校验 ----
-// accept 属性只影响文件选择器的默认过滤（可被拖拽/改名绕过），因此实际校验放在读取阶段。
-// 抛出的 Error.message 已是当前语言的提示文案，调用方直接展示即可。
+// MongoDB 工单使用命令首字段的值作为集合名。
+export function mongoCollection(text: string): string {
+  try {
+    const command = JSON.parse(text);
+    const name = command[Object.keys(command)[0]];
+    return typeof name === 'string' ? name : '';
+  } catch {
+    return '';
+  }
+}
+
+// 拖放可绕过文件选择器的 accept 限制，读取时仍须校验。
 const SQL_FILE_EXT = ['.sql', '.txt'];
 const MAX_SQL_FILE_SIZE = 10 * 1024 * 1024;
 

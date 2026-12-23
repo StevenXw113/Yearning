@@ -18,6 +18,7 @@ import (
 	"Yearning-go/src/handler/login"
 	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/lib/observability"
+	"Yearning-go/src/lib/sso"
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
 	"context"
@@ -147,7 +148,7 @@ func serve(parent context.Context, port string) error {
 				}
 				return businessHandler(cors), nil
 			},
-			tasks: []func(context.Context){audit.RunExecutionQueue, runCron, reconcileOSC, assistantRetention, login.CleanupAttempts},
+			tasks: []func(context.Context){audit.RunExecutionQueue, runCron, reconcileOSC, assistantRetention, login.CleanupAttempts, sso.Cleanup},
 		}
 		if standby {
 			// Give the previous owner time to detect a broken session before migration.

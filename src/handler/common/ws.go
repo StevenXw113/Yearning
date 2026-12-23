@@ -36,7 +36,7 @@ func WsPageList[T any](c yee.Context, authed bool, handle func(user string, clai
 			var user string
 			var claims jwt.MapClaims
 			if authed {
-				token, err := factory.WsTokenParse(ws.Request().Header.Get("Sec-WebSocket-Protocol"))
+				token, err := factory.WsRequestToken(ws.Request())
 				if err != nil || token == nil || !token.Valid {
 					c.Logger().Error(err)
 					break

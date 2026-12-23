@@ -11,13 +11,7 @@ import (
 	"os"
 )
 
-// Command 解析子命令。原先用 gookit/gcli，但实际只用到「子命令 + 两个字符串选项」，
-// 标准库 flag 足够，且省掉 gcli 及其 gookit/color、goutil 等一串传递依赖。
-//
-//	Yearning install      [-c conf.toml]              安装及数据初始化
-//	Yearning migrate      [-c conf.toml]              破坏性版本升级修复
-//	Yearning reset_super  [-c conf.toml]              重置超级管理员密码
-//	Yearning run          [-c conf.toml] [-p 8000]    启动
+// Command 解析并执行 Yearning 子命令。
 func Command() {
 	if len(os.Args) < 2 {
 		usage()

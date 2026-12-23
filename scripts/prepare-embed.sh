@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-#
-# 为后端的 go:embed 生成最小占位页。
-#
-# src/service/dist/ 被 .gitignore 忽略（属构建产物），因此干净 clone 后直接
-# `go build ./...` 会失败于：pattern dist/*: no matching files found
-# 先跑本脚本即可编译；已有的文件不会被覆盖（前端完整产物按 docs/DEVELOPMENT.md 第 3.1 节覆盖该目录）。
+# 仅在缺少前端产物时生成 go:embed 占位页。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

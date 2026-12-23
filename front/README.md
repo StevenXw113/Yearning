@@ -1,6 +1,6 @@
 # Yearning 前端
 
-状态：现行开发说明。[文档导航](../docs/README.md) / [完整开发指南](../docs/DEVELOPMENT.md) / [UI 设计约定](../docs/UI_DESIGN.md)。
+[文档导航](../docs/README.md) / [完整开发指南](../docs/DEVELOPMENT.md) / [UI 设计约定](../docs/UI_DESIGN.md)。
 
 ## 技术与依赖
 

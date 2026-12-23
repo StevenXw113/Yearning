@@ -56,17 +56,8 @@ func cronTabDelayOrder(ctx context.Context) {
 	}
 }
 
-// cronTabSelfHeal 执行中(status=3)工单的僵尸自愈：进程崩溃会留下永远「执行中」
-// 的工单（既不能重试也不能标记），超过 SelfHealHours 小时即置为失败并留痕，
-// 让 DBA 可见、可用重试/跳过通道接管。
-//
-// 安全前提：
-//   - 单实例互斥（instancelock）保证本进程是唯一主实例——没有它，本 cron 会
-//     把其他实例正在执行的工单误杀；
-//   - gh-ost 工单由持久任务日志对账，全部排除；本地轮询句柄不能证明远端存活；
-//   - 状态迁移带 status=3 守卫：与收尾竞态时（刚好跑完）最多漏一次自愈，不会误改。
-//
-// SelfHealHours=0 关闭（默认 6 小时）。
+// cronTabSelfHeal 仅由主实例处理超时的执行中工单，gh-ost 由远端日志对账。
+// 标为失败不代表未写入，重试前仍须检查执行证据。
 func cronTabSelfHeal(ctx context.Context) {
 	hours := model.C.General.SelfHealHours
 	if hours <= 0 {
