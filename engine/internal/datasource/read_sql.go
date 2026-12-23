@@ -113,7 +113,11 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 	if err != nil {
 		return nil, err
 	}
-	rows, err := session.QueryContext(ctx, safeSQL)
+	// Cancel the result stream on a budget violation, not the transaction.
+	// Let the deferred rollback finish before discarding the pinned connection.
+	resultCtx, stopRows := context.WithCancel(ctx)
+	defer stopRows()
+	rows, err := session.QueryContext(resultCtx, safeSQL)
 
 	if err != nil {
 		return nil, err
@@ -148,7 +152,7 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 	for rows.Next() {
 		if uint64(len(query.Data)) >= limit {
 			if budgets && limit == uint64(controls.Rows) {
-				cancel()
+				stopRows()
 				return nil, errors.New("PostgresQueryRuntimeLimit：返回行数超过规则预算，已取消本次查询")
 			}
 			break
@@ -191,7 +195,7 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 			}
 			resultBytes += len(b)
 			if resultBytes > byteLimit {
-				cancel()
+				stopRows()
 				return nil, errors.New("PostgresQueryRuntimeLimit：返回字节数超过规则预算，已取消本次查询")
 			}
 		}
