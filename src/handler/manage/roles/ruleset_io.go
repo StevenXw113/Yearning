@@ -114,6 +114,9 @@ func SuperRuleSetImport(c yee.Context) error {
 	if err := c.Bind(&payload); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("规则集 JSON 非法"))
 	}
+	if payload.Dialect == "hbase" && (payload.Definition != nil || len(payload.Rules) > 0) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("HBase 仅支持 audit_role.hbase 规则"))
+	}
 	switch {
 	case payload.Definition != nil:
 		return importMongoDefinition(c, *payload.Definition)
@@ -189,11 +192,11 @@ func importRuleSetEnvelope(c yee.Context, payload ruleSetImportPayload) error {
 			}
 			rule.Definition = data
 		}
-		if err := normalizeMongoRuleSet(rule); err != nil {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-		}
 	} else if payload.Definition != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅 MongoDB 支持规则集定义"))
+	}
+	if err := normalizeDataSourceRuleSet(rule); err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	if err := model.DB().Create(rule).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
@@ -204,7 +207,7 @@ func importRuleSetEnvelope(c yee.Context, payload ruleSetImportPayload) error {
 
 func validateImportDialect(dialect string) error {
 	switch ruleset.Dialect(dialect) {
-	case ruleset.DialectMySQL, ruleset.DialectPostgres, ruleset.DialectMongoDB, ruleset.DialectRedis, ruleset.DialectDoris:
+	case ruleset.DialectMySQL, ruleset.DialectPostgres, ruleset.DialectMongoDB, ruleset.DialectRedis, ruleset.DialectDoris, ruleset.DialectHBase:
 		return nil
 	default:
 		return fmt.Errorf("不支持的数据源方言: %s", dialect)

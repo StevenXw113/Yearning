@@ -6,12 +6,33 @@ import {
   filterRules,
   categoryCounts,
   ruleEngines,
+  ruleConfig,
   type RuleCategory,
 } from '../rules';
 
 // 规则分类契约:七类页签的数据面。分类是纯前端展示维度(不进存储、不影响引擎),
 // 这里锁死:每条规则都归了类、没有空类、计数自洽、过滤正确。
 describe('规则分类契约', () => {
+  it('HBase 策略不允许降级，单独存入 hbase', () => {
+    const policies = rules.filter((r) => r.type === 'HBase');
+    expect(policies).toHaveLength(26);
+    const audit = {};
+    for (const r of policies) {
+      expect(ruleEngines(r)).toEqual(['hbase']);
+      expect(r.fixedLevel).toBe('error');
+      const config = ruleConfig(audit, r.name);
+      config[r.name] = r.tp === 0 ? true : r.tp === 1 ? r.maxValue : 'events';
+    }
+    expect(Object.keys(audit)).toEqual(['hbase']);
+    expect(audit).toMatchObject({
+      hbase: {
+        HBaseMaxColumns: 16,
+        HBaseMaxScanRows: 100,
+        HBaseMinPrefixBytes: 4096,
+        HBaseForceMask: true,
+      },
+    });
+  });
   it('七类页签顺序与名单稳定', () => {
     expect(RULE_CATEGORIES.map((c) => c.key)).toEqual([
       'statement',
@@ -38,12 +59,13 @@ describe('规则分类契约', () => {
     expect(counts.all).toBe(rules.length);
   });
 
-  it('五种引擎页签都有对应规则', () => {
+  it('每个引擎页签都有对应规则', () => {
     expect(RULE_ENGINES.map((engine) => engine.key)).toEqual([
       'mysql',
       'postgres',
       'mongo',
       'redis',
+      'hbase',
       'doris',
     ]);
     for (const engine of RULE_ENGINES) {
@@ -99,10 +121,12 @@ describe('规则分类契约', () => {
       expect(r.desc).not.toMatch(/A\/M|M\/G|R\/M|；[AMGR]；/);
       expect(r.desc).toMatch(/[\u4e00-\u9fff]/);
     }
-    expect(postgres.find((r) => r.name === 'PostgresSelectStar')).toMatchObject({
-      displayName: '通配字段查询检查',
-      desc: expect.stringContaining('COUNT(*)'),
-    });
+    expect(postgres.find((r) => r.name === 'PostgresSelectStar')).toMatchObject(
+      {
+        displayName: '通配字段查询检查',
+        desc: expect.stringContaining('COUNT(*)'),
+      },
+    );
   });
 
   it('filterRules:all 返回全量,分类只含该类', () => {

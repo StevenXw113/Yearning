@@ -53,7 +53,7 @@ func (c *ConnectionConfig) Validate(kind string) error {
 	switch kind {
 	case "hbase":
 		if c.HBase == nil || !c.HBase.valid() {
-			return errors.New("HBase 仅支持有明确命名空间和探测表的 Thrift2 buffered/binary/simple 连接")
+			return errors.New("HBase 命名空间、用途、探测表或安全网关参数不匹配")
 		}
 		address, port = c.HBase.Address, c.HBase.Port
 	case "mongodb":
@@ -155,7 +155,7 @@ func checkConnectionObject(data []byte, allowed map[string]bool, root bool) erro
 			var fields map[string]bool
 			switch key {
 			case "hbase":
-				fields = map[string]bool{"address": true, "port": true, "namespace": true, "probe_table": true, "transport": true, "protocol": true, "auth_mode": true}
+				fields = map[string]bool{"address": true, "port": true, "namespace": true, "access": true, "cluster_id": true, "probe_table": true, "transport": true, "protocol": true, "auth_mode": true}
 			case "mongodb":
 				fields = map[string]bool{"address": true, "port": true, "auth_db": true}
 			case "redis":

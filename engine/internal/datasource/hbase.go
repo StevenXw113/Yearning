@@ -20,12 +20,20 @@ func init()                                      { register(api.DBTypeHBase, hba
 func (hbaseEngine) Kind() string                 { return "hbase" }
 func (hbaseEngine) DBType() int                  { return api.DBTypeHBase }
 func (hbaseEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectHBase }
-func (hbaseEngine) Policy() Policy               { return Policy{Query: FlavorHBase, Retry: RetryUnsupported} }
-func (hbaseEngine) ValidateChange(*model.CoreDataSource, string) error {
-	return errors.New(api.HBaseReadOnly)
+func (hbaseEngine) Policy() Policy {
+	return Policy{Query: FlavorHBase, Retry: RetryByEvidence, ApprovalBinding: true, SupportsDDL: true}
+}
+func (hbaseEngine) ValidateChange(s *model.CoreDataSource, _ string) error {
+	if err := (hbaseEngine{}).ValidateConnection(s); err != nil {
+		return err
+	}
+	if s.Connection.HBase.Access == "" {
+		return errors.New(api.HBaseReadOnly)
+	}
+	return nil
 }
 func (hbaseEngine) RequiresDBAApproval(string) (bool, error) {
-	return false, errors.New(api.HBaseReadOnly)
+	return true, nil
 }
 func (hbaseEngine) ValidateConnection(s *model.CoreDataSource) error {
 	if s == nil {
@@ -38,8 +46,18 @@ func (e hbaseEngine) TestConnection(ctx context.Context, s *model.CoreDataSource
 		return err
 	}
 	cfg := s.Connection.HBase
-	_, err := hbase.Families(ctx, cfg, cfg.Namespace, cfg.ProbeTable)
-	return err
+	if cfg.Access == "admin" {
+		return hbase.ProbeAdmin(ctx, cfg)
+	}
+	// Listing is ACL-filtered and needs no administrative descriptor access.
+	names, err := hbase.Tables(ctx, cfg, cfg.Namespace)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(names, cfg.ProbeTable) {
+		return errors.New("HBase 探测表不可见，请核对命名空间、表名和读取权限")
+	}
+	return nil
 }
 func (hbaseEngine) ListDatabases(_ context.Context, s *model.CoreDataSource, hide bool) ([]string, error) {
 	ns := s.Connection.HBase.Namespace
@@ -49,7 +67,11 @@ func (hbaseEngine) ListDatabases(_ context.Context, s *model.CoreDataSource, hid
 	return []string{ns}, nil
 }
 func (hbaseEngine) ListCollections(ctx context.Context, s *model.CoreDataSource, ns string) ([]string, error) {
-	return hbase.Tables(ctx, s.Connection.HBase, ns)
+	cfg := s.Connection.HBase
+	if cfg.Access == "admin" && ns == cfg.Namespace {
+		return []string{}, nil
+	}
+	return hbase.Tables(ctx, cfg, ns)
 }
 func (e hbaseEngine) QueryTreeDatabases(ctx context.Context, s *model.CoreDataSource) ([]map[string]any, error) {
 	names, err := e.ListDatabases(ctx, s, true)

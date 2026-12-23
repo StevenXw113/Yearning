@@ -1,6 +1,8 @@
 package audit
 
 import (
+	"encoding/json"
+
 	"errors"
 	"fmt"
 	"net/http"
@@ -70,14 +72,28 @@ func DBAApprovalOrder(c yee.Context) error {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	if dbengine.For(source.DBType).Policy().ApprovalBinding && strings.TrimSpace(user) == strings.TrimSpace(order.Username) {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("申请人不能审批自己的 PostgreSQL 高危工单"))
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("申请人不能审批自己的高危工单"))
 	}
 	if order.DBAApprovalStatus == "approved" || order.DBAApprovalStatus == "rejected" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该工单 DBA 特批已完成，不能重复操作"))
 	}
 
+	var snapshot model.JSON
+	if source.DBType == model.DBTypeHBase && action == "approve" {
+		if order.Status != model.OrderStatusAuditing {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("HBase 仅允许对审核中的工单特批"))
+		}
+		auth, err := reviewApproval(&order, &source, "")
+		if err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
+		snapshot, err = json.Marshal(auth)
+		if err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
+	}
 	now := time.Now().Format("2006-01-02 15:04:05")
-	err = saveDBAApproval(model.DB(), &order, action, user, strings.TrimSpace(req.Reason), now)
+	err = saveDBAApproval(model.DB(), &order, action, user, strings.TrimSpace(req.Reason), now, snapshot)
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
@@ -87,12 +103,16 @@ func DBAApprovalOrder(c yee.Context) error {
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("高危操作 DBA 特批已驳回"))
 }
 
-func saveDBAApproval(db *gorm.DB, order *model.CoreSqlOrder, action, user, reason, now string) error {
+func saveDBAApproval(db *gorm.DB, order *model.CoreSqlOrder, action, user, reason, now string, snapshot model.JSON) error {
 	return db.Transaction(func(tx *gorm.DB) error {
+		updates := dbaApprovalUpdates(action, user, reason, now)
+		if action == "approve" && len(snapshot) > 0 {
+			updates["execution_authorization"] = snapshot
+		}
 		res := tx.Model(model.CoreSqlOrder{}).
 			Where("work_id =? AND source_id =? AND `sql` =? AND `status` =? AND requires_dba_approval =? AND dba_approval_status IN ?", order.WorkId, order.SourceId, order.SQL, order.Status, true, []string{"none", "pending"}).
 			Where("sql_revision = ?", order.SQLRevision).
-			Updates(dbaApprovalUpdates(action, user, reason, now))
+			Updates(updates)
 		if res.Error != nil {
 			return res.Error
 		}

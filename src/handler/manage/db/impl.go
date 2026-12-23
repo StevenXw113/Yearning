@@ -80,11 +80,20 @@ func SuperEditSource(source *model.CoreDataSource, fields tlsFields) common.Resp
 	// Engine selection is immutable: validate the submitted profile against the
 	// stored type before changing either connection settings or group grants.
 	var saved model.CoreDataSource
-	if err := model.DB().Select("db_type").Where("source_id = ?", source.SourceId).Take(&saved).Error; err != nil {
+	if err := model.DB().Select("db_type,connection,is_production").Where("source_id = ?", source.SourceId).Take(&saved).Error; err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	if saved.DBType != source.DBType {
 		return common.ERR_COMMON_TEXT_MESSAGE("不允许修改数据源类型")
+	}
+	if source.DBType == model.DBTypeHBase {
+		access := ""
+		if saved.Connection != nil && saved.Connection.HBase != nil {
+			access = saved.Connection.HBase.Access
+		}
+		if access != source.Connection.HBase.Access || saved.IsProduction != source.IsProduction {
+			return common.ERR_COMMON_TEXT_MESSAGE("HBase 用途和生产属性不可修改，请新建独立数据源并重新授权")
+		}
 	}
 	// Map updates bypass GORM's struct serializer; encode the same JSON format
 	// explicitly so list/edit reads can use CoreDataSource.Connection's serializer.
@@ -243,6 +252,10 @@ func validateDataSourceRuleBinding(source *model.CoreDataSource) error {
 func validateRuleSetBinding(source *model.CoreDataSource, rule *model.CoreRules) error {
 	if source == nil || rule == nil || source.RuleId == 0 {
 		return nil
+	}
+	if source.DBType == model.DBTypeHBase {
+		_, err := rule.HBaseRole()
+		return err
 	}
 	expected := dataSourceDialect(source.DBType)
 	if rule.Dialect != "" && rule.Dialect != string(expected) {

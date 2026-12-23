@@ -2,21 +2,31 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net"
+	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"engine/api"
+	"engine/governance"
 	wire "engine/internal/hbasethrift"
 
 	"github.com/apache/thrift/lib/go/thrift"
 )
 
-type demoHBase struct{ t *testing.T }
+type demoHBase struct {
+	t               *testing.T
+	denyDescriptors *atomic.Bool
+	oversized       *atomic.Bool
+}
 
 func (g demoHBase) GetTableNamesByNamespace(_ context.Context, name string) ([]*wire.TTableName, error) {
 	if name != "demo" {
@@ -25,6 +35,9 @@ func (g demoHBase) GetTableNamesByNamespace(_ context.Context, name string) ([]*
 	return []*wire.TTableName{{Ns: []byte(name), Qualifier: []byte("events")}}, nil
 }
 func (g demoHBase) GetTableDescriptor(_ context.Context, name *wire.TTableName) (*wire.TDescriptor, error) {
+	if g.denyDescriptors.Load() {
+		return nil, &wire.TIOError{}
+	}
 	if string(name.Ns) != "demo" || string(name.Qualifier) != "events" {
 		g.t.Error("wrong descriptor")
 	}
@@ -35,8 +48,12 @@ func (g demoHBase) row(table []byte, cols []*wire.TColumn) *wire.TResult_ {
 	if string(table) != "demo:events" || len(cols) != 1 || string(cols[0].Family) != "cf" || string(cols[0].Qualifier) != "q" {
 		g.t.Error("wrong projection")
 	}
+	value := []byte{0, 255}
+	if g.oversized.Load() {
+		value = make([]byte, (64<<10)+1)
+	}
 	ts := int64(9007199254740993)
-	return &wire.TResult_{Row: []byte("abc"), ColumnValues: []*wire.TCell{{Family: []byte("cf"), Qualifier: []byte("q"), Value: []byte{0, 255}, Timestamp: &ts}}}
+	return &wire.TResult_{Row: []byte("abc"), ColumnValues: []*wire.TCell{{Family: []byte("cf"), Qualifier: []byte("q"), Value: value, Timestamp: &ts}}}
 }
 func (g demoHBase) Get(_ context.Context, table []byte, req *wire.TGet) (*wire.TResult_, error) {
 	if string(req.Row) != "abc" || req.GetMaxVersions() != 1 {
@@ -65,6 +82,7 @@ func TestHBaseThrift2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var denyDescriptors, oversized atomic.Bool
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for {
@@ -77,7 +95,7 @@ func TestHBaseThrift2(t *testing.T) {
 				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 				stream := thrift.NewStreamTransportRW(c)
 				proto := thrift.NewTBinaryProtocolConf(stream, nil)
-				processor := wire.NewGatewayProcessor(demoHBase{t})
+				processor := wire.NewGatewayProcessor(demoHBase{t: t, denyDescriptors: &denyDescriptors, oversized: &oversized})
 				for {
 					ok, e := processor.Process(t.Context(), proto, proto)
 					if !ok || e != nil {
@@ -105,6 +123,20 @@ func TestHBaseThrift2(t *testing.T) {
 			t.Fatalf("%s: %+v", op, r)
 		}
 	}
+	// HBase 2.5.11 AccessController allows READ without granting CREATE or ADMIN.
+	denyDescriptors.Store(true)
+	if e.Source(ctx, req).Ok {
+		t.Fatal("descriptor denial ignored")
+	}
+	req.Operation = api.SourceTest
+	if r := e.Source(ctx, req); !r.Ok {
+		t.Fatalf("read-only probe requires descriptor permission: %s", r.Error)
+	}
+	s.Connection.HBase.ProbeTable = "unlisted"
+	if e.Source(ctx, req).Ok {
+		t.Fatal("invisible probe table accepted")
+	}
+	s.Connection.HBase.ProbeTable = "events"
 	q := demoRead(s)
 	check := &api.CheckRequest{Source: s, Mode: "query", Schema: "demo", Sql: q.SQL, RuleSet: q.RuleSet}
 	if r, err := e.Check(ctx, check); err != nil || !r.Ok {
@@ -128,6 +160,17 @@ func TestHBaseThrift2(t *testing.T) {
 			t.Fatal(row)
 		}
 	}
+	before := governance.Sockets.Render()
+	oversized.Store(true)
+	if r, _ := e.Read(ctx, q); r.Ok || !strings.Contains(r.Error, "预算") || len(r.Results) != 0 || governance.Sockets.Render() != before {
+		t.Fatal("oversize response leaked results or socket budget")
+	}
+	oversized.Store(false)
+	q.RuleSet.ForceMask = true
+	if r, _ := e.Read(ctx, q); !r.Ok || r.Results[0].Data[0]["value"] != "******" {
+		t.Fatal("rule masking failed")
+	}
+	q.RuleSet.ForceMask = false
 	s.InsulateWordList = "secret"
 	if r, _ := e.Read(ctx, q); !r.Ok || r.Results[0].Data[0]["row_key"] != "******" {
 		t.Fatal(r)
@@ -156,20 +199,149 @@ func TestHBaseLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := NewEngine()
 	s := demoSource(host, n)
-	q := demoRead(s)
-	for _, op := range []api.SourceOperation{api.SourceTest, api.SourceCollections} {
-		if r := e.Source(t.Context(), &api.SourceRequest{Version: api.DataSourceContractVersion, Source: s, Operation: op, Database: "demo"}); !r.Ok {
-			t.Fatal(r.Error)
+	const token = "pv010-isolated-test"
+	base, stop := startHTTPTest(t, token)
+	defer stop()
+	cli := &http.Client{Timeout: 15 * time.Second}
+	call := func(t *testing.T, path string, request, response any) {
+		t.Helper()
+		res, body := postJSON(t, cli, base+path, token, request)
+		if res.StatusCode != http.StatusOK || json.Unmarshal(body, response) != nil {
+			t.Fatalf("invalid %s response: HTTP %d", path, res.StatusCode)
 		}
 	}
-	for _, text := range []string{demoGet, strings.NewReplacer(`"get"`, `"scan"`, `"row"`, `"prefix"`).Replace(demoGet)} {
+	source := func(t *testing.T, op api.SourceOperation) api.SourceReply {
+		t.Helper()
+		var r api.SourceReply
+		call(t, "/v1/source", &api.SourceRequest{Version: api.DataSourceContractVersion, Source: s, Operation: op, Database: "demo", Object: "events"}, &r)
+		return r
+	}
+	read := func(t *testing.T, text string) api.ReadReply {
+		t.Helper()
+		q := demoRead(s)
 		q.SQL = text
-		r, err := e.Read(t.Context(), q)
-		if err != nil || !r.Ok || len(r.Results) != 1 || len(r.Results[0].Data) == 0 || r.Results[0].Data[0]["row_key"] != "YWJj" {
-			t.Fatalf("fixture read failed: %v %s", err, r.GetError())
+		var r api.ReadReply
+		call(t, "/v1/read", q, &r)
+		return r
+	}
+	if r := source(t, api.SourceTest); !r.Ok {
+		t.Fatalf("probe: %s", r.Error)
+	}
+	tables := source(t, api.SourceCollections)
+	if !tables.Ok || !slices.Contains(tables.Names, "events") {
+		t.Fatalf("list: events not visible: %s", tables.Error)
+	}
+	scan := strings.NewReplacer(`"get"`, `"scan"`, `"row"`, `"prefix"`).Replace(demoGet)
+	for _, tc := range []struct{ name, sql string }{{"get", demoGet}, {"scan", scan}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := read(t, tc.sql)
+			if !r.Ok || len(r.Results) != 1 || len(r.Results[0].Data) == 0 {
+				t.Fatalf("fixture read failed: %s", r.Error)
+			}
+			row := r.Results[0].Data[0]
+			if row["row_key"] != "YWJj" || row["family"] != "cf" || row["qualifier"] != "cQ==" {
+				t.Fatal("unexpected row or projection")
+			}
+		})
+	}
+	t.Run("masked", func(t *testing.T) {
+		s.InsulateWordList = "q"
+		defer func() { s.InsulateWordList = "" }()
+		r := read(t, demoGet)
+		if !r.Ok || len(r.Results) != 1 || len(r.Results[0].Data) != 1 {
+			t.Fatalf("masked get failed: %s", r.Error)
 		}
+		row := r.Results[0].Data[0]
+		for _, k := range []string{"row_key", "qualifier", "value"} {
+			if row[k] != "******" {
+				t.Errorf("%s is not masked", k)
+			}
+		}
+	})
+	t.Run("disabled_gateway", func(t *testing.T) {
+		t.Setenv("ENGINE_HBASE_TEST_ENABLED", "false")
+		if r := source(t, api.SourceTest); r.Ok || !strings.Contains(r.Error, "未启用") {
+			t.Fatal("gateway probe was not disabled")
+		}
+		if r := read(t, demoGet); r.Ok || !strings.Contains(r.Error, "未启用") || len(r.Results) != 0 {
+			t.Fatal("gateway read was not disabled")
+		}
+	})
+	if os.Getenv("YEARNING_HBASE_TEST_FIXTURE") == "true" {
+		t.Run("unknown_family", func(t *testing.T) {
+			if r := read(t, strings.Replace(demoGet, `"cf"`, `"notfound"`, 1)); r.Ok || r.Error == "" || len(r.Results) != 0 {
+				t.Fatal("unknown family accepted")
+			}
+		})
+		t.Run("bounded_scanner_release", func(t *testing.T) {
+			q := demoRead(s)
+			q.SQL = strings.Replace(scan, `"op"`, `"limit":1,"op"`, 1)
+			q.RuleSet.HBaseRules = api.HBaseRules{RequireLimit: true, MaxScanRows: 1, MinPrefixBytes: 3, MaxColumns: 1, AllowedTables: "events", AllowedFamilies: "cf", ForceMask: true}
+			before := governance.Sockets.Render()
+			for range 12 {
+				var r api.ReadReply
+				call(t, "/v1/read", q, &r)
+				if !r.Ok || len(r.Results) != 1 || len(r.Results[0].Data) != 1 || r.Results[0].Data[0]["value"] != "******" || governance.Sockets.Render() != before {
+					t.Fatalf("bounded scan failed or socket not released: %s", r.Error)
+				}
+			}
+		})
+		interval := strings.Replace(scan, `"prefix"`, `"stop_row":{"encoding":"hex","value":"616264"},"start_row"`, 1)
+		for _, tc := range []struct {
+			name, sql string
+			limit     uint64
+			values    []string
+		}{
+			{"latest_only", demoGet, 3, []string{"pv010-live"}},
+			{"prefix_bounds", scan, 3, []string{"pv010-live", "prefix-second"}},
+			{"interval_bounds", interval, 3, []string{"pv010-live", "prefix-second"}},
+			{"platform_limit", scan, 1, []string{"pv010-live"}},
+			{"scan_limit", strings.Replace(scan, `"op"`, `"limit":1,"op"`, 1), 3, []string{"pv010-live"}},
+			{"empty_get", strings.Replace(demoGet, "abc", "no-such-key", 1), 3, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				q := demoRead(s)
+				q.SQL = tc.sql
+				q.Limit = tc.limit
+				var r api.ReadReply
+				call(t, "/v1/read", q, &r)
+				if !r.Ok || len(r.Results) != 1 || len(r.Results[0].Data) != len(tc.values) {
+					t.Fatalf("unexpected fixture result: %s", r.Error)
+				}
+				for i, v := range tc.values {
+					if r.Results[0].Data[i]["value"] != base64.StdEncoding.EncodeToString([]byte(v)) {
+						t.Fatalf("unexpected cell at %d", i)
+					}
+				}
+			})
+		}
+	}
+	// Only request the negative-control table when the operator has configured it.
+	if os.Getenv("YEARNING_HBASE_TEST_ACL") == "true" {
+		t.Run("read_only_acl", func(t *testing.T) {
+			s.Connection.HBase.ProbeTable = "restricted"
+			hidden := source(t, api.SourceTest)
+			s.Connection.HBase.ProbeTable = "events"
+			if hidden.Ok || hidden.Error == "" {
+				t.Fatal("invisible probe table accepted")
+			}
+			if slices.Contains(tables.Names, "restricted") {
+				t.Fatal("unexpected table visibility")
+			}
+			if r := source(t, api.SourceFields); r.Ok || r.Error == "" || len(r.Fields) != 0 {
+				t.Fatal("expected descriptor access to be denied")
+			}
+			for _, text := range []string{demoGet, scan} {
+				r := read(t, strings.Replace(text, "events", "restricted", 1))
+				if r.Ok || r.Error == "" || len(r.Results) != 0 {
+					t.Fatal("expected restricted table access to be denied")
+				}
+			}
+			if r := read(t, demoGet); !r.Ok {
+				t.Fatalf("authorized read after denial failed: %s", r.Error)
+			}
+		})
 	}
 }
 
@@ -214,5 +386,109 @@ func TestHBaseCancelClosesSocket(t *testing.T) {
 			}
 			break
 		}
+	}
+}
+
+func TestHBasePolicyParity(t *testing.T) {
+	t.Setenv("ENGINE_HBASE_TEST_ENABLED", "false")
+	e := NewEngine()
+	s := demoSource("127.0.0.1", 9090)
+	scan := strings.NewReplacer(`"get"`, `"scan"`, `"row"`, `"prefix"`).Replace(demoGet)
+	interval := strings.Replace(scan, `"prefix"`, `"stop_row":{"encoding":"utf8","value":"abd"},"start_row"`, 1)
+	two := strings.Replace(demoGet, `"columns":[`, `"columns":[{"family":"meta","qualifier":{"encoding":"utf8","value":"q"}},`, 1)
+	for _, tc := range []struct {
+		id, text string
+		rules    api.HBaseRules
+	}{
+		{"HBaseForbidScan", scan, api.HBaseRules{ForbidScan: true}},
+		{"HBaseRequireLimit", scan, api.HBaseRules{RequireLimit: true}},
+		{"HBaseMaxScanRows", strings.Replace(scan, `"op"`, `"limit":8,"op"`, 1), api.HBaseRules{MaxScanRows: 7}},
+		{"HBaseMaxScanRows", scan, api.HBaseRules{MaxScanRows: 99}},
+		{"HBaseAllowedTables", demoGet, api.HBaseRules{AllowedTables: "Events,other"}},
+		{"HBaseAllowedFamilies", two, api.HBaseRules{AllowedFamilies: "meta"}},
+		{"HBaseMaxColumns", two, api.HBaseRules{MaxColumns: 1}},
+		{"HBaseMinPrefixBytes", interval, api.HBaseRules{MinPrefixBytes: 1}},
+		{"HBaseMinPrefixBytes", strings.Replace(scan, `"utf8","value":"abc"`, `"hex","value":"616263"`, 1), api.HBaseRules{MinPrefixBytes: 4}},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			req := demoRead(s)
+			req.SQL = tc.text
+			req.RuleSet.HBaseRules = tc.rules
+			check, err := e.Check(t.Context(), &api.CheckRequest{Source: s, Schema: "demo", Mode: "query", Sql: req.SQL, RuleSet: req.RuleSet})
+			if err != nil || check.Ok || len(check.Records) != 1 || len(check.Records[0].Findings) != 1 || check.Records[0].Findings[0].RuleID != tc.id || !strings.HasPrefix(check.Error, tc.id) {
+				t.Fatalf("check: %+v %v", check, err)
+			}
+			r, err := e.Read(t.Context(), req)
+			if err != nil || r.Ok || len(r.Results) > 0 || r.Error != check.Error {
+				t.Fatalf("read: %+v %v", r, err)
+			}
+		})
+	}
+}
+
+func TestHBaseGatewayFailuresReleaseBudget(t *testing.T) {
+	for _, mode := range []string{"protocol", "disconnect", "cancel", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("ENGINE_HBASE_TEST_ENABLED", "true")
+			ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			q := demoRead(demoSource("127.0.0.1", ln.Addr().(*net.TCPAddr).Port))
+			q.SQL = strings.NewReplacer(`"get"`, `"scan"`, `"row"`, `"prefix"`).Replace(demoGet)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			before := governance.Sockets.Render()
+			if mode == "disabled" {
+				t.Setenv("ENGINE_HBASE_TEST_ENABLED", "false")
+			}
+			done := make(chan *api.ReadReply, 1)
+			go func() { r, _ := NewEngine().Read(ctx, q); done <- r }()
+			if mode != "disabled" {
+				_ = ln.SetDeadline(time.Now().Add(2 * time.Second))
+				c, err := ln.Accept()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+				buf := make([]byte, 512)
+				if _, err = c.Read(buf); err != nil {
+					t.Fatal(err)
+				}
+				switch mode {
+				case "protocol":
+					_, err = c.Write([]byte("HTTP/1.1 400 Bad Request"))
+				case "disconnect":
+					err = c.Close()
+				case "cancel":
+					cancel()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case r := <-done:
+				if r == nil || r.Ok || r.Error == "" || len(r.Results) != 0 {
+					t.Fatal("failed read returned data")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("gateway call stalled")
+			}
+			if governance.Sockets.Render() != before {
+				t.Fatal("connection budget leaked")
+			}
+			if mode == "disabled" {
+				_ = ln.SetDeadline(time.Now().Add(100 * time.Millisecond))
+				if c, err := ln.Accept(); err == nil {
+					c.Close()
+					t.Fatal("disabled gateway was contacted")
+				} else if e, ok := err.(net.Error); !ok || !e.Timeout() {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

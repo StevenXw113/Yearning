@@ -104,12 +104,47 @@
             />
           </a-form-item>
           <template v-if="connection.isHBase">
+            <a-form-item :label="$t('common.table.type')" name="hbaseAccess">
+              <a-select v-model:value="dbForm.hbaseAccess" disabled>
+                <a-select-option value="">Get / Scan</a-select-option>
+                <a-select-option value="dml"
+                  >DML · put / delete_version</a-select-option
+                >
+                <a-select-option value="ddl"
+                  >DDL · create_table / add_family</a-select-option
+                >
+                <a-select-option value="admin"
+                  >Admin · DDL / ACL / Namespace / Cluster</a-select-option
+                ></a-select
+              ></a-form-item
+            >
+            <a-form-item label="Gateway" name="hbaseSecurity" required>
+              <a-select v-model:value="dbForm.hbaseSecurity" disabled>
+                <a-select-option
+                  value="test"
+                  :disabled="dbForm.hbaseAccess === 'admin'"
+                  >Test · Thrift2</a-select-option
+                >
+                <a-select-option value="mtls">Test · mTLS</a-select-option>
+                <a-select-option value="production"
+                  >Production · mTLS + Kerberos</a-select-option
+                >
+              </a-select></a-form-item
+            >
+            <a-form-item
+              v-if="dbForm.hbaseSecurity && dbForm.hbaseSecurity !== 'test'"
+              label="Cluster ID"
+              name="hbaseCluster"
+              required
+              ><a-input v-model:value="dbForm.hbaseCluster"
+            /></a-form-item>
             <a-form-item label="Namespace" name="hbaseNamespace" required
               ><a-input
                 v-model:value="dbForm.hbaseNamespace"
                 placeholder="demo"
             /></a-form-item>
             <a-form-item
+              v-if="dbForm.hbaseAccess !== 'admin'"
               :label="connection.probeLabel"
               name="hbaseProbeTable"
               required
@@ -190,7 +225,7 @@
             </a-radio-group>
           </a-form-item>
           <a-form-item
-            v-if="!connection.isHBase"
+            v-if="!connection.isHBase || dbForm.hbaseAccess"
             :label="$t('menu.manage.flow')"
           >
             <a-select v-model:value="dbForm.flow_id" @change="mergeFlow">
@@ -237,7 +272,6 @@
           <a-collapse-panel key="advanced" :header="copy.advanced">
             <div class="source-editor-grid">
               <a-form-item
-                v-if="!connection.isHBase"
                 :label="$t('common.rules')"
                 class="source-editor-wide"
               >
@@ -599,7 +633,7 @@
     if (!needsConfiguration.value && !catalogFailed.value && kind)
       fetchSchema();
     steps.value = [];
-    if (kind === 'hbase' || !dbForm.value.flow_id) return;
+    if (!dbForm.value.flow_id) return;
     const { data } = await getFlowProfile(dbForm.value.flow_id);
     steps.value = data.payload.steps;
   };

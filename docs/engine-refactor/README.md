@@ -31,7 +31,7 @@ flowchart LR
 | [对象工作区](object-workspace.md) | 对象浏览与受限预览 |
 | [规则和 PostgreSQL 参数](rule-completion-and-postgres-parameters.md) | 规则目录及资源预算参数 |
 
-[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)已实现隔离环境只读链路，默认关闭网关，实机待验证。
+[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)默认关闭，生产模式要求 mTLS、Kerberos 和分布式集群。Get 和有界 Scan 使用全局或数据源专用的 HBase 查询规则。单元格变更、增量 DDL 和管理工单要求独立网关、专用规则集和 DBA 特批。
 
 ## 主程序职责与运行约束
 

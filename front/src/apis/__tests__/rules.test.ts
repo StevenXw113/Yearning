@@ -21,6 +21,7 @@ const DBType = {
   MongoDB: 2,
   Redis: 3,
   Doris: 4,
+  HBase: 5,
 } as const;
 
 beforeEach(async () => {
@@ -33,6 +34,7 @@ beforeEach(async () => {
         { db_type: 2, kind: 'mongodb', name: 'MongoDB' },
         { db_type: 3, kind: 'redis', name: 'Redis' },
         { db_type: 4, kind: 'doris', name: 'Doris' },
+        { db_type: 5, kind: 'hbase', name: 'HBase' },
       ],
     },
   });
@@ -194,4 +196,13 @@ describe('MongoDB 规则集', () => {
       ),
     ).toBe(false);
   });
+});
+
+it('HBase 仅绑定显式同方言且非空的规则集', () => {
+  const policy = {dialect: 'hbase', audit_role: {hbase: {HBaseRequireLimit: true}}};
+  expect(isRuleSetCompatibleWithDBType(policy, DBType.HBase)).toBe(true);
+  expect(isRuleSetCompatibleWithDBType(policy, DBType.MySQL)).toBe(false);
+  for (const item of [{...policy, dialect: ''}, {...policy, dialect: 'redis'}, {...policy, audit_role: {}}]) {
+    expect(isRuleSetCompatibleWithDBType(item, DBType.HBase)).toBe(false);
+  }
 });

@@ -170,7 +170,7 @@
       ref="r"
       :desc="desc"
       :is-add="ist_add"
-      :engine="ruleSetType === 'mongo' ? 'mongo' : undefined"
+      :engine="ruleSetType === 'general' ? undefined : ruleSetType"
       @ok="
         turnState();
         get();
@@ -287,13 +287,14 @@
 
   const currentRecord = ref<CustomRule | null>(null);
 
-  const ruleSetType = ref<'general' | 'mongo'>('general');
+  const ruleSetType = ref<'general' | 'mongo' | 'hbase'>('general');
 
   const { t } = useI18n();
 
   const ruleSetTypeOptions = [
     { label: t('ruleSetTypeGeneral'), value: 'general' },
     { label: 'MongoDB', value: 'mongo' },
+    { label: 'HBase', value: 'hbase' },
   ];
 
   const col = [
@@ -332,6 +333,7 @@
     ist_add.value = true;
     currentRecord.value = null;
     ruleSetType.value = 'general';
+    r.value?.onRules({}, 0);
     desc.value = '';
     is_open.value = true;
   };
@@ -339,9 +341,18 @@
   const openProfile = (record: CustomRule) => {
     ist_add.value = false;
     currentRecord.value = record;
-    ruleSetType.value = isMongoRuleSet(record) ? 'mongo' : 'general';
+    ruleSetType.value =
+      record.dialect === 'hbase'
+        ? 'hbase'
+        : isMongoRuleSet(record)
+          ? 'mongo'
+          : 'general';
     desc.value = record.desc;
-    r.value?.onRules(record.audit_role, record.id || 0, record.definition);
+    r.value?.onRules(
+      JSON.parse(JSON.stringify(record.audit_role)),
+      record.id || 0,
+      record.definition,
+    );
     is_open.value = true;
   };
 

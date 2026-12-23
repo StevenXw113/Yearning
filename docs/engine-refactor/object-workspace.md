@@ -14,7 +14,7 @@
 | MongoDB | 抽样字段、索引、集合选项、概况 | 无 |
 | Redis | 键类型、TTL、长度、值预览 | 无 |
 
-[HBase](hbase-datasource-design.md) 不进入工单面板；隔离测试源仅在查询树提供 RowKey 和列族结构查看。
+[HBase](hbase-datasource-design.md) 变更只通过受控 JSON 工单提交，不在对象面板执行；查询树提供 RowKey 和列族结构查看，且需要网关具备描述符访问权限。
 
 前端按[公共能力目录](../../engine/api/engines.go)的 `object_tabs` 和 `explain` 展示入口。主程序校验权限并转发 `InspectObject`，由独立引擎处理各数据源方言；对象详情统一由 `PUT /api/v2/fetch/object` 返回。普通元数据沿用数据源权限检查，执行计划和 Redis 值预览沿用查询权限、查询审批及审计记录。
 

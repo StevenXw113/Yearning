@@ -39,7 +39,7 @@
   import * as monaco from 'monaco-editor';
   // monaco 0.5x 的 exports 映射（./* → ./esm/vs/*.js）下,worker 子路径需从包根重写
   import editorWorker from 'monaco-editor/editor/editor.worker?worker';
-  import { onMounted, onUnmounted, ref } from 'vue';
+  import { onMounted, onUnmounted, ref, watch } from 'vue';
   import { theme } from 'ant-design-vue';
   import { format } from 'sql-formatter';
   // sql-formatter v15 起 format 需显式方言；项目以 MySQL 方言为主
@@ -218,9 +218,22 @@
       },
     );
     model.addAction(GetValueFunc);
-    props.isQuery ? null : model.addAction(mergeDDL);
-
-    if (!props.jsonQuery) model.addAction(beautyFunc);
+    watch(
+      () => props.jsonQuery,
+      (json, _, onCleanup) => {
+        const document = model.getModel();
+        if (document)
+          monaco.editor.setModelLanguage(document, json ? 'json' : 'sql');
+        if (json) return;
+        const format = model.addAction(beautyFunc);
+        const merge = props.isQuery ? undefined : model.addAction(mergeDDL);
+        onCleanup(() => {
+          format?.dispose();
+          merge?.dispose();
+        });
+      },
+      { immediate: true },
+    );
     model.focus();
     model.onDidChangeModelContent(() => {
       emit('changeContent');

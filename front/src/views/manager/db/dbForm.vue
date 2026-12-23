@@ -56,11 +56,7 @@
         :placeholder="$t('db.environment.tag.tips')"
       />
     </a-form-item>
-    <a-form-item
-      v-if="!connection.isHBase"
-      class="field-half"
-      :label="$t('common.rules')"
-    >
+    <a-form-item class="field-half" :label="$t('common.rules')">
       <!-- 新建时即可指定规则集,与编辑弹窗对齐;0 = 全局规则 -->
       <a-select v-model:value="dbForm.rule_id" style="width: 100%">
         <a-select-option :key="-1" :value="0">{{
@@ -100,10 +96,55 @@
       ></a-input-number>
     </a-form-item>
     <template v-if="connection.isHBase">
+      <a-form-item :label="$t('common.table.type')" name="hbaseAccess">
+        <a-select
+          v-model:value="dbForm.hbaseAccess"
+          @change="
+            dbForm.is_query = dbForm.hbaseAccess ? 0 : 1;
+            if (
+              dbForm.hbaseAccess === 'admin' &&
+              dbForm.hbaseSecurity === 'test'
+            )
+              dbForm.hbaseSecurity = 'mtls';
+          "
+        >
+          <a-select-option value="">Get / Scan</a-select-option>
+          <a-select-option value="dml"
+            >DML · put / delete_version</a-select-option
+          >
+          <a-select-option value="ddl"
+            >DDL · create_table / add_family</a-select-option
+          >
+          <a-select-option value="admin"
+            >Admin · DDL / ACL / Namespace / Cluster</a-select-option
+          ></a-select
+        ></a-form-item
+      >
+      <a-form-item label="Gateway" name="hbaseSecurity" required>
+        <a-select v-model:value="dbForm.hbaseSecurity">
+          <a-select-option
+            value="test"
+            :disabled="dbForm.hbaseAccess === 'admin'"
+            >Test · Thrift2</a-select-option
+          >
+          <a-select-option value="mtls">Test · mTLS</a-select-option>
+          <a-select-option value="production"
+            >Production · mTLS + Kerberos</a-select-option
+          >
+        </a-select></a-form-item
+      >
+      <a-form-item
+        v-if="dbForm.hbaseSecurity && dbForm.hbaseSecurity !== 'test'"
+        label="Cluster ID"
+        name="hbaseCluster"
+        required
+        ><a-input v-model:value="dbForm.hbaseCluster"
+      /></a-form-item>
       <a-form-item label="Namespace" name="hbaseNamespace" required
         ><a-input v-model:value="dbForm.hbaseNamespace" placeholder="demo"
       /></a-form-item>
       <a-form-item
+        v-if="dbForm.hbaseAccess !== 'admin'"
         :label="connection.probeLabel"
         name="hbaseProbeTable"
         required
@@ -176,7 +217,7 @@
       ></a-input>
     </a-form-item>
     <a-form-item
-      v-if="!connection.isHBase"
+      v-if="!connection.isHBase || dbForm.hbaseAccess"
       :label="$t('menu.manage.flow')"
       class="field-half"
       name="flow_id"
@@ -391,9 +432,10 @@
         type: 'number',
       },
     ],
-    flow_id: connection.value.isHBase
-      ? []
-      : [{ required: true, message: t('db.check.flow'), trigger: 'change' }],
+    flow_id:
+      connection.value.isHBase && !dbForm.value.hbaseAccess
+        ? []
+        : [{ required: true, message: t('db.check.flow'), trigger: 'change' }],
     principal: [
       { required: true, message: t('db.check.principal'), trigger: 'change' },
     ],
@@ -516,6 +558,9 @@
         ip: '',
       });
     }
+    dbForm.value.hbaseAccess = '';
+    dbForm.value.hbaseSecurity = 'test';
+    dbForm.value.hbaseCluster = '';
     dbForm.value.hbaseNamespace = '';
     dbForm.value.hbaseProbeTable = '';
     dbForm.value.redisMode = 'standalone';

@@ -21,6 +21,9 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 	if order == nil || source == nil {
 		return errors.New("工单或数据源为空，无法审核变更")
 	}
+	if source.DBType == model.DBTypeHBase && (order.Backup != 0 || order.TxMode != 0) {
+		return errors.New("HBase 变更不支持备份或 SQL 事务模式")
+	}
 	if err := dbengine.For(source.DBType).ValidateChange(source, order.SQL, order.Type); err != nil {
 		return err
 	}
@@ -68,11 +71,24 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 			return fmt.Errorf("变更审核未通过：%s", rec.Error)
 		}
 	}
+	if source.DBType == model.DBTypeHBase {
+		table := reply.Records[0].Table
+		scoped := source.Connection.HBase.Access == "admin" && (table == "@namespace" || table == "@cluster")
+		if (!scoped && !api.ValidHBaseTable(table)) || len(table) > 50 || len(order.DataBase) > 50 {
+			return errors.New("HBase 工单必须包含有效目标，表名和命名空间不能超过 50 字符")
+		}
+		// The reviewed JSON, not the browser's optional display field, names the target.
+		order.Table = table
+	}
+	return checkChangeText(ctx, order.SQL)
+}
+
+func checkChangeText(ctx context.Context, text string) error {
 	var customRules []model.CoreCustomRule
 	if err := model.DB().WithContext(ctx).Where("enabled = 1").Order("id").Find(&customRules).Error; err != nil {
 		return fmt.Errorf("读取自定义审核规则失败：%w", err)
 	}
-	for _, rec := range customrule.Hits(order.SQL, customRules) {
+	for _, rec := range customrule.Hits(text, customRules) {
 		if rec.Level <= 1 {
 			return fmt.Errorf("变更审核未通过：%s", rec.Error)
 		}

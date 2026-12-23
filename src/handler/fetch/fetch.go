@@ -80,30 +80,43 @@ func FetchSource(c yee.Context) (err error) {
 	user := new(factory.Token).JwtParse(c).Username
 	// 超级管理员在 CreatePermissionList 内直接取得全部数据源权限
 	permission := permission.NewPermissionService(model.DB()).CreatePermissionList(user)
+	profile := func(access string) *gorm.DB {
+		if access == "" {
+			return model.DB().Where("(db_type <> ? OR is_query = 1)", model.DBTypeHBase)
+		}
+		roles := []string{access}
+		if access == "ddl" {
+			roles = append(roles, "admin")
+		}
+		return model.DB().Where("(db_type <> ? OR (is_query = 0 AND JSON_UNQUOTE(JSON_EXTRACT(connection, '$.hbase.access')) IN ?))", model.DBTypeHBase, roles)
+	}
 	switch u.Tp {
 	case "count":
-		var ddl, dml int64
-		if err := model.DB().Model(model.CoreDataSource{}).Where("source_id IN (?) AND db_type IN (?)", permission.DMLSource, dbengine.DMLTypes()).Count(&dml).Error; err != nil {
+		var ddl, dml, query int64
+		if err := profile("").Model(model.CoreDataSource{}).Where("source_id IN (?)", permission.QuerySource).Count(&query).Error; err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
-		if err := model.DB().Model(model.CoreDataSource{}).
+		if err := profile("dml").Model(model.CoreDataSource{}).Where("source_id IN (?) AND db_type IN (?)", permission.DMLSource, dbengine.DMLTypes()).Count(&dml).Error; err != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+		}
+		if err := profile("ddl").Model(model.CoreDataSource{}).
 			Where("source_id IN (?) AND db_type IN (?)", permission.DDLSource, dbengine.DDLTypes()).Count(&ddl).Error; err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
-		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"ddl": ddl, "dml": dml, "query": len(permission.QuerySource)}))
+		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{"ddl": ddl, "dml": dml, "query": query}))
 	case "dml":
-		model.DB().Select("source,id_c,source_id,db_type").Where("source_id IN (?) AND db_type IN (?)", permission.DMLSource, dbengine.DMLTypes()).Find(&source)
+		profile("dml").Select("source,id_c,source_id,db_type").Where("source_id IN (?) AND db_type IN (?)", permission.DMLSource, dbengine.DMLTypes()).Find(&source)
 	case "ddl":
-		model.DB().Select("source,id_c,source_id,db_type").
+		profile("ddl").Select("source,id_c,source_id,db_type").
 			Where("source_id IN (?) AND db_type IN (?)", permission.DDLSource, dbengine.DDLTypes()).
 			Find(&source)
 	case "query":
 		var ord model.CoreQueryOrder
 		// 如果打开查询审核,判断该用户是否存在查询中的工单.如果存在则直接返回该查询工单允许的数据源
 		if model.GloOther.Load().Query && !errors.Is(model.DB().Model(model.CoreQueryOrder{}).Where("username =? and `status` =2", user).Last(&ord).Error, gorm.ErrRecordNotFound) {
-			model.DB().Select("source,id_c,source_id,db_type").Where("source_id =?", ord.SourceId).Find(&source)
+			profile("").Select("source,id_c,source_id,db_type").Where("source_id =?", ord.SourceId).Find(&source)
 		} else {
-			model.DB().Select("source,id_c,source_id,db_type").Where("source_id IN (?)", permission.QuerySource).Find(&source)
+			profile("").Select("source,id_c,source_id,db_type").Where("source_id IN (?)", permission.QuerySource).Find(&source)
 		}
 	case "all":
 		model.DB().Select("source,id_c,source_id,db_type").Find(&source)
@@ -253,6 +266,12 @@ func FetchSQLTest(c yee.Context) (err error) {
 	var s model.CoreDataSource
 	if err := model.DB().Where("source_id =?", u.SourceId).First(&s).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(errors.New("无法读取数据源")))
+	}
+	if s.DBType == model.DBTypeHBase && s.Connection != nil && s.Connection.HBase != nil {
+		access := s.Connection.HBase.Access
+		if access == "" || !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: map[string]int{"ddl": 0, "admin": 0, "dml": 1}[access], SourceId: s.SourceId}) {
+			return deny(c, u.SourceId)
+		}
 	}
 	_, rule, err := factory.CheckDataSourceRuleSet(&s)
 	if err != nil {

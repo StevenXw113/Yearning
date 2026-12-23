@@ -11,6 +11,9 @@ export type SourceForm = Source & {
   ip: string;
   port: number;
   auth_database: string;
+  hbaseAccess?: '' | 'ddl' | 'dml' | 'admin';
+  hbaseSecurity?: 'test' | 'mtls' | 'production';
+  hbaseCluster?: string;
   hbaseNamespace?: string;
   hbaseProbeTable?: string;
   redisMode?: RedisMode;
@@ -71,6 +74,14 @@ export function sourceForm(
       if (config.kind === 'hbase' && config.hbase) {
         form.ip = config.hbase.address;
         form.port = config.hbase.port;
+        form.hbaseAccess = config.hbase.access ?? '';
+        form.hbaseSecurity =
+          config.hbase.auth_mode === 'kerberos'
+            ? 'production'
+            : config.hbase.transport === 'mtls'
+              ? 'mtls'
+              : 'test';
+        form.hbaseCluster = config.hbase.cluster_id;
         form.hbaseNamespace = config.hbase.namespace;
         form.hbaseProbeTable = config.hbase.probe_table;
       } else if (config.kind === 'mongodb' && config.mongodb) {
@@ -97,6 +108,9 @@ export function sourcePayload(
   kind: string | undefined,
 ): Source {
   const {
+    hbaseAccess,
+    hbaseSecurity,
+    hbaseCluster,
     hbaseNamespace,
     hbaseProbeTable,
     redisMode,
@@ -118,21 +132,26 @@ export function sourcePayload(
       ca_file: '',
       cert: '',
       key_file: '',
-      is_query: 1,
-      is_production: false,
-      environment_tag: 'test',
-      rule_id: 0,
-      flow_id: 0,
+      is_query: hbaseAccess ? 0 : 1,
+      is_production: hbaseSecurity === 'production',
+      environment_tag: hbaseSecurity === 'production' ? 'production' : 'test',
+      rule_id: common.rule_id ?? 0,
+      flow_id: hbaseAccess ? common.flow_id : 0,
       connection: {
         kind,
         hbase: {
+          ...(hbaseAccess ? { access: hbaseAccess } : {}),
           address: ip,
           port,
           namespace: hbaseNamespace ?? '',
-          probe_table: hbaseProbeTable ?? '',
-          transport: 'buffered',
-          protocol: 'binary',
-          auth_mode: 'simple',
+          probe_table: hbaseAccess === 'admin' ? '' : (hbaseProbeTable ?? ''),
+          ...(hbaseSecurity && hbaseSecurity !== 'test'
+            ? { cluster_id: hbaseCluster }
+            : {}),
+          transport:
+            hbaseSecurity && hbaseSecurity !== 'test' ? 'mtls' : 'buffered',
+          protocol: hbaseAccess === 'admin' ? 'admin-v1' : 'binary',
+          auth_mode: hbaseSecurity === 'production' ? 'kerberos' : 'simple',
         },
       },
     };
@@ -181,6 +200,20 @@ export function connectionProblem(
   const english = locale === 'en_US';
   if (!kind) return english ? 'Unknown datasource engine.' : '未知数据源引擎。';
   if (kind === 'hbase') {
+    const secure =
+      form.hbaseSecurity === 'mtls' || form.hbaseSecurity === 'production';
+    if (
+      (form.hbaseAccess === 'admin' && !secure) ||
+      (secure &&
+        !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(form.hbaseCluster ?? ''))
+    )
+      return english
+        ? 'Admin requires mTLS. Enter the pinned cluster ID for secure gateways.'
+        : '管理源必须使用 mTLS；安全网关须填写绑定的集群 ID。';
+    if (form.hbaseAccess && (!form.flow_id || !form.rule_id))
+      return english
+        ? 'Select an approval workflow and dedicated HBase rules.'
+        : '变更源必须选择审批流与专用 HBase 规则集。';
     if (
       !form.ip ||
       /[\s/@?=#\\]/.test(form.ip) ||
@@ -189,7 +222,8 @@ export function connectionProblem(
       form.port > 65535 ||
       !/^[A-Za-z0-9_]{1,128}$/.test(form.hbaseNamespace ?? '') ||
       form.hbaseNamespace?.toLowerCase() === 'hbase' ||
-      !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(form.hbaseProbeTable ?? '')
+      (form.hbaseAccess !== 'admin' &&
+        !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(form.hbaseProbeTable ?? ''))
     )
       return english
         ? 'Enter a Thrift2 host, port, non-system namespace and unqualified probe table.'
@@ -309,8 +343,8 @@ export function connectionFields(
     hint:
       kind === 'hbase'
         ? english
-          ? 'Read-only test gateway (buffered/binary/simple). Enable ENGINE_HBASE_TEST_ENABLED=true on the engine and grant query access explicitly.'
-          : '仅限 test 隔离环境只读网关（buffered/binary/simple）。引擎需设置 ENGINE_HBASE_TEST_ENABLED=true，保存后须单独授权查询。'
+          ? 'Use separate gateways for read, DML, DDL and Admin. Production requires mTLS and Kerberos. Changes require a dedicated rule set and approval workflow.'
+          : '查询、DML、DDL 和管理按用途独立授权。生产须使用 mTLS 与 Kerberos，变更须配置专用规则集和审批流。'
         : isMongo
           ? english
             ? 'Accepts mongodb:// or mongodb+srv:// URI, or comma-separated host:port seeds. Use the separate username/password fields for credentials; URI credentials are not allowed.'

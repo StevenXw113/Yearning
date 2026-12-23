@@ -146,3 +146,22 @@ func TestNormalizeMongoRuleSetEnforcesDBAApprovalRules(t *testing.T) {
 		}
 	}
 }
+
+func TestHBasePolicyHistoryAndExport(t *testing.T) {
+	rule := &model.CoreRules{Dialect: "hbase", Scope: "data_source", AuditRole: model.JSON(`{"hbase":{"HBaseForceMask":true}}`)}
+	data, err := json.Marshal(rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := restoreRuleSetFromHistory(data)
+	if err != nil || len(restored.Definition) > 0 {
+		t.Fatal(err)
+	}
+	exported, err := ruleSetExportFromRule(restored)
+	if err != nil || exported.Dialect != "hbase" || !bytes.Equal(exported.AuditRole, rule.AuditRole) || validateImportDialect(exported.Dialect) != nil {
+		t.Fatalf("policy lost: %+v %v", exported, err)
+	}
+	if _, err := restoreRuleSetFromHistory([]byte(`{"dialect":"hbase","audit_role":{"hbase":{"HBaseMaxScanRows":101}}}`)); err == nil {
+		t.Fatal("invalid history restored")
+	}
+}

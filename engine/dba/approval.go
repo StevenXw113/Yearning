@@ -27,6 +27,8 @@ func Valid(a *api.DBAApproval) bool {
 
 func Check(kind, command string) (Requirement, error) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "hbase":
+		return required("HBaseChangeApproval", "HBase 数据或结构变更"), nil
 	case "mongodb":
 		yes, id, message, err := mongo.RequiresDBAApproval(command)
 		return Requirement{Required: yes, RuleID: id, Message: message}, err

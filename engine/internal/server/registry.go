@@ -68,16 +68,10 @@ var builtinEngines = func() *engineRegistry {
 	r.register(engineHandler{kind: "doris", check: func(ctx context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
 		return checkDoris(ctx, r), nil
 	}, exec: (*Engine).execDoris, query: queryDoris})
-	r.register(engineHandler{kind: "hbase", check: func(_ context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
-		if r.Mode != "query" {
-			return &api.CheckReply{Error: api.HBaseReadOnly}, nil
-		}
-		if err := hbase.Preflight(r.Source, r.Schema, r.Sql); err != nil {
-			return &api.CheckReply{Error: err.Error()}, nil
-		}
-		return &api.CheckReply{Ok: true, Records: []*api.Record{{Sql: r.Sql}}}, nil
-	}, exec: func(_ *Engine, _ context.Context, _ *api.ExecRequest) (*api.ExecReply, error) {
-		return &api.ExecReply{Error: api.HBaseReadOnly, ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "row"}, nil
+	r.register(engineHandler{kind: "hbase", check: func(ctx context.Context, r *api.CheckRequest) (*api.CheckReply, error) {
+		return hbase.Preflight(ctx, r), nil
+	}, exec: func(_ *Engine, ctx context.Context, r *api.ExecRequest) (*api.ExecReply, error) {
+		return hbase.Execute(ctx, r), nil
 	}})
 	return r
 }()

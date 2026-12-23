@@ -16,7 +16,7 @@ func (r *AuditRole) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &next); err != nil {
 		return err
 	}
-	if err := DecodeRuleNamespaces(data, &next.MongoRules, &next.RedisRules, &next.PostgresRules); err != nil {
+	if err := DecodeRuleNamespaces(data, &next.MongoRules, &next.RedisRules, &next.PostgresRules, &next.HBaseRules); err != nil {
 		return err
 	}
 	*r = AuditRole(next)
@@ -25,7 +25,7 @@ func (r *AuditRole) UnmarshalJSON(data []byte) error {
 
 // DecodeRuleNamespaces is shared by wire and persisted rules. Namespace fields use
 // exact JSON tags.
-func DecodeRuleNamespaces(data []byte, mongo, redis any, postgres ...any) error {
+func DecodeRuleNamespaces(data []byte, mongo, redis any, postgres *PostgresRules, hbase *HBaseRules) error {
 	seen := map[string]bool{}
 	return ruleObject(data, func(key string, raw json.RawMessage) error {
 		name := strings.ToLower(key)
@@ -36,11 +36,16 @@ func DecodeRuleNamespaces(data []byte, mongo, redis any, postgres ...any) error 
 		case "redis":
 			target = redis
 		case "postgres":
-			if len(postgres) == 0 {
-				return fmt.Errorf("PostgreSQL rule namespace is not supported by this decoder")
+			target = postgres
+		case "hbase":
+			target = hbase
+			if string(raw) == "null" {
+				return fmt.Errorf("HBase 规则不能为 null")
 			}
-			target = postgres[0]
 		default:
+			if strings.HasPrefix(name, "hbase") {
+				return fmt.Errorf("HBase 规则必须位于 hbase 命名空间")
+			}
 			return nil
 		}
 		if key != name || seen[name] {
@@ -49,6 +54,9 @@ func DecodeRuleNamespaces(data []byte, mongo, redis any, postgres ...any) error 
 		seen[name] = true
 		if err := decodeRuleNamespace(raw, target); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+		if cfg, ok := target.(*HBaseRules); ok {
+			return cfg.Validate()
 		}
 		if cfg, ok := target.(*PostgresRules); ok {
 			return ValidatePostgresRules(*cfg)
@@ -74,6 +82,9 @@ func decodeRuleNamespace(data []byte, target any) error {
 			return fmt.Errorf("unknown or duplicate rule field %q", key)
 		}
 		seen[key] = true
+		if _, ok := target.(*HBaseRules); ok && string(raw) == "null" {
+			return fmt.Errorf("%s 不能为 null", key)
+		}
 		if (key != levelKey && key != "RuleEnabled") || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return nil
 		}
@@ -159,6 +170,8 @@ func ValidateRules(kind string, r *AuditRole) error {
 	}
 	var namespace any
 	switch kind {
+	case "hbase":
+		return r.HBaseRules.Validate()
 	case "mongodb":
 		namespace = r.MongoRules
 	case "redis":

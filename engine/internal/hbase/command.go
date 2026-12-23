@@ -1,4 +1,4 @@
-// Package hbase implements Yearning's bounded read-only Thrift2 profile.
+// Package hbase implements Yearning's bounded Thrift2 profile.
 package hbase
 
 import (
@@ -15,7 +15,7 @@ import (
 	wire "engine/internal/hbasethrift"
 )
 
-const maxRows = 100
+const maxRows = api.HBaseMaxRows
 const maxCells = 1000
 const maxValue = 64 << 10
 const maxResult = 4 << 20
@@ -29,6 +29,9 @@ type encoded struct {
 }
 
 func (v *encoded) decode() ([]byte, error) {
+	return v.decodeLimit(api.HBaseMaxKeyBytes)
+}
+func (v *encoded) decodeLimit(limit int) ([]byte, error) {
 	if v == nil || v.Value == "" {
 		return nil, badCommand
 	}
@@ -47,7 +50,7 @@ func (v *encoded) decode() ([]byte, error) {
 	default:
 		return nil, badCommand
 	}
-	if err != nil || len(b) == 0 || len(b) > 4096 {
+	if err != nil || len(b) == 0 || len(b) > limit {
 		return nil, badCommand
 	}
 	return b, nil
@@ -69,27 +72,20 @@ type input struct {
 }
 
 type command struct {
-	table            string
-	row, start, stop []byte
-	columns          []*wire.TColumn
-	limit            int32
+	table                 string
+	row, start, stop      []byte
+	columns               []*wire.TColumn
+	limit                 int32
+	explicitLimit, prefix bool
 }
 
-func parse(text string, platformLimit uint64) (command, error) {
+func parseWithRules(text string, platformLimit uint64, rules api.HBaseRules) (command, error) {
 	var in input
 	var c command
-	if len(text) > 64<<10 || json.Unmarshal([]byte(text), &in, json.RejectUnknownMembers(true)) != nil {
+	if !decodeStrict(text, &in, 64<<10) {
 		return c, badCommand
 	}
-	// Null must not silently turn a forbidden option into an absent option.
-	dec := jsontext.NewDecoder(strings.NewReader(text))
-	for dec.PeekKind() != 0 {
-		t, err := dec.ReadToken()
-		if err != nil || t.Kind() == 'n' {
-			return c, badCommand
-		}
-	}
-	if !api.ValidHBaseTable(in.Table) || len(in.Columns) == 0 || len(in.Columns) > 16 || in.Versions != nil && *in.Versions != 1 {
+	if !api.ValidHBaseTable(in.Table) || len(in.Columns) == 0 || len(in.Columns) > api.HBaseMaxColumns || in.Versions != nil && *in.Versions != 1 {
 		return c, badCommand
 	}
 	c.table = in.Table
@@ -122,13 +118,11 @@ func parse(text string, platformLimit uint64) (command, error) {
 		}
 		c.limit = maxRows
 		if in.Limit != nil {
+			c.explicitLimit = true
 			c.limit = *in.Limit
 		}
 		if c.limit < 1 || c.limit > maxRows {
 			return c, badCommand
-		}
-		if platformLimit > 0 && platformLimit < uint64(c.limit) {
-			c.limit = int32(platformLimit)
 		}
 		if in.Prefix != nil {
 			if in.Start != nil || in.Stop != nil {
@@ -138,6 +132,7 @@ func parse(text string, platformLimit uint64) (command, error) {
 			if err != nil {
 				return c, err
 			}
+			c.prefix = true
 			c.start = b
 			// Smallest exclusive upper bound, including prefixes ending in ff.
 			i := len(b) - 1
@@ -160,16 +155,43 @@ func parse(text string, platformLimit uint64) (command, error) {
 	default:
 		return c, badCommand
 	}
+
+	if err := c.audit(rules); err != nil {
+		return command{}, err
+	}
+	if platformLimit > 0 && platformLimit < uint64(c.limit) {
+		c.limit = int32(platformLimit)
+	}
 	return c, nil
 }
 
-func Preflight(s *api.DataSource, ns, text string) error {
+func prepare(s *api.DataSource, ns, text string, role *api.AuditRole, limit uint64) (command, error) {
 	if err := s.ValidateHBase(); err != nil {
-		return err
+		return command{}, err
+	}
+	if s.Connection.HBase.Access != "" {
+		return command{}, errors.New("HBase 变更源禁止查询")
 	}
 	if ns != s.Connection.HBase.Namespace {
-		return errNamespace
+		return command{}, errNamespace
 	}
-	_, err := parse(text, 0)
-	return err
+	if err := api.ValidateRules("hbase", role); err != nil {
+		return command{}, err
+	}
+	return parseWithRules(text, limit, role.HBaseRules)
+}
+
+func decodeStrict(text string, dst any, limit int) bool {
+	if len(text) > limit || json.Unmarshal([]byte(text), dst, json.RejectUnknownMembers(true)) != nil {
+		return false
+	}
+	// Null must not silently turn a forbidden option into an absent option.
+	dec := jsontext.NewDecoder(strings.NewReader(text))
+	for dec.PeekKind() != 0 {
+		t, err := dec.ReadToken()
+		if err != nil || t.Kind() == 'n' {
+			return false
+		}
+	}
+	return true
 }

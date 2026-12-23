@@ -155,7 +155,7 @@ go test ./...   # 在仓库根运行，覆盖主程序及工具；含 archguard 
 (cd engine && go test ./...)   # 根目录的 ./... 不包含独立引擎模块
 ```
 
-HBase 测试网关默认关闭。[只读接入指南](engine-refactor/hbase-datasource-design.md)列出回环与隔离实机测试，生成客户端见[绑定说明](../engine/internal/hbasethrift/README.md)。
+HBase 网关默认关闭。[安全网关](../engine/hbase-gateway/README.md)使用 Java 11 和 HBase 2.5.11。[接入指南](engine-refactor/hbase-datasource-design.md)列出回环与隔离实机测试，生成客户端见[绑定说明](../engine/internal/hbasethrift/README.md)。
 
 `engine/api.EngineDescriptor` 和 `src/model` 的工单状态常量是前端契约来源。在仓库根目录执行 `go generate ./tools/contracts` 更新 `front/src/types/contracts.generated.ts`，再执行 `go test ./tools/contracts ./src/archguard`。原有 `@/apis/engines`、`@/types` 导出路径不变。不要手改生成文件。
 

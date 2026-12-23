@@ -27,11 +27,11 @@ const total = ruleList.length;
 // 纯函数契约在 rules.test.ts 锁,这里锁组件装配(antd Segmented/i18n/表格联动)。
 describe('rules.vue 分类页签', () => {
   const wrapper = mount(rules, {
-    props: { desc: '测试' },
+    props: { desc: '测试', global: true },
     global: { plugins: [Antd, i18n] },
   });
 
-  it('页签渲染八个选项,带 i18n 文案与计数(而非原始 key)', () => {
+  it('页签渲染所有选项,带 i18n 文案与计数(而非原始 key)', () => {
     const seg = wrapper.findComponent({ name: 'ASegmented' });
     expect(seg.exists()).toBe(true);
     const opts = seg.props('options') as { label: string; value: string }[];
@@ -68,6 +68,29 @@ describe('rules.vue 分类页签', () => {
 });
 
 describe('rules.vue engine namespaces', () => {
+  it('HBase 单独保存策略且没有降级选项', async () => {
+    const wrapper = mount(rules, {
+      props: { desc: 'read', engine: 'hbase', isAdd: true },
+      global: { plugins: [Antd, i18n] },
+    });
+    const rows = wrapper.findAll('tbody tr.ant-table-row');
+    expect(rows).toHaveLength(26);
+    expect(wrapper.findComponent({ name: 'ASelect' }).exists()).toBe(false);
+    const mask = rows.find((row) => row.text().includes('HBaseForceMask'))!;
+    await mask
+      .findComponent({ name: 'ASwitch' })
+      .vm.$emit('update:checked', true);
+    await wrapper
+      .find('button.ant-btn-primary:not(.ant-input-search-button)')
+      .trigger('click');
+    expect(vi.mocked(addRules).mock.lastCall?.[0]).toEqual({
+      desc: 'read',
+      dialect: 'hbase',
+      scope: 'data_source',
+      audit_role: { hbase: { HBaseForceMask: true } },
+    });
+    wrapper.unmount();
+  });
   it('PostgreSQL 名称与编号均可搜索，级别和开关按语义标识保存', async () => {
     const wrapper = mount(rules, {
       props: { desc: 'PostgreSQL', engine: 'postgres' },
@@ -98,8 +121,8 @@ describe('rules.vue engine namespaces', () => {
       .trigger('click');
     expect(vi.mocked(updateRules).mock.lastCall?.[0].audit_role).toEqual({
       postgres: {
-        RuleEnabled: { 'PostgresSelectStar': false },
-        RuleLevel: { 'PostgresSelectStar': 'observe' },
+        RuleEnabled: { PostgresSelectStar: false },
+        RuleLevel: { PostgresSelectStar: 'observe' },
       },
     });
     await search.vm.$emit('search', '破坏性结构变更特批');
@@ -109,7 +132,9 @@ describe('rules.vue engine namespaces', () => {
     await search.vm.$emit('search', '语句语法与边界检查');
     row = wrapper.find('tbody tr.ant-table-row');
     expect(row.findComponent({ name: 'ASelect' }).exists()).toBe(true);
-    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBe(false);
+    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBe(
+      false,
+    );
     wrapper.unmount();
   });
   it.each([

@@ -63,7 +63,8 @@ type AuditRole struct {
 	DDLForbidTruncate bool `json:"DDLForbidTruncate"`
 	MongoRules        `json:"mongodb"`
 
-	RedisRules `json:"redis"`
+	api.HBaseRules `json:"hbase,omitzero"`
+	RedisRules     `json:"redis"`
 	// Doris 建表审核规则（自研 dorischeck）：建表必须有分桶、BUCKETS 上限、副本数、KEY 模型
 	DorisRequireDistribution bool `json:"DorisRequireDistribution"`
 	DorisBucketLimit         int  `json:"DorisBucketLimit"`

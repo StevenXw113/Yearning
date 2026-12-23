@@ -25,7 +25,7 @@ func sourceCall(ctx context.Context, src *model.CoreDataSource, req api.SourceRe
 		}
 	}
 	if password != nil {
-		wire = &api.DataSource{Kind: calls.DataSourceKind(src.DBType), SourceID: src.SourceId, Connection: src.Connection, Ip: src.IP, Port: int32(src.Port), Username: src.Username, Password: *password, Ca: src.CAFile, Cert: src.Cert, Key: src.KeyFile, AuthDb: src.AuthDatabase}
+		wire = &api.DataSource{Production: src.IsProduction || src.EnvironmentTag == "production", Kind: calls.DataSourceKind(src.DBType), SourceID: src.SourceId, Connection: src.Connection, Ip: src.IP, Port: int32(src.Port), Username: src.Username, Password: *password, Ca: src.CAFile, Cert: src.Cert, Key: src.KeyFile, AuthDb: src.AuthDatabase}
 	} else {
 		wire, err = calls.DataSourceToAPI(src)
 	}

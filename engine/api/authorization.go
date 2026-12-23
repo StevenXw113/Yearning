@@ -36,12 +36,20 @@ func ApprovalDigest(order *Order, source *DataSource, rules *AuditRole) string {
 
 func ValidateAuthorization(order *Order, source *DataSource, rules *AuditRole, auth *ExecutionAuthorization, now time.Time) error {
 	if order == nil || source == nil || auth == nil || auth.Digest != ApprovalDigest(order, source, rules) || strings.TrimSpace(auth.ApprovedBy) == "" || strings.TrimSpace(auth.ApprovedBy) == strings.TrimSpace(order.Username) || auth.ApprovedAt.IsZero() || auth.ApprovedAt.After(now) || !auth.ExpiresAt.After(now) || !auth.ExpiresAt.After(auth.ApprovedAt) || auth.ExpiresAt.Sub(auth.ApprovedAt) > 24*time.Hour || auth.ObjectsHash == "" {
-		return fmt.Errorf("PostgresApprovalIntegrity：审批内容、对象、角色、规则或有效期不匹配，必须重新审核")
+		id := "PostgresApprovalIntegrity"
+		if source != nil && source.Kind == "hbase" {
+			id = "HBaseApprovalIntegrity"
+		}
+		return fmt.Errorf("%s：审批内容、对象、角色、规则或有效期不匹配，必须重新审核", id)
 	}
 	return nil
 }
 
 func PostgresReviewHash(records []*Record) string {
+	return reviewHash(records, "PostgresObjectResolution")
+}
+func HBaseReviewHash(records []*Record) string { return reviewHash(records, "HBaseTarget") }
+func reviewHash(records []*Record, id string) string {
 	var evidence []json.RawMessage
 	for _, r := range records {
 		if r == nil {
@@ -50,8 +58,8 @@ func PostgresReviewHash(records []*Record) string {
 		for _, f := range r.Findings {
 			// Display policy may disable a finding after the trusted snapshot was
 			// collected. Approval still binds that evidence independently of it.
-			verified := f.Status == "PASS" || f.Status == "NOT_APPLICABLE" && f.Reason == "RULE_DISABLED"
-			if f.RuleID == "PostgresObjectResolution" && verified && len(f.Evidence) > 0 {
+			verified := f.Status == "PASS" || id == "PostgresObjectResolution" && f.Status == "NOT_APPLICABLE" && f.Reason == "RULE_DISABLED"
+			if f.RuleID == id && verified && len(f.Evidence) > 0 {
 				evidence = append(evidence, f.Evidence)
 			}
 		}

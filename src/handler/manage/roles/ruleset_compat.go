@@ -55,3 +55,14 @@ func normalizeMongoRuleSet(rule *model.CoreRules) error {
 	rule.AuditRole = old
 	return nil
 }
+
+func normalizeDataSourceRuleSet(rule *model.CoreRules) error {
+	if rule.Dialect == string(ruleset.DialectHBase) {
+		if _, err := rule.HBaseRole(); err != nil {
+			return err
+		}
+		rule.Scope = string(ruleset.ScopeDataSource)
+		return nil
+	}
+	return normalizeMongoRuleSet(rule)
+}

@@ -5,10 +5,15 @@ import (
 	"strings"
 	"testing"
 
+	"engine/api"
 	wire "engine/internal/hbasethrift"
 )
 
 const scan = `{"op":"scan","table":"events","prefix":{"encoding":"hex","value":"00ff"},"columns":[{"family":"cf","qualifier":{"encoding":"base64","value":"/w=="}}]}`
+
+func parse(text string, platformLimit uint64) (command, error) {
+	return parseWithRules(text, platformLimit, api.HBaseRules{})
+}
 
 func TestStrictScan(t *testing.T) {
 	c, err := parse(scan, 3)
@@ -39,7 +44,7 @@ func TestRenderFailsClosed(t *testing.T) {
 	yes := true
 	cell := &wire.TCell{Family: []byte("cf"), Qualifier: []byte{255}, Timestamp: &ts, Value: []byte("data")}
 	r := &wire.TResult_{Row: c.start, ColumnValues: []*wire.TCell{cell}}
-	result, err := render([]*wire.TResult_{r}, c, "secret")
+	result, err := render([]*wire.TResult_{r}, c, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,16 +54,16 @@ func TestRenderFailsClosed(t *testing.T) {
 		}
 	}
 	for _, rs := range [][]*wire.TResult_{{r, r}, {{Row: c.stop}}, {{Row: c.start, Partial: &yes}}, {{Row: c.start, Stale: &yes}}, {{Row: c.start, ColumnValues: []*wire.TCell{cell, cell}}}} {
-		if v, e := render(rs, c, ""); v != nil || e == nil {
+		if v, e := render(rs, c, false); v != nil || e == nil {
 			t.Error("invalid response accepted")
 		}
 	}
 	cell.Value = make([]byte, maxValue+1)
-	if _, err := render([]*wire.TResult_{r}, c, ""); err != errBudget {
+	if _, err := render([]*wire.TResult_{r}, c, false); err != errBudget {
 		t.Fatal(err)
 	}
 	cell.Family = []byte("other")
-	if _, err := render([]*wire.TResult_{r}, c, ""); err != errGateway {
+	if _, err := render([]*wire.TResult_{r}, c, false); err != errGateway {
 		t.Fatal(err)
 	}
 }
@@ -80,16 +85,16 @@ func TestScanResultBudgets(t *testing.T) {
 	for i := range rows {
 		rows[i] = &wire.TResult_{Row: []byte{0, 255, byte(i)}, ColumnValues: cells}
 	}
-	if data, err := render(rows[:62], c, ""); err != nil || len(data.Data) != 992 {
+	if data, err := render(rows[:62], c, false); err != nil || len(data.Data) != 992 {
 		t.Fatalf("expected 992 cells: %v", err)
 	}
-	if data, err := render(rows, c, ""); data != nil || err != errBudget {
+	if data, err := render(rows, c, false); data != nil || err != errBudget {
 		t.Fatal("accepted more than 1000 cells")
 	}
 	for _, cell := range cells {
 		cell.Value = make([]byte, maxValue)
 	}
-	if data, err := render(rows[:4], c, ""); data != nil || err != errBudget {
+	if data, err := render(rows[:4], c, false); data != nil || err != errBudget {
 		t.Fatal("accepted more than 4 MiB")
 	}
 }

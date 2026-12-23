@@ -33,7 +33,49 @@ func TestHBaseConnectionProfile(t *testing.T) {
 		}
 	}
 	d, ok := EngineByKind("hbase")
-	if !ok || d.DBType != 5 || !d.Query || !d.Check || d.Execute || d.ChangeTypes == nil || len(d.ChangeTypes) != 0 || d.Indexes {
+	if !ok || d.DBType != 5 || !d.Query || !d.Check || !d.Execute || len(d.ChangeTypes) != 2 || d.Indexes {
 		t.Fatalf("unexpected capabilities %+v", d)
+	}
+}
+
+func TestHBaseRulesContract(t *testing.T) {
+	var role AuditRole
+	for _, text := range []string{`{"HBaseForbidScan":true}`, `{"HBASE":{}}`, `{"hbase":null}`, `{"hbase":{},"hbase":{}}`, `{"hbase":{"HBaseMaxColumns":null}}`, `{"hbase":{"HBaseForbidScan":true,"HBaseForbidScan":false}}`, `{"hbase":{"RuleLevel":{}}}`, `{"hbase":{"HBaseMaxScanRows":101}}`, `{"hbase":{"HBaseMinPrefixBytes":4097}}`, `{"hbase":{"HBaseMaxColumns":17}}`, `{"hbase":{"HBaseMaxColumns":-1}}`, `{"hbase":{"HBaseAllowedTables":"events,*"}}`, `{"hbase":{"HBaseAllowedTables":"demo:events"}}`, `{"hbase":{"HBaseAllowedFamilies":"cf,cf"}}`, `{"hbase":{"HBaseAllowedFamilies":"cf,"}}`} {
+		if err := json.Unmarshal([]byte(text), &role); err == nil {
+			t.Errorf("accepted %s", text)
+		}
+	}
+	if err := json.Unmarshal([]byte(`{"hbase":{"HBaseAllowedFamilies":"cf,meta","HBaseMaxScanRows":100,"HBaseMaxColumns":16,"HBaseMinPrefixBytes":4096,"HBaseForceMask":true}}`), &role); err != nil || !role.ForceMask || role.AllowedFamilies != "cf,meta" {
+		t.Fatal(err)
+	}
+	role.MaxColumns = 17
+	if ValidateRules("hbase", &role) == nil {
+		t.Fatal("accepted invalid in-process config")
+	}
+}
+
+func TestHBaseChangeRulesRequireBothAllowlists(t *testing.T) {
+	for _, key := range []string{"HBaseAllowPut", "HBaseAllowDeleteVersion", "HBaseAllowCreateTable", "HBaseAllowAddFamily", "HBaseAllowDropTable", "HBaseAllowTruncateTable", "HBaseAllowDropFamily", "HBaseAllowModifyFamily"} {
+		for _, lists := range []string{"", `,"HBaseAllowedTables":"events"`, `,"HBaseAllowedFamilies":"cf"`, `,"HBaseAllowedTables":"events","HBaseAllowedFamilies":"cf"`} {
+			var role AuditRole
+			err := json.Unmarshal([]byte(`{"hbase":{"`+key+`":true`+lists+`}}`), &role)
+			if (err == nil) != (strings.Count(lists, ",") == 2) {
+				t.Errorf("%s%s: %v", key, lists, err)
+			}
+		}
+	}
+}
+
+func TestHBaseManagementScopes(t *testing.T) {
+	for _, rules := range []HBaseRules{
+		{AllowSetBalancer: true}, {AllowSetNormalizer: true, AllowedClusters: "*"},
+		{AllowGrant: true, AllowedTables: "events", AllowedFamilies: "cf"},
+		{AllowRevoke: true, AllowedPrincipals: "reader"},
+		{AllowCreateNamespace: true}, {AllowDropNamespace: true, AllowedNamespaces: "default"},
+		{AllowModifyNamespace: true, AllowedNamespaces: "hbase"},
+	} {
+		if rules.Validate() == nil {
+			t.Errorf("accepted unscoped management rule %+v", rules)
+		}
 	}
 }

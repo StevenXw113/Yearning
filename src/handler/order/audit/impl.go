@@ -327,6 +327,19 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	}
 	policy := dbengine.For(source.DBType).Policy()
 
+	if source.DBType == model.DBTypeHBase {
+		p := permission.NewPermissionService(workOrderDB())
+		if !p.Equal(&permission.Control{User: order.Username, Kind: order.Type, SourceId: order.SourceId}) || !p.CanApproveDBA(order.DBAApprover) {
+			return false, errors.New("HBase 申请人或特批人授权已失效")
+		}
+		// Exec re-parses the command and checks live evidence on the mutation connection.
+		if err := dbengine.For(source.DBType).ValidateChange(&source, order.SQL, order.Type); err != nil {
+			return false, err
+		}
+		if err := checkChangeText(parent, order.SQL); err != nil {
+			return false, err
+		}
+	}
 	if policy.Retry != dbengine.RetryByEvidence {
 		return false, errors.New("数据源引擎未声明执行保护策略，禁止派发")
 	}
@@ -343,7 +356,7 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	var authorization *api.ExecutionAuthorization
 	if policy.ApprovalBinding {
 		if err := json.Unmarshal(order.ExecutionAuthorization, &authorization); err != nil {
-			return false, errors.New("PostgresApprovalIntegrity：缺少完整内容审批，请重新审批")
+			return false, errors.New("缺少完整内容审批，请重新审批")
 		}
 		if err := api.ValidateAuthorization(calls.OrderToAPI(order), wireSource, wireRules, authorization, time.Now()); err != nil {
 			return false, err
@@ -425,6 +438,9 @@ func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *a
 		var current model.CoreSqlOrder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("work_id =?", order.WorkId).First(&current).Error; err != nil {
 			return err
+		}
+		if kind == model.DBTypeHBase && !sameHBaseApproval(&current, order) {
+			return errors.New("HBase 工单或授权已变化")
 		}
 		var records []model.CoreSqlRecord
 		if err := tx.Where("work_id =?", order.WorkId).Find(&records).Error; err != nil {

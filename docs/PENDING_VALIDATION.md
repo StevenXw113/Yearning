@@ -1,6 +1,6 @@
 # 待验证问题与待实施事项
 
-状态：统一跟踪清单。更新日期：2026-12-19。[文档导航](README.md) / [维护规范](DOCUMENTATION.md)。平台元数据库继续使用 MySQL。
+状态：统一跟踪清单。更新日期：2026-12-21。[文档导航](README.md) / [维护规范](DOCUMENTATION.md)。平台元数据库继续使用 MySQL。
 
 本文只保留未完成事项、必要证据、剩余工作和关闭条件。“待验证”表示已有实现但证据尚不完整；“待实施”表示能力未实现；“待评估”表示提案未确认。已完成内容从清单移除，稳定行为见相应指南。
 
@@ -12,11 +12,10 @@
 - **验证环境**：仅使用隔离 MySQL、测试引擎和可销毁的测试数据。在根目录设置 `YEARNING_TEST_META_DSN` 后运行 `go test ./src/service -run '^TestAcquireInstanceLock$' -count=1 -v`；为可创建独立测试库的账号设置 `YEARNING_OSC_TEST_DSN` 后运行 `go test ./src/handler/order/audit -run '^TestPersistentExecutionQueueLive$' -count=1 -v`。确认用例实际执行，不能把 SKIP 算作通过。
 - **演练及关闭条件**：按 [Kubernetes 指南](DEPLOY_K8S.md)启动两个同版本主程序。分别演练正常退出、主进程异常退出、持锁会话断开及长任务排空超时。记录旧主停止、备机接管及唯一就绪端点恢复时间。核对只有主实例执行迁移和定时任务，没有并发派发、重复统计或审计丢失；未派发的认领可恢复，未知写入不重放，远程 OSC 只按日志对账。验证完成后移除本条。
 
-### PV-010 · HBase Thrift2 隔离只读接入（待实机验证）
+### PV-010 · HBase 目标生产环境验收（待验证）
 
-- **已有证据**：[只读实现与验收命令](engine-refactor/hbase-datasource-design.md)覆盖配置、预检、元数据、Get、有界 Scan、脱敏与拒绝写入。本地 TCP 回环已验证精简绑定与完整上游 IDL 服务端收发；不代表真实 HBase、身份或 ACL 验收。
-- **实机验收**：在专用 `demo:events` 运行 `TestHBaseLive`，记录网关、集群版本、协议、身份和权限范围。确认实际执行而非 SKIP。分别验证缺少目录/描述符/数据权限、错误协议、超限、断连和取消时的资源释放及网关 scanner 回收。
-- **关闭条件**：用普通账号验证显式授权、审批过期、在线撤权、掩码与导出、审计记录以及禁用后无新网关请求。只读范围验收后移除本项；生产认证与加密、P2 写入和 P3 管理不随只读验收开放。
+- **现有边界**：已在隔离环境部署双 RegionServer、单 Master、ZooKeeper 和临时 KDC，使用 mTLS、Kerberos 与 HBase RPC `privacy` 验证生产配置路径。多容器共享一台主机和测试存储，不能证明企业 KDC、跨机 HDFS、HA 和容量满足生产要求。
+- **关闭条件**：由环境负责人按[接入指南](engine-refactor/hbase-datasource-design.md#安全网关与生产接入)核验目标网络、独立服务身份与最小 ACL、生产强审、证书轮换和票据续期。在等价隔离环境演练 Master 切换、RegionServer 下线、超时对账和备份恢复；真实生产仅做经批准的探活及只读验证，不运行破坏性测试夹具。
 
 ## 更新与关闭
 

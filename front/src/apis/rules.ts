@@ -17,6 +17,7 @@ export interface Rules {
   RuleLevel?: Record<string, string>;
   mongodb?: EngineRuleConfig;
   redis?: EngineRuleConfig;
+  hbase?: EngineRuleConfig;
   postgres?: EngineRuleConfig;
 }
 
@@ -82,7 +83,8 @@ export interface CustomRule {
 }
 
 export interface RuleSetExport {
-  dialect: 'mysql' | 'postgres' | 'mongodb' | 'redis' | 'doris' | 'sql';
+  dialect:
+    'mysql' | 'postgres' | 'mongodb' | 'redis' | 'doris' | 'hbase' | 'sql';
   compatible_dialects?: string[];
   scope: string;
   audit_role?: Rules;
@@ -482,6 +484,14 @@ export function isRuleSetCompatibleWithDBType(
 ): boolean {
   const dialect = ruleSet.dialect || ruleSet.definition?.dialect || '';
   const expected = dbTypeDialect(dbType);
+  if (expected === 'hbase' || dialect === 'hbase') {
+    return (
+      expected === 'hbase' &&
+      dialect === 'hbase' &&
+      !ruleSet.definition &&
+      Object.values(ruleSet.audit_role?.hbase ?? {}).some(isConfiguredValue)
+    );
+  }
   const inferred = inferRuleDialect(ruleSet.audit_role || {});
   const inferredCompatible =
     expected === 'mysql' || expected === 'postgres'

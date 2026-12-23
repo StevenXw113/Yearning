@@ -64,6 +64,7 @@ func AuditRoleFromAPI(p *api.AuditRole) *AuditRole {
 		RuleLevel:                      p.RuleLevels,
 		DDLForbidTruncate:              p.DdlForbidTruncate,
 		MongoRules:                     MongoRulesFromAPI(p.MongoRules),
+		HBaseRules:                     p.HBaseRules,
 		RedisRules:                     RedisRulesFromAPI(p.RedisRules),
 		DorisRequireDistribution:       p.DorisRequireDistribution,
 		DorisBucketLimit:               int(p.DorisBucketLimit),

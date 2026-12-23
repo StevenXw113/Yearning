@@ -369,3 +369,16 @@ func TestHBaseSaveAndEdit(t *testing.T) {
 		t.Fatal("changed engine type")
 	}
 }
+
+func TestHBaseBinding(t *testing.T) {
+	s := &model.CoreDataSource{DBType: model.DBTypeHBase, RuleId: 1}
+	valid := model.CoreRules{Dialect: "hbase", Scope: "data_source", AuditRole: model.JSON(`{"hbase":{"HBaseForceMask":true}}`)}
+	if err := validateRuleSetBinding(s, &valid); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []model.CoreRules{{Dialect: "redis", AuditRole: valid.AuditRole}, {AuditRole: valid.AuditRole}, {Dialect: "hbase", AuditRole: model.JSON(`{}`)}, {Dialect: "hbase", AuditRole: model.JSON(`{"hbase":{"HBaseForbidScan":false}}`)}, {Dialect: "hbase", AuditRole: valid.AuditRole, Definition: model.JSON(`{}`)}, {Dialect: "hbase", AuditRole: valid.AuditRole, Scope: "global"}} {
+		if validateRuleSetBinding(s, &rule) == nil {
+			t.Errorf("accepted invalid binding: %+v", rule)
+		}
+	}
+}

@@ -124,7 +124,7 @@ func TestDBAApprovalAndHistoryCommitTogether(t *testing.T) {
 			store.order.DBAApprovalStatus = "pending"
 			store.failHistory = fail
 			order := store.order
-			err := saveDBAApproval(workOrderDB(), &order, "approve", "dba", "reviewed fixture", "2026-12-01 09:00:00")
+			err := saveDBAApproval(workOrderDB(), &order, "approve", "dba", "reviewed fixture", "2026-12-01 09:00:00", nil)
 			if (err != nil) != fail {
 				t.Fatalf("approval transaction error=%v failHistory=%v", err, fail)
 			}

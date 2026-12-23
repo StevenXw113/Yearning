@@ -36,7 +36,7 @@ describe('HBase test gateway', () => {
       username: '',
       password: '',
       cert: '',
-      rule_id: 0,
+      rule_id: 1,
       is_query: 1,
       is_production: false,
       environment_tag: 'test',
@@ -50,6 +50,57 @@ describe('HBase test gateway', () => {
     ])
       expect(payload).not.toHaveProperty(key);
     expect(sourcePayload(form, 'mysql')).not.toHaveProperty('hbaseNamespace');
+  });
+  it.each(['ddl', 'dml'] as const)(
+    'keeps %s separate and requires a workflow and policy',
+    (access) => {
+      const form = sourceForm(source, 'hbase');
+      form.hbaseAccess = access;
+      expect(connectionProblem(form, 'hbase', 'zh_CN')).not.toBe('');
+      form.flow_id = 9;
+      const payload = sourcePayload(form, 'hbase');
+      expect(payload).toMatchObject({
+        is_query: 0,
+        flow_id: 9,
+        rule_id: 1,
+        connection: { hbase: { access } },
+      });
+      expect(sourceForm(payload, 'hbase').hbaseAccess).toBe(access);
+      form.rule_id = 0;
+      expect(connectionProblem(form, 'hbase', 'en_US')).not.toBe('');
+    },
+  );
+  it('requires mTLS and a pinned cluster for Admin and preserves the production flag', () => {
+    const form = sourceForm(source, 'hbase');
+    form.hbaseAccess = 'admin';
+    form.flow_id = 1;
+    form.hbaseProbeTable = '';
+    expect(connectionProblem(form, 'hbase', 'en_US')).not.toBe('');
+    form.hbaseSecurity = 'production';
+    expect(connectionProblem(form, 'hbase', 'en_US')).not.toBe('');
+    form.hbaseCluster = 'cluster-1';
+    expect(connectionProblem(form, 'hbase', 'en_US')).toBe('');
+    const payload = sourcePayload(form, 'hbase');
+    expect(payload).toMatchObject({
+      environment_tag: 'production',
+      is_production: true,
+      is_query: 0,
+      connection: {
+        hbase: {
+          access: 'admin',
+          protocol: 'admin-v1',
+          transport: 'mtls',
+          auth_mode: 'kerberos',
+          cluster_id: 'cluster-1',
+          probe_table: '',
+        },
+      },
+    });
+    expect(sourceForm(payload, 'hbase')).toMatchObject({
+      hbaseSecurity: 'production',
+      hbaseCluster: 'cluster-1',
+      hbaseAccess: 'admin',
+    });
   });
   it('rejects missing gateway settings and system namespaces', () => {
     const form = sourceForm(source, 'hbase');

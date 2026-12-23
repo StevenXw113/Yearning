@@ -10,7 +10,7 @@ import (
 
 func hasDBAPolicy(kind string) bool {
 	switch kind {
-	case "mysql", "postgres", "doris", "redis", "mongodb":
+	case "mysql", "postgres", "doris", "redis", "mongodb", "hbase":
 		return true
 	}
 	return false
@@ -75,6 +75,9 @@ func appendDBARecords(reply *api.CheckReply, kind, sql, schema string) {
 }
 
 func (e *Engine) execWithDBA(ctx context.Context, h engineHandler, req *api.ExecRequest) (*api.ExecReply, error) {
+	if h.kind == "hbase" && req.Source.Connection != nil && req.Source.Connection.HBase != nil && req.Source.Connection.HBase.Access == "" {
+		return rejectedDBAExecution(api.HBaseReadOnly), nil
+	}
 	if !hasDBAPolicy(h.kind) {
 		return h.exec(e, ctx, req)
 	}

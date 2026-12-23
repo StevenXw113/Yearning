@@ -41,7 +41,7 @@ func TestAllQueryMetadataDenyWithoutSourcePermission(t *testing.T) {
 	t.Cleanup(func() { model.C.General = oldGeneral })
 	model.C.General.SecretKey = "query-security-test-secret"
 	i18n.MakeBuild(i18n.CN)
-	for _, kind := range []int{0, model.DBTypeDoris, model.DBTypePostgreSQL, model.DBTypeMongoDB, model.DBTypeRedis} {
+	for _, kind := range []int{0, model.DBTypeDoris, model.DBTypePostgreSQL, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypeHBase} {
 		for _, tables := range []bool{false, true} {
 			t.Run(fmt.Sprintf("engine_%d%s", kind, map[bool]string{false: "/schema", true: "/tables"}[tables]), func(t *testing.T) {
 				permission.InvalidateAll()

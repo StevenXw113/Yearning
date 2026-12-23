@@ -34,13 +34,13 @@ flowchart LR
 
 ## 查询与授权
 
-五种可写源的单笔和批量变更通过同一个工单准备入口，在落库前调用 `audit.CheckChange`；SQL 助手提单与真实 SQL 修订复用该审核。各适配器通过 `ValidateChange(source, command, orderType)` 校验本地命令及 DDL/DML 权限边界，再由公共 `CheckRequest` 调用对应引擎审核生效规则，并检查自定义文本规则。审核失败或结果不完整时拒绝提交；批量任一明细失败则整批不落库。仅 DBA 特批要求不阻断提单，普通 error 仍阻断。待 DBA 补充的示例 SQL 不可执行，真实 SQL 修订必须完成同一审核。连接及原生校验始终在引擎中完成。
+六种可写源的单笔和批量变更通过同一个工单准备入口，在落库前调用 `audit.CheckChange`；SQL 助手提单与真实 SQL 修订复用该审核。各适配器通过 `ValidateChange(source, command, orderType)` 校验本地命令及 DDL/DML 权限边界，再由公共 `CheckRequest` 调用对应引擎审核生效规则，并检查自定义文本规则。审核失败或结果不完整时拒绝提交；批量任一明细失败则整批不落库。仅 DBA 特批要求不阻断提单，普通 error 仍阻断。待 DBA 补充的示例 SQL 不可执行，真实 SQL 修订必须完成同一审核。连接及原生校验始终在引擎中完成。
 
 WebSocket 每条查询重新检查 token、当前查询审批和数据源权限，然后重新加载数据源与规则。客户端的 schema 和命令作为待校验输入传给引擎。引擎拒绝缺失规则、缺失操作者、错误契约版本及不支持的数据源。
 
 引擎保留 SQL 只读事务、原生只读命令白名单、PostgreSQL 查询监控与预算、MongoDB 游标和响应预算、Redis 分页及部署预算。脱敏在引擎产生结果时完成。SQL 返回列无法证明来源时按整行脱敏，MongoDB 隐藏动态键和值，Redis 继续按既有命令结果形态处理。主程序负责审计与指标，不接触原生查询连接。
 
-[HBase](../../../docs/engine-refactor/hbase-datasource-design.md) 只允许隔离环境的 Get 与有界 Scan。使用 `RetryUnsupported`，不提供变更或助手入口。
+[HBase](../../../docs/engine-refactor/hbase-datasource-design.md) 按源隔离查询、单元格 DML、增量 DDL 与管理操作，变更要求 DBA 特批和审批绑定。不提供助手入口。各用途复用 `AuditRole.hbase`，不使用 MongoDB 的 `Definition`。主程序校验绑定并逐次加载规则，引擎在预检及实际读取时实施同一策略。
 
 Redis 对象预览由引擎生成受限命令，通过同一个 Read 审核取数流程执行；主程序保存返回的审计命令。AI MongoDB 目录读取 validator 与索引，不抽样业务文档；查询树的结构抽样能力仍由引擎执行。
 
@@ -50,7 +50,7 @@ Redis 对象预览由引擎生成受限命令，通过同一个 Read 审核取�
 
 `not_started` 才表示确认没有开始。已派发、响应丢失、引擎重启或迁移失败而无法确认时保留 `unknown`，主程序禁止自动重放。平台元数据库更新失败仍按结果无法确认处理，不降级为成功。
 
-五种可写源适配器统一声明 `RetryByEvidence`：派发前提交持久保护记录，结果和成功审计事务落库。全部命令和尝试均为 `not_started` 才可重试完整命令。MySQL 不能按 SQL 文本推算剩余语句；历史记录缺少执行证据时需要人工核对并另行提单。
+六种可写源适配器统一声明 `RetryByEvidence`：派发前提交持久保护记录，结果和成功审计事务落库。全部命令和尝试均为 `not_started` 才可重试完整命令。MySQL 不能按 SQL 文本推算剩余语句；历史记录缺少执行证据时需要人工核对并另行提单。
 
 ## 实现边界
 

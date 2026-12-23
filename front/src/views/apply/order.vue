@@ -87,7 +87,10 @@
                 @ok="delayTime"
               />
             </a-form-item>
-            <a-form-item :label="$t('order.profile.roll')">
+            <a-form-item
+              v-if="currentEngine?.kind !== 'hbase'"
+              :label="$t('order.profile.roll')"
+            >
               <a-radio-group
                 v-model:value="orderItems.backup"
                 name="radioGroup"
@@ -162,11 +165,15 @@
               </a-button>
             </a-upload>
           </div>
+          <p v-if="currentEngine?.kind === 'hbase'">{{
+            $t('order.apply.hbase.tips')
+          }}</p>
           <a-spin :spinning="spin" :delay="100">
             <div class="editor_border">
               <Editor
                 ref="editor"
                 container-id="apply"
+                :json-query="dbType === 5"
                 @get-values="testResults"
                 @change-content="
                   () => {
@@ -394,7 +401,7 @@
     spin.value = false;
     enabled.value = true;
     fillTable(sqlRef, []);
-    if (dbType.value !== 3) fetchFields();
+    if (dbType.value !== 3 && dbType.value !== 5) fetchFields();
   };
 
   const testResults = useDebounceFn(async (sql: string) => {
@@ -469,7 +476,9 @@
         wrapper.needs_dba_input =
           currentEngine.value?.language === 'sql' && needsDBAInput.value;
         if (wrapper.needs_dba_input) wrapper.delay = 'manual';
-        wrapper.tx_mode = txMode.value;
+        wrapper.tx_mode =
+          currentEngine.value?.kind === 'hbase' ? 0 : txMode.value;
+        if (currentEngine.value?.kind === 'hbase') wrapper.backup = 0;
         wrapper.ddl_method = ddlMethod.value;
         // 命令式数据源：工单的「表」字段用命令里的集合名 / 键名，
         // 便于详情页与审计日志辨识（Redis 取的是键名，不是真实的表）
@@ -561,7 +570,7 @@
     });
     fetchSchema();
     fetchTimeline();
-    fetchHighLight();
+    if (dbType.value !== 5) fetchHighLight();
 
     route.query.remark === 'true'
       ? editor.value.ChangeEditorText(commonStore.sql)

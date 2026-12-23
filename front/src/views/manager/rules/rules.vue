@@ -29,7 +29,7 @@
     :scroll="{ x: 1000 }"
     :data-source="rules"
     :pagination="{
-      pageSize: 20,
+      pageSize: props.engine === 'hbase' ? 30 : 20,
       showTotal: (total: number) => $t('common.count', { count: total }),
     }"
     size="small"
@@ -202,6 +202,7 @@
           { text: 'DML', value: 'DML' },
           { text: 'MongoDB', value: 'MongoDB' },
           { text: 'Redis', value: 'Redis' },
+          { text: 'HBase', value: 'HBase' },
           { text: 'Doris', value: 'Doris' },
           { text: 'PostgreSQL', value: 'PostgreSQL' },
         ],
@@ -280,7 +281,11 @@
   const activeCat = ref<RuleCategory | 'all'>('all');
   const keyword = ref('');
   // 按数据库类型过滤后的规则池：分类页签的计数也要基于它，否则数字与实际行数对不上
-  const pool = computed(() => filterByEngine(rule, props.engine));
+  const pool = computed(() =>
+    filterByEngine(rule, props.engine).filter(
+      (r) => props.global || props.engine === 'hbase' || r.type !== 'HBase',
+    ),
+  );
   const counts = computed(() => categoryCounts(pool.value, props.engine));
   const catOptions = computed(() => [
     {
@@ -308,6 +313,8 @@
     () => props.engine,
     () => {
       activeCat.value = 'all';
+      keyword.value = '';
+      if (props.isAdd) ruleValues.value = {};
     },
   );
 
@@ -374,14 +381,17 @@
   };
 
   const onSave = async () => {
-    const audit = ruleValues.value;
+    const audit: Rules =
+      !props.global && props.engine === 'hbase'
+        ? { hbase: ruleValues.value.hbase ?? {} }
+        : ruleValues.value;
     const definitionAudit = mongoDefinitionAudit(audit);
     if (props.isAdd) {
-      await addRules({
+      const { data } = await addRules({
         desc: props.desc,
         audit_role: audit,
-        ...(props.engine === 'postgres'
-          ? { dialect: 'postgres', scope: 'data_source' }
+        ...(props.engine === 'postgres' || props.engine === 'hbase'
+          ? { dialect: props.engine, scope: 'data_source' }
           : {}),
         ...(isMongoRuleSet.value
           ? {
@@ -391,10 +401,12 @@
             }
           : {}),
       });
+      if (data.code !== 1200) return;
     } else if (props.global) {
-      await updateGlobalRules(audit);
+      const { data } = await updateGlobalRules(audit);
+      if (data.code !== 1200) return;
     } else if (isMongoRuleSet.value) {
-      await updateRules({
+      const { data } = await updateRules({
         desc: props.desc,
         audit_role: audit,
         definition: updateMongoRuleSetDefinition(
@@ -405,15 +417,17 @@
         scope: 'data_source',
         id: id.value,
       });
+      if (data.code !== 1200) return;
     } else {
-      await updateRules({
+      const { data } = await updateRules({
         desc: props.desc,
         audit_role: audit,
-        ...(props.engine === 'postgres'
-          ? { dialect: 'postgres', scope: 'data_source' }
+        ...(props.engine === 'postgres' || props.engine === 'hbase'
+          ? { dialect: props.engine, scope: 'data_source' }
           : {}),
         id: id.value,
       });
+      if (data.code !== 1200) return;
     }
     emit('ok');
   };

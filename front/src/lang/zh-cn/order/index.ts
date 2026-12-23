@@ -282,6 +282,7 @@ export default {
   'order.query.audit.title': '注意事项',
   'order.query.audit.tips':
     '1.必须填写查询说明<br>2.根据查询条件预估所需的查询时间<br>3.所有提交的查询语句均会进行审计记录<br>4.仅支持查询语句,不可使用非查询语句<br>5.已限制最大limit数，如自己输入的limit数大于平台配置的最大limit数则以平台配置的Limit数为准',
+  'order.apply.hbase.tips': 'HBase 每单一个 JSON，须 DBA 特批。DML：put / delete_version；DDL：create_table / add_family；管理源：删除、截断、列族配置、ACL、命名空间与集群开关，必须填写 confirm 确认完整目标。',
   'order.apply.mongo.tips':
     'MongoDB 变更：请在编辑器里填写命令 JSON（db.runCommand 的参数），例如 update / delete / insert / createIndexes',
   'order.apply.redis.tips':

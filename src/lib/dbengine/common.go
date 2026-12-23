@@ -61,13 +61,15 @@ func SourceAddressFilter(text string) func(*gorm.DB) *gorm.DB {
 }
 
 // RuleSnapshot 返回该引擎在执行记录里留存的规则契约版本与规则快照。
-// 只有拥有独立规则命名空间的引擎（PostgreSQL / MongoDB / Redis）才有快照；
+// 只有拥有独立规则命名空间的引擎（PostgreSQL / MongoDB / Redis / HBase）才有快照；
 // SQL 家族的规则在顶层，没有可单独留存的命名空间。
 func RuleSnapshot(e interface{ RuleDialect() ruleset.Dialect }, role *api.AuditRole) (int, any) {
 	if role == nil {
 		return 0, nil
 	}
 	switch e.RuleDialect() {
+	case ruleset.DialectHBase:
+		return 1, role.HBaseRules
 	case ruleset.DialectPostgres:
 		return 1, role.PostgresRules
 	case ruleset.DialectMongoDB:

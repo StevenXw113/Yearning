@@ -87,6 +87,7 @@ type AuditRole struct {
 
 	MongoRules `json:"mongodb"`
 
+	HBaseRules    `json:"hbase,omitzero"`
 	RedisRules    `json:"redis"`
 	PostgresRules `json:"postgres"`
 

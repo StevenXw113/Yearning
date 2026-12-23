@@ -92,10 +92,12 @@ func SuperRolesAdd(c yee.Context) (err error) {
 	if err = u.AuditRole.UnmarshalToJSON(&after); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
-	if err := normalizeMongoRuleSet(u); err != nil {
+	if err := normalizeDataSourceRuleSet(u); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	model.DB().Create(u)
+	if err := model.DB().Create(u).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	writeRuleSetHistory(u.ID, nil, u, operatorName(c), "新增规则集")
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_RULE_IS_ADD)))
 }
@@ -130,17 +132,22 @@ func SuperRoleUpdate(c yee.Context) (err error) {
 	if err = u.AuditRole.UnmarshalToJSON(&after); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
-	if err := normalizeMongoRuleSet(u); err != nil {
+	if err := normalizeDataSourceRuleSet(u); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	before, _ := loadRuleSetRecord(u.ID)
+	if before != nil && (before.Dialect == "hbase") != (u.Dialect == "hbase") {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("不能修改 HBase 规则集方言"))
+	}
 	beforeAudit, _ := loadRuleSet(u.ID)
 	if shouldRejectEmptyRuleSet(&beforeAudit, &after, c.QueryParam("confirm") == "true") {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_SET_EMPTY)))
 	}
-	model.DB().Model(model.CoreRules{}).Where("id =?", u.ID).Updates(&model.CoreRules{
+	if err := model.DB().Model(model.CoreRules{}).Where("id =?", u.ID).Updates(&model.CoreRules{
 		AuditRole: u.AuditRole, Desc: u.Desc, Definition: u.Definition, Dialect: u.Dialect, Scope: u.Scope,
-	})
+	}).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	writeRuleSetHistory(u.ID, before, u, operatorName(c), "更新规则集")
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_RULE_IS_UPDATED)))
 }
@@ -288,6 +295,14 @@ func restoreRuleSetFromHistory(snapshot model.JSON) (*model.CoreRules, error) {
 	var out model.CoreRules
 	if err := json.Unmarshal(snapshot, &out); err != nil {
 		return nil, fmt.Errorf("规则集历史快照非法: %w", err)
+	}
+	if out.Dialect == "hbase" {
+		if emptyRuleSetHistoryField(json.RawMessage(out.Definition)) {
+			out.Definition = nil
+		}
+		if _, err := out.HBaseRole(); err != nil {
+			return nil, err
+		}
 	}
 	return &out, nil
 }

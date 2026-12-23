@@ -77,6 +77,24 @@ const redisRule = (
   dbaApproval: REDIS_DBA_APPROVAL_RULES.includes(name),
 });
 
+function hbaseRule(
+  name: string,
+  category: RuleCategory,
+  tp = 0,
+  maxValue?: number,
+): Rule {
+  return {
+    name,
+    category,
+    tp,
+    maxValue,
+    type: 'HBase',
+    fixedLevel: 'error',
+    displayName: t(`${name}.name`),
+    desc: t(`${name}.desc`),
+  };
+}
+
 const postgresParameterMax: Record<string, number> = {
   PostgresMaxResultRows: 1000000,
   PostgresMaxResultBytes: 1073741824,
@@ -817,6 +835,32 @@ const rule: Rule[] = [
     type: 'MongoDB',
     tp: 1,
   },
+  hbaseRule('HBaseAllowDropTable', 'security'),
+  hbaseRule('HBaseAllowTruncateTable', 'security'),
+  hbaseRule('HBaseAllowDropFamily', 'security'),
+  hbaseRule('HBaseAllowModifyFamily', 'security'),
+  hbaseRule('HBaseAllowCreateNamespace', 'security'),
+  hbaseRule('HBaseAllowModifyNamespace', 'security'),
+  hbaseRule('HBaseAllowDropNamespace', 'security'),
+  hbaseRule('HBaseAllowGrant', 'security'),
+  hbaseRule('HBaseAllowRevoke', 'security'),
+  hbaseRule('HBaseAllowSetBalancer', 'security'),
+  hbaseRule('HBaseAllowSetNormalizer', 'security'),
+  hbaseRule('HBaseAllowedPrincipals', 'security', 2),
+  hbaseRule('HBaseAllowedNamespaces', 'security', 2),
+  hbaseRule('HBaseAllowedClusters', 'security', 2),
+  hbaseRule('HBaseAllowPut', 'security'),
+  hbaseRule('HBaseAllowDeleteVersion', 'security'),
+  hbaseRule('HBaseAllowCreateTable', 'security'),
+  hbaseRule('HBaseAllowAddFamily', 'security'),
+  hbaseRule('HBaseForbidScan', 'query'),
+  hbaseRule('HBaseRequireLimit', 'query'),
+  hbaseRule('HBaseMaxScanRows', 'query', 1, 100),
+  hbaseRule('HBaseMinPrefixBytes', 'query', 1, 4096),
+  hbaseRule('HBaseMaxColumns', 'query', 1, 16),
+  hbaseRule('HBaseAllowedTables', 'security', 2),
+  hbaseRule('HBaseAllowedFamilies', 'security', 2),
+  hbaseRule('HBaseForceMask', 'security'),
   // Redis 规则：开关名与引擎 / 契约字段逐字一致，由 archguard 核对
   redisRule('RedisCommandSyntax', 'statement', 0, 'error'),
   redisRule('RedisUnknownCommand', 'statement', 0, 'error'),
@@ -990,13 +1034,15 @@ export function filterRules(
 
 // 规则适用的数据库类型：Mongo/Redis/Doris 是各自专属规则；
 // PostgreSQL 使用独立规则命名空间，Doris 仅复用实际接入的公共控制。
-export type RuleEngine = 'mysql' | 'postgres' | 'mongo' | 'redis' | 'doris';
+export type RuleEngine =
+  'mysql' | 'postgres' | 'mongo' | 'redis' | 'doris' | 'hbase';
 
 export const RULE_ENGINES: { key: RuleEngine; label: string }[] = [
   { key: 'mysql', label: 'MySQL' },
   { key: 'postgres', label: 'PostgreSQL' },
   { key: 'mongo', label: 'MongoDB' },
   { key: 'redis', label: 'Redis' },
+  { key: 'hbase', label: 'HBase' },
   { key: 'doris', label: 'Doris' },
 ];
 
@@ -1073,6 +1119,10 @@ const ENGINE_CATEGORIES: Record<RuleEngine, EngineCategory[]> = {
         'MongoForbidAdminCommand',
       ],
     },
+  ],
+  hbase: [
+    { key: 'query', i18n: 'ruleCatRead' },
+    { key: 'security', i18n: 'ruleCatSecurity' },
   ],
   redis: [
     {
@@ -1210,6 +1260,8 @@ export function ruleEngines(r: Rule): RuleEngine[] {
       return ['postgres'];
     case 'MongoDB':
       return ['mongo'];
+    case 'HBase':
+      return ['hbase'];
     case 'Redis':
       return ['redis'];
     case 'Doris':
@@ -1274,7 +1326,9 @@ export function ruleConfig(
       ? 'mongodb'
       : name.startsWith('Redis')
         ? 'redis'
-        : undefined;
+        : name.startsWith('HBase')
+          ? 'hbase'
+          : undefined;
   if (namespace)
     return create ? (config[namespace] ??= {}) : (config[namespace] ?? {});
   return config as EngineRuleConfig;

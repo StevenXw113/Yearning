@@ -8,13 +8,15 @@ export type ConnectionConfig =
   | {
       kind: 'hbase';
       hbase: {
+        access?: 'ddl' | 'dml' | 'admin';
+        cluster_id?: string;
         address: string;
         port: number;
         namespace: string;
         probe_table: string;
-        transport: 'buffered';
-        protocol: 'binary';
-        auth_mode: 'simple';
+        transport: 'buffered' | 'mtls';
+        protocol: 'binary' | 'admin-v1';
+        auth_mode: 'simple' | 'kerberos';
       };
       mongodb?: never;
       redis?: never;

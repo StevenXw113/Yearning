@@ -162,12 +162,18 @@
               </a-space>
             </a-col>
             <a-col :xs="24" :xl="19">
+              <p
+                v-if="blockEngine(b)?.kind === 'hbase'"
+                class="input-format-hint"
+                >{{ $t('order.apply.hbase.tips') }}</p
+              >
               <p v-if="isMongoBlock(b)" class="input-format-hint">{{
                 $t('order.apply.mongo.tips')
               }}</p>
               <Editor
                 :ref="(el) => setEditorRef(el, b.uid)"
                 :container-id="`batch-editor-${b.uid}`"
+                :json-query="blockEngine(b)?.kind === 'hbase'"
                 @get-values="(sql) => checkBlock(b.uid, sql as string)"
                 @change-content="
                   () => {
