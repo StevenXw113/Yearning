@@ -17,7 +17,7 @@ Yearning 是可自托管的数据库变更审批与查询审计平台。开发�
 使用同一版本的前端、主程序和引擎。将已有平台连接信息填入[环境变量模板](deploy/.env.example)，升级时沿用原 `SECRET_KEY`。内网可通过服务器 IP 和端口访问前端。
 
 - [Docker Compose 单机部署](docs/DEPLOY_DOCKER.md) · [Kubernetes 集群部署](docs/DEPLOY_K8S.md) · [Linux / systemd](docs/DEPLOY_LINUX.md)
-- [架构与调用关系](docs/engine-refactor/README.md) · [本地开发与测试](docs/DEVELOPMENT.md) · [可观测性](docs/OBSERVABILITY.md) · [OIDC 登录](docs/SSO_OIDC.md) · [企业平台 SSO 登录](docs/SSO_HTTP.md)
+- [架构与调用关系](docs/engine-refactor/README.md) · [本地开发与测试](docs/DEVELOPMENT.md) · [可观测性](docs/OBSERVABILITY.md) · [企业平台 SSO 登录](docs/SSO_HTTP.md)
 
 主程序默认单实例。可选单主多备模式只允许持锁主实例接收业务流量，不支持多主写入。真实环境切换的验证范围见[待验证清单](docs/PENDING_VALIDATION.md)。
 

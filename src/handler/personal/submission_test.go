@@ -1,6 +1,9 @@
 package personal
 
 import (
+	"Yearning-go/internal/handlertest"
+	"Yearning-go/src/handler/order/audit"
+	"Yearning-go/src/lib/calls"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -10,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"Yearning-go/src/engine"
 	"Yearning-go/src/handler/common"
@@ -88,15 +92,15 @@ func TestChangeSubmissionAudit(t *testing.T) {
 		{kind: "redis", dbType: model.DBTypeRedis, orderType: 1, command: "SET fixture value EX 60", highRisk: "RENAME fixture target", database: "db3", connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "stored-redis.invalid", Port: 6380, Mode: "standalone"}}},
 	} {
 		for _, tc := range []struct {
-			name, command, wantError string
-			reply                    *api.CheckReply
-			status                   int
-			custom                   []model.CoreCustomRule
-			customErr, ruleErr       bool
-			noRule, sample           bool
-			queryType                bool
-			wrongType                bool
-			laterItem                bool
+			name, command, wantError        string
+			reply                           *api.CheckReply
+			status                          int
+			custom                          []model.CoreCustomRule
+			customErr, ruleErr              bool
+			noRule, sample                  bool
+			queryType                       bool
+			wrongType                       bool
+			laterItem, testSource, mixedEnv bool
 		}{
 			{name: "timestamp 1067", wantError: "1067", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, Error: "1067 - Invalid default value for 'modified_time'"}}}},
 			{name: "native check unavailable", wantError: "source unavailable", reply: &api.CheckReply{Error: "source unavailable"}},
@@ -114,7 +118,11 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			{name: "query type cannot bypass change audit", queryType: true, wantError: "变更工单类型"},
 			{name: "change type mismatch", wrongType: true, wantError: "类型"},
 			{name: "high risk change type mismatch", command: "DROP TABLE fixture", wrongType: true, wantError: "类型"},
+			{name: "test source after production item", laterItem: true, mixedEnv: true, wantError: "第 2 条明细: 该数据源仅支持单库工单"},
 			{name: "later batch item rejected atomically", laterItem: true, wantError: "later blocker", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, Error: "later blocker"}}}},
+			{name: "test requests immediate execution", testSource: true, reply: &api.CheckReply{Ok: true, Records: []*api.Record{{AffectRows: 10000}}}},
+			{name: "test refuses approval-only operation", wantError: "测试数据源不支持直接执行", testSource: true, command: "DROP TABLE fixture", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, RequiresDBAApproval: true}}}},
+			{name: "test retains engine blockers", testSource: true, wantError: "blocked", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, Error: "blocked"}}}},
 			{name: "valid SQL", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
 			{name: "warning", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 2, Error: "warning marker"}}}},
 			{name: "observation", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 3, Error: "observe marker"}}}},
@@ -123,6 +131,9 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			{name: "sample remains unexecutable", sample: true},
 		} {
 			isSQL := sourceCase.kind != "mongodb" && sourceCase.kind != "redis"
+			if tc.testSource && tc.wantError == "" && sourceCase.kind == "postgres" {
+				tc.wantError = "测试数据源不支持直接执行"
+			}
 			if tc.sample && !isSQL {
 				tc.wantError = "仅 SQL 数据源"
 			}
@@ -136,6 +147,9 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			if tc.queryType || tc.wrongType {
 				entries = []string{"single", "batch", "prepare"}
 			}
+			if tc.testSource && tc.wantError == "" {
+				entries = append(entries, "batch")
+			}
 			if tc.laterItem {
 				entries = []string{"batch"}
 			}
@@ -146,16 +160,43 @@ func TestChangeSubmissionAudit(t *testing.T) {
 						model.GloRole.Store(nil)
 					}
 					source := model.CoreDataSource{SourceId: "submission-source", DBType: sourceCase.dbType, Connection: sourceCase.connection, FlowID: 1, IP: "stored-source.invalid", Port: 3307, Username: "stored-user", Password: enc.Encrypt(model.C.General.SecretKey, "fixture-password")}
+					if tc.testSource {
+						source.EnvironmentTag = "test"
+						source.FlowID = 0
+					}
 					if tc.ruleErr {
 						source.RuleId = 99
 					}
+					sourceReads := 0
 					querySecurityDB(t, func(tx *gorm.DB) {
 						switch dest := tx.Statement.Dest.(type) {
+						case *[]model.CoreMemberRole:
+							*dest = []model.CoreMemberRole{{Role: "system_admin"}}
+							tx.RowsAffected = 1
+						case *model.CoreMember:
+							*dest = model.CoreMember{ID: 1, Username: "admin", RoleVersion: 1}
+						case *[]model.CoreDataSource:
+							*dest = []model.CoreDataSource{{ID: 1, SourceId: source.SourceId, EnvironmentTag: "test", IsQuery: 2}, {ID: 2, SourceId: "second-source", EnvironmentTag: "test", IsQuery: 2}}
 						case *[]string:
+							if tx.Statement.Table == "core_members" {
+								*dest = []string{"reviewer"}
+								break
+							}
 							*dest = []string{source.SourceId}
+							if tc.mixedEnv {
+								*dest = append(*dest, "second-source")
+							}
 						case *model.CoreDataSource:
 							*dest = source
+							sourceReads++
+							if tc.mixedEnv && sourceReads == 2 {
+								dest.SourceId = "second-source"
+								dest.EnvironmentTag = " Test "
+							}
 						case *model.CoreWorkflowTpl:
+							if tc.testSource {
+								t.Fatal("test source read approval template")
+							}
 							*dest = workflow
 						case *model.CoreRules:
 							tx.AddError(gorm.ErrRecordNotFound)
@@ -188,12 +229,13 @@ func TestChangeSubmissionAudit(t *testing.T) {
 					}
 					activeSubmission.Store(exchange)
 					app := yee.New()
-					app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
+					app.Use(handlertest.Claims)
 					orderType := sourceCase.orderType
 					if tc.command != "" && sourceCase.kind == "mongodb" {
 						orderType = 0
 					}
 					order := model.CoreSqlOrder{SourceId: source.SourceId, DataBase: sourceCase.database, SQL: command, Type: orderType, TxMode: 1, NeedsDBAInput: tc.sample, SQLReady: true, SQLRevision: 7, RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: "forged-client"}
+					order.ChangeReview = model.ChangeReview{TestExempt: !tc.testSource, RiskLevel: 1, RiskSnapshot: model.JSON(`{"forged":true}`)}
 					if tc.queryType {
 						order.Type = 2
 					}
@@ -209,11 +251,18 @@ func TestChangeSubmissionAudit(t *testing.T) {
 						items := []batchItem{{SourceId: source.SourceId, DataBase: order.DataBase, SQL: command, NeedsDBAInput: tc.sample}}
 						if tc.laterItem {
 							items = append(items, items[0])
+							if tc.mixedEnv {
+								items[1].SourceId = "second-source"
+							}
 						}
 						body = batchOrderReq{Type: order.Type, TxMode: 1, Items: items}
 					case "assistant":
 						app.POST("/post", func(c yee.Context) error {
-							_, err := CreateAssistantOrder(c, model.DB(), AssistantOrderRequest{SourceID: source.SourceId, Database: order.DataBase, SQL: command, FlowID: 1, FlowHMAC: assistantcrypto.MAC("flow-snapshot", workflow.Steps)})
+							steps := []byte(workflow.Steps)
+							if tc.testSource {
+								steps = []byte("no-workflow")
+							}
+							_, err := CreateAssistantOrder(c, model.DB(), AssistantOrderRequest{SourceID: source.SourceId, Database: order.DataBase, SQL: command, FlowID: uint(source.FlowID), FlowHMAC: assistantcrypto.MAC("flow-snapshot", steps)})
 							if err != nil {
 								return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 							}
@@ -244,6 +293,12 @@ func TestChangeSubmissionAudit(t *testing.T) {
 					if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil {
 						t.Fatal(err)
 					}
+					if entry == "batch" && tc.testSource {
+						if reply.Code == 1200 || !strings.Contains(reply.Text, "仅支持单库工单") || writes != 0 || exchange.calls.Load() != 0 {
+							t.Fatalf("test source entered a project: %s", response.Body.String())
+						}
+						return
+					}
 					if tc.wantError == "" {
 						if reply.Code != 1200 {
 							t.Fatalf("valid submission rejected: %s", response.Body.String())
@@ -257,13 +312,13 @@ func TestChangeSubmissionAudit(t *testing.T) {
 					wantCheck := !tc.sample && !tc.noRule && !tc.ruleErr && !tc.queryType && !tc.wrongType
 					if wantCheck {
 						checkCount := 1
-						if tc.laterItem {
+						if tc.laterItem && !tc.mixedEnv {
 							checkCount = 2
 						}
 						for range checkCount {
 							select {
 							case got := <-exchange.requests:
-								if got.Sql != command || got.Schema != order.DataBase || got.Mode != "write" || got.Source == nil || got.Source.Kind != sourceCase.kind || got.Source.SourceID != source.SourceId || got.Source.Ip != source.IP || got.Source.Password != "fixture-password" || !reflect.DeepEqual(got.Source.Connection, source.Connection) || got.RuleSet == nil || got.RuleSet.MaxAffectRows != 37 || !got.RuleSet.DmlTransaction {
+								if got.Sql != command || got.Schema != order.DataBase || got.Mode != "write" || got.Source == nil || got.Source.Kind != sourceCase.kind || got.Source.SourceID != source.SourceId || got.Source.Ip != source.IP || got.Source.Password != "fixture-password" || !reflect.DeepEqual(got.Source.Connection, source.Connection) || got.RuleSet == nil || got.RuleSet.MaxAffectRows != 37 || got.RuleSet.DmlTransaction != (entry != "batch" || (orderType == 1 && (source.DBType == 0 || source.DBType == model.DBTypePostgreSQL))) {
 									t.Error("submission did not forward stored source, SQL, database and transaction rules")
 								}
 							default:
@@ -280,6 +335,15 @@ func TestChangeSubmissionAudit(t *testing.T) {
 						t.Error("sample accepted client readiness or became executable")
 					}
 					if tc.wantError == "" && entry == "prepare" {
+						if order.TestExempt != tc.testSource || strings.Contains(string(order.RiskSnapshot), "forged") || (tc.sample && order.RiskLevel != 0) || (!tc.sample && (order.RiskLevel < 2 || len(order.ReviewRules) == 0)) {
+							t.Fatalf("untrusted review: %s", order.RiskSnapshot)
+						}
+						if tc.testSource && (order.Status != model.OrderStatusWaiting || order.Delay != "none" || order.Assigned != "admin" || order.QueueState != "" || order.QueueStep != 0) {
+							t.Fatal("test order not ready for immediate execution")
+						}
+						if !tc.testSource && (order.Status != model.OrderStatusAuditing || order.Assigned != "reviewer") {
+							t.Fatal("workflow lost")
+						}
 						wantDBA := tc.command != "" || sourceCase.kind == "postgres"
 						if order.RequiresDBAApproval != wantDBA || wantDBA && order.DBAApprovalStatus != "pending" || order.DBAApprover != "" {
 							t.Error("submission did not derive DBA requirements from the stored source and command")
@@ -288,5 +352,71 @@ func TestChangeSubmissionAudit(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestPostgresTestReviewBoundToFinalWorkID(t *testing.T) {
+	oldGeneral, oldRole := model.C.General, model.GloRole.Load()
+	defer func() { model.C.General = oldGeneral; model.GloRole.Store(oldRole); activeSubmission.Store(nil) }()
+	model.C.General.SecretKey = "offline-submission-regression-secret"
+	model.C.General.RpcAddr = autoTaskEngineURL
+	model.C.General.RpcTLSCA, model.C.General.RpcTLSCert, model.C.General.RpcTLSKey = "", "", ""
+	model.GloRole.Store(&engine.AuditRole{MaxAffectRows: 50})
+	src := model.CoreDataSource{SourceId: "test-source", EnvironmentTag: "test", DBType: model.DBTypePostgreSQL, Username: "app", Password: enc.Encrypt(model.C.General.SecretKey, "fixture-password"), Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "db.invalid", Port: 5432, Database: "app", SSLMode: "disable"}}}
+	order := &model.CoreSqlOrder{ID: 1, SourceId: src.SourceId, Type: 1, Username: "dev", DataBase: "public", SQL: "UPDATE orders SET amount=3 WHERE id=42", Status: model.OrderStatusWaiting, Delay: "none"}
+	querySecurityDB(t, func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *model.CoreGlobalConfiguration:
+			dest.ID = 1
+		case *model.CoreSqlOrder:
+			*dest = *order
+		case *[]model.CoreSqlOrder, *[]model.CoreSqlRecord:
+		case *model.CoreDataSource:
+			*dest = src
+		case *[]model.CoreCustomRule:
+		default:
+			t.Fatalf("unexpected query %T", dest)
+		}
+		tx.RowsAffected = 1
+	})
+	if err := model.DB().Callback().Update().Replace("gorm:update", func(tx *gorm.DB) { tx.RowsAffected = 1 }); err != nil {
+		t.Fatal(err)
+	}
+	var queued bool
+	if err := model.DB().Callback().Create().Replace("gorm:create", func(tx *gorm.DB) {
+		detail, ok := tx.Statement.Dest.(*model.CoreWorkflowDetail)
+		if !ok || detail.WorkId != order.WorkId || detail.Username != order.Username {
+			t.Fatal("unexpected queue audit")
+		}
+		queued = true
+		tx.RowsAffected = 1
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exchange := &submissionExchange{requests: make(chan api.CheckRequest, 2), reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Findings: []api.Finding{{RuleID: "PostgresObjectResolution", Status: "PASS", Evidence: json.RawMessage(`{"name":"orders"}`)}}}}}}
+	activeSubmission.Store(exchange)
+	if err := audit.CheckChange(t.Context(), order, &src); err != nil {
+		t.Fatal(err)
+	}
+	order.WorkId = "123-1"
+	original := order.SQL
+	order.SQL += " "
+	if err := queueAutoTask(model.DB(), order, 0); err == nil {
+		t.Fatal("modified SQL accepted")
+	}
+	order.SQL = original
+	if err := queueAutoTask(model.DB(), order, 0); err != nil {
+		t.Fatal(err)
+	}
+	var auth api.ExecutionAuthorization
+	if err := json.Unmarshal(order.ExecutionAuthorization, &auth); err != nil {
+		t.Fatal(err)
+	}
+	request := <-exchange.requests
+	if err := api.ValidateAuthorization(calls.OrderToAPI(order), request.Source, request.RuleSet, &auth, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if exchange.calls.Load() != 1 || !queued || auth.ApprovedBy != "system:test-policy" {
+		t.Fatal("unexpected network or execution intent")
 	}
 }

@@ -18,6 +18,16 @@ RpcToken = ""
 LogLevel = "info"
 Lang = "zh_CN" # en_US / zh_CN
 
+# 标准 OIDC。不要与下方 SDK 协议同时启用；密钥仅从 OIDC_CLIENT_SECRET 注入。
+[OIDC]
+Enable = false
+Issuer = ""
+ClientID = ""
+RedirectURI = "" # 浏览器公开 HTTPS 地址，路径 /sso/callback
+AuthMethod = "client_secret_basic"
+Scopes = "openid profile email"
+AdminSubjects = []
+
 # 企业统一登录平台 HTTP 协议，详见 docs/SSO_HTTP.md。密钥只从 SSO_CLIENT_SECRET 读取。
 [SSO]
 Enable = false
@@ -30,13 +40,6 @@ AppCode = ""
 ClientID = ""
 KeyID = "" # 平台登出通知签名的密钥标识
 MinACR = 1
-DisableAutoCreate = false
 
-# 企业 SSO 支持 OIDC_* 环境变量，无需挂载配置；参见 docs/SSO_OIDC.md。
-[Oidc]
-Enable = false
-Issuer = ""
-ClientId = ""
-ClientSecret = ""
-RedirectUrL = ""
-Scope = "openid profile email"
+[SSO.Bootstrap]
+AdminUserIDs = []

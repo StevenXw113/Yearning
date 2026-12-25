@@ -217,7 +217,7 @@
       ></a-input>
     </a-form-item>
     <a-form-item
-      v-if="!connection.isHBase || dbForm.hbaseAccess"
+      v-if="!optionalFlow && (!connection.isHBase || dbForm.hbaseAccess)"
       :label="$t('menu.manage.flow')"
       class="field-half"
       name="flow_id"
@@ -333,7 +333,8 @@
     isRuleSetCompatibleWithDBType,
     type CustomRule,
   } from '@/apis/rules';
-  import { getSettingInfo } from '@/apis/setting';
+  import { availableFlows, isProductionFlow } from '@/apis/flow';
+  import { getAccess } from '@/apis/access';
   import { useCommonStore } from '@/store';
   import { RuleObject } from 'ant-design-vue/es/form';
   import { useI18n } from 'vue-i18n';
@@ -354,6 +355,16 @@
   const ruleSets = ref([] as CustomRule[]);
   const productionTags = ref<string[]>([]);
 
+  const optionalFlow = computed(
+    () =>
+      dbForm.value.is_query === 1 ||
+      (dbForm.value.environment_tag?.trim().toLowerCase() === 'test' &&
+        !isProductionFlow(
+          dbForm.value,
+          productionTags.value,
+          connection.value.isHBase && dbForm.value.hbaseSecurity === 'production',
+        )),
+  );
   const productionTagOptions = computed(() =>
     productionTags.value.map((tag) => ({ value: tag })),
   );
@@ -367,7 +378,7 @@
   onMounted(async () => {
     const [rulesRes, settingRes] = await Promise.all([
       getCustomRulesList(),
-      getSettingInfo(),
+      getAccess(),
     ]);
     ruleSets.value = rulesRes.data.payload;
     productionTags.value = Array.isArray(
@@ -433,7 +444,8 @@
       },
     ],
     flow_id:
-      connection.value.isHBase && !dbForm.value.hbaseAccess
+      (connection.value.isHBase && !dbForm.value.hbaseAccess) ||
+      optionalFlow.value
         ? []
         : [{ required: true, message: t('db.check.flow'), trigger: 'change' }],
     principal: [
@@ -473,7 +485,12 @@
   });
 
   const flow = computed(() => {
-    return commonStore.flow;
+    const production = isProductionFlow(
+      dbForm.value,
+      productionTags.value,
+      connection.value.isHBase && dbForm.value.hbaseSecurity === 'production',
+    );
+    return availableFlows(commonStore.flow, production);
   });
 
   // 未选类型时的占位：目录加载后会替换成目录里的引擎。

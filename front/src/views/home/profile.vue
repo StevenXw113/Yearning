@@ -2,21 +2,33 @@
   <main class="profile-page">
     <PageHeader :title="$t('common.profile.title')" />
     <a-card class="profile-card">
-      <a-form ref="formRef" :model="formItem" layout="vertical" :rules="rules">
-        <div class="profile-fields">
-          <a-form-item :label="$t('user.form.user')" name="username">
-            <a-input :value="userStore.account.user" disabled />
-          </a-form-item>
-          <a-form-item :label="$t('user.form.dept')" name="department">
-            <a-input v-model:value="formItem.department" />
-          </a-form-item>
-          <a-form-item :label="$t('user.form.real_name')" name="real_name">
-            <a-input v-model:value="formItem.real_name" />
-          </a-form-item>
-          <a-form-item :label="$t('user.form.email')" name="email">
-            <a-input v-model:value="formItem.email" />
-          </a-form-item>
-        </div>
+      <a-descriptions :title="local ? '本地管理员' : '企业身份'" :column="2">
+        <a-descriptions-item label="姓名">{{
+          profile?.real_name
+        }}</a-descriptions-item>
+        <a-descriptions-item :label="local ? '本地账号' : 'SSO 账号'">{{
+          profile?.login_name
+        }}</a-descriptions-item>
+        <a-descriptions-item v-if="!local" label="成员 ID">{{
+          profile?.sso_user_id
+        }}</a-descriptions-item>
+        <a-descriptions-item v-if="profile?.department" label="部门">{{
+          profile.department
+        }}</a-descriptions-item>
+      </a-descriptions>
+      <a-typography-text type="secondary">{{
+        local
+          ? '此账号独立于企业统一登录，固定拥有系统管理员权限。'
+          : '个人资料由公司统一身份平台维护，登录时更新。'
+      }}</a-typography-text>
+      <div v-if="local" class="password-action"
+        ><a-button @click="passwordOpen = true">修改登录密码</a-button></div
+      >
+      <LocalPassword
+        v-if="local && passwordOpen"
+        @close="passwordOpen = false"
+      />
+      <a-form layout="vertical" :model="formItem">
         <div class="profile-fields profile-section">
           <a-form-item :label="$t('common.theme')" name="theme">
             <a-select v-model:value="formItem.theme" @change="changeTheme">
@@ -39,56 +51,44 @@
             </a-select>
           </a-form-item>
         </div>
-        <div class="profile-fields profile-section">
-          <a-form-item :label="$t('user.password.new')" name="password">
-            <a-input-password
-              v-model:value="formItem.password"
-              autocomplete="new-password"
-            />
-          </a-form-item>
-          <a-form-item
-            :label="$t('user.password.confirm')"
-            name="confirm_password"
-          >
-            <a-input-password
-              v-model:value="formItem.confirm_password"
-              autocomplete="new-password"
-            />
-          </a-form-item>
-        </div>
-        <div class="profile-actions">
-          <a-button
-            type="primary"
-            @click="() => updateUserInfo(formItem, false)"
-            >{{ $t('common.save') }}</a-button
-          >
-        </div>
       </a-form>
+    </a-card>
+    <a-card class="profile-card" title="我的角色" style="margin-top: 16px">
+      <a-list
+        size="small"
+        :data-source="
+          roleCatalog.filter((role) => myRoles?.includes(role.value))
+        "
+      >
+        <template #renderItem="{ item }"
+          ><a-list-item
+            ><a-space wrap
+              ><a-tag color="blue">{{ item.label }}</a-tag
+              >{{ item.detail }}</a-space
+            ></a-list-item
+          ></template
+        >
+      </a-list>
     </a-card>
   </main>
 </template>
 
 <script lang="ts" setup>
-  import { useUserStore } from '@/store';
-  import { onMounted, ref } from 'vue';
-  import CommonMixins from '@/mixins/common';
+  import { computed, ref, onMounted } from 'vue';
+  import LocalPassword from './LocalPassword.vue';
+  const passwordOpen = ref(false);
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
-  import { RuleObject } from 'ant-design-vue/lib/form/interface';
-  import { getUserInfo, RegisterForm, updateUserInfo } from '@/apis/user';
-  import { useI18n } from 'vue-i18n';
-
-  const userStore = useUserStore();
-
-  const formItem = ref<RegisterForm>({
-    password: '',
-    confirm_password: '',
-    real_name: '',
-    email: '',
-    department: '',
-    theme: 'dark',
-    // lang: 'en_US',
+  import { getUserInfo, type UserTableData } from '@/apis/user';
+  const profile = ref<UserTableData>();
+  const local = computed(() => profile.value?.username === 'local_admin');
+  import { getAccess, type Access } from '@/apis/access';
+  import { roleCatalog } from '@/apis/access';
+  const myRoles = ref<Access['roles']>();
+  const formItem = ref({
+    theme: localStorage.getItem('theme') || 'light',
+    lang:
+      localStorage.getItem('lang') || sessionStorage.getItem('lang') || 'zh_CN',
   });
-
   const changeTheme = (e: any) => {
     localStorage.setItem('theme', e);
     location.reload();
@@ -99,42 +99,17 @@
     location.reload();
   };
 
-  const { t } = useI18n();
-
-  const validPassword = async (_rule: RuleObject, value: string) => {
-    const pPattern = /^.*(?=.{6,})(?=.*\d)(?=.*[A-Z])(?=.*[a-z]).*$/;
-    if (!pPattern.test(value)) {
-      return Promise.reject(t('user.form.valid.password'));
-    }
-    if (value !== formItem.value.password && value !== '') {
-      return Promise.reject('输入的密码不一致');
-    } else {
-      return Promise.resolve();
-    }
-  };
-
-  const { regExpPassword } = CommonMixins();
-
-  const rules = {
-    password: [{ validator: regExpPassword, trigger: 'blur', required: true }],
-    confirm_password: [
-      { trigger: 'blur', message: '请确认密码', required: true },
-      { required: true, validator: validPassword, trigger: 'blur' },
-    ],
-  };
-
   onMounted(async () => {
-    const { data } = await getUserInfo();
-    formItem.value = data.payload;
-    localStorage.getItem('theme') === null
-      ? (formItem.value.theme = 'dark')
-      : (formItem.value.theme = localStorage.getItem('theme') as string);
-    formItem.value.lang =
-      localStorage.getItem('lang') || sessionStorage.getItem('lang') || 'zh_CN';
+    const [info, access] = await Promise.all([getUserInfo(), getAccess()]);
+    if (info.data.code === 1200) profile.value = info.data.payload.user;
+    if (access.data.code === 1200) myRoles.value = access.data.payload.roles;
   });
 </script>
 
 <style scoped>
+  .password-action {
+    margin-top: 16px;
+  }
   .profile-page {
     max-width: 1120px;
     margin: 0 auto;

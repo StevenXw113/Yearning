@@ -71,7 +71,7 @@
 
 <script setup lang="ts">
   import { computed } from 'vue';
-  import { ssoLogout } from '@/apis/loginApi';
+  import { ssoLogout, localAdminLogout } from '@/apis/loginApi';
   import { antdFeedback } from '@/config/antdApp';
   import { useRouter } from 'vue-router';
   import { useI18n } from 'vue-i18n';
@@ -96,17 +96,26 @@
   const { isFullscreen, toggle } = useFullscreen();
   const changeUser = async (event: { key: string | number }) => {
     if (event.key === '/exist') {
-      if (userStore.account.token.startsWith('sso.')) {
+      const local = userStore.account.token.startsWith('local.');
+      let redirect = false;
+      if (local || userStore.account.token.startsWith('sso.')) {
         try {
-          await ssoLogout();
+          if (local) await localAdminLogout();
+          else {
+            const { data } = await ssoLogout();
+            redirect = data?.payload?.navigate === '/sso/end-session';
+          }
         } catch {
           antdFeedback.notification.warning({
-            message: t('common.login.ssoLogoutFailed'),
+            message: local
+              ? '未能确认本地会话已撤销，请重新登录以替换旧会话。'
+              : t('common.login.ssoLogoutFailed'),
           });
         }
       }
       userStore.clearSession();
-      router.push('/login');
+      if (redirect) window.location.assign('/sso/end-session');
+      else router.push('/login');
     } else router.push(String(event.key));
     emit('navigate');
   };

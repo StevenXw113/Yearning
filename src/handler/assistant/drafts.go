@@ -96,6 +96,13 @@ func GetDraft(c yee.Context) error {
 	}
 	return respond(c, draftView(*d, v), nil)
 }
+func orderFlowID(s *model.CoreDataSource) int {
+	if model.TestChangeExempt(s) {
+		return 0
+	}
+	return s.FlowID
+}
+
 func flowDigest(id int) (string, error) {
 	if id <= 0 {
 		return assistantcrypto.MAC("flow-snapshot", []byte("no-workflow")), nil
@@ -115,7 +122,7 @@ func validateSnapshot(c yee.Context, v draftSnapshot) (draftSnapshot, error) {
 	if err != nil {
 		return v, err
 	}
-	if s.FlowID != v.FlowID {
+	if orderFlowID(s) != v.FlowID || (v.FlowID <= 0 && !model.TestChangeExempt(s)) {
 		return v, fail(6005)
 	}
 	kind := dbengine.For(s.DBType).Kind()
@@ -148,7 +155,7 @@ func validateSnapshot(c yee.Context, v draftSnapshot) (draftSnapshot, error) {
 		}
 		v.SQL, v.Table, v.Dialect = statement.text, statement.tables[0], kind
 		v.MetadataHMAC = metadataDigest(meta)
-		v.FlowHMAC, err = flowDigest(s.FlowID)
+		v.FlowHMAC, err = flowDigest(orderFlowID(s))
 		return v, err
 	}
 	n, err := parseSQL(v.SQL)
@@ -186,7 +193,7 @@ func validateSnapshot(c yee.Context, v draftSnapshot) (draftSnapshot, error) {
 	}
 	v.SQL = restored
 	v.MetadataHMAC = metadataDigest(meta)
-	v.FlowHMAC, err = flowDigest(s.FlowID)
+	v.FlowHMAC, err = flowDigest(orderFlowID(s))
 	return v, err
 }
 
@@ -274,7 +281,7 @@ func SubmitDraft(c yee.Context) error {
 	id := assistantcrypto.MAC("submission-key", []byte(username(c)+":"+key))
 	fingerprint := assistantcrypto.MAC("submission-body", requestBytes)
 	workID := ""
-	created := false
+	var created *model.CoreSqlOrder
 	err = model.DB().Transaction(func(tx *gorm.DB) error {
 		locked, err := lockSession(tx, username(c), s.ID)
 		if err != nil {
@@ -344,14 +351,14 @@ func SubmitDraft(c yee.Context) error {
 		if err := tx.Create(&model.AssistantSubmission{ID: id, SessionID: s.ID, RequestHMAC: fingerprint, WorkID: workID}).Error; err != nil {
 			return err
 		}
-		created = true
+		created = order
 		return nil
 	})
 	if err != nil {
 		return respond(c, nil, err)
 	}
-	if created {
-		personal.NotifyAssistantOrder(workID)
+	if created != nil {
+		personal.NotifyAssistantOrder(created)
 	}
 	return respond(c, map[string]any{"work_id": workID, "display_number": workID, "path": "/server/order/common/detail/" + url.PathEscape(workID)}, nil)
 }

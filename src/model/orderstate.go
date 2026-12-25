@@ -18,3 +18,6 @@ const (
 
 // OrderTerminalStatuses 终态集合：归档等批量操作只允许触碰这些状态。
 var OrderTerminalStatuses = []int{OrderStatusRejected, OrderStatusFinished, OrderStatusFailed, OrderStatusUndo}
+
+// Keep failed/rejected predecessors visible until no successor can still run.
+const NoActiveBatch = `(batch_id = '' OR NOT EXISTS (SELECT 1 FROM core_sql_orders active WHERE active.batch_id = core_sql_orders.batch_id AND active.status IN (2,3,5)))`

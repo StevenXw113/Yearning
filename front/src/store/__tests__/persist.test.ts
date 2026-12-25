@@ -22,7 +22,6 @@ describe('session persistence', () => {
       token: 'tk-1',
       user: 'alice',
       real_name: 'A',
-      is_record: 1,
       rule: '',
     });
     await nextTick();
@@ -39,7 +38,6 @@ describe('session persistence', () => {
           token: 'tk-2',
           user: 'bob',
           real_name: 'B',
-          is_record: 2,
           rule: '',
         },
       }),
@@ -60,9 +58,24 @@ describe('session persistence', () => {
   it('menu/order 同样持久化（整 store 写回）', async () => {
     setupSessionPersistence();
     useMenuStore().CHANGE_SELECTED(['/manager/db']);
-    useOrderStore().SET_ORDER_STATUS(4);
+    const orders = useOrderStore();
+    orders.ORDER_STORE({
+      ...orders.order,
+      change_engine: 'Redis',
+      change_category: 'DATA',
+      change_operation: 'SET',
+    });
+    orders.SET_ORDER_STATUS(4);
     await nextTick();
     expect(sessionStorage.getItem('menu')).toContain('/manager/db');
-    expect(sessionStorage.getItem('order')).toContain('"enabled"');
+    expect(JSON.parse(sessionStorage.getItem('order')!)).toMatchObject({
+      order: {
+        status: 4,
+        change_engine: 'Redis',
+        change_category: 'DATA',
+        change_operation: 'SET',
+      },
+      history: [],
+    });
   });
 });

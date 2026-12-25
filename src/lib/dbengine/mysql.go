@@ -70,6 +70,13 @@ func (e sqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error)
 	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
+func (e sqlEngine) classifyChange(_ *model.CoreDataSource, text string) (Change, error) {
+	var change Change
+	var err error
+	change.Type, change.ChangeOperation, err = dba.ClassifySQLChange(e.Kind(), text)
+	return change, err
+}
+
 // ValidateChange 只校验 SQL 类型边界，原生语义和规则由引擎审核。
 func (e sqlEngine) ValidateChange(_ *model.CoreDataSource, text string, orderType int) error {
 	return dba.ValidateSQLOrderType(e.Kind(), text, orderType)

@@ -154,6 +154,7 @@ func auditTokens(tokens []sqltext.Token, dialect sqltext.Dialect, text, schema s
 			if f := sqlcheck.Check(rule, tokens, dialect); f != nil {
 				rec.Error = fmt.Sprintf("[%s] %s", f.Title, f.Content)
 				rec.Status, rec.Level = g.status, g.level
+				rec.RuleID = rule.Key
 				return rec
 			}
 		}

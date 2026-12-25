@@ -21,7 +21,7 @@ import (
 	autoTask2 "Yearning-go/src/handler/manage/autoTask"
 	db2 "Yearning-go/src/handler/manage/db"
 	"Yearning-go/src/handler/manage/flow"
-	group2 "Yearning-go/src/handler/manage/group"
+
 	roles2 "Yearning-go/src/handler/manage/roles"
 	"Yearning-go/src/handler/manage/settings"
 	user2 "Yearning-go/src/handler/manage/user"
@@ -41,27 +41,11 @@ import (
 func SuperManageGroup() yee.HandlerFunc {
 	return func(c yee.Context) (err error) {
 		role := new(factory.Token).JwtParse(c)
-		if permission.IsSuperUser(role.Username) || focalPoint(c) {
+		if permission.IsSuperUser(role.Username) {
 			return
 		}
 		return c.ServerError(http.StatusForbidden, "非法越权操作！")
 	}
-}
-
-func focalPoint(c yee.Context) bool {
-	// 必须按路径精确比对：使用 strings.Contains 会被查询串注入绕过
-	// （例如 /api/v2/manage/setting?x=/api/v2/manage/group）
-	path := c.Request().URL.Path
-	method := c.Request().Method
-
-	if path == "/api/v2/manage/flow" && method == http.MethodPut {
-		return true
-	}
-
-	if path == "/api/v2/manage/group" && method == http.MethodGet {
-		return true
-	}
-	return false
 }
 
 func SuperRecorderGroup() yee.HandlerFunc {
@@ -91,20 +75,25 @@ func SuperRecorderGroup() yee.HandlerFunc {
 }
 
 func AddRouter(e *yee.Core) {
-	e.POST("/login", login.UserGeneralLogin)
-	e.POST("/register", login.UserRegister)
 	e.GET("/fetch", login.UserReqSwitch)
 	e.GET("/lang", login.SystemLang)
-	e.GET("/oidc/_token-login", login.OidcLogin)
-	e.GET("/oidc/state", login.OidcState)
-	e.POST("/oidc/session", login.OidcSession)
 	e.GET("/sso/state", login.SSOState)
-	if model.C.SSO.Enable {
+	if model.C.LocalAdmin.Enable {
+		e.POST("/sso/local/login", login.LocalLogin)
+		e.POST("/sso/local/logout", login.LocalLogout)
+	}
+	if model.EnterpriseEnabled() {
 		e.GET("/sso/login", login.SSOLogin)
 		e.GET("/sso/callback", login.SSOCallback)
 		e.POST("/sso/session", login.SSOSession)
 		e.POST("/sso/logout", login.SSOLogout)
-		e.POST("/sso/backchannel-logout", login.SSOBackchannel)
+		if model.C.OIDC.Enable {
+			e.POST("/sso/oidc-backchannel-logout", login.OIDCBackchannel)
+			e.GET("/sso/end-session", login.OIDCEndSession)
+			e.GET("/sso/signed-out", login.OIDCSignedOut)
+		} else {
+			e.POST("/sso/backchannel-logout", login.SSOBackchannel)
+		}
 	}
 	// 探针与指标：JWT 之外（探针/Prometheus 不带用户令牌），仅暴露状态与聚合计数
 	apis.RegisterProbeRoutes(e)
@@ -112,7 +101,18 @@ func AddRouter(e *yee.Core) {
 	// JwtSigningKey()，否则登录签发的 token 会被判 signature is invalid，导致所有 /api/v2 请求 401。
 	// 认证中间件是本仓自有实现(factory.JwtMiddleware):yee 内置版锁定 golang-jwt v3,
 	// 是 v3 无法退役的唯一原因;本版语义与 yee 版逐条对齐,统一走 jwt/v5。
-	r := e.Group("/api/v2", factory.JwtMiddleware(model.JwtSigningKey()))
+	MountBusinessAPI(e, factory.JwtMiddleware(model.JwtSigningKey()))
+}
+
+// MountBusinessAPI requires an authentication middleware. Production supplies paired session validation.
+func MountBusinessAPI(e *yee.Core, authenticate yee.HandlerFunc) {
+	if authenticate == nil {
+		panic("authentication middleware is required")
+	}
+	r := e.Group("/api/v2", authenticate)
+	if model.C.LocalAdmin.Enable {
+		r.POST("/local-admin/password", login.ChangeLocalPassword)
+	}
 	r.POST("/chat", assistant.LegacyUnavailable)
 	assistant.Register(e)
 	r.Restful("/common/:tp", personal.PersonalRestFulAPis())
@@ -132,21 +132,22 @@ func AddRouter(e *yee.Core) {
 	re.GET("/archive", record.ArchiveOrderList)
 	re.GET("/archive_detail", record.ArchiveOrderDetail)
 
+	r.GET("/access", user2.MyAccess)
+	r.GET("/access/audit", user2.AuditSummary)
 	manager := r.Group("/manage", SuperManageGroup())
+	manager.GET("/bindings", user2.RoleSettings)
+	manager.POST("/bindings", user2.UpdateRoleSettings)
 	manager.POST("/board/post", manage.GeneralPostBoard)
 
 	db := manager.Group("/db")
 	db.Restful("", db2.ManageDbApi())
 
-	account := manager.Group("/user")
-	account.Restful("", user2.SuperUserApi())
+	manager.PUT("/members", user2.ListMembers)
+	manager.GET("/members/principals", user2.Principals)
+	manager.GET("/members/events", user2.RoleEvents)
 
 	tpl := manager.Group("/tpl")
 	tpl.Restful("", flow.TplRestApis())
-
-	group := manager.Group("/policy")
-	group.Restful("", group2.GroupsApis())
-	group.GET("/source", group2.SuperGetRuseSource)
 
 	setting := manager.Group("/setting")
 	setting.Restful("", settings.SettingsApis())

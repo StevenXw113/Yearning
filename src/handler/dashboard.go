@@ -49,7 +49,7 @@ const bannerWindowDays = 30
 func DashBanner(c yee.Context) (err error) {
 	var b bannerCount
 	user := new(factory.Token).JwtParse(c)
-	model.DB().Model(model.CoreAccount{}).Count(&b.User)
+	model.DB().Model(model.CoreMember{}).Count(&b.User)
 	model.DB().Model(model.CoreDataSource{}).Count(&b.Source)
 	model.DB().Model(model.CoreTotalTickets{}).Order("date desc ").Limit(7).Find(&b.TotalOrder)
 	// 总数保持全量：COUNT 走二级索引，不读 longtext，成本可接受

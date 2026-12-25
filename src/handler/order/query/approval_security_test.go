@@ -1,6 +1,7 @@
 package query
 
 import (
+	"Yearning-go/internal/handlertest"
 	"context"
 	"database/sql"
 	"errors"
@@ -41,11 +42,15 @@ func (s *approvalStore) ExecContext(_ context.Context, query string, args ...any
 	if s.err != nil {
 		return nil, s.err
 	}
-	if !strings.Contains(query, "work_id = ? AND status = ? AND assigned = ?") || len(args) < 4 {
-		return nil, errors.New("missing authorization predicates")
+	if !strings.Contains(query, "username <> ?") || len(args) < 4 {
+		return nil, errors.New("missing self-review guard")
 	}
 	n := len(args)
-	if args[n-3] != "target" || args[n-2] != 1 || args[n-1] != "reviewer" || s.status != 1 {
+	owner := "requester"
+	if args[n-2] == "own" {
+		owner = "admin"
+	}
+	if args[n-3] != "admin" || args[n-3] == owner || args[n-2] != "target" && args[n-2] != "own" || args[n-1] != 1 || s.status != 1 || !strings.Contains(query, "`assigned`=?") {
 		return approvalResult(0), nil
 	}
 	for i, arg := range args[:n-3] {
@@ -66,6 +71,18 @@ func approvalTestDB(t *testing.T, store gorm.ConnPool) {
 	t.Helper()
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: store, SkipInitializeWithVersion: true}), &gorm.Config{DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
+		if roles, ok := tx.Statement.Dest.(*[]model.CoreMemberRole); ok {
+			*roles = []model.CoreMemberRole{{Role: "system_admin"}}
+			tx.RowsAffected = 1
+		}
+		if ac, ok := tx.Statement.Dest.(*model.CoreMember); ok {
+			*ac = model.CoreMember{ID: 1, Username: "admin"}
+			tx.RowsAffected = 1
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	old := model.DB()
@@ -107,7 +124,7 @@ func TestQueryCleanupStaysWithinCurrentUser(t *testing.T) {
 			t.Fatal(err)
 		}
 		app := yee.New()
-		app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
+		app.Use(handlertest.Claims)
 		app.DELETE("/cleanup", QueryDeleteEmptyRecord)
 		for i := 0; i < 3; i++ {
 			req := httptest.NewRequest(http.MethodDelete, "/cleanup?username=bob", nil)
@@ -131,14 +148,14 @@ func TestQueryApprovalRejectsInvalidAndRepeatedTransitions(t *testing.T) {
 		dbErr            error
 	}{
 		{"other reviewer", "target", "intruder", 1, 2, nil},
-		{"unknown order", "missing", "reviewer", 1, 2, nil},
-		{"empty work id", "", "reviewer", 1, 2, nil},
-		{"sql payload work id", "target' OR 1=1 --", "reviewer", 1, 2, nil},
+		{"unknown order", "missing", "admin", 1, 2, nil},
+		{"empty work id", "", "admin", 1, 2, nil},
+		{"sql payload work id", "target' OR 1=1 --", "admin", 1, 2, nil},
 		{"empty user", "target", "", 1, 2, nil},
-		{"ended order", "target", "reviewer", 3, 2, nil},
-		{"rejected order", "target", "reviewer", 4, 2, nil},
-		{"invalid target", "target", "reviewer", 1, 3, nil},
-		{"database error", "target", "reviewer", 1, 2, errors.New("unavailable")},
+		{"ended order", "target", "admin", 3, 2, nil},
+		{"rejected order", "target", "admin", 4, 2, nil},
+		{"invalid target", "target", "admin", 1, 3, nil},
+		{"database error", "target", "admin", 1, 2, errors.New("unavailable")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &approvalStore{status: tc.initial, err: tc.dbErr}
@@ -154,12 +171,20 @@ func TestQueryApprovalRejectsInvalidAndRepeatedTransitions(t *testing.T) {
 	for _, status := range []int{2, 4} {
 		s := &approvalStore{status: 1}
 		approvalTestDB(t, s)
-		if !updateQueryApproval("target", "reviewer", status) {
+		if !updateQueryApproval("target", "admin", status) {
 			t.Fatal("valid transition rejected")
 		}
-		if updateQueryApproval("target", "reviewer", status) {
+		if updateQueryApproval("target", "admin", status) {
 			t.Fatal("duplicate transition succeeded")
 		}
+	}
+}
+
+func TestSuperUserQueryReviewRequiresIndependentDecision(t *testing.T) {
+	s := &approvalStore{status: 1}
+	approvalTestDB(t, s)
+	if updateQueryApproval("own", "admin", 2) || !updateQueryApproval("target", "admin", 2) || s.status != 2 || updateQueryApproval("target", "admin", 4) {
+		t.Fatal("invalid administrator review transition")
 	}
 }
 
@@ -174,7 +199,7 @@ func TestQueryApprovalConcurrentAgreeReject(t *testing.T) {
 		go func(status int) {
 			defer wg.Done()
 			<-start
-			if updateQueryApproval("target", "reviewer", status) {
+			if updateQueryApproval("target", "admin", status) {
 				successes.Add(1)
 			}
 		}(2 + 2*(i%2))

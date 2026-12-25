@@ -1,146 +1,164 @@
 <template>
-  <a-alert
-    v-if="loginError"
-    type="error"
-    show-icon
-    :message="loginError"
-    role="alert"
-    style="margin-bottom: 20px"
-  />
-  <a-form layout="vertical" :model="loginForm" @finish="submitLogin">
-    <a-form-item
-      :label="$t('user.username')"
-      name="username"
-      :rules="[
-        {
-          required: true,
-          whitespace: true,
-          message: $t('common.login.usernameRequired'),
-        },
-      ]"
-    >
-      <a-input
-        v-model:value="loginForm.username"
+  <div class="sso-login">
+    <p v-if="local">本地系统管理员登录，无需企业统一认证。</p>
+    <p v-else-if="provider">使用公司统一身份平台验证企业微信身份</p>
+    <a-alert v-if="loginError" type="error" :message="loginError" show-icon />
+    <form v-if="local" class="sso-login" @submit.prevent="localSignIn">
+      <div class="field">
+        <label for="local-user">管理员账号</label>
+        <a-input
+          id="local-user"
+          v-model:value="username"
+          size="large"
+          autocomplete="username"
+          :disabled="submitting"
+        />
+      </div>
+      <div class="field">
+        <label for="local-password">密码</label>
+        <a-input-password
+          id="local-password"
+          v-model:value="password"
+          size="large"
+          autocomplete="current-password"
+          placeholder="请输入管理员密码"
+          :disabled="submitting"
+        />
+      </div>
+      <a-button
+        html-type="submit"
+        type="primary"
         size="large"
-        autocomplete="username"
-        autocapitalize="none"
-        :spellcheck="false"
-      />
-    </a-form-item>
-    <a-form-item
-      :label="$t('user.password')"
-      name="password"
-      :rules="[
-        { required: true, message: $t('common.login.passwordRequired') },
-      ]"
-    >
-      <a-input-password
-        v-model:value="loginForm.password"
-        size="large"
-        autocomplete="current-password"
-      />
-    </a-form-item>
+        block
+        :disabled="!username.trim() || !password"
+        :loading="submitting"
+        >以本地管理员身份登录 <ArrowRightOutlined
+      /></a-button>
+    </form>
     <a-button
+      v-else-if="provider || loading"
       type="primary"
-      html-type="submit"
-      block
       size="large"
-      :loading="submitting"
-      class="login-submit"
-      >{{ $t('common.signin') }}<ArrowRightOutlined
-    /></a-button>
-    <template v-if="oidc || sso">
-      <a-divider plain>{{ $t('common.login.or') }}</a-divider>
-      <a-space direction="vertical" style="width: 100%">
-        <a-button
-          v-if="sso"
-          block
-          size="large"
-          :loading="ssoSubmitting === 'sso'"
-          :disabled="submitting"
-          @click="enterpriseSignIn('sso')"
-        >
-          {{ sso.displayName || $t('common.login.sso') }}
-        </a-button>
-        <a-button
-          v-if="oidc"
-          block
-          size="large"
-          :loading="ssoSubmitting === 'oidc'"
-          :disabled="submitting"
-          @click="enterpriseSignIn('oidc')"
-        >
-          {{
-            oidc.displayName ||
-            (sso ? $t('common.login.oidc') : $t('common.login.sso'))
-          }}
-        </a-button>
-      </a-space>
-    </template>
-  </a-form>
+      block
+      :loading="submitting || loading"
+      @click="signIn"
+    >
+      {{ provider?.displayName || '企业统一登录' }} <ArrowRightOutlined />
+    </a-button>
+    <a-button v-else block @click="loadProvider">重新检查登录服务</a-button>
+    <a-button
+      v-if="provider && localAdminEnabled"
+      type="link"
+      :disabled="submitting"
+      @click="switchMethod"
+      >{{ local ? '返回企业统一登录' : '本地管理员登录' }}</a-button
+    >
+  </div>
 </template>
 <script setup lang="ts">
-  import { reactive, ref, onMounted, onUnmounted } from 'vue';
+  import { ref, onMounted, onUnmounted } from 'vue';
   import { useI18n } from 'vue-i18n';
+  import type { LoginRespPayload } from '@/types';
   import {
-    signIn,
-    type LoginForm,
-    type LoginProvider,
     getLoginState,
     getLoginSession,
+    localAdminLogin,
   } from '@/apis/loginApi';
   import router from '@/router';
   import { useUserStore, useMenuStore } from '@/store';
   import { useRoute } from 'vue-router';
   import { ArrowRightOutlined } from '@ant-design/icons-vue';
-
-  const { t } = useI18n();
-  const loginError = ref('');
-  const submitting = ref(false);
-
-  const loginForm = reactive<LoginForm>({
-    username: '',
-    password: '',
-  });
-
-  const userStore = useUserStore();
-  const menuStore = useMenuStore();
-  const route = useRoute();
-
-  const ssoSubmitting = ref<LoginProvider | ''>('');
-  const sso = ref<{ displayName?: string }>();
-  const oidc = ref<{ displayName?: string; authUrl: string }>();
-
-  const fetchProvider = async (provider: LoginProvider) => {
+  const { t } = useI18n(),
+    route = useRoute(),
+    userStore = useUserStore(),
+    menuStore = useMenuStore();
+  const loginError = ref(''),
+    submitting = ref(false),
+    loading = ref(true),
+    localAdminEnabled = ref(false),
+    local = ref(false),
+    username = ref('local_admin'),
+    password = ref(''),
+    provider = ref<{ displayName?: string }>();
+  async function loadProvider() {
+    loading.value = true;
+    loginError.value = '';
     try {
-      const { data } = await getLoginState(provider);
-      if (data.code !== 1200 || !data.payload.enabled) return;
-      if (provider === 'sso') {
-        sso.value = data.payload;
-      } else if (data.payload.authUrl) {
-        oidc.value = data.payload;
-      }
+      const { data } = await getLoginState();
+      const state = data.code === 1200 ? data.payload : undefined;
+      provider.value = state?.enabled ? state : undefined;
+      localAdminEnabled.value = state?.localAdminEnabled === true;
+      local.value = localAdminEnabled.value && !provider.value;
+      if (!provider.value && !local.value)
+        loginError.value = '企业统一登录尚未启用，请联系平台管理员。';
     } catch {
       loginError.value = t('common.login.ssoUnavailable');
+    } finally {
+      loading.value = false;
     }
-  };
-
-  const restoreLogin = (event: PageTransitionEvent) => {
-    if (event.persisted) {
+  }
+  function switchMethod() {
+    local.value = !local.value;
+    password.value = '';
+    loginError.value = '';
+  }
+  async function finish(payload: LoginRespPayload & { returnTo?: string }) {
+    const { returnTo, ...account } = payload;
+    const target =
+      typeof returnTo === 'string' &&
+      /^\/(?![/\\])/.test(returnTo) &&
+      router.resolve(returnTo).matched.length
+        ? returnTo
+        : '/home';
+    userStore.USER_STORE(account);
+    menuStore.CHANGE_SELECTED([router.resolve(target).path]);
+    await router.replace(target);
+  }
+  async function localSignIn() {
+    if (
+      !local.value ||
+      submitting.value ||
+      !username.value.trim() ||
+      !password.value
+    )
+      return;
+    submitting.value = true;
+    loginError.value = '';
+    try {
+      const { data } = await localAdminLogin(
+        username.value.trim(),
+        password.value,
+      );
+      if (data.code !== 1200 || !data.payload?.token) throw new Error();
+      await finish({ ...data.payload, returnTo: route.query.returnTo });
+    } catch (error) {
+      loginError.value =
+        (error as { response?: { status: number } })?.response?.status === 429
+          ? '尝试次数过多，请一分钟后重试。'
+          : '登录失败，请检查管理员账号和密码。';
+    } finally {
+      password.value = '';
       submitting.value = false;
-      ssoSubmitting.value = '';
     }
-  };
-
-  onUnmounted(() => window.removeEventListener('pageshow', restoreLogin));
-
+  }
+  function signIn() {
+    if (!provider.value || submitting.value) return;
+    submitting.value = true;
+    const target =
+      typeof route.query.returnTo === 'string' ? route.query.returnTo : '/home';
+    window.location.assign(`/sso/login?returnTo=${encodeURIComponent(target)}`);
+  }
+  function restore(e: PageTransitionEvent) {
+    if (e.persisted) submitting.value = false;
+  }
+  onUnmounted(() => window.removeEventListener('pageshow', restore));
   onMounted(async () => {
-    window.addEventListener('pageshow', restoreLogin);
+    window.addEventListener('pageshow', restore);
     const query = route.query;
-    fetchProvider('oidc');
-    fetchProvider('sso');
-    if (query.oidcError || query.ssoError) {
-      const reason = String(query.oidcError || query.ssoError);
+    await loadProvider();
+    if (!provider.value) return;
+    if (query.ssoError) {
+      const reason = String(query.ssoError);
       const messages: Record<string, string> = {
         expired: 'common.login.ssoExpired',
         denied: 'common.login.ssoDenied',
@@ -150,89 +168,39 @@
       await router.replace({ path: '/login' });
       return;
     }
-    if (query.oidcLogin || query.ssoLogin) {
+    if (query.ssoLogin) {
       submitting.value = true;
-      const provider = query.ssoLogin ? 'sso' : 'oidc';
-      ssoSubmitting.value = provider;
+
       try {
         await router.replace({ path: '/login' });
-        const { data } = await getLoginSession(provider);
+        const { data } = await getLoginSession();
         if (data.code !== 1200 || !data.payload?.token) {
           loginError.value = t('common.login.ssoExpired');
           return;
         }
-        const { returnTo, ...account } = data.payload;
-        const target =
-          typeof returnTo === 'string' &&
-          /^\/(?![/\\])/.test(returnTo) &&
-          router.resolve(returnTo).matched.length
-            ? returnTo
-            : '/home';
-        userStore.USER_STORE(account);
-        menuStore.CHANGE_SELECTED([router.resolve(target).path]);
-        await router.replace(target);
+        await finish(data.payload);
       } catch {
         loginError.value = t('common.login.ssoFailed');
       } finally {
         submitting.value = false;
-        ssoSubmitting.value = '';
       }
     }
   });
-
-  const enterpriseSignIn = (provider: LoginProvider) => {
-    if (submitting.value) return;
-    const returnTo =
-      typeof route.query.returnTo === 'string' ? route.query.returnTo : '/home';
-    const url =
-      provider === 'sso'
-        ? `/sso/login?returnTo=${encodeURIComponent(returnTo)}`
-        : oidc.value?.authUrl;
-    if (!url) return;
-    ssoSubmitting.value = provider;
-    submitting.value = true;
-    window.location.href = url;
-  };
-
-  const submitLogin = async () => {
-    if (submitting.value) return;
-    submitting.value = true;
-    loginError.value = '';
-    try {
-      const { data } = await signIn(loginForm);
-      if (data.code !== 1200) {
-        loginError.value = data.text;
-        return;
-      }
-      userStore.USER_STORE(data.payload);
-      menuStore.CHANGE_SELECTED(['/home']);
-      router.replace('/home');
-    } catch {
-      loginError.value = t('common.login.networkError');
-    } finally {
-      submitting.value = false;
-    }
-  };
 </script>
-
 <style scoped>
-  .login-submit.ant-btn {
-    margin-top: 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
+  .sso-login {
+    display: grid;
+    gap: 18px;
   }
-  :deep(.ant-input-affix-wrapper),
-  :deep(.ant-btn-lg) {
-    min-height: 46px;
+  .field {
+    display: grid;
+    gap: 6px;
+    color: var(--ui-text);
+  }
+  .sso-login p {
+    margin: 0;
+    color: var(--ui-text-muted);
     font-size: 14px;
-  }
-  :deep(.ant-form-item) {
-    margin-bottom: 22px;
-  }
-  :deep(.ant-form-item-label > label) {
-    font-size: 13px;
-    font-weight: 500;
+    line-height: 1.6;
   }
 </style>

@@ -57,7 +57,11 @@ func platformHelp(user, message string) (turnResult, error) {
 	if a.admin && !permission.IsSuperUser(user) {
 		return turnResult{Answer: "该操作需要平台管理员处理。请联系管理员，并说明需要完成的平台配置；当前账号不会显示后台配置指南和入口。"}, nil
 	}
-	return turnResult{Answer: a.body, Citations: []citation{{Title: a.title, Path: a.path, Version: vars.Version}}}, nil
+	result := turnResult{Answer: a.body}
+	if a.path != "" {
+		result.Citations = []citation{{Title: a.title, Path: a.path, Version: vars.Version}}
+	}
+	return result, nil
 }
 
 func normalizeHelpText(s string) string {

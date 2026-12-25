@@ -89,7 +89,7 @@ func nativeTurn(ctx context.Context, c yee.Context, req *turnRequest, source *mo
 	if _, err := allowedSource(username(c), req.SourceID, req.Operation); err != nil {
 		return result, nil, err
 	}
-	if req.Operation != "select" && source.FlowID <= 0 {
+	if req.Operation != "select" && source.FlowID <= 0 && !model.TestChangeExempt(source) {
 		return result, nil, fail(6005)
 	}
 	if kind == "redis" {
@@ -128,7 +128,7 @@ func nativeTurn(ctx context.Context, c yee.Context, req *turnRequest, source *mo
 	if err != nil || final.anonymous != statement.anonymous {
 		return result, nil, fail(6004)
 	}
-	flow, err := flowDigest(source.FlowID)
+	flow, err := flowDigest(orderFlowID(source))
 	if err != nil {
 		return result, nil, err
 	}
@@ -149,7 +149,7 @@ func nativeTurn(ctx context.Context, c yee.Context, req *turnRequest, source *mo
 	for _, code := range risks {
 		result.Warnings = append(result.Warnings, reasonTexts[code])
 	}
-	return result, &draftSnapshot{SQL: final.text, SourceID: source.SourceId, Database: req.Database, Table: final.tables[0], FlowID: source.FlowID, FlowHMAC: flow, Operation: final.operation, MetadataHMAC: metadataDigest(meta), Dialect: kind}, nil
+	return result, &draftSnapshot{SQL: final.text, SourceID: source.SourceId, Database: req.Database, Table: final.tables[0], FlowID: orderFlowID(source), FlowHMAC: flow, Operation: final.operation, MetadataHMAC: metadataDigest(meta), Dialect: kind}, nil
 }
 
 func nativeMetadata(meta []tableMetadata) any {

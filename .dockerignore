@@ -30,3 +30,11 @@ data
 .idea
 .vscode
 .DS_Store
+
+# HTTPS runtime settings and private certificate material
+**/certs/
+**/web.toml
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12

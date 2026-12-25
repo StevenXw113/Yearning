@@ -1,6 +1,7 @@
 package db
 
 import (
+	"Yearning-go/internal/handlertest"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 	"engine/api"
 
@@ -26,10 +28,22 @@ import (
 // The GORM boundary stores rows in memory and rejects all actual SQL/network I/O.
 type sourceStore struct {
 	source    model.CoreDataSource
+	template  model.CoreWorkflowTpl
 	writes    int
 	failWrite bool
 	failRead  bool
 }
+
+type sourceTx struct {
+	*sourceStore
+	original model.CoreDataSource
+}
+
+func (s *sourceStore) BeginTx(context.Context, *sql.TxOptions) (gorm.ConnPool, error) {
+	return &sourceTx{s, s.source}, nil
+}
+func (s *sourceTx) Commit() error   { return nil }
+func (s *sourceTx) Rollback() error { s.source = s.original; return nil }
 
 func (*sourceStore) PrepareContext(context.Context, string) (*sql.Stmt, error) {
 	return nil, errors.New("unexpected SQL")
@@ -97,6 +111,17 @@ func sourceHarness(t *testing.T, source model.CoreDataSource) *sourceStore {
 	}
 	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
+		case *[]model.CoreMemberRole:
+			*dest = []model.CoreMemberRole{{Role: "system_admin"}}
+			tx.RowsAffected = 1
+		case *model.CoreMember:
+			*dest = model.CoreMember{ID: 1, Username: "admin"}
+			tx.RowsAffected = 1
+		case *model.CoreWorkflowTpl:
+			if _, ok := tx.Statement.Clauses["FOR"]; !ok {
+				t.Error("missing template lock")
+			}
+			*dest = s.template
 		case *model.CoreDataSource:
 			if s.failRead {
 				tx.AddError(errors.New("query failed"))
@@ -142,8 +167,6 @@ func sourceHarness(t *testing.T, source model.CoreDataSource) *sourceStore {
 				}
 			}
 			*dest = []model.CoreDataSource{row}
-		case *[]model.CoreRoleGroup:
-			*dest = nil
 		default:
 			t.Errorf("unexpected source query %T", dest)
 		}
@@ -186,7 +209,8 @@ func sourceRequestWithConnector(t *testing.T, method, body string, connect func(
 	oldLogger := model.DefaultLogger
 	model.DefaultLogger = yeelogger.DefaultLogger
 	t.Cleanup(func() { model.DefaultLogger = oldLogger })
-	e := yee.New()
+	app := yee.New()
+	e := app.Group("", handlertest.Claims)
 	if connect == nil {
 		e.POST("/source", ManageDBCreateOrEdit)
 	} else {
@@ -196,7 +220,12 @@ func sourceRequestWithConnector(t *testing.T, method, body string, connect func(
 	req := httptest.NewRequest(method, "/source", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
+	token, err := factory.JwtAuth(factory.Token{Username: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	app.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -227,6 +256,29 @@ func sourceBody(t *testing.T, action string, source model.CoreDataSource) string
 	}
 	return string(b)
 }
+func TestFlowBinding(t *testing.T) {
+	store := sourceHarness(t, model.CoreDataSource{})
+	single := "general-single"
+	for _, tc := range []struct {
+		tag                       string
+		dedicated, draft, allowed bool
+	}{
+		{"test", false, true, true}, {"stage", false, true, false}, {"stage", false, false, true},
+		{"stage", true, false, false}, {"prod", false, false, false}, {"prod", true, false, true},
+	} {
+		store.template = model.CoreWorkflowTpl{ID: 1, Production: tc.dedicated, Draft: tc.draft, Steps: model.JSON(`[{},{}]`)}
+		if !tc.dedicated {
+			store.template.Preset = &single
+		}
+		err := model.DB().Transaction(func(tx *gorm.DB) error {
+			return validateEnvironment(tx, &model.CoreDataSource{EnvironmentTag: tc.tag, FlowID: 1})
+		})
+		if (err == nil) != tc.allowed {
+			t.Errorf("binding %+v: %v", tc, err)
+		}
+	}
+}
+
 func TestSaveConnection(t *testing.T) {
 	for _, action := range []string{"create", "edit"} {
 		for _, tc := range []struct {
@@ -325,6 +377,7 @@ func TestRejectUnknownConnectionFields(t *testing.T) {
 	}
 }
 func TestConnectTestReceivesRedisMode(t *testing.T) {
+	sourceHarness(t, model.CoreDataSource{})
 	for _, mode := range []string{"standalone", "proxy", "cluster"} {
 		t.Run(mode, func(t *testing.T) {
 			config := redisConfig(mode)

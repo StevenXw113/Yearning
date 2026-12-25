@@ -140,6 +140,8 @@ type QueryTreeReader interface {
 }
 
 type ChangeValidator interface {
+	// classifyChange identifies a supported operation before checking its permission.
+	classifyChange(src *model.CoreDataSource, command string) (Change, error)
 	// ValidateChange 校验命令及 DDL/DML 权限边界；完整规则审核由公共提单流程调用引擎。
 	ValidateChange(src *model.CoreDataSource, command string, orderType int) error
 

@@ -71,8 +71,8 @@ func TestHBasePlatformLive(t *testing.T) {
 	if len(tables) != 0 {
 		t.Fatal("expected empty metadata database")
 	}
-	must(db.AutoMigrate(&model.CoreAccount{}, &model.CoreRules{}, &model.CoreRuleSetHistory{}, &model.CoreRoleGroup{}, &model.CoreGrained{}, &model.CoreDataSource{}, &model.CoreQueryOrder{}, &model.CoreQueryRecord{}))
-	oldDB, oldGeneral, oldOther := model.DB(), model.C.General, model.GloOther.Swap(&model.Other{Query: true, ExQueryTime: 10, Limit: 5})
+	must(db.AutoMigrate(&model.CoreMember{}, &model.CoreRules{}, &model.CoreRuleSetHistory{}, &model.CoreMemberRole{}, &model.CoreDataSource{}, &model.CoreQueryOrder{}, &model.CoreQueryRecord{}))
+	oldDB, oldGeneral, oldOther := model.DB(), model.C.General, model.GloOther.Swap(&model.Other{Query: true, Export: true, ExQueryTime: 10, Limit: 5})
 	defer func() { model.UseDB(oldDB); model.C.General = oldGeneral; model.GloOther.Store(oldOther) }()
 	model.UseDB(db)
 	model.C.General.SecretKey = "hbase-platform-local-fixture"
@@ -80,12 +80,13 @@ func TestHBasePlatformLive(t *testing.T) {
 	model.C.General.RpcToken = os.Getenv("YEARNING_HBASE_TEST_TOKEN")
 	i18n.MakeBuild(i18n.CN)
 	const reader = "pv010_reader"
+	must(db.Create(&model.CoreMember{Username: "admin"}).Error)
 	if permission.IsSuperUser(reader) {
 		t.Fatal("ordinary account required")
 	}
-	group := model.CoreRoleGroup{GroupId: "pv010_group", Permissions: model.JSON(`{}`)}
-	must(db.Create(&group).Error)
-	must(db.Create(&model.CoreGrained{Username: reader, Group: model.JSON(`["pv010_group"]`)}).Error)
+
+	ac := model.CoreMember{Username: reader, RoleVersion: 1}
+	must(db.Create(&ac).Error)
 	app := yee.New()
 	app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
 	app.GET("/query/:tp", apis.YearningQueryForGet)
@@ -115,7 +116,7 @@ func TestHBasePlatformLive(t *testing.T) {
 	// The normal UI omits a nil Definition.
 	post("/rules/add", "admin", map[string]any{"desc": policy.Desc, "dialect": policy.Dialect, "audit_role": policy.AuditRole})
 	must(db.First(&policy).Error)
-	source := model.CoreDataSource{Source: "PV010", DBType: model.DBTypeHBase, RuleId: int(policy.ID), Principal: "pv010_reviewer", IsQuery: 1, EnvironmentTag: "test", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: &api.HBaseConnectionConfig{Address: "127.0.0.1", Port: port, Namespace: "demo", ProbeTable: "events", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}}}
+	source := model.CoreDataSource{Source: "PV010", DBType: model.DBTypeHBase, RuleId: int(policy.ID), Principal: "admin", IsQuery: 1, EnvironmentTag: "production", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: &api.HBaseConnectionConfig{Address: "127.0.0.1", Port: port, Namespace: "demo", ProbeTable: "events", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}}}
 	if r := managedb.SuperCreateSource(&source); r.Code != 1200 {
 		t.Fatal(r.Text)
 	}
@@ -152,10 +153,11 @@ func TestHBasePlatformLive(t *testing.T) {
 		}
 		t.Log(stage)
 	}
-	grant := func(ids ...string) {
-		b, e := json.Marshal(model.PermissionList{QuerySource: ids})
-		must(e)
-		must(db.Model(&group).Update("permissions", model.JSON(b)).Error)
+	grant := func(enable bool) {
+		must(db.Where("member_id=?", ac.ID).Delete(&model.CoreMemberRole{}).Error)
+		if enable {
+			must(db.Create(&model.CoreMemberRole{MemberID: ac.ID, Role: permission.SystemAdmin}).Error)
+		}
 	}
 	apply := func(export int) model.CoreQueryOrder {
 		post("/query/post", reader, map[string]any{"source_id": source.SourceId, "export": export, "text": "fixture"})
@@ -169,11 +171,13 @@ func TestHBasePlatformLive(t *testing.T) {
 	approve := func(order model.CoreQueryOrder) {
 		post("/approve/agreed", source.Principal, map[string]string{"work_id": order.WorkId})
 	}
+	grant(true)
 	first := apply(0)
 	denied("approval pending")
 	approve(first)
-	denied("approved but no explicit grant")
-	grant(source.SourceId)
+	grant(false)
+	denied("approved but role revoked")
+	grant(true)
 	masked := func(export bool) {
 		t.Helper()
 		r := read(get)
@@ -191,9 +195,9 @@ func TestHBasePlatformLive(t *testing.T) {
 	if r := read(scan); !strings.Contains(r.Error, "HBaseForbidScan") || len(r.Results) != 0 {
 		t.Fatal("scan policy missing: " + r.Error)
 	}
-	grant()
+	grant(false)
 	denied("revoked on open socket")
-	grant(source.SourceId)
+	grant(true)
 	must(db.Model(&first).Update("approval_time", time.Now().Add(-time.Hour).Format("2006-01-02 15:04")).Error)
 	denied("approval expired")
 	must(db.First(&first).Error)

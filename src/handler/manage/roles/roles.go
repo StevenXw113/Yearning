@@ -5,6 +5,7 @@ import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,12 @@ func SuperFetchRoles(c yee.Context) (err error) {
 
 func SuperRolesList(c yee.Context) (err error) {
 	var rules []model.CoreRules
+	if !permission.IsSuperUser(new(factory.Token).JwtParse(c).Username) {
+		if err := model.DB().Select("id,`desc`,dialect,scope").Find(&rules).Error; err != nil {
+			return c.JSON(200, common.ERR_COMMON_MESSAGE(err))
+		}
+		return c.JSON(200, common.SuccessPayload(rules))
+	}
 	model.DB().Model(model.CoreRules{}).Find(&rules)
 	var rows []ruleSetRefRow
 	model.DB().Model(model.CoreDataSource{}).Where("rule_id <> 0").Select("rule_id, source").Scan(&rows)

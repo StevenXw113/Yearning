@@ -11,7 +11,6 @@ export const useUserStore = defineStore('user', {
       token: '',
       real_name: '',
       user: '',
-      is_record: 2,
       rule: '',
     },
   }),

@@ -1,13 +1,13 @@
 <template>
   <PageHeader :title="$t('menu.manage.source')" :back="false">
     <template #extra
-      ><a-button type="primary" @click="createOpen = true"
+      ><a-button v-if="access?.admin" type="primary" @click="createOpen = true"
         ><template #icon><PlusOutlined /></template>{{ $t('common.new')
         }}{{ $t('menu.manage.source') }}</a-button
       ></template
     >
   </PageHeader>
-  <DBTable ref="dbTable" />
+  <DBTable :access="access" ref="dbTable" />
   <a-drawer
     v-model:open="createOpen"
     :title="$t('common.new') + ' ' + $t('menu.manage.source')"
@@ -26,6 +26,8 @@
   import DBTable from './dbTable.vue';
   import { useCommonStore } from '@/store';
   import { queryIDCList } from '@/apis/source';
+  import { getAccess, type Access } from '@/apis/access';
+  const access = ref<Access>();
   const createOpen = ref(false);
   const dbTable = ref<InstanceType<typeof DBTable>>();
   const commonStore = useCommonStore();
@@ -34,6 +36,7 @@
     dbTable.value?.refresh();
   };
   onMounted(async () => {
+    access.value = (await getAccess()).data.payload;
     const [environments, principals] = await Promise.all([
       queryIDCList(),
       updateUserPrincipal(),

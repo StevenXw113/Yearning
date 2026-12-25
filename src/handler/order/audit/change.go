@@ -24,7 +24,7 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 	if source.DBType == model.DBTypeHBase && (order.Backup != 0 || order.TxMode != 0) {
 		return errors.New("HBase 变更不支持备份或 SQL 事务模式")
 	}
-	if err := dbengine.For(source.DBType).ValidateChange(source, order.SQL, order.Type); err != nil {
+	if err := dbengine.BindChange(order, source); err != nil {
 		return err
 	}
 	_, role, err := factory.CheckDataSourceRuleSet(source)
@@ -44,9 +44,10 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	rules := engine.AuditRoleToAPI(withTxMode(role, order.TxMode))
 	reply, err := client.Check(ctx, &api.CheckRequest{Actor: order.Username,
 		Sql: order.SQL, Schema: order.DataBase, Source: wire, Lang: model.C.General.Lang,
-		RuleSet: engine.AuditRoleToAPI(withTxMode(role, order.TxMode)), Mode: "write",
+		RuleSet: rules, Mode: "write",
 	})
 	if err != nil {
 		return err
@@ -80,18 +81,46 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 		// The reviewed JSON, not the browser's optional display field, names the target.
 		order.Table = table
 	}
-	return checkChangeText(ctx, order.SQL)
+	custom, hits, err := reviewChangeText(ctx, order.SQL, source)
+	if err != nil {
+		return err
+	}
+	if err := dbengine.AssessChange(order, source, rules, custom, reply.Records, hits); err != nil {
+		return err
+	}
+	if order.TestExempt && order.RequiresDBAApproval {
+		return dbengine.ErrTestApprovalOnly
+	}
+	if order.TestExempt && source.DBType == model.DBTypePostgreSQL {
+		// Bind the checked objects now, before the insert. No second engine round
+		// trip while holding database locks, even on a multi-source batch.
+		hash := api.PostgresReviewHash(reply.Records)
+		if hash == "" {
+			return errors.New("缺少 PostgreSQL 对象审核摘要")
+		}
+		reviewed := calls.OrderToAPI(order)
+		reviewed.WorkId, reviewed.Delay = "", "none"
+		now := time.Now().UTC()
+		order.PendingBinding = &api.ExecutionAuthorization{Digest: api.ApprovalDigest(reviewed, wire, rules), ApprovedBy: "system:test-policy", ApprovedAt: now, ExpiresAt: now.Add(24 * time.Hour), ObjectsHash: hash}
+	}
+	return nil
 }
 
 func checkChangeText(ctx context.Context, text string) error {
+	_, _, err := reviewChangeText(ctx, text, nil)
+	return err
+}
+
+func reviewChangeText(ctx context.Context, text string, source *model.CoreDataSource) ([]model.CoreCustomRule, []*api.Record, error) {
 	var customRules []model.CoreCustomRule
 	if err := model.DB().WithContext(ctx).Where("enabled = 1").Order("id").Find(&customRules).Error; err != nil {
-		return fmt.Errorf("读取自定义审核规则失败：%w", err)
+		return nil, nil, fmt.Errorf("读取自定义审核规则失败：%w", err)
 	}
-	for _, rec := range customrule.Hits(text, customRules) {
+	hits := customrule.Review(text, customRules, source)
+	for _, rec := range hits {
 		if rec.Level <= 1 {
-			return fmt.Errorf("变更审核未通过：%s", rec.Error)
+			return nil, nil, fmt.Errorf("变更审核未通过：%s", rec.Error)
 		}
 	}
-	return nil
+	return customRules, hits, nil
 }

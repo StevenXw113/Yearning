@@ -1,90 +1,104 @@
 package model
 
 import (
+	"crypto/sha256"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
 
+type OIDCConfig struct {
+	Enable                                                         bool
+	Issuer, ClientID, RedirectURI, DisplayName, AuthMethod, Scopes string
+	ClientSecret                                                   string `toml:"-" json:"-"`
+	AdminSubjects                                                  []string
+}
+
+func EnterpriseEnabled() bool { return C.SSO.Enable || C.OIDC.Enable }
+func EnterpriseCallback() string {
+	if C.OIDC.Enable {
+		return C.OIDC.RedirectURI
+	}
+	return C.SSO.RedirectURI
+}
+func (c OIDCConfig) SignedOutURI() string {
+	return strings.TrimSuffix(c.RedirectURI, "/sso/callback") + "/sso/signed-out"
+}
+func OIDCSubject(sub string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("oidc\x00"+C.OIDC.Issuer+"\x00"+sub)))
+}
 func configureOIDC() error {
-	for name, target := range map[string]*string{
-		"OIDC_ISSUER":        &C.Oidc.Issuer,
-		"OIDC_DISPLAY_NAME":  &C.Oidc.DisplayName,
-		"OIDC_CLIENT_ID":     &C.Oidc.ClientId,
-		"OIDC_CLIENT_SECRET": &C.Oidc.ClientSecret,
-		"OIDC_REDIRECT_URL":  &C.Oidc.RedirectUrL,
-		"OIDC_SCOPE":         &C.Oidc.Scope,
-		"OIDC_AUTH_URL":      &C.Oidc.AuthUrl,
-		"OIDC_TOKEN_URL":     &C.Oidc.TokenUrl,
-		"OIDC_USER_URL":      &C.Oidc.UserUrl,
-		"OIDC_USERNAME_KEY":  &C.Oidc.UserNameKey,
-		"OIDC_REALNAME_KEY":  &C.Oidc.RealNameKey,
-		"OIDC_EMAIL_KEY":     &C.Oidc.EmailKey,
-	} {
-		if value, ok := os.LookupEnv(name); ok {
-			*target = strings.TrimSpace(value)
+	c := &C.OIDC
+	if raw := os.Getenv("OIDC_ENABLE"); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("invalid OIDC_ENABLE")
 		}
+		c.Enable = b
 	}
-	for name, target := range map[string]*bool{
-		"OIDC_ENABLE":              &C.Oidc.Enable,
-		"OIDC_DISABLE_AUTO_CREATE": &C.Oidc.DisableAutoCreate,
-	} {
-		if value, ok := os.LookupEnv(name); ok {
-			parsed, err := strconv.ParseBool(strings.TrimSpace(value))
-			if err != nil {
-				return fmt.Errorf("%s must be a boolean", name)
-			}
-			*target = parsed
-		}
-	}
-	if C.Oidc.Scope == "" {
-		C.Oidc.Scope = "openid profile email"
-	}
-	if C.Oidc.UserNameKey == "" {
-		C.Oidc.UserNameKey = "preferred_username"
-	}
-	if C.Oidc.RealNameKey == "" {
-		C.Oidc.RealNameKey = "name"
-	}
-	if C.Oidc.EmailKey == "" {
-		C.Oidc.EmailKey = "email"
-	}
-	if !C.Oidc.Enable {
+	if !c.Enable {
 		return nil
 	}
-	if C.Oidc.ClientId == "" || C.Oidc.ClientSecret == "" {
-		return fmt.Errorf("OIDC requires ClientId and ClientSecret")
+	if C.SSO.Enable {
+		return fmt.Errorf("choose OIDC_ENABLE or SSO_ENABLE, not both")
 	}
-	for name, value := range map[string]string{
-		"Issuer": C.Oidc.Issuer, "RedirectUrL": C.Oidc.RedirectUrL,
-		"AuthUrl": C.Oidc.AuthUrl, "TokenUrl": C.Oidc.TokenUrl, "UserUrl": C.Oidc.UserUrl,
-	} {
-		if value == "" && name != "Issuer" && name != "RedirectUrL" {
-			continue
+	for key, dst := range map[string]*string{"OIDC_ISSUER": &c.Issuer, "OIDC_CLIENT_ID": &c.ClientID, "OIDC_REDIRECT_URI": &c.RedirectURI, "OIDC_DISPLAY_NAME": &c.DisplayName, "OIDC_AUTH_METHOD": &c.AuthMethod, "OIDC_SCOPES": &c.Scopes} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			*dst = value
 		}
-		if err := ValidateOIDCURL(name, value); err != nil {
-			return err
+	}
+	c.ClientSecret = os.Getenv("OIDC_CLIENT_SECRET")
+	if strings.TrimSpace(c.ClientSecret) == "" || strings.TrimSpace(c.ClientID) == "" {
+		return fmt.Errorf("OIDC requires ClientID and OIDC_CLIENT_SECRET")
+	}
+	if c.DisplayName == "" {
+		c.DisplayName = "企业统一登录"
+	}
+	if c.AuthMethod == "" {
+		c.AuthMethod = "client_secret_basic"
+	}
+	if c.AuthMethod != "client_secret_basic" && c.AuthMethod != "client_secret_post" {
+		return fmt.Errorf("invalid OIDC AuthMethod")
+	}
+	if c.Scopes == "" {
+		c.Scopes = "openid profile email"
+	}
+	scopes := strings.Fields(c.Scopes)
+	if !slices.Contains(scopes, "openid") {
+		return fmt.Errorf("OIDC requires openid scope")
+	}
+	for i, s := range scopes {
+		if !slices.Contains([]string{"openid", "profile", "email"}, s) || slices.Contains(scopes[:i], s) {
+			return fmt.Errorf("unsupported or duplicate OIDC scope")
+		}
+	}
+	for label, raw := range map[string]string{"Issuer": c.Issuer, "RedirectURI": c.RedirectURI} {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#") || (label == "Issuer" && strings.Contains(raw, "/.well-known/")) || (label == "RedirectURI" && u.EscapedPath() != "/sso/callback") {
+			return fmt.Errorf("invalid OIDC %s: require HTTPS issuer and exact /sso/callback", label)
+		}
+	}
+	if raw := os.Getenv("OIDC_ADMIN_SUBJECTS"); raw != "" {
+		c.AdminSubjects = strings.Split(raw, ",")
+	}
+	for _, sub := range c.AdminSubjects {
+		if !ValidOIDCSubject(sub) {
+			return fmt.Errorf("invalid OIDC administrator subject")
 		}
 	}
 	return nil
 }
-
-// ValidateOIDCURL checks both configured and discovered OIDC endpoints.
-func ValidateOIDCURL(name, value string) error {
-	u, err := url.Parse(value)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return fmt.Errorf("OIDC %s must be an absolute URL without credentials or fragment", name)
+func ValidOIDCSubject(sub string) bool {
+	if len(sub) == 0 || len(sub) > 255 {
+		return false
 	}
-	ip := net.ParseIP(u.Hostname())
-	loopback := u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
-	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
-		return fmt.Errorf("OIDC %s requires HTTPS (HTTP is allowed for loopback development)", name)
+	for _, r := range sub {
+		if r < 33 || r > 126 {
+			return false
+		}
 	}
-	if (name == "Issuer" || name == "RedirectUrL") && u.RawQuery != "" {
-		return fmt.Errorf("OIDC %s must not contain a query string", name)
-	}
-	return nil
+	return true
 }

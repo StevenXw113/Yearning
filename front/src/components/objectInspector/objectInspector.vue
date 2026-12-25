@@ -32,6 +32,7 @@
       <a-select
         v-else
         v-model:value="selected"
+        @select="collapsed = false"
         class="object-selector"
         show-search
         allow-clear
@@ -178,6 +179,7 @@
   import { queryTableList } from '@/apis/source';
 
   const props = defineProps<{
+    startCollapsed?: boolean;
     sourceId: string;
     database: string;
     engine?: EngineDescriptor;
@@ -193,7 +195,7 @@
   const loading = ref(false);
   const error = ref('');
   const detail = ref<ObjectDetail>();
-  const collapsed = ref(false);
+  const collapsed = ref(!!props.startCollapsed);
   const height = ref(280);
   const cache = new Map<string, ObjectDetail>();
   let controller: AbortController | undefined;
@@ -409,6 +411,9 @@
     },
     { immediate: true },
   );
+  watch(listError, (error) => {
+    if (error && props.startCollapsed) collapsed.value = false;
+  });
   watch([identity, collapsed], () => {
     load();
   });

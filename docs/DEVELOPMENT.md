@@ -1,26 +1,17 @@
 # Yearning 本地开发与测试
 
-主程序和引擎是两个独立的 Go 模块，需要分别启动。以下命令从仓库根目录执行。Go 版本见 [go.mod](../go.mod) 和 [engine/go.mod](../engine/go.mod)，Node.js、pnpm 和契约生成见[前端说明](../front/README.md)。
+主程序、Echo Web 和引擎是三个独立的 Go 模块，需要分别启动。以下命令从仓库根目录执行。Go 版本见 [go.mod](../go.mod) 和 [engine/go.mod](../engine/go.mod)，Node.js、pnpm 和契约生成见[前端说明](../front/README.md)。
 
 ## 准备配置和页面
 
 1. 首次开发将 [conf.toml.template](../conf.toml.template) 复制为 `conf.toml`，已有配置直接编辑。`[Mysql]` 指向已有的隔离 MySQL 元数据库（utf8mb4）。
 2. 用 `openssl rand -base64 32` 生成 `[General].SecretKey`，也可用 `SECRET_KEY` 覆盖。该密钥用于 JWT 签名和数据源口令加密，妥善备份，不要提交。
 3. `RpcAddr` 与引擎监听地址保持一致，示例为 `127.0.0.1:13307`。启用认证时，`RpcToken` 与引擎的 `ENGINE_AUTH_TOKEN` 必须相同。
-4. 编译主程序前准备 `src/service/dist/index.html`。需要完整界面时，按[前端构建说明](../front/README.md#常用命令)构建，将 `front/dist/` 的内容复制到干净的 `src/service/dist/`，再编译主程序。
-
-只开发 API 或使用 Vite 时，可用占位页。Linux/macOS 运行 `./scripts/prepare-embed.sh`；PowerShell 运行：
-
-```powershell
-New-Item -ItemType Directory -Force -Path src/service/dist | Out-Null
-if (!(Test-Path src/service/dist/index.html)) {
-    '<!doctype html><title>Yearning</title>' | Set-Content -Encoding UTF8 src/service/dist/index.html
-}
-```
+4. API 编译不依赖前端资源。按[前端构建说明](../front/README.md#常用命令)构建 `front/dist/`，交由独立 Echo Web 提供。
 
 ## 启动联调
 
-**仅首次使用空平台库**时运行 `go run . install -c conf.toml`，首次登录 `admin` / `Yearning_admin` 后立即改密。已有平台库先备份元数据和密钥，启动时由持锁主实例升级。迁移失败先核对日志和字段冲突，勿重复初始化。`migrate` 仅用于特定旧结构的破坏性修复。
+**仅首次使用空平台库**时运行 `go run . install -c conf.toml`，启动前必须配置[统一 SSO 与首批管理员](SSO_HTTP.md)或[常驻本地管理员](SSO_HTTP.md#常驻本地管理员)。已有平台库先备份元数据和密钥，启动时由持锁主实例升级。迁移失败先核对日志和字段冲突，勿重复初始化。`migrate` 仅用于特定旧结构的破坏性修复。
 
 在两个终端分别运行：
 
@@ -35,18 +26,31 @@ go run ./cmd/engine -addr 127.0.0.1:13307
 go run . run -c conf.toml -p 8000
 ```
 
-访问 `http://127.0.0.1:8000`。使用占位页时，在 `front/` 启动 `pnpm dev`，打开 Vite 提示的地址。修改配置后重启服务。其他命令见 `go run . --help` 和引擎目录下的 `go run ./cmd/engine -h`。
+后端只提供 API。开发预览在 `front/` 启动 `pnpm dev`；正式 HTTPS 行为用 `web/` 联调。原生部署可通过 `YEARNING_BIND_IP=127.0.0.1` 约束 API 监听地址。
+
+### Windows 受管实例：HTTPS 分离部署
+
+先在 `front` 执行 `pnpm run build`，再从仓库根运行 `./scripts/deploy-local-dev.ps1`。常驻管理员的 `[LocalAdmin].Origin` 应设为 `https://127.0.0.1:8443`。准备好 `.runtime/local-dev/https/server.pem` 和 `server-key.pem`（开发证书需匹配 `127.0.0.1`，不要提交）。在独立终端运行：
+
+```powershell
+./scripts/run-local-web.ps1 -ValidateOnly
+./scripts/run-local-web.ps1
+# 另一终端验证 TLS 及页面
+./.runtime/local-dev/https/yearning-web.exe -config .runtime/local-dev/https/web.toml -check
+```
+
+入口为 `https://127.0.0.1:8443/front/`。脚本不修改系统信任库，不停止占用端口的进程。生产见 [Echo Web](DEPLOY_LINUX.md#6-echo-web)。
 
 | 现象 | 排查方法 |
 | --- | --- |
-| `no matching files found` 或页面空白 | 核对内嵌页面是否缺失或仍为占位页，重新编译主程序。 |
+| 页面空白 | 核对 `StaticDir` 和 `front/dist` 产物。 |
 | 主程序未就绪 | 检查密钥、平台库和实例锁。`/livez` 表示存活，`/readyz` 仅主实例就绪时返回 200。多副本见[单主多备](DEPLOY_K8S.md#51-可选单主多备自动接管)。 |
 | 引擎拒绝连接或认证失败 | 核对引擎 `/healthz`、`RpcAddr`、令牌及 TLS 配置。指标见[可观测性](OBSERVABILITY.md)。 |
 | 探活成功但审核或执行失败 | 从引擎检查目标地址、集群返回的节点地址和账号权限。容器内 `127.0.0.1` 指向自身。 |
 
 ## 构建与检查
 
-在根目录和 `engine/` **分别**运行以下命令。根模块的 `./...` 不包含引擎模块。
+在根目录、`web/` 和 `engine/` **分别**运行以下命令。根模块的 `./...` 不包含另外两个模块。
 
 ```sh
 go mod download
@@ -210,7 +214,7 @@ go run ./tools/shorten-source-id -meta-dsn "$ISOLATED_META_DSN"
 go run ./tools/renumber-orders -meta-dsn "$ISOLATED_META_DSN"
 ```
 
-- [数据源 ID 工具](../tools/shorten-source-id)：处理旧 UUID。核对工单、自动任务的 `source_id` 和权限组中的 DDL、DML、查询授权。新建数据源由 `factory.NextSourceId()` 分配短 ID。
+- [数据源 ID 工具](../tools/shorten-source-id)：处理旧 UUID。核对工单、自动任务的 `source_id`。新建数据源由 `factory.NextSourceId()` 分配短 ID。
 - [工单编号工具](../tools/renumber-orders)：处理旧随机编号。核对工单、批次、查询记录、回滚、流程、评论和外部链接。
 
 ## 工单编号规则

@@ -15,30 +15,34 @@ type PageList[T any] struct {
 }
 
 type Search struct {
-	Picker   []string `json:"picker"`
-	Valve    bool     `json:"valve"`
-	Text     string   `json:"text"`
-	Explain  string   `json:"explain"`
-	WorkId   string   `json:"work_id"`
-	Type     int      `json:"type"`
-	Status   int      `json:"status"`
-	IDC      string   `json:"idc"`
-	Source   string   `json:"source"`
-	Username string   `json:"username"`
-	Dept     string   `json:"dept"`
-	RealName string   `json:"real_name"`
-	Rule     string   `json:"rule"`
-	Email    string   `json:"email"`
-	IP       string   `json:"ip"`
-	IsQuery  int      `json:"is_query"`
+	RiskLevel    int      `json:"risk_level"`
+	ChangeEngine string   `json:"change_engine"`
+	Picker       []string `json:"picker"`
+	Valve        bool     `json:"valve"`
+	Text         string   `json:"text"`
+	Explain      string   `json:"explain"`
+	WorkId       string   `json:"work_id"`
+	Type         int      `json:"type"`
+	Status       int      `json:"status"`
+	IDC          string   `json:"idc"`
+	Source       string   `json:"source"`
+	Username     string   `json:"username"`
+	Dept         string   `json:"dept"`
+	RealName     string   `json:"real_name"`
+	Rule         string   `json:"rule"`
+	Email        string   `json:"email"`
+	IP           string   `json:"ip"`
+	IsQuery      int      `json:"is_query"`
 }
 
 type SQLTest struct {
-	SourceId string `json:"source_id"`
-	SQL      string `json:"sql"`
-	Database string `json:"data_base"`
-	Kind     int    `json:"kind"`
-	WorkId   string `json:"work_id"`
+	AutoDetect    bool   `json:"auto_detect"`
+	NeedsDBAInput bool   `json:"needs_dba_input"`
+	SourceId      string `json:"source_id"`
+	SQL           string `json:"sql"`
+	Database      string `json:"data_base"`
+	Kind          int    `json:"kind"`
+	WorkId        string `json:"work_id"`
 }
 
 type QueryOrder struct {

@@ -18,6 +18,10 @@ type credentials struct {
 }
 
 type Session struct {
+	oidc                *oidcProvider
+	idToken             string
+	lastActivity        time.Time
+	memberKey           string // guarded by registry lock
 	platformID, subject string
 	expires             time.Time  // guarded by registry lock
 	mu                  sync.Mutex // serializes refresh and check, never held by back-channel logout
@@ -34,6 +38,9 @@ var registry = struct {
 func (s *Session) Register() (string, error) {
 	registry.Lock()
 	defer registry.Unlock()
+	if s.oidc != nil && revokedSID(s.platformID, s.subject) {
+		return "", ErrInvalid
+	}
 	if len(registry.entries) >= 16384 {
 		return "", ErrUnavailable
 	}
@@ -64,6 +71,7 @@ func Activate(ctx context.Context, key string) error {
 	if s == nil {
 		return ErrInvalid
 	}
+
 	s.expires = time.Now().Add(Lifetime)
 	return nil
 }
@@ -79,7 +87,7 @@ func invalidate(platformID string) {
 }
 
 func Cleanup(ctx context.Context) {
-	if !model.C.SSO.Enable {
+	if !model.EnterpriseEnabled() {
 		return
 	}
 	ticker := time.NewTicker(time.Minute)
@@ -89,6 +97,8 @@ func Cleanup(ctx context.Context) {
 		case <-ctx.Done():
 			registry.Lock()
 			clear(registry.entries)
+			clear(revoked)
+			clear(logoutReplay)
 			registry.Unlock()
 			return
 		case now := <-ticker.C:
@@ -116,6 +126,9 @@ func (s *Session) ensureAccess(ctx context.Context) error {
 		return ErrInvalid
 	}
 	s.refresh = ""
+	if s.oidc != nil {
+		return s.refreshOIDC(ctx, old)
+	}
 	next, _, err := grant(ctx, "refresh", map[string]any{"grant_type": "refresh_token", "refresh_token": old})
 	if err != nil || next.platformID != s.platformID || next.subject != s.subject || next.refresh == old {
 		return ErrInvalid
@@ -125,6 +138,9 @@ func (s *Session) ensureAccess(ctx context.Context) error {
 }
 
 func Check(ctx context.Context, key string, activity bool) error {
+	return check(ctx, key, activity, false)
+}
+func check(ctx context.Context, key string, activity, force bool) error {
 	s := lookup(key)
 	if s == nil {
 		return ErrInvalid
@@ -137,20 +153,40 @@ func Check(ctx context.Context, key string, activity bool) error {
 	if ctx.Err() != nil {
 		return ErrUnavailable
 	}
+	if s.oidc != nil {
+		if time.Since(s.lastActivity) >= 30*time.Minute {
+			Discard(key)
+			return ErrInvalid
+		}
+		if activity {
+			s.lastActivity = time.Now()
+		}
+	}
 	// Coalesce bursts of page requests. Revocation is checked locally on every request.
-	if !activity && time.Since(s.checked) < 5*time.Second && time.Now().Before(s.accessUntil) {
+	if !force && !activity && time.Since(s.checked) < 5*time.Second && time.Now().Before(s.accessUntil) {
 		return nil
 	}
-	if err := s.ensureAccess(ctx); err != nil {
-		invalidate(s.platformID)
+	if s.oidc != nil && force {
+		// Queue dispatch only verifies an existing access token, never rotates it in the background.
+		if !time.Now().Before(s.accessUntil) {
+			return ErrInvalid
+		}
+	} else if err := s.ensureAccess(ctx); err != nil {
+		s.invalidate()
 		return err
 	}
-	params := accessParams(s.access)
-	params["activity"] = activity
 	var active bool
-	err := post(ctx, "session/check", params, &active)
+	var err error
+	if s.oidc != nil {
+		_, err = s.oidc.profile(ctx, s.access, s.subject)
+		active = err == nil
+	} else {
+		params := accessParams(s.access)
+		params["activity"] = activity
+		err = post(ctx, "session/check", params, &active)
+	}
 	if err == ErrInvalid || (err == nil && !active) {
-		invalidate(s.platformID)
+		s.invalidate()
 		return ErrInvalid
 	}
 	if err != nil {
@@ -181,4 +217,48 @@ func Logout(key string) error {
 	params := accessParams(s.access)
 	params["forgetDevice"] = false
 	return post(ctx, "session/logout", params, nil)
+}
+
+func Discard(key string) {
+	registry.Lock()
+	defer registry.Unlock()
+	delete(registry.entries, key)
+}
+
+// Check one live session without extending user activity. No directory API is assumed.
+func VerifySubject(ctx context.Context, subject string) error {
+	registry.Lock()
+	var keys []string
+	for k, s := range registry.entries {
+		if s.memberKey == subject {
+			keys = append(keys, k)
+		}
+	}
+	registry.Unlock()
+	for _, k := range keys {
+		if check(ctx, k, false, true) == nil {
+			return nil
+		}
+	}
+	return ErrInvalid
+}
+
+func BindMember(key, member string) bool {
+	registry.Lock()
+	defer registry.Unlock()
+	s := registry.entries[key]
+	if s == nil || member == "" {
+		return false
+	}
+	s.memberKey = member
+	return true
+}
+func RevokeMember(member string) {
+	registry.Lock()
+	defer registry.Unlock()
+	for key, s := range registry.entries {
+		if member != "" && s.memberKey == member {
+			delete(registry.entries, key)
+		}
+	}
 }

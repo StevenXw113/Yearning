@@ -2,6 +2,7 @@ name: yearning-app
 
 services:
   engine:
+    networks: [backend]
     build:
       context: ../engine
       dockerfile: Dockerfile
@@ -15,6 +16,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
 
   yearning:
+    networks: [frontend, backend]
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -40,6 +42,7 @@ services:
       start_period: 30s
 
   frontend:
+    networks: [frontend]
     build:
       context: ..
       dockerfile: docker/frontend.Dockerfile
@@ -48,10 +51,22 @@ services:
     depends_on:
       yearning:
         condition: service_healthy
+    environment:
+      WEB_PUBLIC_URL: "${WEB_PUBLIC_URL:?set the external HTTPS origin}"
     ports:
-      - "${FRONT_BIND_ADDR:-0.0.0.0}:${FRONT_PORT:-8000}:80"
+      - "${FRONT_BIND_ADDR:?set the internal IPv4 address}:${FRONT_PORT:-443}:8443"
+    volumes:
+      - ./certs:/app/certs:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 20s
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: ["CMD", "/app/yearning-web", "-check"]
       interval: 10s
       timeout: 5s
-      retries: 6
+      retries: 9
+
+networks:
+  frontend: {}
+  backend: {}

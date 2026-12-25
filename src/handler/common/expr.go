@@ -7,7 +7,7 @@ import (
 
 // QueryField 工单列表字段。id 用于把项目的子工单按创建顺序排列；
 // batch_id 供前端按项目（批次）聚合展示：先看项目，展开后逐条查看/审核。
-const QueryField = "queue_state,queue_reason,queue_actor,queue_after,queue_at,id, work_id, username, text, backup, date, real_name, `status`, `type`, `delay`, `source`,`id_c`,`data_base`,`table`,`execute_time`,source_id,assigned,current_step,relevant,`file`,batch_id,tx_mode,ddl_method,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision"
+const QueryField = "production_approver,approved_until,queue_state,queue_reason,queue_actor,queue_after,queue_at,id, work_id, username, text, backup, date, real_name, `status`, `type`, `delay`, `source`,`id_c`,`data_base`,`table`,`execute_time`,source_id,assigned,current_step,relevant,`file`,batch_id,tx_mode,ddl_method,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision,change_engine,change_category,change_operation,risk_level,test_exempt"
 
 func AccordingToWorkId(workId string) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
@@ -55,23 +55,16 @@ func AccordingToSource(source string) func(db *gorm.DB) *gorm.DB {
 func AccordingToAllOrderType(state int) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		switch state {
+		// List-only filters: keep legacy 0/1 links and permission types intact.
+		case 3:
+			return db.Where("change_category = ?", "ADMIN")
+		case 4:
+			return db.Where("`type` = 0 AND change_category <> ?", "ADMIN")
 		case 2:
 			return db
 		default:
 			return db.Where("`type` = ?", state)
 		}
-	}
-}
-
-// AccordingQueryToAssigned 把查询工单限定为「当前审批人」名下的。
-// isRecord 由调用方按当前账号校验，包含审计员和超级管理员。
-func AccordingQueryToAssigned(isRecord bool, username string) func(db *gorm.DB) *gorm.DB {
-
-	return func(db *gorm.DB) *gorm.DB {
-		if isRecord {
-			return db
-		}
-		return db.Where("`assigned` = ?", username)
 	}
 }
 
@@ -184,20 +177,5 @@ func AccordingToOrderDept(text string) func(db *gorm.DB) *gorm.DB {
 			return db
 		}
 		return db.Where("department LIKE ?", "%"+text+"%")
-	}
-}
-
-func AccordingToGroupSourceIsQuery(start, end int) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		return db.Where("is_query =? or is_query = ?", start, end)
-	}
-}
-
-func AccordingToGroupNameIsLike(text string) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if text == "" {
-			return db
-		}
-		return db.Where("`group` like ?", "%"+text+"%")
 	}
 }

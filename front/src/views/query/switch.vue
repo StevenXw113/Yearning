@@ -2,7 +2,7 @@
   <a-modal
     v-model:open="is_open"
     :title="$t('query.query.switch')"
-    @ok="saveHandle"
+    :footer="null"
   >
     <a-list
       item-layout="horizontal"
@@ -24,6 +24,7 @@
                     db_type: item.db_type,
                   },
                 }"
+                @click="is_open = false"
                 replace
               >
                 {{ item.source }}</router-link
@@ -40,22 +41,13 @@
   import { ISource, querySourceList } from '@/apis/source';
   import CommonMixins from '@/mixins/common';
   import { onMounted, ref } from 'vue';
-  import { onBeforeRouteUpdate } from 'vue-router';
 
   const { is_open, turnState } = CommonMixins();
 
   const source = ref([] as ISource[]);
 
-  const saveHandle = () => {
-    turnState();
-  };
-
-  onBeforeRouteUpdate(() => {
-    turnState();
-  });
-
   onMounted(async () => {
-    const { data } = await querySourceList('query');
+    const { data } = await querySourceList('query_access');
     source.value = data.payload as ISource[];
   });
 

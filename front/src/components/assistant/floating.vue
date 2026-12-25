@@ -1,64 +1,61 @@
 <template>
-  <template v-if="!isAssistantPage">
-    <a-tooltip
-      :title="open ? '收起数据库 AI 助手' : '数据库 AI 助手'"
-      placement="left"
+  <a-tooltip
+    :title="open ? '收起数据库 AI 助手' : '数据库 AI 助手'"
+    placement="left"
+  >
+    <button
+      ref="launcher"
+      class="assistant-launcher"
+      aria-label="打开或收起数据库 AI 助手"
+      aria-haspopup="dialog"
+      :aria-expanded="open"
+      @click="open ? close() : (open = true)"
     >
-      <button
-        ref="launcher"
-        class="assistant-launcher"
-        aria-label="打开或收起数据库 AI 助手"
-        aria-haspopup="dialog"
-        :aria-expanded="open"
-        @click="open ? close() : (open = true)"
-      >
-        <svg
-          data-icon="dots-02"
-          viewBox="0 0 24 24"
-          width="23"
-          height="23"
-          fill="currentColor"
-          aria-hidden="true"
-        >
-          <circle
-            v-for="point in dots"
-            :key="point.join(',')"
-            :cx="point[0]"
-            :cy="point[1]"
-            r="1.6"
-          />
-        </svg>
-      </button>
-    </a-tooltip>
-    <Teleport to="body"
-      ><section
-        v-if="open"
-        class="assistant-popover"
-        :class="{ expanded }"
-        role="dialog"
-        aria-label="数据库 AI 助手"
-        :aria-modal="false"
-        @keydown.esc.stop.prevent="close"
-        ><Assistant
-          compact
-          :expanded="expanded"
-          @close="close"
-          @resize="expanded = !expanded" /></section
-    ></Teleport>
-  </template>
+      <RobotOutlined aria-hidden="true" />
+    </button>
+  </a-tooltip>
+  <Teleport to="body"
+    ><section
+      v-if="open"
+      ref="dialog"
+      tabindex="-1"
+      class="assistant-popover"
+      :class="{ expanded }"
+      role="dialog"
+      aria-label="数据库 AI 助手"
+      :aria-modal="false"
+      @keydown.esc="onEscape"
+      ><Assistant
+        :expanded="expanded"
+        @close="close"
+        @resize="expanded = !expanded" /></section
+  ></Teleport>
 </template>
 <script setup lang="ts">
-  import { computed, nextTick, ref, watch } from 'vue';
+  import { nextTick, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
+  import { RobotOutlined } from '@ant-design/icons-vue';
   import Assistant from './assistant.vue';
   const open = ref(false),
     expanded = ref(false),
     launcher = ref<HTMLButtonElement>();
   const route = useRoute();
-  const isAssistantPage = computed(
-    () => route.path === '/assistant' || route.path.startsWith('/advisor'),
-  );
-  const dots = [5, 12, 19].flatMap((x) => [5, 12, 19].map((y) => [x, y]));
+  const dialog = ref<HTMLElement>();
+  watch(open, async (visible) => {
+    if (!visible) return;
+    await nextTick();
+    dialog.value?.focus({ preventScroll: true });
+  });
+  function onEscape(event: KeyboardEvent) {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      (event.target as Element)?.closest('.ant-select-open')
+    )
+      return;
+    event.stopPropagation();
+    close();
+  }
   function close() {
     open.value = false;
     expanded.value = false;
@@ -68,6 +65,7 @@
     () => route.path,
     () => {
       open.value = false;
+      expanded.value = false;
     },
   );
 </script>
@@ -83,8 +81,9 @@
     height: 46px;
     border: 1px solid var(--ui-border);
     border-radius: 14px;
+    font-size: 23px;
     background: var(--ui-surface);
-    color: var(--ui-text);
+    color: var(--ui-focus);
     box-shadow: 0 4px 18px rgb(16 36 62 / 14%);
     cursor: pointer;
     transition:
@@ -95,12 +94,15 @@
     background: var(--ui-accent-soft);
     transform: translateY(-2px);
   }
+  .assistant-popover:focus {
+    outline: none;
+  }
   .assistant-popover {
     position: fixed;
     right: 24px;
     bottom: max(84px, calc(env(safe-area-inset-bottom) + 76px));
     z-index: 900;
-    width: min(540px, calc(100vw - 32px));
+    width: min(560px, calc(100vw - 32px));
     height: min(720px, calc(100dvh - 112px));
     overflow: hidden;
     border: 1px solid var(--ui-border);
@@ -110,15 +112,24 @@
       0 14px 54px rgb(16 36 62 / 18%),
       0 2px 10px rgb(16 36 62 / 7%);
   }
-  @media (max-width: 767px) {
+  @media (max-width: 991px) {
     .assistant-launcher {
-      right: 16px;
-      bottom: max(16px, env(safe-area-inset-bottom));
+      top: 6px;
+      right: 12px;
+      bottom: auto;
+      width: 44px;
+      height: 44px;
+      border: 0;
+      box-shadow: none;
+      background: transparent;
     }
+  }
+  @media (max-width: 767px) {
     .assistant-popover {
-      right: 16px;
-      bottom: max(76px, calc(env(safe-area-inset-bottom) + 68px));
-      height: min(720px, calc(100dvh - 92px));
+      right: 8px;
+      width: calc(100vw - 16px);
+      bottom: max(8px, env(safe-area-inset-bottom));
+      height: calc(100dvh - 72px - env(safe-area-inset-bottom));
     }
   }
   .assistant-popover.expanded {

@@ -8,12 +8,10 @@ import (
 	"engine/api"
 	mongoe "engine/mongo"
 	"engine/mongoconn"
-	"engine/ruleset"
 )
 
 func checkMongoContext(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
-	def := ruleset.MongoDefinitionFromAPI(req.RuleSet)
-	ruleset.EnforceMongoDBAApprovalRules(&def)
+	def := mongoPolicy(req.Source, req.RuleSet)
 	engine := mongoe.New(nil)
 	input := mongoe.Input{
 		Command:  req.Sql,

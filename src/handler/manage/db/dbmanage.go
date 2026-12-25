@@ -19,7 +19,12 @@ import (
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
+	"encoding/json"
+	"errors"
 	"github.com/cookieY/yee"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"log/slog"
 	"net/http"
 )
 
@@ -39,35 +44,24 @@ func SuperFetchSource(c yee.Context) (err error) {
 }
 
 func SuperDeleteSource(c yee.Context) (err error) {
-	if !new(factory.Token).JwtParse(c).IsAdmin() {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
+	user := new(factory.Token).JwtParse(c).Username
+	var saved model.CoreDataSource
+	if err := model.DB().Where("source_id = ?", c.QueryParam("source_id")).Take(&saved).Error; err != nil || !canManageSource(user, &saved, &saved) {
+		return c.JSON(200, common.ERR_COMMON_TEXT_MESSAGE("没有该数据源的维护权限"))
 	}
-
-	var k []model.CoreRoleGroup
 
 	sourceId := c.QueryParam("source_id")
 
-	model.DB().Find(&k)
-
 	tx := model.DB().Begin()
-	if er := tx.Where("source_id =?", sourceId).Delete(&model.CoreDataSource{}).Error; er != nil {
+	if res := tx.Where("id = ? AND source_id = ? AND is_production = ? AND environment_tag = ?", saved.ID, sourceId, saved.IsProduction, saved.EnvironmentTag).Delete(&model.CoreDataSource{}); res.Error != nil || res.RowsAffected != 1 {
 		tx.Rollback()
-		c.Logger().Error(er.Error())
+		c.Logger().Error("数据源删除失败或状态已变化")
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
-	for i := range k {
-		b, err := factory.MultiArrayRemove(k[i].Permissions, []string{"ddl_source", "dml_source", "query_source"}, sourceId)
-		if err != nil {
-			return c.JSON(http.StatusOK, err)
-		}
-		if e := tx.Model(&model.CoreRoleGroup{}).Where("id =?", k[i].ID).Updates(model.CoreRoleGroup{Permissions: b}).Error; e != nil {
-			tx.Rollback()
-			c.Logger().Error(e.Error())
-		}
+	if err := tx.Commit().Error; err != nil {
+		return c.JSON(200, common.ERR_COMMON_MESSAGE(err))
 	}
-
-	tx.Commit()
-	permission.InvalidateAll()
+	slog.Info("datasource_changed", "actor", user, "action", "delete", "source_id", saved.SourceId, "production", model.ProtectedSource(&saved))
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_DATA_IS_DELETE)))
 }
 
@@ -84,14 +78,31 @@ func manageDBCreateOrEdit(c yee.Context, connect func(*model.CoreDataSource) err
 	if err := validateConnection(&u.DB); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(err.Error()))
 	}
+	user := new(factory.Token).JwtParse(c).Username
+	var saved *model.CoreDataSource
+	if u.Tp == "edit" || u.Tp == "test" && u.DB.SourceId != "" {
+		saved = &model.CoreDataSource{}
+		if u.DB.SourceId == "" || model.DB().Where("source_id = ?", u.DB.SourceId).Take(saved).Error != nil {
+			return c.JSON(200, common.ERR_COMMON_TEXT_MESSAGE("数据源不存在或已变化"))
+		}
+	}
+	if !canManageSource(user, saved, &u.DB) {
+		return c.JSON(200, common.ERR_COMMON_TEXT_MESSAGE("仅系统管理员可维护数据源"))
+	}
+	if err := validateTarget(saved, &u.DB, u); err != nil {
+		return c.JSON(200, common.ERR_COMMON_MESSAGE(err))
+	}
+	if model.ConflictingTestSource(&u.DB) {
+		return c.JSON(200, common.ERR_COMMON_TEXT_MESSAGE("test 标签与生产保护冲突"))
+	}
 	switch u.Tp {
 	case "edit":
-		resp := SuperEditSource(&u.DB, u.tls)
-		permission.InvalidateAll() // 数据源增删影响超管的全量权限列表（缓存）
+		resp := SuperEditSource(&u.DB, u.tls, saved)
+		logSourceChange(resp, user, "edit", &u.DB)
 		return c.JSON(http.StatusOK, resp)
 	case "create":
 		resp := SuperCreateSource(&u.DB)
-		permission.InvalidateAll()
+		logSourceChange(resp, user, "create", &u.DB)
 		return c.JSON(http.StatusOK, resp)
 	case "test":
 		if err := prepareConnectionTest(u); err != nil {
@@ -103,4 +114,50 @@ func manageDBCreateOrEdit(c yee.Context, connect func(*model.CoreDataSource) err
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.CONN_TEST_SUCCESS)))
 	}
 	return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
+}
+
+func logSourceChange(resp common.Resp, user, action string, s *model.CoreDataSource) {
+	if resp.Code == 1200 {
+		slog.Info("datasource_changed", "actor", user, "action", action, "source_id", s.SourceId, "production", model.ProtectedSource(s), "flow", s.FlowID, "purpose", s.IsQuery)
+	}
+}
+func canManageSource(user string, old, next *model.CoreDataSource) bool {
+	if user == "" || next == nil {
+		return false
+	}
+	return permission.IsSuperUser(user) && (old == nil || model.ProtectedSource(old) || !model.ProtectedSource(next))
+}
+
+// Lock the template until the binding commits, serializing edits and deletion.
+func validateEnvironment(tx *gorm.DB, s *model.CoreDataSource) error {
+	if model.ConflictingTestSource(s) {
+		return errors.New("test 标签与生产保护冲突")
+	}
+	if model.TestChangeExempt(s) || s.FlowID <= 0 && (!model.ProtectedSource(s) || s.IsQuery == 1) {
+		return nil
+	}
+	var tpl model.CoreWorkflowTpl
+	if s.FlowID <= 0 || tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id,steps,production,draft").Where("id = ?", s.FlowID).First(&tpl).Error != nil {
+		return errors.New("请选择有效的审批流程")
+	}
+	if tpl.Draft {
+		return errors.New("流程尚未配置处理人，请先完成流程配置")
+	}
+	if !model.ProtectedSource(s) {
+		if tpl.Production {
+			return errors.New("生产专用流程不能绑定非生产源")
+		}
+		return nil
+	}
+	if s.IsQuery == 1 {
+		return nil
+	}
+	if !tpl.Production {
+		return errors.New("生产变更请选择生产审批模板")
+	}
+	var steps []json.RawMessage
+	if json.Unmarshal(tpl.Steps, &steps) != nil || len(steps) != 2 {
+		return errors.New("生产源仅允许绑定提交和审批角色审批两步模板")
+	}
+	return nil
 }

@@ -9,7 +9,7 @@
       :ghost="false"
     >
       <template #extra>
-        <template v-if="order.status === 1">
+        <template v-if="order.status === 1 && order.username !== userStore.account.user">
           <a-button key="2" type="primary" danger ghost @click="queryReject">{{
             $t('order.reject')
           }}</a-button>
@@ -88,6 +88,7 @@
     queryRejectOrder,
   } from '@/apis/query';
   import { ref } from 'vue';
+  import { useUserStore } from '@/store';
   import { useI18n } from 'vue-i18n';
   import CommonMixins from '@/mixins/common';
   import { StateQueryUsage } from '@/lib';
@@ -105,6 +106,7 @@
     approval_time: string;
   }
 
+  const userStore = useUserStore();
   const { t } = useI18n();
 
   const { pagination, is_open } = CommonMixins();

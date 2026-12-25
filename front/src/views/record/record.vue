@@ -1,6 +1,6 @@
 <template>
   <PageHeader :title="title.title" />
-  <a-card>
+  <a-card class="record-view">
     <div id="app-container">
       <div id="g2-customize-tooltip"></div>
       <div id="g2-container"></div>
@@ -194,5 +194,23 @@
 
   #g2-customize-tooltip .tooltip-item-info .info-item .info-item-value {
     margin-left: 8px;
+  }
+</style>
+
+<style scoped>
+  .record-view :deep(.order-panel),
+  .record-view :deep(.query-requests) {
+    border: 0;
+    box-shadow: none;
+  }
+  .record-view :deep(.order-panel > .ant-card-body),
+  .record-view :deep(.query-requests > .ant-card-body) {
+    padding: 0;
+  }
+  .record-view :deep(.order-filters) {
+    padding: 0 0 16px;
+  }
+  .record-view :deep(.archive-list .ant-space-item) {
+    max-width: 100%;
   }
 </style>

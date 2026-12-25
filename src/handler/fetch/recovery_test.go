@@ -1,6 +1,7 @@
 package fetch_test
 
 import (
+	"Yearning-go/internal/handlertest"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,12 @@ func TestFetchOrderDetailRollSQLReturnsSQLAndRecoveryPlans(t *testing.T) {
 			if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
 				callbacks.BuildQuerySQL(tx)
 				switch dest := tx.Statement.Dest.(type) {
+				case *[]model.CoreMemberRole:
+					*dest = []model.CoreMemberRole{{Role: "system_admin"}}
+					tx.RowsAffected = 1
+				case *model.CoreMember:
+					*dest = model.CoreMember{ID: 1, Username: "admin"}
+					tx.RowsAffected = 1
 				case *model.CoreSqlOrder:
 					*dest = model.CoreSqlOrder{WorkId: workID, Username: "admin"}
 					tx.RowsAffected = 1
@@ -91,7 +98,7 @@ func TestFetchOrderDetailRollSQLReturnsSQLAndRecoveryPlans(t *testing.T) {
 				t.Fatal(err)
 			}
 			app := yee.New()
-			router.AddRouter(app)
+			router.MountBusinessAPI(app, handlertest.Claims)
 			req := httptest.NewRequest(http.MethodGet, "/api/v2/fetch/roll?work_id="+workID, nil)
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()

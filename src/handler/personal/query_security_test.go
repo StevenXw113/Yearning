@@ -1,6 +1,7 @@
 package personal
 
 import (
+	"Yearning-go/internal/handlertest"
 	"bytes"
 	"errors"
 	"fmt"
@@ -14,7 +15,7 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/metrics"
-	"Yearning-go/src/lib/permission"
+
 	"Yearning-go/src/model"
 	"github.com/cookieY/yee"
 	"gorm.io/driver/mysql"
@@ -33,7 +34,7 @@ func querySecurityDB(t *testing.T, query func(*gorm.DB)) {
 	}
 	old := model.DB()
 	model.UseDB(db)
-	t.Cleanup(func() { model.UseDB(old); permission.InvalidateAll() })
+	t.Cleanup(func() { model.UseDB(old) })
 }
 
 func TestAllQueryMetadataDenyWithoutSourcePermission(t *testing.T) {
@@ -44,13 +45,13 @@ func TestAllQueryMetadataDenyWithoutSourcePermission(t *testing.T) {
 	for _, kind := range []int{0, model.DBTypeDoris, model.DBTypePostgreSQL, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypeHBase} {
 		for _, tables := range []bool{false, true} {
 			t.Run(fmt.Sprintf("engine_%d%s", kind, map[bool]string{false: "/schema", true: "/tables"}[tables]), func(t *testing.T) {
-				permission.InvalidateAll()
+
 				querySecurityDB(t, func(tx *gorm.DB) {
 					switch dest := tx.Statement.Dest.(type) {
 					case *model.CoreDataSource:
 						*dest = model.CoreDataSource{SourceId: "private-source", DBType: kind}
-					case *model.CoreGrained:
-						*dest = model.CoreGrained{Group: model.JSON(`[]`)}
+					case *model.CoreMember:
+						dest.Username = "no-access"
 					default:
 						tx.AddError(errors.New("permission denied"))
 					}
@@ -61,7 +62,7 @@ func TestAllQueryMetadataDenyWithoutSourcePermission(t *testing.T) {
 					t.Fatal(err)
 				}
 				app := yee.New()
-				app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
+				app.Use(handlertest.Claims)
 				handler := FetchQueryDatabaseInfo
 				if tables {
 					handler = FetchQueryTableInfo
@@ -143,7 +144,7 @@ func TestQueryCommandCannotUseApprovalForAnotherSource(t *testing.T) {
 		}
 	})
 	for i := 0; i < 3; i++ {
-		if _, ok := permitSourceQueryOrder("alice", "old-open-websocket-source"); ok {
+		if _, ok := permitSourceQueryOrder("alice", &model.CoreDataSource{SourceId: "old-open-websocket-source"}); ok {
 			t.Fatal("old websocket accepted approval for another source")
 		}
 	}
@@ -153,32 +154,33 @@ func TestQueryCommandRechecksRevokedSourceGrant(t *testing.T) {
 	old := model.GloOther.Load()
 	t.Cleanup(func() { model.GloOther.Store(old) })
 	model.GloOther.Store(&model.Other{Query: true})
-	permission.InvalidateAll()
+
 	granted := true
 	querySecurityDB(t, func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
 		case *model.CoreQueryOrder:
 			*dest = model.CoreQueryOrder{Status: 2, SourceId: "target", ApprovalTime: time.Now().Format("2006-01-02 15:04")}
-		case *model.CoreGrained:
-			*dest = model.CoreGrained{Group: model.JSON(`["query-group"]`)}
-		case *model.CoreRoleGroup:
-			grants := `{"query_source":[]}`
+		case *model.CoreMember:
+			*dest = model.CoreMember{ID: 1, Username: "revoked-user", RoleVersion: 1}
+		case *[]model.CoreDataSource:
+			*dest = []model.CoreDataSource{{ID: 1, SourceId: "target", IsQuery: 1}}
+
+		case *[]model.CoreMemberRole:
 			if granted {
-				grants = `{"query_source":["target"]}`
+				*dest = []model.CoreMemberRole{{Role: "system_admin"}}
 			}
-			*dest = model.CoreRoleGroup{Permissions: model.JSON(grants)}
 		default:
 			tx.AddError(errors.New("unexpected query"))
 		}
 		tx.RowsAffected = 1
 	})
-	if _, ok := permitSourceQueryOrder("revoked-user", "target"); !ok {
+	if _, ok := permitSourceQueryOrder("revoked-user", &model.CoreDataSource{SourceId: "target"}); !ok {
 		t.Fatal("valid grant rejected")
 	}
 	granted = false
-	permission.InvalidateAll()
+
 	for i := 0; i < 3; i++ {
-		if _, ok := permitSourceQueryOrder("revoked-user", "target"); ok {
+		if _, ok := permitSourceQueryOrder("revoked-user", &model.CoreDataSource{SourceId: "target"}); ok {
 			t.Fatal("revoked grant still permits commands")
 		}
 	}
@@ -200,7 +202,7 @@ func TestQueryMetadataDatabaseFailureDoesNotConnect(t *testing.T) {
 	}
 	for _, handler := range []yee.HandlerFunc{FetchQueryDatabaseInfo, FetchQueryTableInfo} {
 		app := yee.New()
-		app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
+		app.Use(handlertest.Claims)
 		app.GET("/metadata", handler)
 		req := httptest.NewRequest(http.MethodGet, "/metadata?source_id=target&schema=private", nil)
 		req.Header.Set("Authorization", "Bearer "+token)

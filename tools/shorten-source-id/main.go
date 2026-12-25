@@ -5,7 +5,6 @@
 // 会一并改写所有引用它的地方：
 //
 //   - core_sql_orders / core_query_orders / core_auto_tasks 的 source_id
-//   - core_role_groups.permissions 里 ddl_source / dml_source / query_source 列表中的旧 ID
 //     （权限是按 source_id 授权的，漏改会让这些数据源对所有人变成「没有权限」）
 //
 // 默认只打印将要做的改动（预演），加 -apply 才真正写入：
@@ -17,7 +16,7 @@ package main
 import (
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
+
 	"flag"
 	"fmt"
 	"os"
@@ -39,9 +38,6 @@ var (
 
 // 引用 source_id 的业务表
 var refTables = []string{"core_sql_orders", "core_query_orders", "core_auto_tasks"}
-
-// permissionKeys 是权限 JSON 里按数据源授权的三个列表
-var permissionKeys = []string{"ddl_source", "dml_source", "query_source"}
 
 func genID(n int) string {
 	b := make([]byte, n)
@@ -126,32 +122,7 @@ func main() {
 			refs[t] = c
 			total += c
 		}
-		permRows := 0
-		var groups []struct {
-			id   int
-			name string
-			perm string
-		}
-		grows, err := db.Query("SELECT id, name, permissions FROM core_role_groups")
-		if err == nil {
-			for grows.Next() {
-				var g struct {
-					id   int
-					name string
-					perm string
-				}
-				if err := grows.Scan(&g.id, &g.name, &g.perm); err == nil {
-					if strings.Contains(g.perm, s.source) {
-						permRows++
-					}
-					groups = append(groups, g)
-				}
-			}
-			grows.Close()
-		}
-
-		fmt.Printf("数据源 %-12s %s -> %s（引用：工单 %d / 查询工单 %d / 自动任务 %d；权限组 %d 处）\n",
-			s.name, s.source, newID, refs["core_sql_orders"], refs["core_query_orders"], refs["core_auto_tasks"], permRows)
+		fmt.Printf("数据源 %-12s %s -> %s（引用：工单 %d / 查询工单 %d / 自动任务 %d）\n", s.name, s.source, newID, refs["core_sql_orders"], refs["core_query_orders"], refs["core_auto_tasks"])
 		changed++
 
 		if !*apply {
@@ -179,18 +150,6 @@ func main() {
 				}
 			}
 		}
-		if ok {
-			for _, g := range groups {
-				np, changedPerm := rewritePermission(g.perm, s.source, newID)
-				if !changedPerm {
-					continue
-				}
-				if _, err := tx.Exec("UPDATE core_role_groups SET permissions = ? WHERE id = ?", np, g.id); err != nil {
-					fail("更新权限组 "+g.name, err)
-					break
-				}
-			}
-		}
 		if !ok {
 			os.Exit(1)
 		}
@@ -210,37 +169,4 @@ func main() {
 		return
 	}
 	fmt.Printf("以上 %d 个数据源待收敛；确认无误后加 -apply 执行。\n", changed)
-}
-
-// rewritePermission 把权限 JSON 里 *_source 列表中的 oldID 换成 newID。
-func rewritePermission(perm, oldID, newID string) (string, bool) {
-	if perm == "" {
-		return perm, false
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(perm), &m); err != nil {
-		return perm, false
-	}
-	changed := false
-	for _, k := range permissionKeys {
-		list, ok := m[k].([]any)
-		if !ok {
-			continue
-		}
-		for i, v := range list {
-			if s, ok := v.(string); ok && s == oldID {
-				list[i] = newID
-				changed = true
-			}
-		}
-		m[k] = list
-	}
-	if !changed {
-		return perm, false
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return perm, false
-	}
-	return string(out), true
 }

@@ -3,7 +3,7 @@ package personal
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/factory"
+
 	"Yearning-go/src/model"
 	"github.com/cookieY/yee"
 	"github.com/golang-jwt/jwt/v5"
@@ -25,34 +25,6 @@ func PersonalFetchMyOrder(c yee.Context) (err error) {
 	})
 	return nil
 }
-func editPersonalUser(c yee.Context) (err error) {
-	// 创建一个新的 CoreAccount 结构体实例
-	userDetails := new(model.CoreAccount)
-
-	// 绑定请求数据到 CoreAccount 结构体
-	if err = c.Bind(userDetails); err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
-	}
-
-	// 准备更新的数据
-	updateFields := &model.CoreAccount{
-		Email:      userDetails.Email,
-		RealName:   userDetails.RealName,
-		Department: userDetails.Department,
-	}
-
-	// 如果密码不为空，则进行加密并更新
-	if userDetails.Password != "" {
-		updateFields.Password = factory.DjangoEncrypt(userDetails.Password, string(factory.GetRandom()))
-	}
-
-	// 更新数据库中的用户数据
-	model.DB().Model(&model.CoreAccount{}).Where("username = ?", new(factory.Token).JwtParse(c).Username).Updates(updateFields)
-
-	// 返回成功的消息
-	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.CUSTOM_PASSWORD_SUCCESS)))
-}
-
 func GET(c yee.Context) (err error) {
 	switch c.Params("tp") {
 	case "list":

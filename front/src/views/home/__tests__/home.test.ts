@@ -83,7 +83,7 @@ describe('homepage workspace', () => {
       '/server/order/audit/list',
       '/server/query/list',
       '/manager/db',
-      '/manager/user',
+      '/manager/members',
     ]);
     const links = wrapper.findAll('.personal-metrics a');
     expect(links.map((link) => link.attributes('href'))).toEqual([

@@ -258,6 +258,20 @@ describe('execution results', () => {
       wrapper.unmount();
     },
   );
+  it.each([1, 4, 5])(
+    'does not submit rollback SQL on db type %s',
+    async (dbType) => {
+      const wrapper = await showResults(
+        { sql: 'example', state: '已执行', affect_row: 1 },
+        dbType,
+        'audit',
+      );
+      expect(wrapper.text()).not.toContain(
+        i18n.global.t('order.profile.results.commit.rollback'),
+      );
+      wrapper.unmount();
+    },
+  );
   it('retains the existing MySQL rollback submission entry', async () => {
     const wrapper = await showResults(
       { sql: 'update example', state: '已执行', affect_row: 1 },

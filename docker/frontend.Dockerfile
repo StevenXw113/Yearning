@@ -1,4 +1,4 @@
-# Yearning 前端镜像：Vite 构建 + Nginx 托管
+# Yearning 前端镜像：Vite 构建 + Echo HTTPS
 # docker build -f docker/frontend.Dockerfile -t yearning-frontend:dev .   （上下文为仓库根目录）
 
 # ---------- 阶段一：构建前端 ----------
@@ -15,11 +15,18 @@ COPY front/ ./
 COPY engine/api/postgres_catalog.json /src/engine/api/postgres_catalog.json
 RUN pnpm build
 
-# ---------- 阶段二：Nginx 托管 ----------
-FROM nginx:1.27-alpine AS run
+FROM golang:1.27.4 AS web
+WORKDIR /src/web
+COPY web/go.mod web/go.sum ./
+RUN go mod download
+COPY web/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/yearning-web ./cmd/web
 
-COPY docker/nginx/frontend.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /src/front/dist /usr/share/nginx/html
-
-EXPOSE 80
-CMD ["nginx", "-g", "daemon off;"]
+FROM gcr.io/distroless/static-debian12:nonroot AS run
+WORKDIR /app
+COPY --from=web /out/yearning-web /app/yearning-web
+COPY web/web.toml.template /app/web.toml
+COPY --from=build /src/front/dist /app/dist
+USER 65532:65532
+EXPOSE 8443
+ENTRYPOINT ["/app/yearning-web"]

@@ -1,17 +1,24 @@
 export default {
-  'common.policy.dbaApproval': 'High-risk order approval',
   'db.list.failed': 'Unable to load data sources. Please try again.',
   'db.connection.failed':
     'Connection check failed. Check your network and try again.',
   'common.workspace.title': 'Workspace',
   'common.workspace.subtitle': 'Database changes & audit',
+  'common.boardLoadFailed': 'Could not load the announcement.',
+  'common.skip': 'Skip to content',
+  'common.findPage': 'Find a page',
+  'common.noPage': 'No matching pages',
+  'common.loadFailed': 'Could not load this list. Please try again.',
+  'common.retryLoad': 'Reload',
+  'common.aiSettings': 'AI settings',
+  'common.aiBudget': 'AI budget',
   'common.navigation': 'Main navigation',
   'common.navigation.toggle': 'Toggle navigation',
   'common.fullscreen': 'Toggle fullscreen',
   'common.reset': 'Reset',
   'common.refresh': 'Refresh',
   'common.moreFilters': 'More filters',
-  'common.batchOrder': 'Batch change request',
+  'common.batchOrder': 'New project request',
   'common.login.headline': 'Clarity and control for every database change.',
   'common.login.description':
     'Review SQL, approve changes and query your data in one shared workspace.',
@@ -26,8 +33,6 @@ export default {
   'common.login.welcome': 'Welcome back',
   'common.login.continue': 'Sign in to continue to your workspace.',
   'common.login.footer': 'Yearning · Database changes & audit',
-  'common.login.or': 'Or use your organization account',
-  'common.login.oidc': 'Sign in with OIDC',
   'common.login.ssoLogoutFailed':
     'Local sign-in cleared. Could not confirm sign-out from your organization.',
   'common.login.sso': 'Enterprise SSO sign-in',
@@ -39,8 +44,6 @@ export default {
     'Enterprise authentication is unavailable. Try again later or contact your administrator.',
   'common.login.ssoFailed':
     'Enterprise sign-in failed. Ask your administrator to check account access and authentication settings.',
-  'common.login.usernameRequired': 'Enter your username',
-  'common.login.passwordRequired': 'Enter your password',
   'common.login.networkError':
     'Unable to sign in. Check your connection and try again.',
   'common.home.welcome': 'Hello, {name}',
@@ -71,7 +74,6 @@ export default {
   'common.about': 'About Yearning',
   'common.signin': 'Sign In',
   'common.password': 'Password',
-  'common.policy': 'Policy',
   'common.action': 'Action',
   'common.rules': 'Audit Rule',
   'common.theme': 'Theme Change',
@@ -97,11 +99,9 @@ export default {
   'common.leave':
     'Are you sure to leave the current page? Unsaved data will be lost',
   'common.back': 'Back',
-  'common.enter': 'Enter',
   'common.hide': 'Hide',
   'common.visible': 'Visible',
   'common.copy': 'Copy',
-  'common.clip': 'Clipboard',
   'common.new': 'New',
   'common.success': 'Success',
   'common.export': 'Export',
@@ -204,9 +204,6 @@ export default {
     'Set audit rule conditions based on actual application scenarios',
   'common.flow.sub': 'Flow Management page',
   'common.db.sub': 'Data Source Management page',
-  'common.policy.sub': 'Policy Management page',
-
-  'common.policy.group': 'Policy',
 
   'common.stmt.title': 'welcome to Yearning',
   'common.theme.light': 'Light',

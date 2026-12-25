@@ -419,6 +419,9 @@ func validateAssignedLiteral(f dbengine.FieldInfo, expr ast.ExprNode) error {
 	if _, parameter := expr.(ast.ParamMarkerExpr); parameter {
 		return fail(6004)
 	}
+	if fn, ok := expr.(*ast.FuncCallExpr); ok && fn.Schema.O == "" && (fn.FnName.L == "now" || fn.FnName.L == "current_timestamp") {
+		return &assistantError{code: 6004, text: "写入值不支持 NOW() 或 CURRENT_TIMESTAMP。若必须使用执行时的时间，请保留原 SQL，改走人工审核工单。"}
+	}
 	literal, ok := expr.(ast.ValueExpr)
 	if !ok {
 		return fail(6004)

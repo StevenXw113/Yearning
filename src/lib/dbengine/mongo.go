@@ -67,20 +67,25 @@ func (mongoEngine) RoleToDefinition(role *api.AuditRole) (*ruleset.Definition, e
 	return &def, nil
 }
 
-// ValidateChange 提交硬保底：命令必须是合法 JSON 且通过 MongoDB 命令校验。
-func (mongoEngine) ValidateChange(_ *model.CoreDataSource, sql string, orderType int) error {
-	cmd, err := mongodb.ParseCommand(sql)
+func (mongoEngine) classifyChange(_ *model.CoreDataSource, text string) (Change, error) {
+	cmd, err := mongodb.ParseCommand(text)
 	if err != nil {
-		return errors.New("请填写 MongoDB 命令的 JSON，例如 {\"update\":\"users\",\"updates\":[...]}：" + err.Error())
+		return Change{}, errors.New("请填写 MongoDB 命令 JSON：" + err.Error())
 	}
 	kind, err := mongodb.Validate(cmd)
 	if err != nil {
-		return err
+		return Change{}, err
 	}
-	if kind != orderType {
-		return errors.New("MongoDB 命令与工单 DDL/DML 类型不一致，请按实际类型另建工单")
+	change := Change{Type: kind}
+	change.ChangeOperation = cmd[0].Key
+	if mongodb.IsAdmin(cmd) {
+		change.ChangeCategory = "ADMIN"
 	}
-	return nil
+	return change, nil
+}
+
+func (e mongoEngine) ValidateChange(src *model.CoreDataSource, text string, orderType int) error {
+	return validateChangeType(e, src, text, orderType)
 }
 
 // RequiresDBAApproval MongoDB 的高危命令需要 DBA 特批。

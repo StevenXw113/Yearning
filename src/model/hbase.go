@@ -23,8 +23,8 @@ func (s *CoreDataSource) ValidateHBase() error {
 		if s.IsQuery != 1 {
 			return errors.New("HBase 只读源禁止变更")
 		}
-	} else if s.IsQuery != 0 || s.FlowID <= 0 || s.RuleId <= 0 {
-		return errors.New("HBase 变更源必须独立配置审批流和专用规则集，禁止同时查询")
+	} else if s.IsQuery != 0 || s.RuleId <= 0 || (!TestChangeExempt(s) && s.FlowID <= 0) {
+		return errors.New("HBase 变更源须使用专用规则集且禁止同时查询，生产变更还须配置审批流")
 	}
 	return nil
 }

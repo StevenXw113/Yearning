@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"Yearning-go/src/service"
@@ -32,12 +30,25 @@ func Command() {
 		model.DBNew(config)
 		service.DelCol()
 		service.MargeRuleGroup()
-	case "reset_super":
+	case "recover-member":
+		fs := newFlagSet("recover-member")
+		fs.StringVar(&config, "c", "conf.toml", "配置文件路径")
+		uid := fs.Int64("user-id", 0, "统一 SSO user_id")
+		_ = fs.Parse(os.Args[2:])
+		model.DBNew(config)
+		if err := service.RecoverMember(model.DB(), *uid); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("已记录系统管理员恢复授权")
+	case "finalize-members":
 		parseConfig(os.Args[2:], &config)
 		model.DBNew(config)
-		model.DB().Model(model.CoreAccount{}).Where("username =?", "admin").
-			Updates(&model.CoreAccount{Password: factory.DjangoEncrypt("Yearning_admin", string(factory.GetRandom()))})
-		fmt.Println(i18n.DefaultLang.Load(i18n.INFO_ADMIN_PASSWORD_RESET))
+		if err := service.FinalizeMembers(model.DB()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("旧登录表已清理")
 	case "run":
 		fs := newFlagSet("run")
 		fs.StringVar(&config, "config", "conf.toml", "配置文件路径")
@@ -77,7 +88,8 @@ func usage() {
 	fmt.Println("用法:")
 	fmt.Println("  Yearning install      [-c conf.toml]             安装及数据初始化")
 	fmt.Println("  Yearning migrate      [-c conf.toml]             破坏性版本升级修复")
-	fmt.Println("  Yearning reset_super  [-c conf.toml]             重置超级管理员密码")
+	fmt.Println("  Yearning recover-member -user-id ID [-c conf.toml]  恢复已验证成员的管理员权限")
+	fmt.Println("  Yearning finalize-members [-c conf.toml]         验证接管后清理旧登录表")
 	fmt.Println("  Yearning run          [-c conf.toml] [-p 8000]   启动")
 	fmt.Println("  Yearning version                                 显示版本")
 }

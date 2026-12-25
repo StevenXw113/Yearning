@@ -49,18 +49,6 @@ func (j *JSON) UnmarshalToJSON(i interface{}) error {
 	return err
 }
 
-type CoreAccount struct {
-	ID         uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	Username   string `gorm:"type:varchar(50);not null;uniqueIndex:account_username_unique" json:"username"`
-	Password   string `gorm:"type:varchar(150);not null" json:"password"`
-	Department string `gorm:"type:varchar(50);" json:"department"`
-	RealName   string `gorm:"type:varchar(50);" json:"real_name"`
-	Email      string `gorm:"type:varchar(50);" json:"email"`
-	IsRecorder uint   `gorm:"type:tinyint(2) not null default 2" json:"is_recorder"`
-	// NULL keeps local accounts independent; the hash binds SSO to issuer + subject.
-	OidcIdentity *string `gorm:"type:char(64);uniqueIndex:account_oidc_identity_unique" json:"-"`
-}
-
 type CoreGlobalConfiguration struct {
 	ID            uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
 	Authorization string `gorm:"type:varchar(50);not null" json:"authorization"`
@@ -104,7 +92,20 @@ type CoreOrderRelevant struct {
 	Username string `gorm:"type:varchar(50);not null;index:idx_relevant_user_work,priority:1" json:"username"`
 }
 
+// ChangeSummary is a display snapshot, not an authorization source. Old orders have empty fields.
+type ChangeSummary struct {
+	ChangeEngine    string `gorm:"type:varchar(32);not null;default:''" json:"change_engine"`
+	ChangeCategory  string `gorm:"type:varchar(12);not null;default:''" json:"change_category"`
+	ChangeOperation string `gorm:"type:varchar(512);not null;default:''" json:"change_operation"`
+}
+
 type CoreSqlOrder struct {
+	SourceRevision         string `gorm:"type:char(64);not null;default:''" json:"-"`
+	ProductionApprover     string `gorm:"type:varchar(50);not null;default:''" json:"production_approver"`
+	ApprovedUntil          int64  `gorm:"not null;default:0" json:"approved_until"`
+	ApprovedDigest         string `gorm:"type:char(64);not null;default:''" json:"-"`
+	ChangeReview           `gorm:"embedded"`
+	ChangeSummary          `gorm:"embedded"`
 	QueueState             string `gorm:"type:varchar(16);not null;default '';index:idx_order_queue" json:"queue_state"`
 	QueueReason            string `gorm:"type:varchar(255);not null;default ''" json:"queue_reason"`
 	QueueActor             string `gorm:"type:varchar(50);not null;default ''" json:"queue_actor"`
@@ -214,22 +215,10 @@ type CoreDataSource struct {
 	EnvironmentTag string `gorm:"type:varchar(32);not null;default ''" json:"environment_tag"`
 }
 
-type CoreGrained struct {
-	ID       uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	Username string `gorm:"type:varchar(50);not null;index:user_idx" json:"username"`
-	Group    JSON   `gorm:"type:json" json:"group"`
-}
-
-type CoreRoleGroup struct {
-	ID          uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	Name        string `gorm:"type:varchar(50);not null" json:"name"`
-	Permissions JSON   `gorm:"type:json" json:"permissions"`
-	GroupId     string `gorm:"type:varchar(200);not null;index:group_idx"  json:"group_id"`
-}
-
 type CoreQueryOrder struct {
-	ID     uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	WorkId string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
+	AuditSourcePK uint   `gorm:"-" json:"-"`
+	ID            uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	WorkId        string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
 	// 查询页 WS 审核模式下每条消息都按 username+status 查这张表(无限增长)
 	Username     string `gorm:"type:varchar(50);not null;index:idx_query_order_username" json:"username"`
 	Date         string `gorm:"type:varchar(50);not null;index:date_idx" json:"date"`
@@ -243,13 +232,14 @@ type CoreQueryOrder struct {
 }
 
 type CoreQueryRecord struct {
-	ID     uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	WorkId string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
-	SQL    string `gorm:"type:longtext;not null" json:"sql"`
-	ExTime int    `gorm:"type:int(10);not null" json:"ex_time"`
-	Time   string `gorm:"type:varchar(50);not null" json:"time"`
-	Source string `gorm:"type:varchar(50);not null" json:"source"`
-	Schema string `gorm:"type:varchar(50);not null" json:"schema"`
+	AuditSourcePK uint   `gorm:"not null;default:0;index" json:"-"`
+	ID            uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	WorkId        string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
+	SQL           string `gorm:"type:longtext;not null" json:"sql"`
+	ExTime        int    `gorm:"type:int(10);not null" json:"ex_time"`
+	Time          string `gorm:"type:varchar(50);not null" json:"time"`
+	Source        string `gorm:"type:varchar(50);not null" json:"source"`
+	Schema        string `gorm:"type:varchar(50);not null" json:"schema"`
 	// Audit 查询侧规则审核的命中说明（MongoDB 查询才有；引擎不可用/无命中时为空或说明原因）。
 	// 列的自动迁移由启动时的 AutoMigrate 完成，不需要手写迁移脚本。
 	//
@@ -266,7 +256,7 @@ type CoreAutoTask struct {
 	SourceId  string `gorm:"type:varchar(200);not null;index:source_idx"  json:"source_id"`
 	DataBase  string `gorm:"type:varchar(50);not null" json:"data_base"`
 	Table     string `gorm:"type:varchar(50);not null" json:"table"`
-	Tp        int    `gorm:"type:tinyint(2);not null" json:"tp"` // 0 insert 1 update 2delete
+	Tp        int    `gorm:"type:tinyint(2);not null" json:"tp"` // dbengine.TaskOperations; 0/1/2 retain legacy values
 	Affectrow uint   `gorm:"type:int(50);not null default 0;" json:"affect_rows"`
 	Status    int    `gorm:"type:tinyint(2);not null default 0" json:"status"` // 0 close 1 on
 	TaskId    string `gorm:"type:varchar(200);not null;index:task_idx"  json:"task_id"`
@@ -274,10 +264,18 @@ type CoreAutoTask struct {
 }
 
 type CoreWorkflowTpl struct {
-	ID     uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	Source string `gorm:"type:varchar(50);not null;index:source_idx" json:"source"`
-	Steps  JSON   `gorm:"type:json" json:"steps"`
+	Preset          *string `gorm:"size:40;uniqueIndex" json:"preset,omitempty"`
+	Production      bool    `gorm:"not null;default:false" json:"production"`
+	Draft           bool    `gorm:"not null;default:false" json:"draft"`
+	Version         uint    `gorm:"not null;default:1" json:"version"`
+	Bindings        int     `gorm:"-" json:"bindings"`
+	ProductionBound bool    `gorm:"-" json:"production_bound"`
+	ID              uint    `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	Source          string  `gorm:"type:varchar(50);not null;index:source_idx" json:"source"`
+	Steps           JSON    `gorm:"type:json" json:"steps"`
 }
+
+func (CoreWorkflowTpl) TableName() string { return "core_approval_templates" }
 
 type CoreWorkflowDetail struct {
 	ID       uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`

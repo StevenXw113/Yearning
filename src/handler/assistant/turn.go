@@ -238,7 +238,7 @@ func sqlTurn(ctx context.Context, c yee.Context, req *turnRequest, progress func
 	if err != nil {
 		return result, nil, err
 	}
-	if req.Operation != "select" && source.FlowID <= 0 {
+	if req.Operation != "select" && source.FlowID <= 0 && !model.TestChangeExempt(source) {
 		return result, nil, fail(6005)
 	}
 	if source.DBType != 0 && source.DBType != 4 {
@@ -379,7 +379,7 @@ func sqlTurn(ctx context.Context, c yee.Context, req *turnRequest, progress func
 	if _, err := checker.encode(restoredNode); err != nil {
 		return result, nil, err
 	}
-	flowHash, err := flowDigest(source.FlowID)
+	flowHash, err := flowDigest(orderFlowID(source))
 	if err != nil {
 		return result, nil, err
 	}
@@ -389,7 +389,7 @@ func sqlTurn(ctx context.Context, c yee.Context, req *turnRequest, progress func
 			return result, nil, err
 		}
 	}
-	value := &draftSnapshot{SQL: restored, SourceID: req.SourceID, Database: req.Database, Table: meta[0].Name, FlowID: source.FlowID, FlowHMAC: flowHash, Operation: req.Operation, MetadataHMAC: metadataDigest(meta)}
+	value := &draftSnapshot{SQL: restored, SourceID: req.SourceID, Database: req.Database, Table: meta[0].Name, FlowID: orderFlowID(source), FlowHMAC: flowHash, Operation: req.Operation, MetadataHMAC: metadataDigest(meta)}
 	value.Dialect = "mysql"
 	if source.DBType == 4 {
 		value.Dialect = "doris"

@@ -98,10 +98,10 @@ func TestSQLRevisionLive(t *testing.T) {
 		model.C = oldCfg
 		model.UseDB(oldDB)
 		model.DefaultLogger = oldLogger
-		permission.InvalidateAll()
+
 	})
 	cfg.Mysql.Db = metadata
-	cfg.General.SecretKey, cfg.General.SuperUsers = password+password, ""
+	cfg.General.SecretKey = password + password
 	cfg.General.ArchiveDays, cfg.General.SelfHealHours = 0, 0
 	model.C, model.DefaultLogger = cfg, yeelog.DefaultLogger
 	model.UseDB(meta)
@@ -161,7 +161,7 @@ func TestSQLRevisionLive(t *testing.T) {
 	}
 	users := []string{"rev_dev", "rev_dba", "rev_review", "rev_other", "rev_nosource", "rev_dmlonly"}
 	for _, name := range users {
-		if err := model.CreateAccount(&model.CoreAccount{Username: name, RealName: name, Department: "SQLRevisionLive", Password: factory.DjangoEncrypt(password, string(factory.GetRandom())), IsRecorder: 1}); err != nil {
+		if err := model.DB().Create(&model.CoreMember{Username: name, RealName: name, Department: "SQLRevisionLive"}).Error; err != nil {
 			t.Fatal("create isolated account:", err)
 		}
 	}
@@ -197,21 +197,21 @@ func TestSQLRevisionLive(t *testing.T) {
 		}
 	}
 	for _, user := range users {
-		grant := model.PermissionList{DBAApproval: user == "rev_dba" || user == "rev_nosource" || user == "rev_dmlonly"}
-		if user != "rev_other" && user != "rev_nosource" {
-			grant.DMLSource = []string{sources[0].SourceId, sources[1].SourceId}
-			if user != "rev_dmlonly" {
-				grant.DDLSource = grant.DMLSource
-			}
+		if user == "rev_other" || user == "rev_nosource" {
+			continue
 		}
-		if err := meta.Create(&model.CoreRoleGroup{Name: user, GroupId: user, Permissions: factory.JsonStringify(grant)}).Error; err != nil {
+		var account model.CoreMember
+		if err := meta.Where("username=?", user).Take(&account).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := meta.Model(&model.CoreGrained{}).Where("username = ?", user).Update("group", factory.JsonStringify([]string{user})).Error; err != nil {
+		if err := meta.Model(&account).Update("role_version", 1).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.Create(&model.CoreMemberRole{MemberID: account.ID, Role: permission.SystemAdmin}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	permission.InvalidateAll()
+
 	app := yee.New()
 	router.AddRouter(app)
 	server := httptest.NewServer(app)

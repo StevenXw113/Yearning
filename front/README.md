@@ -23,8 +23,8 @@ pnpm build
 
 [vite.config.ts](vite.config.ts) 的资源前缀为 `/front/`，开发请求代理到 `http://127.0.0.1:8000`，`/api` 启用 WebSocket 代理。联调前启动主应用与审核引擎，并配置真实测试数据源。
 
-- 二进制部署：将构建结果复制到 `src/service/dist/` 后重新编译主应用，步骤见[开发指南](../docs/DEVELOPMENT.md)。
-- Docker 部署：前端由 Nginx 单独托管，见[部署指南](../docs/DEPLOY_DOCKER.md)。
+- 二进制部署：独立 Echo Web 从 `front/dist` 提供静态资源，无需重编译主程序，步骤见[开发指南](../docs/DEVELOPMENT.md)。
+- Docker 部署：前端由 Echo v5.5.0 通过 HTTPS 单独托管，见[部署指南](../docs/DEPLOY_DOCKER.md)。
 - 主应用、引擎和前端的连接、规则与工单契约保持一致，契约修改应一起验证和发布。
 
 ## 生成类型与运行时能力

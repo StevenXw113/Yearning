@@ -18,7 +18,7 @@
     >
       <template #bodyCell="{ column, text, record }">
         <template v-if="column.dataIndex === 'action'">
-          <a-space size="small">
+          <a-space v-if="props.access?.admin" size="small">
             <a-button
               type="primary"
               size="small"
@@ -36,6 +36,7 @@
               </a-button>
             </a-popconfirm>
           </a-space>
+          <span v-else>只读</span>
         </template>
         <template v-if="column.dataIndex === 'source'"
           ><span class="source-name">{{ text }}</span></template
@@ -81,8 +82,10 @@
     deleteSource,
     dbTypeLabel,
   } from '@/apis/db';
+  import type { Access } from '@/apis/access';
   import DBModal from './dbModal.vue';
   import { sourceAddress } from './connection';
+
   import DBTableSearch from './dbTableSearch.vue';
   import { ref, reactive, onMounted } from 'vue';
   import { ReloadOutlined } from '@ant-design/icons-vue';
@@ -92,6 +95,7 @@
 
   const { t } = useI18n();
 
+  const props = defineProps<{access?:Access}>();
   const rules = ref([] as CustomRule[]);
 
   const tblRef = reactive<tableRef>({

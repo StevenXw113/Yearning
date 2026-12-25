@@ -225,10 +225,13 @@
             </a-radio-group>
           </a-form-item>
           <a-form-item
-            v-if="!connection.isHBase || dbForm.hbaseAccess"
+            v-if="!optionalFlow && (!connection.isHBase || dbForm.hbaseAccess)"
             :label="$t('menu.manage.flow')"
           >
-            <a-select v-model:value="dbForm.flow_id" @change="mergeFlow">
+            <a-select
+              v-model:value="dbForm.flow_id"
+              @change="mergeFlow"
+            >
               <a-select-option v-for="i in flow" :key="i.id" :value="i.id">{{
                 i.source
               }}</a-select-option>
@@ -248,7 +251,7 @@
           </a-form-item>
         </div>
         <a-collapse
-          v-if="steps.length"
+          v-if="!optionalFlow && steps.length"
           ghost
           size="small"
           class="source-editor-flow"
@@ -402,7 +405,12 @@
 </template>
 
 <script lang="ts" setup>
-  import { getFlowProfile, Steps } from '@/apis/flow';
+  import {
+    availableFlows,
+    getFlowProfile,
+    isProductionFlow,
+    Steps,
+  } from '@/apis/flow';
   import CommonMixins from '@/mixins/common';
   import { ref, computed, onMounted } from 'vue';
   import { useI18n } from 'vue-i18n';
@@ -425,7 +433,7 @@
   } from '@/apis/db';
   import { querySchemaList } from '@/apis/source';
   import { CustomRule, isRuleSetCompatibleWithDBType } from '@/apis/rules';
-  import { getSettingInfo } from '@/apis/setting';
+  import { getAccess } from '@/apis/access';
 
   const props = defineProps<{
     rules: CustomRule[];
@@ -475,9 +483,14 @@
     return commonStore.idc;
   });
 
-  const flow = computed(() => {
-    return commonStore.flow;
-  });
+  const productionSource = computed(() =>
+    isProductionFlow(
+      dbForm.value,
+      productionTags.value,
+      connection.value.isHBase && dbForm.value.hbaseSecurity === 'production',
+    ),
+  );
+  const flow = computed(() => availableFlows(commonStore.flow, productionSource.value));
 
   const steps = ref([] as Steps[]);
 
@@ -496,7 +509,7 @@
   );
 
   onMounted(async () => {
-    const { data } = await getSettingInfo();
+    const { data } = await getAccess();
     productionTags.value = Array.isArray(
       data.payload.other?.production_audit_tags,
     )
@@ -552,7 +565,21 @@
 
   const insulateWord = ref<string[]>([]);
 
+  const optionalFlow = computed(
+    () =>
+      dbForm.value.is_query === 1 ||
+      (dbForm.value.environment_tag?.trim().toLowerCase() === 'test' &&
+        !isProductionFlow(
+          dbForm.value,
+          productionTags.value,
+          connection.value.isHBase && dbForm.value.hbaseSecurity === 'production',
+        )),
+  );
   const mergeFlow = async (vl: number) => {
+    if (!vl) {
+      steps.value = [];
+      return;
+    }
     const { data } = await getFlowProfile(vl);
     steps.value = data.payload.steps;
   };
@@ -569,10 +596,14 @@
     dbForm.value.insulate_word_list = insulateWord.value.join(',');
     saving.value = true;
     try {
-      await createSource({
+      const { data } = await createSource({
         db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
         tp: 'edit',
       });
+      if (data.code !== 1200) {
+        connectionError.value = data.text;
+        return;
+      }
       is_open.value = false;
       emit('edited');
     } finally {
@@ -633,7 +664,7 @@
     if (!needsConfiguration.value && !catalogFailed.value && kind)
       fetchSchema();
     steps.value = [];
-    if (!dbForm.value.flow_id) return;
+    if (optionalFlow.value || !dbForm.value.flow_id) return;
     const { data } = await getFlowProfile(dbForm.value.flow_id);
     steps.value = data.payload.steps;
   };
@@ -648,10 +679,11 @@
     if (connectionError.value) return;
     loading.value = true;
     try {
-      await createSource({
+      const { data } = await createSource({
         db: sourcePayload(dbForm.value, dbTypeKind(dbForm.value.db_type)),
         tp: 'test',
       });
+      if (data.code !== 1200) connectionError.value = data.text;
     } finally {
       loading.value = false;
     }

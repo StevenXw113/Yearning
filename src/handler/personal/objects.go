@@ -15,7 +15,7 @@ import (
 // Preview follows the query-page approval, audit, budgets and masking path.
 func InspectSourceObject(c yee.Context, source *model.CoreDataSource, r dbengine.ObjectRequest) error {
 	user := new(factory.Token).JwtParse(c).Username
-	approval, ok := permitSourceQueryOrder(user, source.SourceId)
+	approval, ok := permitSourceQueryOrder(user, source)
 	if !ok {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("请先在数据查询页取得该数据源的查询权限"))
 	}

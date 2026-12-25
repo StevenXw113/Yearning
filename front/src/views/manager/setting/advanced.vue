@@ -25,6 +25,38 @@
             }}</a-button>
           </a-space>
         </a-form-item>
+        <template v-if="config.other.risk_policy">
+          <a-form-item :label="$t('order.risk.thresholds')">
+            <a-space wrap>
+              <a-input-number
+                v-model:value="config.other.risk_policy.high"
+                :addon-before="$t('order.risk.3')"
+                :min="1"
+                :max="config.other.risk_policy.critical - 1"
+                :precision="0"
+              />
+              <a-input-number
+                v-model:value="config.other.risk_policy.critical"
+                :addon-before="$t('order.risk.4')"
+                :min="config.other.risk_policy.high + 1"
+                :max="1000000000"
+                :precision="0"
+              />
+            </a-space>
+          </a-form-item>
+          <a-form-item
+            :label="$t('order.risk.dbaFrom')"
+            :extra="$t('order.risk.configHelp')"
+          >
+            <a-select
+              v-model:value="config.other.risk_policy.dba_from"
+              style="width: 150px"
+              ><a-select-option v-for="n in [2, 3, 4]" :key="n" :value="n">{{
+                $t(`order.risk.${n}`)
+              }}</a-select-option></a-select
+            >
+          </a-form-item>
+        </template>
         <a-form-item :label="$t('setting.adv.production.tags')">
           <template
             v-for="item in config.other.production_audit_tags"
@@ -52,9 +84,7 @@
         <a-form-item :label="$t('setting.adv.query.open')">
           <a-switch v-model:checked="config.other.query"></a-switch>
         </a-form-item>
-        <a-form-item :label="$t('setting.adv.query.register')">
-          <a-switch v-model:checked="config.other.register"></a-switch>
-        </a-form-item>
+
         <a-form-item :label="$t('setting.adv.query.export')">
           <a-radio-group v-model:value="config.other.export" name="radioGroup">
             <a-radio :value="false">{{ $t('common.no') }}</a-radio>

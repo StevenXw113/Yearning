@@ -10,7 +10,6 @@ import (
 	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
-	"Yearning-go/src/lib/pusher"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 	"engine/dba"
@@ -57,27 +56,31 @@ func CreateAssistantOrder(c yee.Context, tx *gorm.DB, req AssistantOrderRequest)
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("source_id = ?", req.SourceID).First(&source).Error; err != nil {
 		return nil, ErrAssistantOrderForbidden
 	}
-	if source.FlowID <= 0 || uint(source.FlowID) != req.FlowID {
+	direct := model.TestChangeExempt(&source)
+	if direct {
+		if req.FlowID != 0 || req.FlowHMAC != assistantcrypto.MAC("flow-snapshot", []byte("no-workflow")) {
+			return nil, ErrAssistantOrderFlowStale
+		}
+	} else if source.FlowID <= 0 || uint(source.FlowID) != req.FlowID {
 		return nil, ErrAssistantOrderFlowStale
 	}
 	kind := dbengine.For(source.DBType).Kind()
-	orderType := vars.DML
-	if dba.ValidateSQLOrderType(kind, req.SQL, orderType) != nil {
-		orderType = vars.DDL
-		if dba.ValidateSQLOrderType(kind, req.SQL, orderType) != nil {
-			return nil, errors.New("仅支持提交同一类型的 DML 或 DDL 变更 SQL")
-		}
+	orderType, _, err := dba.ClassifySQLChange(kind, req.SQL)
+	if err != nil {
+		return nil, err
 	}
 	if orderType == vars.DML && !canDML || orderType == vars.DDL && !canDDL {
 		return nil, ErrAssistantOrderForbidden
 	}
-	// Hold the bound flow while the order and related people are persisted.
-	var workflow model.CoreWorkflowTpl
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", source.FlowID).First(&workflow).Error; err != nil {
-		return nil, ErrAssistantOrderFlowStale
-	}
-	if assistantcrypto.MAC("flow-snapshot", workflow.Steps) != req.FlowHMAC {
-		return nil, ErrAssistantOrderFlowStale
+	if !direct {
+		// Hold the bound flow while the order and related people are persisted.
+		var workflow model.CoreWorkflowTpl
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", source.FlowID).First(&workflow).Error; err != nil {
+			return nil, ErrAssistantOrderFlowStale
+		}
+		if assistantcrypto.MAC("flow-snapshot", workflow.Steps) != req.FlowHMAC {
+			return nil, ErrAssistantOrderFlowStale
+		}
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -99,7 +102,6 @@ func CreateAssistantOrder(c yee.Context, tx *gorm.DB, req AssistantOrderRequest)
 	if strings.TrimSpace(order.Assigned) == "" {
 		return nil, errors.New("工单审批流程缺少审批人")
 	}
-	order.Delay = "manual"
 	if err := persistSQLOrder(tx, order, user); err != nil {
 		return nil, err
 	}
@@ -107,6 +109,4 @@ func CreateAssistantOrder(c yee.Context, tx *gorm.DB, req AssistantOrderRequest)
 }
 
 // NotifyAssistantOrder must be called only after the outer transaction commits.
-func NotifyAssistantOrder(workID string) {
-	pusher.NewMessagePusher(workID).Order().OrderBuild(pusher.SummitStatus).Push()
-}
+func NotifyAssistantOrder(order *model.CoreSqlOrder) { notifySubmission(order) }

@@ -29,7 +29,7 @@
             >{{ $t('order.reject') }}</a-button
           >
           <a-popconfirm
-            :title="$t('order.agree.tips')"
+            :title="orderProfileArch.timeline[0]?.production ? '审批通过后转交系统管理员，不会自动执行。确认通过？' : $t('order.agree.tips')"
             :open="condition"
             placement="bottomLeft"
             @confirm="next"
@@ -40,7 +40,13 @@
             }}</a-button>
           </a-popconfirm>
         </template>
-        <template v-if="route.params.tp === 'common' && order.status === 2">
+        <template
+          v-if="
+            route.params.tp === 'common' &&
+            (order.status === 2 ||
+              (order.test_exempt && order.status === 5 && !order.queue_state))
+          "
+        >
           <a-popconfirm
             :title="$t('order.undo.tips')"
             placement="bottomLeft"
@@ -53,12 +59,26 @@
         </template>
         <!-- 人工执行：审批已通过但停在「等待执行」的工单，由相关人点这里落地执行 -->
         <template
-          v-if="canOperateOrder && preparedForExecution && order.status === 5"
+          v-if="
+            canOperateOrder &&
+            preparedForExecution &&
+            !queueActive &&
+            order.status === 5
+          "
         >
+          <OperationsExecution
+            v-if="order.production_approver && order.approved_until && order.delay === 'manual'"
+            :key="order.work_id"
+            :target="`工单 ${order.work_id}`"
+            :until="order.approved_until"
+            :busy="spinning"
+            @execute="executeNext"
+          />
           <a-popconfirm
+            v-else-if="!order.production_approver"
             :title="$t('order.execute.tips')"
             placement="bottomLeft"
-            @confirm="executeNext"
+            @confirm="executeNext()"
           >
             <a-button key="1" type="primary">{{
               $t('order.execute')
@@ -78,6 +98,9 @@
           v-if="
             canOperateOrder &&
             preparedForExecution &&
+            !queueActive &&
+            !order.test_exempt && !order.risk_snapshot?.production && !order.production_approver &&
+            (!order.batch_id || order.status !== 2) &&
             [2, 4, 5].includes(order.status)
           "
         >
@@ -85,6 +108,13 @@
         </template>
       </template>
 
+      <RiskSummary v-if="order.risk_level" :review="order" />
+      <a-alert
+        v-if="order.production_approver && order.approved_until && order.status === 5"
+        :type="approvalExpired ? 'warning' : 'info'"
+        show-icon
+        :message="productionNotice"
+      />
       <a-alert
         v-if="revisionNotice"
         type="info"
@@ -96,8 +126,22 @@
         <a-col :span="16">
           <a-descriptions :column="2">
             <a-descriptions-item :label="$t('common.table.type')">{{
-              order.type === 0 ? 'DDL' : 'DML'
+              order.change_category
+                ? $t(`order.change.${order.change_category}`)
+                : order.type === 0
+                  ? 'DDL'
+                  : 'DML'
             }}</a-descriptions-item>
+            <a-descriptions-item
+              v-if="order.change_engine"
+              :label="$t('common.table.db_type')"
+              >{{ order.change_engine }}</a-descriptions-item
+            >
+            <a-descriptions-item
+              v-if="order.change_operation"
+              :label="$t('order.change.operation')"
+              >{{ order.change_operation }}</a-descriptions-item
+            >
             <a-descriptions-item :label="$t('common.table.env')"
               >{{ order.idc }}
             </a-descriptions-item>
@@ -108,7 +152,10 @@
               >{{ order.data_base }}
             </a-descriptions-item>
             <a-descriptions-item
-              v-if="order.type === 0"
+              v-if="
+                order.type === 0 &&
+                (!order.change_engine || order.change_engine === 'MySQL')
+              "
               :label="$t('order.ddl.method')"
             >
               {{
@@ -126,8 +173,10 @@
             >
               <a-tag color="geekblue">{{ $t('common.yes') }}</a-tag>
             </a-descriptions-item>
-            <a-descriptions-item :label="$t('order.profile.timing')">{{
-              order.delay === 'manual'
+            <a-descriptions-item :label="$t('order.profile.exec')">{{
+              order.production_approver
+                ? productionTiming
+                : order.delay === 'manual'
                 ? $t('order.exec.manual')
                 : order.delay === 'handled'
                   ? $t('order.exec.handled')
@@ -135,7 +184,10 @@
                     ? $t('order.table.delay')
                     : order.delay
             }}</a-descriptions-item>
-            <a-descriptions-item :label="$t('order.profile.auditor')">
+            <a-descriptions-item
+              v-if="!order.test_exempt"
+              :label="order.production_approver ? '执行管理员' : $t('order.profile.auditor')"
+            >
               <template v-for="i in order.assigned.split(',')" :key="i">
                 <a-tag v-if="i !== $t('flow.applicant')" color="#408B9B">{{
                   i
@@ -181,9 +233,11 @@
         <a-col :span="8">
           <a-progress
             :percent="
-              StateUsage(order.status).isEnd
+              order.test_exempt || StateUsage(order.status).isEnd
                 ? 100
-                : (order.current_step / orderProfileArch.timeline.length) * 100
+                : (visibleStep /
+                    Math.max(1, orderProfileArch.timeline.length)) *
+                  100
             "
             :stroke-width="5"
             :width="150"
@@ -214,7 +268,7 @@
                   size="small"
                 >
                   <Step
-                    :current="order.current_step"
+                    :current="visibleStep"
                     :step="orderProfileArch.timeline"
                     :status="order.status"
                   >
@@ -319,6 +373,8 @@
 </template>
 
 <script lang="ts" setup>
+  import OperationsExecution from './OperationsExecution.vue';
+  import RiskSummary from '@/components/orderProfile/riskSummary.vue';
   import { wsHeartbeat } from '@/socket';
   import RejectModal from './rejectModal.vue';
   import MarkModal from './markModal.vue';
@@ -356,7 +412,7 @@
   import { useRoute } from 'vue-router';
   import JunoMixin from '@/mixins/juno';
   import { queryTimeline } from '@/apis/source';
-  import { useDebounceFn, useWebSocket } from '@vueuse/core';
+  import { useDebounceFn, useWebSocket, useNow, useIntervalFn } from '@vueuse/core';
   import { COMMON_URI } from '@/config/request';
   import editor from '@/components/editor/editor.vue';
 
@@ -404,6 +460,8 @@
   const canReviewDBA = computed(
     () =>
       (!order.value.needs_dba_input || order.value.sql_ready) &&
+      (!order.value.risk_level ||
+        order.value.username !== userStore.account.user) &&
       canReviewDBAApproval(
         String(route.params.tp || ''),
         {
@@ -418,15 +476,57 @@
   const { fetchProfileSQL, orderProfileArch } = FetchMixins();
 
   const isCurrent = ref(-1);
+  const queueActive = computed(() =>
+    [
+      'queued',
+      'sequenced',
+      'claimed',
+      'running',
+      'unknown',
+      'cancelling',
+    ].includes(order.value.queue_state || ''),
+  );
+  const now = useNow({ scheduler: (tick) => useIntervalFn(tick, 1000) });
+  const visibleStep = computed(() => {
+    const o = order.value;
+    if (o.production_approver && [3, 5].includes(o.status)) return 2;
+    return o.current_step;
+  });
+  const approvalExpired = computed(() =>
+    (order.value.approved_until ?? 0) * 1000 <= now.value.getTime(),
+  );
+  const productionTiming = computed(() => {
+    const o = order.value;
+    if (o.queue_after) return `${o.queue_after}（服务器时间）`;
+    if (o.queue_actor) return '立即执行';
+    return approvalExpired.value ? '审批已过期' : '等待系统管理员安排';
+  });
+  const productionNotice = computed(() => {
+    const o = order.value;
+    if (approvalExpired.value) return '审批已过期，不能再派发，请重新提单。';
+    if (o.delay !== 'manual') return '旧版自动执行工单已停用，请重新提单。';
+    if (queueActive.value) return `${o.queue_actor} 已安排执行。${o.queue_reason || productionTiming.value}`;
+    const until = new Date((o.approved_until ?? 0) * 1000).toLocaleString();
+    return `${o.production_approver} 已批准，等待系统管理员选择立即执行或定时执行。审批有效至 ${until}。`;
+  });
   const preparedForExecution = computed(
     () =>
-      !order.value.needs_dba_input ||
-      (order.value.sql_ready &&
-        (order.value.sql_revision || 0) > 0 &&
-        order.value.sql_approved_revision === order.value.sql_revision),
+      (!order.value.requires_dba_approval ||
+        order.value.dba_approval_status === 'approved') &&
+      (!order.value.needs_dba_input ||
+        (order.value.sql_ready &&
+          (order.value.sql_revision || 0) > 0 &&
+          order.value.sql_approved_revision === order.value.sql_revision)),
   );
   const approvalDisabled = computed(() => {
     if (order.value.needs_dba_input && !order.value.sql_ready) return false;
+    if (
+      order.value.risk_level &&
+      order.value.requires_dba_approval &&
+      order.value.dba_approval_status !== 'approved' &&
+      order.value.current_step === orderProfileArch.timeline.length - 1
+    )
+      return true;
     if (
       order.value.needs_dba_input &&
       order.value.sql_prepared_by === userStore.account.user &&
@@ -479,6 +579,9 @@
       work_id: order.value.work_id,
     } as SQLTestParams);
     let counter = 0;
+    if (data.code!==1200 || !Array.isArray(data.payload) || !data.payload.length) {
+      enabled.value=true;spin.value=false;tblRef.data=[];return;
+    }
     tblRef.data = data.payload;
     tblRef.data.forEach((item: SQLTesting) => {
       if (isBlockingAuditRecord(item)) {
@@ -519,18 +622,25 @@
     spinning.value = !spinning.value;
   }, 200);
 
-  const executeNext = useDebounceFn(async () => {
-    spinning.value = !spinning.value;
-    const { data } = await executeOrder(
-      order.value.work_id as string,
-      order.value.needs_dba_input ? (order.value.sql_revision ?? 0) : undefined,
-    );
-    if (data.code === 1200) {
+  const executeNext = async (delay?: string) => {
+    if (spinning.value || !canOperateOrder.value || queueActive.value) return;
+    spinning.value = true;
+    try {
+      const { data } = await executeOrder(
+        order.value.work_id as string,
+        order.value.needs_dba_input ? (order.value.sql_revision ?? 0) : undefined,
+        delay,
+      );
+      if (data.code !== 1200) {
+        message.error(data.text);
+        return;
+      }
       message.success(data.text);
       emit('close');
+    } finally {
+      spinning.value = false;
     }
-    spinning.value = !spinning.value;
-  }, 200);
+  };
 
   // 重试弹窗（打开即加载失败明细与剩余 SQL 预览，提交逻辑在 retryModal 内）
   const rw = ref();
@@ -599,7 +709,7 @@
     } else {
       orderProfileArch.timeline = data.payload;
       isCurrent.value =
-        orderProfileArch.timeline[order.value.current_step]?.auditor.indexOf(
+        orderProfileArch.timeline[order.value.current_step]?.auditor?.indexOf(
           userStore.account.user,
         ) ?? -1;
     }

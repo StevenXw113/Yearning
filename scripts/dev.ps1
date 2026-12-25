@@ -1,6 +1,6 @@
 # Yearning 本地开发辅助脚本（Windows PowerShell）
 # 用法：
-#   .\scripts\dev.ps1 prepare    # 生成 conf.toml、补齐前端 embed 占位、拉取依赖
+#   .\scripts\dev.ps1 prepare    # 生成 conf.toml、拉取依赖
 #   .\scripts\dev.ps1 install    # 初始化数据库（install）
 #   .\scripts\dev.ps1 run        # 启动开发服务（默认端口 8000）
 #   .\scripts\dev.ps1 run -p 9000
@@ -36,16 +36,6 @@ function Write-Step($msg) {
     Write-Host "==> $msg" -ForegroundColor Cyan
 }
 
-function New-EmbedPlaceholder {
-    # 无前端产物时放入最小占位，让 go:embed 可编译（页面为空壳）
-    $dist = "src/service/dist"
-    if (-not (Test-Path "$dist/index.html")) {
-        New-Item -ItemType Directory -Force -Path $dist | Out-Null
-        Set-Content -Path "$dist/index.html" -Encoding UTF8 "<!DOCTYPE html><html><head><title>Yearning</title></head><body><div id=""app""></div></body></html>"
-        Write-Host "  [embed] 已生成 $dist/index.html（占位，接真实前端产物后删除）"
-    }
-}
-
 function Invoke-Prepare {
     Assert-Go
     if (-not (Test-Path $Config)) {
@@ -56,8 +46,6 @@ function Invoke-Prepare {
     } else {
         Write-Step "配置文件已存在：$Config"
     }
-    Write-Step "补齐前端 embed 占位"
-    New-EmbedPlaceholder
     Write-Step "统一 Go 依赖国内加速源"
     Set-GoChinaMirror
     Write-Step "拉取依赖 go mod tidy"
@@ -80,10 +68,6 @@ function Invoke-Run {
     if (-not (Test-Path $Config)) {
         Write-Host "[X] 缺少 $Config，请先运行 .\scripts\dev.ps1 prepare" -ForegroundColor Red
         exit 1
-    }
-    if (-not (Test-Path "src/service/dist/index.html")) {
-        Write-Host "[warn] 缺少前端 embed 产物，将使用占位（页面为空壳）。详见 docs/DEVELOPMENT.md" -ForegroundColor Yellow
-        New-EmbedPlaceholder
     }
     Write-Step "启动服务 (port=$Port, config=$Config)"
     go run . run -c $Config -p $Port

@@ -231,6 +231,7 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 		}
 		rec := auditTokens(tokens, d, text, req.Schema, req.RuleSet, plan)
 		checkAdditionalSQLPolicies(ctx, s.conn, text, req.Schema, s.options, req.RuleSet, rec, false, additionalPolicies)
+		advisePolicy(req.Source, rec)
 		if err := nativeAuditSupported(tokens); err != nil {
 			rec.Status, rec.Level, rec.Error = "不支持原生审核", 1, err.Error()
 			recs = append(recs, rec)
@@ -260,12 +261,15 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 				if over, limit := affectRowOverLimit(req.RuleSet, "dml", rows); over && (sqltext.Command(tokens) == "UPDATE" || sqltext.Command(tokens) == "DELETE" || sqltext.Command(tokens) == "INSERT" || sqltext.Command(tokens) == "REPLACE" || sqltext.Command(tokens) == "MERGE") {
 					rec.Status, rec.Level = "审核不通过", 1
 					rec.Error = fmt.Sprintf("预估影响行数 %d 超过规则集上限 %d", rows, limit)
+					advisePolicy(req.Source, rec)
 				}
 			}
 		}
 		recs = append(recs, rec)
 	}
+	before := len(recs)
 	recs = appendMultiDDLCheck(recs, stmts, req.RuleSet)
 	recs = appendBatchPolicyCheck(recs, stmts, s.options, req.RuleSet)
+	adviseBatch(req.Source, recs, before)
 	return &api.CheckReply{Ok: true, Records: recs}
 }

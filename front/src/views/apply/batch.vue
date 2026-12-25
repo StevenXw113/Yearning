@@ -1,29 +1,31 @@
 <template>
-  <PageHeader title="项目工单（批量）"></PageHeader>
+  <PageHeader title="项目工单 · 联合变更"></PageHeader>
   <a-row :gutter="24" type="flex" justify="center">
     <a-col :span="24">
-      <a-card>
+      <a-card v-if="sourceOptions.length">
+        <a-alert type="info" show-icon message="生产项目逐条审批。全部通过后，由系统管理员在批次进度中选择立即执行或定时执行。" />
         <a-form layout="vertical">
           <a-row :gutter="16">
             <a-col :xs="24" :sm="12" :xl="6">
-              <a-form-item label="工单类型">
-                <a-radio-group v-model:value="type">
-                  <a-radio-button :value="1">DML</a-radio-button>
-                  <a-radio-button :value="0">DDL</a-radio-button>
-                </a-radio-group>
+              <a-form-item label="变更类型">
+                <span v-if="mixed">联合变更</span>
+                <span v-else-if="blocks[0]?.change">{{
+                  $t(`order.change.${blocks[0].change.change_category}`)
+                }}</span>
+                <span v-else>{{ $t('order.change.pending') }}</span>
               </a-form-item>
             </a-col>
-            <a-col :xs="24" :sm="12" :xl="6">
-              <a-form-item label="是否备份">
+            <a-col v-if="hasMySQL" :xs="24" :sm="12" :xl="6">
+              <a-form-item label="MySQL 备份">
                 <a-radio-group v-model:value="backup">
                   <a-radio :value="1">是</a-radio>
                   <a-radio :value="0">否</a-radio>
                 </a-radio-group>
               </a-form-item>
             </a-col>
-            <!-- 工单级事务模式：整批统一，作用于每个子工单的 DML（整体提交/回滚） -->
-            <a-col v-if="type === 1" :xs="24" :sm="12" :xl="6">
-              <a-form-item label="事务模式">
+
+            <a-col v-if="canUseTransaction" :xs="24" :sm="12" :xl="6">
+              <a-form-item label="MySQL / PostgreSQL 单条 DML 工单事务">
                 <a-tooltip :title="$t('order.tx.tips')" placement="right">
                   <a-radio-group v-model:value="txMode">
                     <a-radio :value="1">是</a-radio>
@@ -33,27 +35,9 @@
               </a-form-item>
             </a-col>
             <a-col :xs="24" :sm="24" :xl="12">
-              <!-- 12/24 留给执行方式：定时执行时的日期选择器要和单选组并排 -->
-              <a-form-item label="执行方式">
-                <a-radio-group v-model:value="execMode">
-                  <a-radio value="now">立即执行</a-radio>
-                  <a-radio value="schedule">定时执行</a-radio>
-                  <a-tooltip
-                    title="审批通过后由人工择机触发系统执行；如在平台外自行处理，完成后用「标记完成」收口"
-                    placement="top"
-                  >
-                    <a-radio value="manual">人工执行</a-radio>
-                  </a-tooltip>
-                </a-radio-group>
-                <a-date-picker
-                  v-if="execMode === 'schedule'"
-                  show-time
-                  style="margin-left: 8px"
-                  :disabled-date="disabledDate"
-                  :disabled-time="disabledTime"
-                  @ok="delayTime"
-                />
-              </a-form-item>
+              <a-form-item label="执行方式"
+                >按明细顺序串行执行，失败即停；已完成的变更不会跨库回滚。</a-form-item
+              >
             </a-col>
             <a-col :span="24">
               <a-form-item label="工单说明">
@@ -78,8 +62,25 @@
       >
         <template #title>
           <span>明细 {{ i + 1 }}</span>
+          <a-tag v-if="blockEngine(b)" style="margin-left: 8px">{{
+            blockEngine(b)?.name
+          }}</a-tag>
+          <small>{{ i ? `依赖明细 ${i}` : '首先执行' }}</small>
+          <a-tag v-if="b.change" color="blue" style="margin-left: 8px"
+            >{{ $t(`order.change.${b.change.change_category}`) }} ·
+            {{ b.change.change_operation }}</a-tag
+          >
         </template>
         <template #extra>
+          <a-button v-if="i > 0" type="text" @click="moveBlock(i, -1)"
+            >上移</a-button
+          >
+          <a-button
+            v-if="i + 1 < blocks.length"
+            type="text"
+            @click="moveBlock(i, 1)"
+            >下移</a-button
+          >
           <a-button
             v-if="blocks.length > 1"
             type="text"
@@ -101,6 +102,7 @@
                     class="block-select"
                     show-search
                     :options="sourceOptions"
+                    option-filter-prop="label"
                     placeholder="选择数据源"
                     @change="() => onSourceChange(b)"
                   ></a-select>
@@ -163,18 +165,39 @@
               <p v-if="isMongoBlock(b)" class="input-format-hint">{{
                 $t('order.apply.mongo.tips')
               }}</p>
+              <p
+                v-if="blockEngine(b)?.kind === 'redis'"
+                class="input-format-hint"
+                >{{ $t('order.apply.redis.tips') }}</p
+              >
+              <ChangeTools
+                :engine="blockEngine(b)"
+                :editor="editorRefs[b.uid]"
+                :type="b.change?.type"
+                :access="accessMap[b.source_id]"
+              />
+              <SplitPreview
+                v-if="b.split?.length"
+                :parts="b.split"
+                @cancel="b.split = undefined"
+                @confirm="expandBlock(b, b.split)"
+              />
               <Editor
                 :ref="(el) => setEditorRef(el, b.uid)"
                 :container-id="`batch-editor-${b.uid}`"
-                :json-query="blockEngine(b)?.kind === 'hbase'"
-                @get-values="(sql) => checkBlock(b.uid, sql as string)"
-                @change-content="
-                  () => {
-                    b.auditVersion++;
-                    b.auditRecords = [];
-                    planRefs[b.uid]?.clear();
-                  }
+                :json-query="blockEngine(b)?.language === 'json'"
+                :redis-command="blockEngine(b)?.language === 'redis'"
+                :review-label="
+                  $t(
+                    b.needs_dba_input
+                      ? 'order.change.classify'
+                      : 'order.change.review',
+                  )
                 "
+                @get-values="
+                  checkBlock(b.uid, editorRefs[b.uid]?.GetValue() || '')
+                "
+                @change-content="invalidateBlock(b)"
               >
                 <template #actions>
                   <a-button
@@ -187,6 +210,7 @@
                   >
                 </template>
               </Editor>
+              <RiskSummary v-if="b.change?.risk_level" :review="b.change" />
               <AuditResults :records="b.auditRecords" />
               <ExecutionPlan
                 :ref="(el) => setPlanRef(el, b.uid)"
@@ -210,47 +234,85 @@
         </SQLFileDropZone>
       </a-card>
 
-      <div class="batch-actions">
-        <a-button @click="addBlock">+ 添加明细</a-button>
+      <div v-if="sourceOptions.length" class="batch-actions">
+        <a-button :disabled="blocks.length >= 50" @click="addBlock"
+          >+ 添加明细</a-button
+        >
+        <span
+          >{{ blocks.filter((b) => b.change && !b.errCount).length }} /
+          {{ blocks.length }} 条已通过检测</span
+        >
+        <a-button
+          :loading="checking"
+          :disabled="posting || alreadySubmitted"
+          @click="checkAll"
+          >检测全部</a-button
+        >
         <a-button
           type="primary"
           :loading="posting"
-          :disabled="blocks.some((b) => b.errCount > 0 && !b.needs_dba_input)"
+          :disabled="
+            checking ||
+            posting ||
+            alreadySubmitted ||
+            blocks.some((b) => b.split?.length) ||
+            blocks.some((b) => b.errCount > 0)
+          "
           @click="postBatch"
           >提交项目工单</a-button
         >
       </div>
 
       <a-card title="批次进度 / 批量执行" style="margin-top: 16px">
-        <a-space>
+        <div class="batch-lookup">
           <a-input
             v-model:value="batchId"
             placeholder="输入批次号查询进度"
-            style="width: 280px"
+            aria-label="批次号"
+            @press-enter="loadBatch()"
             allow-clear
           />
           <a-button :loading="loadingBatch" @click="loadBatch()">查询</a-button>
+          <OperationsExecution
+            v-if="batchDeadline"
+            :key="loadedId"
+            :target="`批次 ${loadedId}`"
+            :until="batchDeadline"
+            :busy="executing"
+            batch
+            @execute="doExecute"
+          />
           <a-popconfirm
+            v-else-if="!productionBatch || batchReady"
             title="按提交顺序串行执行批次内所有等待执行的子工单，任一失败即停止，确认执行？"
-            @confirm="doExecute"
+            @confirm="doExecute()"
           >
             <a-button
               type="primary"
               danger
               :loading="executing"
-              :disabled="batchRef.data.length === 0"
+              :disabled="!batchReady"
               >批量执行</a-button
             >
           </a-popconfirm>
-        </a-space>
+        </div>
 
         <c-table
+          :scroll="{ x: 880 }"
           v-if="batchRef.data.length"
           :tbl-ref="batchRef"
           style="margin-top: 16px"
           row-key="work_id"
         >
           <template #bodyCell="{ column, record }">
+            <RiskSummary
+              v-if="column.key === 'risk_level'"
+              :review="record"
+              compact
+            />
+            <template v-if="column.key === 'dependency'">{{
+              record.dependency || '—'
+            }}</template>
             <template v-if="column.key === 'status'">
               <a-tag :color="statusMap[record.status]?.color">{{
                 record.needs_dba_input &&
@@ -258,7 +320,12 @@
                 record.status === 5
                   ? $t('order.example.waiting')
                   : (statusMap[record.status]?.txt ?? record.status)
-              }}</a-tag>
+              }}</a-tag
+              ><div v-if="record.queue_actor">执行人：{{ record.queue_actor }}</div>
+              <div v-if="record.blocked">等待 {{ record.blocked }} 成功</div
+              ><div v-else-if="record.queue_reason">{{
+                record.queue_reason
+              }}</div>
             </template>
           </template>
         </c-table>
@@ -272,9 +339,9 @@
         >
           <template #renderItem="{ item }">
             <a-list-item>
-              <a-space>
+              <a-space wrap>
                 <a-tag :color="item.ok ? 'green' : 'red'">{{
-                  item.ok ? '成功' : '失败'
+                  item.ok ? '已受理' : '失败'
                 }}</a-tag>
                 <span>{{ item.source }} / {{ item.data_base }}</span>
                 <span style="color: #999">{{ item.work_id }}</span>
@@ -289,12 +356,17 @@
 </template>
 
 <script lang="ts" setup>
-  import { onMounted, reactive, ref, watch } from 'vue';
+  import RiskSummary from '@/components/orderProfile/riskSummary.vue';
+  import { computed, onMounted, reactive, ref, nextTick } from 'vue';
   import { tableRef } from '@/components/table';
-  import { useRoute } from 'vue-router';
   import { App } from 'ant-design-vue';
   const { message } = App.useApp();
-  import dayjs, { Dayjs } from 'dayjs';
+
+  import OperationsExecution from '@/components/orderProfile/OperationsExecution.vue';
+  import ChangeTools from './ChangeTools.vue';
+  import SplitPreview from './SplitPreview.vue';
+  import { hasPlaceholders, takeSplitDraft } from '@/lib/changeTools';
+  import type { SplitPart } from '@/apis/orderPostApis';
   import Editor from '@/components/editor/editor.vue';
   import AuditResults from '@/components/objectInspector/auditResults.vue';
   import ObjectInspector from '@/components/objectInspector/objectInspector.vue';
@@ -310,10 +382,13 @@
     getBatchOrders,
     executeBatchOrder,
     BatchExecuteResult,
-    checkSQLS,
+    reviewChange,
+    type DetectedChange,
   } from '@/apis/orderPostApis';
 
   interface Block {
+    split?: SplitPart[];
+    change?: DetectedChange;
     auditRecords: import('@/types').SQLTesting[];
     auditVersion: number;
     needs_dba_input: boolean;
@@ -344,32 +419,14 @@
     file: '',
   });
 
-  const route = useRoute();
-
-  const type = ref<number>(route.query.type === 'ddl' ? 0 : 1);
-
   const text = ref('');
   const backup = ref(0);
-  // 工单级事务模式（默认关闭）：整批统一，随提交作用于每个子工单
   const txMode = ref(0);
-  const execMode = ref('now');
-  const delay = ref('none');
   const posting = ref(false);
   const loadingBatch = ref(false);
   const executing = ref(false);
 
-  const blocks = ref<Block[]>([newBlock()]);
-
-  // 执行方式映射到后端 delay 字段：now='none'、manual='manual'、schedule=选完时间后填
-  watch(
-    execMode,
-    (v) => {
-      if (v === 'now') delay.value = 'none';
-      else if (v === 'manual') delay.value = 'manual';
-      else delay.value = '';
-    },
-    { immediate: true },
-  );
+  const blocks = ref<Block[]>([]);
 
   const editorRefs = ref<Record<number, any>>({});
   const setEditorRef = (el: any, uid: number) => {
@@ -389,8 +446,34 @@
     engines.value.find(
       (engine) => engine.db_type === dbTypeMap.value[b.source_id],
     );
+  const mixed = computed(
+    () =>
+      new Set(blocks.value.map((b) => b.source_id).filter(Boolean)).size > 1 ||
+      new Set(
+        blocks.value.flatMap((b) =>
+          b.change ? [b.change.change_category] : [],
+        ),
+      ).size > 1,
+  );
+  const submitted = ref('');
+  const revision = computed(() =>
+    blocks.value.map((b) => `${b.uid}:${b.auditVersion}`).join(','),
+  );
+  const alreadySubmitted = computed(
+    () => !!submitted.value && submitted.value === revision.value,
+  );
+  const hasMySQL = computed(() =>
+    blocks.value.some((b) => blockEngine(b)?.kind === 'mysql'),
+  );
+  const canUseTransaction = computed(() =>
+    blocks.value.some(
+      (b) =>
+        b.change?.type === 1 &&
+        ['mysql', 'postgres'].includes(blockEngine(b)?.kind || ''),
+    ),
+  );
   const supportsGhost = (b: Block) =>
-    type.value === 0 &&
+    b.change?.type === 0 &&
     engines.value.some(
       (engine) =>
         engine.db_type === dbTypeMap.value[b.source_id] &&
@@ -399,6 +482,7 @@
 
   const sourceOptions = ref<{ label: string; value: string }[]>([]);
   // source_id → db_type，供判断该明细是不是 MongoDB（决定提示条与 table 提取）
+  const accessMap = ref<Record<string, string | undefined>>({});
   const dbTypeMap = ref<Record<string, number>>({});
 
   const statusMap: Record<number, { txt: string; color: string }> = {
@@ -413,8 +497,16 @@
 
   const batchColumns = [
     { title: '工单号', dataIndex: 'work_id', key: 'work_id' },
+    { title: '依赖工单', dataIndex: 'dependency', key: 'dependency' },
     { title: '数据源', dataIndex: 'source', key: 'source' },
     { title: '目标库', dataIndex: 'data_base', key: 'data_base' },
+    { title: 'DB类型', dataIndex: 'change_engine', key: 'change_engine' },
+    {
+      title: '具体操作',
+      dataIndex: 'change_operation',
+      key: 'change_operation',
+    },
+    { title: '风险等级', key: 'risk_level', dataIndex: 'risk_level' },
     { title: '状态', key: 'status' },
     { title: '提交时间', dataIndex: 'date', key: 'date' },
     { title: '执行时间', dataIndex: 'execute_time', key: 'execute_time' },
@@ -429,40 +521,73 @@
   });
   const execResults = ref<BatchExecuteResult[]>([]);
   const batchId = ref('');
+  const loadedId = ref('');
+  const pending = computed(() => batchRef.data.filter((row) => row.status !== 1));
+  const productionBatch = computed(() => pending.value.some((row) => row.production_approver));
+  const batchReady = computed(() =>
+    !loadingBatch.value && loadedId.value === batchId.value && pending.value.length > 0 &&
+    pending.value.every((row) => row.status === 5 && !row.queue_state && row.delay !== 'none' &&
+      (!row.production_approver || row.can_operate_order === true)),
+  );
+  const batchDeadline = computed(() => {
+    if (!batchReady.value || !pending.value.every((row) => row.production_approver && row.approved_until)) return 0;
+    return Math.min(...pending.value.map((row) => row.approved_until));
+  });
 
+  const draft = takeSplitDraft();
   const fetchSources = async () => {
-    const { data } = await querySourceList(type.value === 1 ? 'dml' : 'ddl');
+    const { data } = await querySourceList('change');
     const map: Record<string, number> = {};
-    sourceOptions.value = (data.payload as any[]).map((i) => {
-      map[i.source_id] = i.db_type ?? 0;
-      return { label: `${i.source}（${i.idc}）`, value: i.source_id };
-    });
+    if (data.code !== 1200 || !Array.isArray(data.payload)) return;
+    sourceOptions.value = data.payload
+      .filter((i) => i.batch_allowed)
+      .map((i) => {
+        accessMap.value[i.source_id] = i.access;
+        map[i.source_id] = i.db_type ?? 0;
+        const engine = engines.value.find((e) => e.db_type === i.db_type);
+        return {
+          label: [i.source, engine?.name, i.access?.toUpperCase(), i.idc]
+            .filter(Boolean)
+            .join(' · '),
+          value: i.source_id,
+        };
+      });
     dbTypeMap.value = map;
+    if (!sourceOptions.value.length) return;
+    addBlock();
+    if (draft) {
+      if (!sourceOptions.value.some((s) => s.value === draft.source)) {
+        message.error('数据源已不可用，请重新选择');
+        return;
+      }
+      text.value = draft.text;
+      backup.value = draft.backup;
+      const b = blocks.value[0];
+      b.source_id = draft.source;
+      b.data_base = draft.database;
+      b.dbList = [draft.database];
+      await expandBlock(b, draft.parts);
+    }
   };
 
-  // DDL 与 DML 授权不同，切换时清空目标和审核结果。
-  watch(type, () => {
-    fetchSources();
-    blocks.value.forEach((b) => {
-      b.source_id = '';
-      b.needs_dba_input = false;
-      b.ddl_method = 'native';
-      b.data_base = '';
-      b.dbList = [];
-      b.errCount = 0;
-    });
-  });
+  const invalidateBlock = (b: Block) => {
+    b.auditVersion++;
+    b.change = undefined;
+    b.split = undefined;
+    b.auditRecords = [];
+    b.errCount = 0;
+    b.ddl_method = 'native';
+    planRefs.value[b.uid]?.clear();
+  };
 
   const isMongoBlock = (b: Block) => dbTypeMap.value[b.source_id] === 2;
 
   const onSourceChange = async (b: Block) => {
-    b.ddl_method = 'native';
+    invalidateBlock(b);
     b.needs_dba_input = false;
-    b.errCount = 0;
     b.data_base = '';
+    b.table = '';
     b.dbList = [];
-    b.auditVersion++;
-    b.auditRecords = [];
     if (!b.source_id) return;
     const source = b.source_id;
     const { data } = await querySchemaList(b.source_id, true);
@@ -490,60 +615,156 @@
 
   const checkBlock = async (uid: number, sql: string) => {
     const b = findBlock(uid);
-    if (!b || b.needs_dba_input || !sql.trim()) return;
+    if (!b) return;
+    if (!b.source_id || !b.data_base) {
+      message.warning('请选择数据源与目标库');
+      return;
+    }
+    if (!sql.trim()) return;
+    if (hasPlaceholders(sql)) {
+      message.warning('请先填写模板中的参数');
+      return;
+    }
     const source = b.source_id,
-      database = b.data_base,
-      kind = type.value;
+      database = b.data_base;
     const content = editorRefs.value[uid]?.GetValue();
+    if (sql !== content) return;
     const version = ++b.auditVersion;
+    b.change = undefined;
+    b.split = undefined;
+    b.auditRecords = [];
     try {
-      const { data } = await checkSQLS({
+      const { data } = await reviewChange({
         source_id: source,
         data_base: database,
-        kind,
+        needs_dba_input: b.needs_dba_input,
         sql,
       });
       if (
         version !== b.auditVersion ||
         source !== b.source_id ||
         database !== b.data_base ||
-        kind !== type.value ||
         content !== editorRefs.value[uid]?.GetValue()
       )
         return;
-      if (data.code !== 1200) {
+      if (
+        data.code === 1200 &&
+        data.payload?.split?.length &&
+        !b.needs_dba_input
+      ) {
+        b.split = data.payload.split;
+        b.errCount = 0;
+        return;
+      }
+      if (
+        data.code !== 1200 ||
+        !data.payload?.change ||
+        !Array.isArray(data.payload.records) ||
+        (!b.needs_dba_input && !data.payload.records.length)
+      ) {
         b.errCount = 1;
         return;
       }
-      b.auditRecords = data.payload || [];
+      b.change = data.payload.change;
+      b.auditRecords = data.payload.records;
       b.errCount = b.auditRecords.filter(isBlockingAuditRecord).length;
     } catch {
       if (version === b.auditVersion) b.errCount = 1;
     }
   };
 
+  const checking = ref(false);
+  const checkAll = async () => {
+    if (checking.value || posting.value) return;
+    const snapshot = blocks.value.map((b) => ({
+      uid: b.uid,
+      sql: editorRefs.value[b.uid]?.GetValue() || '',
+      version: b.auditVersion,
+    }));
+    if (
+      blocks.value.some((b) => !b.source_id || !b.data_base) ||
+      snapshot.some((s) => !s.sql.trim())
+    ) {
+      message.error('请先填写每条明细的数据源、目标库和变更内容');
+      return;
+    }
+    checking.value = true;
+    try {
+      for (const item of snapshot) {
+        if (findBlock(item.uid)?.auditVersion === item.version)
+          await checkBlock(item.uid, item.sql);
+      }
+    } finally {
+      checking.value = false;
+    }
+  };
+  const moveBlock = (i: number, offset: number) => {
+    const [b] = blocks.value.splice(i, 1);
+    blocks.value.splice(i + offset, 0, b);
+  };
+  const expandBlock = async (b: Block, parts: SplitPart[]) => {
+    const index = blocks.value.indexOf(b);
+    if (index < 0 || !parts.length) return;
+    if (blocks.value.length + parts.length - 1 > 50) {
+      message.error('拆分后超过 50 条，请分项目提交');
+      return;
+    }
+    const rows = parts.map(() => ({
+      ...newBlock(),
+      source_id: b.source_id,
+      data_base: b.data_base,
+      dbList: b.dbList,
+    }));
+    blocks.value.splice(index, 1, ...rows);
+    await nextTick();
+    rows.forEach((row, i) =>
+      editorRefs.value[row.uid]?.ChangeEditorText(parts[i].sql),
+    );
+    for (const [i, row] of rows.entries()) {
+      const live = findBlock(row.uid);
+      if (
+        live &&
+        live.source_id === b.source_id &&
+        live.data_base === b.data_base &&
+        !live.needs_dba_input
+      )
+        await checkBlock(row.uid, parts[i].sql);
+    }
+  };
   // 影响行数和审核结果依赖目标库，切换后重新检测。
   const recheckBlock = (b: Block) => {
-    b.auditVersion++;
-    b.auditRecords = [];
-    b.errCount = 0;
-    if (b.needs_dba_input || !b.source_id || !b.data_base) return;
+    invalidateBlock(b);
+    if (!b.source_id || !b.data_base) return;
     const sql = editorRefs.value[b.uid]?.GetValue() || '';
     if (sql.trim()) checkBlock(b.uid, sql);
   };
 
   const postBatch = async () => {
-    if (blocks.value.some((b) => !b.source_id || !b.data_base)) {
+    if (
+      checking.value ||
+      posting.value ||
+      alreadySubmitted.value ||
+      !blocks.value.length
+    )
+      return;
+    if (
+      blocks.value.some(
+        (b) =>
+          !sourceOptions.value.some((s) => s.value === b.source_id) ||
+          !b.data_base,
+      )
+    ) {
       message.error('每条明细都需要选择数据源与目标库');
       return;
     }
     const items = blocks.value.map((b) => {
       const sql = editorRefs.value[b.uid]?.GetValue() || '';
       return {
+        type: b.change?.type,
         source_id: b.source_id,
         needs_dba_input:
           blockEngine(b)?.language === 'sql' && b.needs_dba_input,
-        ddl_method: b.ddl_method,
+        ddl_method: supportsGhost(b) ? b.ddl_method : 'native',
         data_base: b.data_base,
         file: b.file,
         sql,
@@ -555,20 +776,34 @@
       message.error('SQL 内容不能为空');
       return;
     }
+    const checked = items.filter(
+      (item): item is typeof item & { type: 0 | 1 } =>
+        item.type === 0 || item.type === 1,
+    );
+    if (
+      !checked.length ||
+      checked.length !== items.length ||
+      blocks.value.some((b) => b.errCount > 0 || b.split?.length)
+    ) {
+      message.error('请逐条检测并处理未通过的明细');
+      return;
+    }
     posting.value = true;
     try {
+      const submittedRevision = revision.value;
       const { data } = await userPostBatchOrder({
-        type: type.value,
-        tx_mode: txMode.value,
-        backup: backup.value,
-        delay: delay.value,
+        type: mixed.value ? undefined : checked[0].type,
+        tx_mode: canUseTransaction.value ? txMode.value : 0,
+        backup: hasMySQL.value ? backup.value : 0,
+        delay: 'manual',
         text: text.value,
-        items,
+        items: checked,
       });
       if (data.code !== 1200) {
         message.error(data.text);
         return;
       }
+      submitted.value = submittedRevision;
       message.success(`提交成功，批次号：${data.payload}`);
       batchId.value = data.payload as string;
       await loadBatch();
@@ -578,26 +813,40 @@
   };
 
   const loadBatch = async (clearResults = true) => {
-    if (!batchId.value) return;
+    if (!batchId.value || loadingBatch.value) return;
+    const id = batchId.value;
     loadingBatch.value = true;
     try {
-      const { data } = await getBatchOrders(batchId.value);
+      const { data } = await getBatchOrders(id);
+      loadedId.value = id;
       if (data.code !== 1200) {
         message.error(data.text);
         batchRef.data = [];
         return;
       }
-      batchRef.data = data.payload || [];
+      const rows = data.payload || [];
+      const firstIncomplete = rows.findIndex((row) => row.status !== 1);
+      batchRef.data = rows.map((row, index) => ({
+        blocked:
+          firstIncomplete >= 0 && index > firstIncomplete && row.status === 5
+            ? rows[firstIncomplete].work_id
+            : '',
+        ...row,
+        dependency: index ? rows[index - 1].work_id : '',
+      }));
       if (clearResults) execResults.value = [];
     } finally {
       loadingBatch.value = false;
     }
   };
 
-  const doExecute = async () => {
+  const doExecute = async (delay?: string) => {
+    if (!batchReady.value || executing.value) return;
     executing.value = true;
     try {
-      const { data } = await executeBatchOrder(batchId.value);
+      const { data } = delay
+        ? await executeBatchOrder(loadedId.value, delay)
+        : await executeBatchOrder(loadedId.value);
       if (data.code !== 1200) {
         message.error(data.text);
         return;
@@ -609,39 +858,32 @@
     }
   };
 
-  const disabledDate = (current: Dayjs) =>
-    current && current.valueOf() < dayjs().startOf('day').valueOf();
-
-  const disabledTime = (current: Dayjs) => {
-    const now = dayjs();
-    if (current && current.isSame(now, 'day')) {
-      const range = (start: number, end: number) => {
-        const r = [] as number[];
-        for (let i = start; i < end; i++) r.push(i);
-        return r;
-      };
-      return {
-        disabledHours: () => range(0, now.hour()),
-        disabledMinutes: (hour: number) =>
-          hour === now.hour() ? range(0, now.minute()) : [],
-      };
-    }
-    return {};
-  };
-
-  const delayTime = (date: Dayjs) => {
-    delay.value = date.format('YYYY-MM-DD HH:mm');
-  };
-
   onMounted(() => {
-    fetchSources();
     getEngines().then(({ data }) => {
       engines.value = data.payload;
+      return fetchSources();
     });
   });
 </script>
 
 <style scoped>
+  .batch-lookup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .batch-lookup .ant-input-affix-wrapper {
+    flex: 1 1 240px;
+    min-width: 0;
+    max-width: 360px;
+  }
+  @media (max-width: 767px) {
+    .batch-lookup .ant-input-affix-wrapper {
+      flex-basis: 100%;
+      max-width: none;
+    }
+  }
+
   /* 与「工单填写」左栏同样的处理：antd 默认表单项下间距 24px，而这里行高只有 32px，
    间距快赶上行高本身。压到 10px（本页控件区够宽，单选组本来就是一行，不需要再收紧） */
   :deep(.ant-form-item) {
@@ -683,5 +925,12 @@
     align-items: center;
     justify-content: space-between;
     margin-top: 16px;
+  }
+  @media (max-width: 767px) {
+    .batch-actions {
+      position: static;
+      gap: 8px;
+      padding: 12px;
+    }
   }
 </style>

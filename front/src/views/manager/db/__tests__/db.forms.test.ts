@@ -19,7 +19,8 @@ vi.mock('@/config/request', () => ({
 vi.mock('@/apis/rules', () => ({
   getCustomRulesList: vi.fn().mockResolvedValue({ data: { payload: [] } }),
 }));
-vi.mock('@/apis/flow', () => ({
+vi.mock('@/apis/flow', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/apis/flow')>()),
   getFlowProfile: vi
     .fn()
     .mockResolvedValue({ data: { payload: { steps: [] } } }),
@@ -580,6 +581,26 @@ describe('source engine forms', () => {
       expect(original.connection.redis.mode).toBe(mode);
     },
   );
+
+  it.each([false, true])('drops the retired datasource execution policy (auto: %s)', async (auto) => {
+    const wrapper = mount(DBModal, {
+      props: { rules: [] },
+      global: { plugins: [createPinia(), Antd, i18n] },
+    });
+    await (wrapper.vm as unknown as { fillInfo: (source: object) => Promise<void> }).fillInfo({
+      db_type: 3, source_id: 'saved', source: 'prod', flow_id: 1,
+      environment_tag: 'prod', is_query: 0, production_auto: auto,
+      connection: { kind: 'redis', redis: { address: 'redis.internal', port: 6379, mode: 'standalone' } },
+      password: '',
+    });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'AModal' }).text()).not.toContain('生产审批通过后');
+    expect(wrapper.findAllComponents({ name: 'ARadioGroup' }).some((item) => item.text().includes('平台自动入队执行'))).toBe(false);
+    await wrapper.findComponent({ name: 'AModal' }).vm.$emit('ok');
+    await flushPromises();
+    expect(submitted[0].body).toMatchObject({ tp: 'edit' });
+    expect(submitted[0].body).not.toHaveProperty('db.production_auto');
+  });
 
   it('omits untouched TLS fields when editing a safe list row, including after opening TLS inputs', async () => {
     const wrapper = mount(DBModal, {

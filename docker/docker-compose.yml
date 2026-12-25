@@ -91,7 +91,17 @@ services:
             # 引擎地址与共享令牌；令牌两侧一致才生效（内网可信可留空）
             RPC_ADDR: yearning-engine:13307
             RPC_TOKEN: ${RPC_TOKEN:-}
-            # 企业 SSO（仅主程序；参见 docs/SSO_HTTP.md）
+            # 企业登录：OIDC 与 SDK 二选一（仅主程序）。
+            OIDC_ENABLE: ${OIDC_ENABLE:-}
+            OIDC_ISSUER: ${OIDC_ISSUER:-}
+            OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+            OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+            OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+            OIDC_AUTH_METHOD: ${OIDC_AUTH_METHOD:-}
+            OIDC_SCOPES: ${OIDC_SCOPES:-}
+            OIDC_DISPLAY_NAME: ${OIDC_DISPLAY_NAME:-}
+            OIDC_ADMIN_SUBJECTS: ${OIDC_ADMIN_SUBJECTS:-}
+            # SDK / HTTP SSO（参见 docs/SSO_HTTP.md）
             SSO_ENABLE: ${SSO_ENABLE:-}
             SSO_DISPLAY_NAME: ${SSO_DISPLAY_NAME:-}
             SSO_BROWSER_BASE_URL: ${SSO_BROWSER_BASE_URL:-}
@@ -105,16 +115,16 @@ services:
             SSO_PREVIOUS_KEY_ID: ${SSO_PREVIOUS_KEY_ID:-}
             SSO_PREVIOUS_SECRET: ${SSO_PREVIOUS_SECRET:-}
             SSO_MIN_ACR: ${SSO_MIN_ACR:-}
-            SSO_DISABLE_AUTO_CREATE: ${SSO_DISABLE_AUTO_CREATE:-}
-        # 后端不对外；调试可临时用 127.0.0.1:18000:8000（宿主机 8000 已给 frontend）
+            SSO_BOOTSTRAP_ADMIN_IDS: ${SSO_BOOTSTRAP_ADMIN_IDS:-}
+        # 后端不对外；调试可临时用 127.0.0.1:18000:8000（生产环境不发布此端口）
         expose:
             - "8000"
         # 需改 LogLevel / OIDC / OSC 等时放开
         # volumes:
         #     - ./conf.toml:/opt/conf.toml:ro
         healthcheck:
-            # 单实例示例检查根路径；主备部署应区分 /livez 存活和 /readyz 就绪。
-            test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/ || exit 1"]
+            # API-only 模式不提供首页，使用 /readyz 检查就绪状态。
+            test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/readyz || exit 1"]
             interval: 30s
             timeout: 5s
             retries: 3
@@ -128,7 +138,7 @@ services:
             - yearning
 
     frontend:
-        # 前端：Nginx 托管静态产物并同源反代后端
+        # 前端：Echo HTTPS 托管静态产物并同源反代后端
         build:
             context: ..
             dockerfile: docker/frontend.Dockerfile
@@ -140,11 +150,18 @@ services:
         depends_on:
             yearning:
                 condition: service_started
+        environment:
+            WEB_PUBLIC_URL: "${WEB_PUBLIC_URL:?set the external HTTPS origin}"
         ports:
-            # 唯一对外入口；前置 HTTPS 时设 FRONT_BIND_ADDR=127.0.0.1
-            - "${FRONT_BIND_ADDR:-0.0.0.0}:${FRONT_PORT:-8000}:80"
+            - "${FRONT_BIND_ADDR:?set the internal IPv4 address}:${FRONT_PORT:-443}:8443"
+        volumes:
+            - ./certs:/app/certs:ro
+        read_only: true
+        cap_drop: [ALL]
+        security_opt: ["no-new-privileges:true"]
+        stop_grace_period: 20s
         healthcheck:
-            test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/front/ || exit 1"]
+            test: ["CMD", "/app/yearning-web", "-check"]
             interval: 30s
             timeout: 5s
             retries: 3

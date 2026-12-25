@@ -9,14 +9,36 @@ export interface Steps {
 }
 
 export interface RespSteps {
+  version?: number;
+  production?: boolean;
   id: number;
   source: string;
   steps: Steps[];
 }
 
-export interface RespTPLs {
-  id: number;
-  source: string;
+export interface RespTPLs extends RespSteps {
+  preset?: string;
+  draft: boolean;
+  bindings: number;
+  production_bound: boolean;
+}
+export function isProductionFlow(
+  source: { is_production?: boolean; environment_tag?: string },
+  productionTags: string[],
+  productionGateway = false,
+) {
+  const tag = source.environment_tag?.trim().toLowerCase();
+  return (
+    !!source.is_production ||
+    productionGateway ||
+    (!!tag &&
+      (['production', 'pre-production', 'prod'].includes(tag) ||
+        productionTags.some((t) => t.trim().toLowerCase() === tag)))
+  );
+}
+
+export function availableFlows(rows: RespTPLs[], production: boolean) {
+  return rows.filter((t) => !t.draft && !!t.production === production);
 }
 
 export function createFlow(args: RespSteps) {
@@ -32,7 +54,9 @@ export function getFlowList() {
 }
 
 export function getFlowUsers() {
-  return request.get<Res<AuditorList[]>>(`${COMMON_URI}/manage/tpl?tp=user`);
+  return request.get<Res<(AuditorList & { system_admin: boolean })[]>>(
+    `${COMMON_URI}/manage/tpl?tp=user`,
+  );
 }
 
 export function deleteFlow(id: number) {

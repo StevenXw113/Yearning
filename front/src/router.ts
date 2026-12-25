@@ -30,12 +30,6 @@ const router = createRouter({
       redirect: '/home',
       children: [
         {
-          path: '/assistant',
-          name: 'assistant',
-          meta: { title: '数据库 AI 助手' },
-          component: () => import('@/views/assistant/index.vue'),
-        },
-        {
           path: '/admin/review-engine/providers',
           name: 'assistant/providers',
           meta: { title: 'AI Provider', assistantAdmin: true },
@@ -71,25 +65,6 @@ const router = createRouter({
                 title: 'Profile - 个人详情',
               },
               component: () => import('@/views/home/profile.vue'),
-            },
-          ],
-        },
-        {
-          path: '/advisor',
-          name: 'advisor',
-          meta: {
-            title: 'AI 分析',
-          },
-          component: () => import('@/views/common/subLayout.vue'),
-          redirect: '/advisor/ai',
-          children: [
-            {
-              path: '/advisor/ai',
-              name: 'advisor/ai',
-              meta: {
-                title: 'Advisor - AI 分析',
-              },
-              redirect: '/assistant',
             },
           ],
         },
@@ -193,13 +168,13 @@ const router = createRouter({
           path: '/manager',
           name: 'manager',
           component: () => import('@/views/common/subLayout.vue'),
-          redirect: '/manager/user',
+          redirect: '/manager/members',
           children: [
             {
-              path: '/manager/user',
-              name: 'manager/user',
+              path: '/manager/members',
+              name: 'manager/members',
               meta: {
-                title: 'User - 用户',
+                title: 'Members - 成员与授权',
               },
               component: () => import('@/views/manager/user/user.vue'),
             },
@@ -223,7 +198,7 @@ const router = createRouter({
               path: '/manager/policy',
               name: 'manager/policy',
               meta: {
-                title: 'Policy - 权限组',
+                title: 'Audit summary - 审计摘要',
               },
               component: () => import('@/views/manager/policy/policy.vue'),
             },

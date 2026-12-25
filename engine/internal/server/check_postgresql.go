@@ -23,12 +23,12 @@ func checkPostgreSQL(ctx context.Context, req *api.CheckRequest) (reply *api.Che
 	if req.Source == nil || req.Source.Connection.Validate("postgres") != nil {
 		return &api.CheckReply{Error: "PostgreSQL 原生审核需要完整数据源连接配置"}
 	}
-	cfg := postgresConfigRules(req.RuleSet)
+	cfg := postgresReviewRules(req.Source, req.RuleSet)
 	defer func() {
 		if reply != nil {
 			for _, rec := range reply.Records {
 				tokens, _ := sqltext.Scan(rec.Sql, sqltext.Options{Dialect: sqltext.Postgres})
-				kind := postgrescheck.Review(tokens, postgresConfigRules(req.RuleSet), req.Mode == "query").Kind
+				kind := postgrescheck.Review(tokens, cfg, req.Mode == "query").Kind
 				completePostgresRecord(rec, kind, false, cfg)
 			}
 		}
@@ -86,7 +86,7 @@ func setPostgresBudget(ctx context.Context, q interface {
 // Classify trusted objects before Parse/Describe and EXPLAIN. The submitted
 // statement is never executed during preview, including DDL and DML.
 func reviewPostgresSession(ctx context.Context, req *api.CheckRequest, conn *sql.Conn, options sqltext.Options) (*api.CheckReply, []postgresStatement) {
-	cfg := postgresConfigRules(req.RuleSet)
+	cfg := postgresReviewRules(req.Source, req.RuleSet)
 	texts, err := sqltext.Split(req.Sql, options)
 	if err != nil || len(texts) == 0 {
 		return &api.CheckReply{Ok: true, Records: []*api.Record{postgresUnknown(req.Sql, req.Schema, "PostgresSyntaxValidation", "PARSER_UNSUPPORTED", "SQL 与实际会话词法不兼容")}}, nil

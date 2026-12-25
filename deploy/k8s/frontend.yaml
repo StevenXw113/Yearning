@@ -6,9 +6,9 @@ metadata:
 spec:
   selector: {app: yearning-frontend}
   ports:
-    - name: http
-      port: 80
-      targetPort: http
+    - name: https
+      port: 443
+      targetPort: https
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -24,21 +24,43 @@ spec:
       labels: {app: yearning-frontend}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 65532
+      volumes:
+        - name: web-tls
+          secret:
+            secretName: yearning-web-tls
+            defaultMode: 0440
       containers:
         - name: frontend
           image: REGISTRY_PATH/yearning-frontend:RELEASE_TAG
+          env:
+            - name: WEB_PUBLIC_URL
+              valueFrom:
+                configMapKeyRef: {name: yearning-web, key: public-url}
+          volumeMounts:
+            - {name: web-tls, mountPath: /app/certs, readOnly: true}
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
           ports:
-            - name: http
-              containerPort: 80
+            - name: https
+              containerPort: 8443
           startupProbe:
-            httpGet: {path: /, port: http}
+            exec: {command: ["/app/yearning-web", "-check"]}
+            timeoutSeconds: 5
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: {path: /, port: http}
+            failureThreshold: 15
+            exec: {command: ["/app/yearning-web", "-check"]}
+            timeoutSeconds: 5
             periodSeconds: 5
           livenessProbe:
-            httpGet: {path: /, port: http}
+            tcpSocket: {port: https}
+            timeoutSeconds: 5
             periodSeconds: 10
             failureThreshold: 3
           resources:

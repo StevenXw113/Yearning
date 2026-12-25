@@ -1,5 +1,6 @@
 import { COMMON_URI, request } from '@/config/request';
 import type { ExecutionRecord, RecoveryRecord } from '@/types/execution';
+import type { ChangeSummary } from '@/types';
 import type { SQLRevision } from './orderPostApis';
 
 export function getRecordAxis() {
@@ -8,7 +9,7 @@ export function getRecordAxis() {
 
 // ---- 归档查询（后端 ArchiveDays 归档 cron 迁入 *_archive 表的数据）----
 
-export interface ArchiveOrder {
+export interface ArchiveOrder extends ChangeSummary {
   work_id: string;
   username: string;
   real_name?: string;

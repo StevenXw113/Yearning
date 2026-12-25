@@ -46,7 +46,11 @@ func TestHBaseChangeProfiles(t *testing.T) {
 		if required, err := e.RequiresDBAApproval(""); !required || err != nil {
 			t.Fatal("missing mandatory DBA")
 		}
-		for _, modify := range []func(*model.CoreDataSource){func(s *model.CoreDataSource) { s.FlowID = 0 }, func(s *model.CoreDataSource) { s.RuleId = 0 }, func(s *model.CoreDataSource) { s.IsQuery = 1 }, func(s *model.CoreDataSource) { s.IsQuery = 2 }, func(s *model.CoreDataSource) { s.IsProduction = true }} {
+		s.FlowID = 0
+		if _, err := calls.DataSourceToAPI(&s); err != nil {
+			t.Fatalf("test must not require a template: %v", err)
+		}
+		for _, modify := range []func(*model.CoreDataSource){func(s *model.CoreDataSource) { s.RuleId = 0 }, func(s *model.CoreDataSource) { s.IsQuery = 1 }, func(s *model.CoreDataSource) { s.IsQuery = 2 }, func(s *model.CoreDataSource) { s.IsProduction = true }} {
 			invalid := s
 			modify(&invalid)
 			if _, err := calls.DataSourceToAPI(&invalid); err == nil {
@@ -59,6 +63,11 @@ func TestHBaseChangeProfiles(t *testing.T) {
 func TestHBaseProductionAdmin(t *testing.T) {
 	cfg := &api.HBaseConnectionConfig{Access: "admin", Address: "gateway.test", Port: 9443, Namespace: "demo", Transport: "mtls", AuthMode: "kerberos", Protocol: "admin-v1", ClusterID: "cluster-id"}
 	source := model.CoreDataSource{DBType: model.DBTypeHBase, RuleId: 1, FlowID: 1, IsProduction: true, EnvironmentTag: "production", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: cfg}}
+	unbound := source
+	unbound.FlowID = 0
+	if _, err := calls.DataSourceToAPI(&unbound); err == nil {
+		t.Fatal("production requires an approval template")
+	}
 	wire, err := calls.DataSourceToAPI(&source)
 	if err != nil || !wire.Production || !cfg.Accepts(0) || cfg.Accepts(1) {
 		t.Fatal(err)

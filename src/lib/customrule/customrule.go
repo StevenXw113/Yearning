@@ -8,6 +8,7 @@
 package customrule
 
 import (
+	"fmt"
 	"regexp"
 
 	"Yearning-go/src/model"
@@ -25,6 +26,19 @@ func Enabled() []model.CoreCustomRule {
 	var rs []model.CoreCustomRule
 	model.DB().Where("enabled = 1").Order("id").Find(&rs)
 	return rs
+}
+
+// Review preserves the origin and severity in the rule snapshot. Only a
+// verified test source changes the display/action of custom rule matches.
+func Review(sql string, rules []model.CoreCustomRule, src *model.CoreDataSource) []*api.Record {
+	hits := Hits(sql, rules)
+	if model.TestChangeExempt(src) {
+		for _, h := range hits {
+			h.Level = levelWarning
+			h.Status = "规则提醒"
+		}
+	}
+	return hits
 }
 
 // Hits 用自定义规则匹配整段 SQL，命中即产出一条 Record。
@@ -47,7 +61,7 @@ func Hits(sql string, rules []model.CoreCustomRule) []*api.Record {
 		if rules[i].Desc != "" {
 			msg += "：" + rules[i].Desc
 		}
-		out = append(out, &api.Record{Sql: sql, Level: level, Error: msg})
+		out = append(out, &api.Record{RuleID: fmt.Sprintf("custom.%d", rules[i].ID), Sql: sql, Level: level, Error: msg})
 	}
 	return out
 }

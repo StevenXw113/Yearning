@@ -14,6 +14,7 @@
 package factory
 
 import (
+	"Yearning-go/src/lib/localadmin"
 	"Yearning-go/src/lib/sso"
 	"Yearning-go/src/model"
 	"errors"
@@ -26,22 +27,28 @@ import (
 )
 
 type Token struct {
-	Username   string
-	RealName   string
-	IsRecord   bool
-	SSOSession string
+	MemberID       uint
+	Username       string
+	RealName       string
+	SSOSession     string
+	LocalSession   string
+	SessionVersion uint
 }
 
 // JwtAuth 签发登录令牌（HS256，8 小时）。
 func JwtAuth(h Token) (t string, err error) {
 	claims := jwt.MapClaims{
-		"name":      h.Username,
-		"real_name": h.RealName,
-		"is_record": h.IsRecord,
-		"iat":       time.Now().Unix(),
-		"exp":       time.Now().Add(time.Hour * 8).Unix(),
+		"name":            h.Username,
+		"member_id":       h.MemberID,
+		"session_version": h.SessionVersion,
+		"real_name":       h.RealName,
+		"iat":             time.Now().Unix(),
+		"exp":             time.Now().Add(time.Hour * 8).Unix(),
 	}
-	if h.SSOSession != "" {
+	if h.LocalSession != "" {
+		claims["local"] = h.LocalSession
+		claims["exp"] = time.Now().Add(localadmin.Lifetime).Unix()
+	} else if h.SSOSession != "" {
 		claims["sso"] = h.SSOSession
 	}
 	t, err = jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(model.JwtSigningKey())
@@ -67,33 +74,33 @@ func (h *Token) JwtParse(c yee.Context) *Token {
 	if v, ok := claims["real_name"].(string); ok {
 		h.RealName = v
 	}
-	if v, ok := claims["is_record"].(bool); ok {
-		h.IsRecord = v
-	}
 	return h
 }
 
-func (h *Token) IsAdmin() bool {
-	return h.Username == "admin"
-}
-
 func parseSessionToken(raw string, signingKey interface{}, r *http.Request) (*jwt.Token, error) {
-	// SSO 的请求配对值必须与 HttpOnly Cookie 中的签名会话匹配。
-	var session string
-	if strings.HasPrefix(raw, "sso.") {
-		if r == nil || !model.C.SSO.Enable {
-			return nil, sso.ErrInvalid
-		}
-		cookie, err := r.Cookie(sso.CookieName)
-		if err != nil {
-			return nil, sso.ErrInvalid
-		}
-		session = strings.TrimPrefix(raw, "sso.")
-		if session == "" {
-			return nil, sso.ErrInvalid
-		}
-		raw = cookie.Value
+	kind, session, paired := strings.Cut(raw, ".")
+	if !paired || session == "" || r == nil {
+		return nil, sso.ErrInvalid
 	}
+	cookieName := sso.CookieName
+	switch kind {
+	case "sso":
+		if !model.EnterpriseEnabled() {
+			return nil, sso.ErrInvalid
+		}
+	case "local":
+		if !localadmin.Allowed(r) {
+			return nil, sso.ErrInvalid
+		}
+		cookieName = localadmin.CookieName
+	default:
+		return nil, sso.ErrInvalid
+	}
+	cookie, err := r.Cookie(cookieName)
+	if err != nil {
+		return nil, sso.ErrInvalid
+	}
+	raw = cookie.Value
 	token, err := jwt.Parse(raw, func(token *jwt.Token) (interface{}, error) {
 		return signingKey, nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
@@ -111,10 +118,8 @@ func parseSessionToken(raw string, signingKey interface{}, r *http.Request) (*jw
 	if !ok || username == "" {
 		return nil, errors.New("missing session jwt username")
 	}
-	if id, present := claims["sso"]; present || session != "" {
-		if session == "" || id != session {
-			return nil, sso.ErrInvalid
-		}
+	if claims[kind] != session || (kind == "local") != (username == model.LocalAdminUsername) {
+		return nil, sso.ErrInvalid
 	}
 	return token, nil
 }
@@ -124,16 +129,34 @@ func requestToken(raw string, signingKey interface{}, r *http.Request) (*jwt.Tok
 	if err != nil {
 		return nil, err
 	}
-	if session, ok := token.Claims.(jwt.MapClaims)["sso"].(string); ok {
-		if err := sso.Check(r.Context(), session, r.Header.Get("X-Yearning-Activity") == "1"); err != nil {
-			return nil, err
+	claims := token.Claims.(jwt.MapClaims)
+	uid, _ := claims["member_id"].(float64)
+	version, ok := claims["session_version"].(float64)
+	name, _ := claims["name"].(string)
+	db := model.DB()
+	if !ok || db == nil || uid <= 0 || name == "" {
+		return nil, sso.ErrInvalid
+	}
+	var member model.CoreMember
+	if err := db.WithContext(r.Context()).Select("id,username,disabled,session_version,subject,sso_user_id").Where("username=?", name).Take(&member).Error; err != nil || member.Disabled || member.Username != name || float64(member.ID) != uid || float64(member.SessionVersion) != version {
+		return nil, sso.ErrInvalid
+	}
+	if name == model.LocalAdminUsername {
+		key, _ := claims["local"].(string)
+		if !member.IsLocalAdmin() || !localadmin.Valid(key) {
+			return nil, sso.ErrInvalid
 		}
+		return token, nil
+	}
+	session := claims["sso"].(string)
+	if err := sso.Check(r.Context(), session, r.Header.Get("X-Yearning-Activity") == "1"); err != nil {
+		return nil, err
 	}
 	return token, nil
 }
 
 // Logout must also work when the platform check endpoint is unavailable.
-func SSOLogoutKey(r *http.Request) (string, error) {
+func LogoutKey(r *http.Request, kind string) (string, error) {
 	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
 		return "", sso.ErrInvalid
@@ -142,15 +165,11 @@ func SSOLogoutKey(r *http.Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key, ok := token.Claims.(jwt.MapClaims)["sso"].(string)
+	key, ok := token.Claims.(jwt.MapClaims)[kind].(string)
 	if !ok {
 		return "", sso.ErrInvalid
 	}
 	return key, nil
-}
-
-func WsTokenParse(token string) (*jwt.Token, error) {
-	return parseSessionToken(token, model.JwtSigningKey(), nil)
 }
 
 func WsRequestToken(r *http.Request) (*jwt.Token, error) {

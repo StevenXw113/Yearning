@@ -166,6 +166,11 @@ func (e *Engine) execDoris(ctx context.Context, req *api.ExecRequest) (*api.Exec
 			}
 		}
 		if limit > 0 && rec.AffectedKnown && rec.Affected > limit {
+			if advisory(req.Source) && (req.MaxAffectRows == 0 || rec.Affected <= uint64(req.MaxAffectRows)) {
+				rec.Level = 2
+				rec.Error += fmt.Sprintf("规则提醒：实际影响行数 %d 超过上限 %d", rec.Affected, limit)
+				continue
+			}
 			rec.Level, rec.Status, rec.Error = 1, "已执行，后续已中止", fmt.Sprintf("实际影响行数 %d 超过上限 %d；已提交的语句未回滚", rec.Affected, limit)
 			return dorisExecutionReply(false, rec.Error, records), nil
 		}

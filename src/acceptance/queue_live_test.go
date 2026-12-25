@@ -27,12 +27,11 @@ func TestPersistentQueueEntrypointsLive(t *testing.T) {
 	model.DBNew(config)
 	nonce := fmt.Sprintf("%x", time.Now().UnixNano())
 	actor := "pv008_queue_" + nonce
-	if err := model.CreateAccount(&model.CoreAccount{Username: actor, RealName: actor, Password: factory.DjangoEncrypt(nonce, string(factory.GetRandom()))}); err != nil {
+	if err := model.DB().Create(&model.CoreMember{Username: actor, RealName: actor}).Error; err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		model.DB().Where("username = ?", actor).Delete(&model.CoreGrained{})
-		model.DB().Where("username = ?", actor).Delete(&model.CoreAccount{})
+		model.DB().Where("username = ?", actor).Delete(&model.CoreMember{})
 	}()
 	tpl := model.CoreWorkflowTpl{Source: actor, Steps: factory.JsonStringify([]flow.Tpl{{Desc: "submit", Type: 0, Auditor: []string{actor}}, {Desc: "approve", Type: 1, Auditor: []string{"admin"}}})}
 	if err := model.DB().Create(&tpl).Error; err != nil {
@@ -43,19 +42,13 @@ func TestPersistentQueueEntrypointsLive(t *testing.T) {
 	if err := model.DB().Where("db_type = 3 AND connection->>'$.redis.mode' = 'standalone'").First(&src).Error; err != nil {
 		t.Fatal(err)
 	}
+	src.EnvironmentTag = "integration" // exercise the approval queue, not the test exemption
 	src.ID, src.SourceId, src.Source, src.FlowID = 0, actor, actor, int(tpl.ID)
 	if err := model.DB().Create(&src).Error; err != nil {
 		t.Fatal(err)
 	}
 	defer model.DB().Delete(&src)
-	group := model.CoreRoleGroup{GroupId: actor, Name: actor, Permissions: factory.JsonStringify(model.PermissionList{DMLSource: []string{src.SourceId}})}
-	if err := model.DB().Create(&group).Error; err != nil {
-		t.Fatal(err)
-	}
-	defer model.DB().Delete(&group)
-	if err := model.DB().Model(&model.CoreGrained{}).Where("username = ?", actor).Update("group", factory.JsonStringify([]string{actor})).Error; err != nil {
-		t.Fatal(err)
-	}
+	bindFixtureSources(t, actor, []model.CoreDataSource{src})
 	token, err := factory.JwtAuth(factory.Token{Username: actor, RealName: actor})
 	if err != nil {
 		t.Fatal(err)

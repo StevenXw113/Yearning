@@ -1,6 +1,7 @@
 package personal
 
 import (
+	"Yearning-go/internal/handlertest"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,7 @@ import (
 
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
-	"Yearning-go/src/lib/permission"
+
 	"Yearning-go/src/model"
 
 	"github.com/cookieY/yee"
@@ -26,7 +27,7 @@ func TestPostgreSQLMetadataAuthorization(t *testing.T) {
 		model.C.General, model.DefaultLogger = oldGeneral, oldLogger
 		model.UseDB(oldDB)
 		model.GloOther.Store(oldOther)
-		permission.InvalidateAll()
+
 	})
 	i18n.MakeBuild(i18n.CN)
 	model.C.General.SecretKey = "postgres-metadata-authorization-test-secret"
@@ -41,7 +42,7 @@ func TestPostgreSQLMetadataAuthorization(t *testing.T) {
 		{"tables without permission", "/tables?source_id=target&schema=public", "target", false, FetchQueryTableInfo},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			permission.InvalidateAll()
+
 			db, err := gorm.Open(mysql.New(mysql.Config{Conn: &autoTaskStore{}, SkipInitializeWithVersion: true}), &gorm.Config{
 				DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent),
 			})
@@ -53,14 +54,15 @@ func TestPostgreSQLMetadataAuthorization(t *testing.T) {
 				case *model.CoreDataSource:
 					// A nil connection must never be used before permission is checked.
 					*dest = model.CoreDataSource{SourceId: "target", DBType: model.DBTypePostgreSQL}
-				case *model.CoreGrained:
-					*dest = model.CoreGrained{Group: model.JSON(`["test-group"]`)}
-				case *model.CoreRoleGroup:
-					grants := `{"query_source":[]}`
+				case *model.CoreMember:
+					*dest = model.CoreMember{ID: 1, Username: "postgres-metadata-no-access", RoleVersion: 1}
+				case *[]model.CoreDataSource:
+					*dest = []model.CoreDataSource{{ID: 1, SourceId: "target", IsQuery: 1}}
+
+				case *[]model.CoreMemberRole:
 					if tc.permission {
-						grants = `{"query_source":["target"]}`
+						*dest = []model.CoreMemberRole{{Role: "system_admin"}}
 					}
-					*dest = model.CoreRoleGroup{Permissions: model.JSON(grants)}
 				case *model.CoreQueryOrder:
 					*dest = model.CoreQueryOrder{SourceId: tc.approvedSource, Status: 2, ApprovalTime: time.Now().Format("2006-01-02 15:04")}
 				default:
@@ -77,7 +79,7 @@ func TestPostgreSQLMetadataAuthorization(t *testing.T) {
 				t.Fatal(err)
 			}
 			app := yee.New()
-			app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
+			app.Use(handlertest.Claims)
 			app.GET(strings.Split(tc.path, "?")[0], tc.handler)
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			req.Header.Set("Authorization", "Bearer "+token)

@@ -1,12 +1,11 @@
 <template>
   <a-form layout="inline" class="query-context">
-    <a-form-item :label="$t('common.table.source')">
-      <span>{{ commonStore.queryInfo.source }}</span>
-    </a-form-item>
     <a-form-item :label="$t('common.table.schema')">
       <a-select
-        v-model:value="schema"
-        style="width: 200px"
+        :value="commonStore.schema || undefined"
+        style="width: min(240px, 48vw)"
+        :placeholder="$t('query.schema.select')"
+        :aria-label="$t('common.table.schema')"
         show-search
         :dropdown-match-select-width="false"
         @change="selected"
@@ -20,43 +19,76 @@
       </a-select>
     </a-form-item>
   </a-form>
-  <Editor
-    ref="editor"
-    :json-query="props.hbase"
-    :container-id="props.id"
-    is-query
-    @change-content="checkEmpty"
-    @get-values="getValues"
-  >
-    <template v-if="props.hbase" #actions>
-      <a-button :disabled="!empty" @click="example('get')">Get JSON</a-button>
-      <a-button :disabled="!empty" @click="example('scan')">Scan JSON</a-button>
-      <span>{{
-        locale === 'en_US'
-          ? 'Insert into an empty editor. Set the table, row range and columns before running.'
-          : '空白编辑器可插入模板。请修改表名、行键范围和列后再执行。'
-      }}</span>
-    </template>
-  </Editor>
-  <br />
-  <Table :id="id" ref="tbl" :height="300"></Table>
+  <div class="editor_border">
+    <Editor
+      :redis-command="redis"
+      ref="editor"
+      :json-query="props.hbase"
+      :container-id="props.id"
+      is-query
+      @change-content="checkEmpty"
+      @get-values="getValues"
+    >
+      <template #actions>
+        <a-button
+          :title="t('query.favorites.selection')"
+          @click="saveSelection"
+        >
+          <template #icon><StarOutlined /></template
+          >{{ t('query.favorites.add') }}
+        </a-button>
+        <span v-if="!props.hbase" class="shortcut"
+          ><kbd>{{ modifier }} + E</kbd> {{ t('query.shortcut') }}</span
+        >
+        <template v-else>
+          <a-button :disabled="!empty" @click="example('get')"
+            >Get JSON</a-button
+          >
+          <a-button :disabled="!empty" @click="example('scan')"
+            >Scan JSON</a-button
+          >
+          <span>{{
+            locale === 'en_US'
+              ? 'Insert into an empty editor. Set the table, row range and columns before running.'
+              : '空白编辑器可插入模板。请修改表名、行键范围和列后再执行。'
+          }}</span>
+        </template></template
+      >
+    </Editor>
+  </div>
+  <Table
+    :key="String($route.query.source_id)"
+    :id="id"
+    ref="tbl"
+    :height="300"
+    @sent="(schema, sql) => emit('sent', schema, sql)"
+  />
 </template>
 
 <script lang="ts" setup>
   import { useI18n } from 'vue-i18n';
   import Editor from '@/components/editor/editor.vue';
   import Table from './table.vue';
-  import { useOrderStore, useCommonStore } from '@/store';
-  import { computed, ref } from 'vue';
+  import { StarOutlined } from '@ant-design/icons-vue';
+  import { useCommonStore } from '@/store';
+  import { App } from 'ant-design-vue';
+  import { ref } from 'vue';
 
-  const emit = defineEmits(['onChange']);
+  const emit = defineEmits<{
+    onChange: [];
+    sent: [schema: string, sql: string];
+    save: [schema: string, sql: string];
+  }>();
 
   const props = defineProps<{
     id: string;
     hbase?: boolean;
+    redis?: boolean;
   }>();
 
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
+  const { message } = App.useApp();
+  const modifier = /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
   const editor = ref<InstanceType<typeof Editor>>();
   const empty = ref(true);
   const checkEmpty = () => {
@@ -81,33 +113,51 @@
     );
   };
 
-  const orderStore = useOrderStore();
   const commonStore = useCommonStore();
 
-  const tbl = ref();
-
-  const schema = computed({
-    get() {
-      return commonStore.schema;
-    },
-    set(v: string) {
-      commonStore.SET_SCHEMA(v);
-    },
+  const tbl = ref<InstanceType<typeof Table>>();
+  const saveSelection = () => {
+    const sql = editor.value?.selectedOrAll();
+    if (!sql?.trim()) return message.warning(t('query.input.empty'));
+    emit('save', commonStore.schema, sql);
+  };
+  defineExpose({
+    id: props.id,
+    insertQuery: (sql: string) => editor.value?.insertQuery(sql),
   });
 
-  const selected = () => {
+  const selected = (schema: string) => {
+    commonStore.SET_SCHEMA(schema);
     emit('onChange');
   };
 
   const getValues = (vl: string) => {
-    orderStore.SET_QUERY_HISTORY(vl);
-    tbl.value.runResults(schema.value, vl);
+    if (commonStore.spinning) return;
+    if (!vl.trim()) return message.warning(t('query.input.empty'));
+    tbl.value?.runResults(commonStore.schema, vl);
   };
 </script>
 
 <style scoped>
   .query-context {
     gap: 12px;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
+  }
+  .shortcut {
+    font-size: 13px;
+    color: var(--ui-text-muted);
+    margin-left: auto;
+    align-self: center;
+  }
+  .shortcut kbd {
+    font: inherit;
+  }
+  .query-context :deep(.ant-select-selection-placeholder) {
+    color: var(--ui-text-muted);
+  }
+  @media (max-width: 767px) {
+    .shortcut {
+      display: none;
+    }
   }
 </style>

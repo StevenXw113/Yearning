@@ -3,10 +3,12 @@ package personal
 import (
 	"Yearning-go/src/engine"
 	"Yearning-go/src/lib/calls"
+	"Yearning-go/src/lib/customrule"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 	"context"
 	"engine/api"
+	"strings"
 	"time"
 )
 
@@ -31,6 +33,16 @@ func readThroughEngine(ctx context.Context, source *model.CoreDataSource, actor,
 	}
 	if rep == nil || !rep.Ok {
 		return rep, calls.CombineReplyErr(rep, nil)
+	}
+	if model.TestChangeExempt(source) {
+		notes := []string{}
+		if rep.Audit != "" {
+			notes = append(notes, rep.Audit)
+		}
+		for _, hit := range customrule.Review(command, customrule.Enabled(), source) {
+			notes = append(notes, hit.Error)
+		}
+		rep.Audit = strings.Join(notes, "；")
 	}
 	return rep, nil
 }

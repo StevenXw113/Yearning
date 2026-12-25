@@ -42,8 +42,8 @@ func DataSourceToAPI(source *model.CoreDataSource) (*api.DataSource, error) {
 	}
 	return &api.DataSource{
 		ExcludeDbList: source.ExcludeDbList, InsulateWordList: source.InsulateWordList,
-		Production: source.IsProduction || source.EnvironmentTag == "production",
-		SourceID:   source.SourceId, Connection: source.Connection, Kind: descriptor.Kind,
+		Production: model.ProtectedSource(source), TestAdvisory: model.TestChangeExempt(source),
+		SourceID: source.SourceId, Connection: source.Connection, Kind: descriptor.Kind,
 		Ip: source.IP, Port: int32(source.Port), Username: source.Username, Password: password,
 		Ca: source.CAFile, Cert: source.Cert, Key: source.KeyFile, AuthDb: source.AuthDatabase,
 	}, nil

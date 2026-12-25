@@ -1,157 +1,185 @@
 <template>
-  <div class="page-toolbar"
-    ><a-button type="primary" @click="flow.newFlow()"
-      >{{ $t('common.new') }}{{ $t('menu.manage.flow') }}</a-button
+  <div class="toolbar">
+    <a-input
+      v-model:value="keyword"
+      placeholder="搜索流程名称"
+      aria-label="搜索流程名称"
+      allow-clear
+      style="max-width: 300px"
+      ><template #prefix><SearchOutlined /></template
+    ></a-input>
+    <a-button type="primary" @click="editor?.open()"
+      ><template #icon><PlusOutlined /></template>新增流程</a-button
     >
   </div>
-  <a-table
-    :columns="tblRef.col"
-    :data-source="tblRef.data"
-    bordered
-    :pagination="{
-      total: tblRef.pageCount,
-      showTotal: (total: number) => $t('common.count', { count: total }),
-      position: ['bottomLeft'],
-      showSizeChanger: true,
-      defaultPageSize: 10,
-    }"
+  <p class="hint"
+    >test
+    数据源免审，无需绑定流程。生产流程由系统管理员绑定，已绑定生产源的流程请复制后修改。</p
   >
-    <template #bodyCell="{ column, record }">
-      <template v-if="column.dataIndex === 'action'">
-        <a-space size="small">
-          <a-button
-            type="primary"
-            size="small"
-            ghost
-            @click="flow.editFlow(record)"
-          >
-            {{ $t('common.profile') }}</a-button
-          >
-          <a-popconfirm
-            :title="$t('flow.delete.tips')"
-            @confirm="() => deleteFlow(record.id).finally(() => currentPage())"
-          >
-            <a-button type="primary" size="small" danger ghost
-              >{{ $t('common.delete') }}
-            </a-button>
-          </a-popconfirm>
-        </a-space>
-      </template>
-    </template>
-    <template
-      #customFilterDropdown="{
-        setSelectedKeys,
-        selectedKeys,
-        confirm,
-        clearFilters,
-        column,
-      }"
+  <a-table
+    :data-source="filtered"
+    row-key="id"
+    :loading="loading"
+    :scroll="{ x: 850 }"
+    :pagination="{ hideOnSinglePage: true }"
+  >
+    <a-table-column title="流程名称" :width="210"
+      ><template #default="{ record }"
+        ><strong>{{ record.source }}</strong
+        ><div class="meta"
+          >{{ record.preset ? '预置' : '自定义' }} ·
+          {{ record.production ? '生产专用' : '通用' }} · v{{
+            record.version
+          }}</div
+        ></template
+      ></a-table-column
     >
-      <div style="padding: 8px">
-        <a-input
-          ref="searchInput"
-          :placeholder="`Search ${column.dataIndex}`"
-          :value="selectedKeys[0]"
-          style="width: 188px; margin-bottom: 8px; display: block"
-          @change="
-            (e: any) => setSelectedKeys(e.target.value ? [e.target.value] : [])
+    <a-table-column title="处理顺序"
+      ><template #default="{ record }"
+        ><div class="steps"
+          ><template v-for="(step, i) in record.steps" :key="i"
+            ><RightOutlined v-if="i" class="separator" /><a-tooltip
+              :title="!i ? '提交人' : assignment(step, record.production)"
+            >
+              <span
+                >{{ step.desc
+                }}<small v-if="i" class="meta">{{
+                  assignment(step, record.production)
+                }}</small></span
+              ></a-tooltip
+            ></template
+          ><template v-if="record.production"
+            ><RightOutlined class="separator" /><span
+              >系统管理员立即执行或定时执行</span
+            ></template
+          ></div
+        ></template
+      ></a-table-column
+    >
+    <a-table-column title="绑定源" data-index="bindings" :width="80" />
+    <a-table-column title="状态" :width="108"
+      ><template #default="{ record }"
+        ><a-badge
+          :status="
+            record.draft
+              ? 'warning'
+              : record.production_bound
+                ? 'processing'
+                : 'success'
           "
-          @press-enter="handleSearch(selectedKeys, confirm, column.dataIndex)"
-        />
+          :text="
+            record.draft
+              ? '待配置'
+              : record.production_bound
+                ? '生产在用'
+                : '可使用'
+          " /></template
+    ></a-table-column>
+    <a-table-column title="操作" :width="178" fixed="right"
+      ><template #default="{ record }">
         <a-button
-          type="primary"
+          v-if="!record.production_bound"
           size="small"
-          style="width: 90px; margin-right: 8px"
-          @click="handleSearch(selectedKeys, confirm, column.dataIndex)"
+          type="link"
+          @click="editor?.open(record)"
+          >编辑</a-button
         >
-          <template #icon>
-            <SearchOutlined />
-          </template>
-          Search
-        </a-button>
         <a-button
+          type="link"
           size="small"
-          style="width: 90px"
-          @click="handleReset(clearFilters)"
-          >Reset</a-button
+          @click="editor?.open(record, true)"
+          >{{ record.production_bound ? '复制为新版本' : '复制' }}</a-button
         >
-      </div>
-    </template>
-    <template #customFilterIcon="{ filtered }">
-      <search-outlined :style="{ color: filtered ? '#108ee9' : undefined }" />
-    </template>
+        <a-popconfirm
+          v-if="!record.preset && !record.bindings"
+          title="确认删除此流程？"
+          @confirm="remove(record.id)"
+          ><a-button type="link" danger size="small"
+            >删除</a-button
+          ></a-popconfirm
+        >
+      </template></a-table-column
+    >
   </a-table>
-  <FlowModel ref="flow" :title="title" @success="currentPage"></FlowModel>
+  <FlowModal ref="editor" @success="saved" />
 </template>
-
-<script lang="ts" setup>
-  import { ref, reactive, onMounted } from 'vue';
-  import { SearchOutlined } from '@ant-design/icons-vue';
-  import { deleteFlow, getFlowList, RespTPLs } from '@/apis/flow';
-  import FlowModel from './flowModal.vue';
-  import { tableRef } from '@/components/table';
-  import { useI18n } from 'vue-i18n';
-
-  const { t } = useI18n();
-
-  const tblRef = reactive<tableRef>({
-    col: [
-      {
-        title: t('menu.manage.flow') + t('common.table.name'),
-        dataIndex: 'source',
-        customFilterDropdown: true,
-        onFilter: (
-          value: string,
-          record: { source: { toString: () => string } },
-        ) =>
-          record.source.toString().toLowerCase().includes(value.toLowerCase()),
-        onFilterDropdownVisibleChange: (visible: any) => {
-          if (visible) {
-            setTimeout(() => {
-              searchInput.value.focus();
-            }, 100);
-          }
-        },
-      },
-      { title: t('common.action'), dataIndex: 'action' },
-    ] as any,
-    data: [] as RespTPLs[],
-    pageCount: 0,
-  });
-
-  const searchInput = ref();
-
-  const title = ref(t('common.new') + t('menu.manage.flow'));
-
-  const flow = ref();
-
-  const state = reactive({
-    searchText: '',
-    searchedColumn: '',
-  });
-
-  const handleSearch = (
-    selectedKeys: string[],
-    confirm: () => void,
-    dataIndex: string,
-  ) => {
-    confirm();
-    state.searchText = selectedKeys[0];
-    state.searchedColumn = dataIndex;
-  };
-
-  const handleReset = (clearFilters: () => void) => {
-    clearFilters();
-    state.searchText = '';
-  };
-
-  const currentPage = async () => {
-    const { data } = await getFlowList();
-    tblRef.data = data.payload;
-    tblRef.pageCount = data.payload.length;
-  };
-
-  onMounted(() => {
-    currentPage();
-  });
+<script setup lang="ts">
+  import { computed, onMounted, ref } from 'vue';
+  import {
+    SearchOutlined,
+    PlusOutlined,
+    RightOutlined,
+  } from '@ant-design/icons-vue';
+  import FlowModal from './flowModal.vue';
+  import {
+    deleteFlow,
+    getFlowList,
+    type Steps,
+    type RespTPLs,
+  } from '@/apis/flow';
+  function assignment(step: Steps, production: boolean) {
+    const scope = !production && step.type === 1 ? '系统管理员' : '审批角色';
+    return [scope, step.auditor?.join('、')].filter(Boolean).join(' · ');
+  }
+  const rows = ref<RespTPLs[]>([]),
+    keyword = ref(''),
+    loading = ref(false),
+    editor = ref<InstanceType<typeof FlowModal>>();
+  const filtered = computed(() =>
+    rows.value.filter((r) =>
+      r.source.toLowerCase().includes(keyword.value.trim().toLowerCase()),
+    ),
+  );
+  async function load() {
+    loading.value = true;
+    try {
+      const { data } = await getFlowList();
+      if (data.code === 1200) rows.value = data.payload;
+    } finally {
+      loading.value = false;
+    }
+  }
+  function saved() {
+    keyword.value = '';
+    void load();
+  }
+  async function remove(id: number) {
+    if ((await deleteFlow(id)).data.code === 1200) await load();
+  }
+  onMounted(load);
 </script>
+<style scoped>
+  .toolbar,
+  .steps {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .toolbar {
+    justify-content: space-between;
+  }
+  .steps {
+    gap: 7px;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  .meta,
+  .hint,
+  .separator {
+    color: var(--ui-text-muted);
+  }
+  .steps small {
+    display: block;
+  }
+  .meta {
+    font-size: 12px;
+    margin-top: 5px;
+  }
+  .hint {
+    margin: 14px 0 18px;
+    font-size: 13px;
+  }
+  .separator {
+    font-size: 10px;
+  }
+</style>

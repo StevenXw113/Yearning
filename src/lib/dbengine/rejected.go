@@ -70,6 +70,10 @@ func (rejected) TableIndexes(context.Context, *model.CoreDataSource, string, str
 
 func (rejected) Highlight(*model.CoreDataSource, bool, string) []map[string]string { return nil }
 
+func (rejected) classifyChange(*model.CoreDataSource, string) (Change, error) {
+	return Change{}, errors.New("dbengine: 未注册的数据源类型")
+}
+
 func (rejected) ValidateChange(*model.CoreDataSource, string, int) error {
 	return errors.New("dbengine: 未注册的数据源类型")
 }

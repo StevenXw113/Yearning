@@ -7,6 +7,8 @@ import "encoding/json"
 
 // DataSource 数据源连接信息。密码仅用于建立到目标库的连接,绝不落日志。
 type DataSource struct {
+	// Set only by the host from the persisted datasource, never an order field.
+	TestAdvisory     bool              `json:"test_advisory,omitempty"`
 	ExcludeDbList    string            `json:"exclude_db_list,omitempty"`
 	InsulateWordList string            `json:"insulate_word_list,omitempty"`
 	Production       bool              `json:"production"`

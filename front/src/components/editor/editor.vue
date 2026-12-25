@@ -23,12 +23,12 @@
   </div>
   <div class="editor-actions">
     <a-button
-      type="primary"
+      :type="props.reviewSecondary ? 'default' : 'primary'"
       :title="t('common.editor.tips')"
       @click="btnGetValue"
       >{{ getValBtnName }}</a-button
     >
-    <a-button v-if="!props.jsonQuery" @click="btnSetValue">{{
+    <a-button v-if="language === 'sql'" @click="btnSetValue">{{
       $t('query.editor.beauty')
     }}</a-button>
     <slot name="actions" />
@@ -39,7 +39,7 @@
   import * as monaco from 'monaco-editor';
   // monaco 0.5x 的 exports 映射（./* → ./esm/vs/*.js）下,worker 子路径需从包根重写
   import editorWorker from 'monaco-editor/editor/editor.worker?worker';
-  import { onMounted, onUnmounted, ref, watch } from 'vue';
+  import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
   import { theme } from 'ant-design-vue';
   import { format } from 'sql-formatter';
   // sql-formatter v15 起 format 需显式方言；项目以 MySQL 方言为主
@@ -58,27 +58,62 @@
     readonly?: boolean;
     isQuery?: boolean;
     jsonQuery?: boolean;
+    redisCommand?: boolean;
+    reviewLabel?: string;
+    focusOnMount?: boolean;
+    reviewSecondary?: boolean;
   }
 
   const props = withDefaults(defineProps<Props>(), {
     containerId: '',
     readonly: false,
     isQuery: false,
+    focusOnMount: true,
   });
 
   const { t } = useI18n();
 
-  const getValBtnName = props.isQuery
-    ? t('query.editor.query')
-    : t('query.editor.test');
+  const language = computed(() =>
+    props.redisCommand ? 'redis' : props.jsonQuery ? 'json' : 'sql',
+  );
+  const getValBtnName = computed(
+    () =>
+      props.reviewLabel ||
+      t(props.isQuery ? 'query.editor.query' : 'query.editor.test'),
+  );
 
   const emit = defineEmits(['getValues', 'changeContent']);
 
   let model = {} as monaco.editor.IStandaloneCodeEditor;
 
-  const btnGetValue = () => {
-    const sel = emitSelectedOrAllValues(model);
-    sel !== '' ? emit('getValues', sel) : emit('getValues', model.getValue());
+  const selectedOrAll = () => {
+    const selection = model.getSelection();
+    return selection && !selection.isEmpty()
+      ? model.getModel()!.getValueInRange(selection)
+      : model.getValue();
+  };
+  const btnGetValue = () => emit('getValues', selectedOrAll());
+
+  // 插入不覆盖选区或已有草稿，独立成一次可撤销的编辑，不触发执行。
+  const insertQuery = (sql: string) => {
+    const cursor = model.getPosition();
+    const document = model.getModel();
+    if (!cursor || !document) return;
+    const line = document.getLineContent(cursor.lineNumber);
+    const before = cursor.column > 1 ? '\n' : '';
+    const after = cursor.column <= line.length ? '\n' : '';
+    model.pushUndoStop();
+    model.executeEdits('query-library', [
+      {
+        range: monaco.Range.fromPositions(cursor),
+        text: before + sql + after,
+        forceMoveMarkers: true,
+      },
+    ]);
+    model.pushUndoStop();
+    model.focus();
+    const position = model.getPosition();
+    if (position) model.revealPositionInCenterIfOutsideViewport(position);
   };
 
   const btnSetValue = () => {
@@ -87,12 +122,6 @@
 
   const setEditorValue = (ed: monaco.editor.ICodeEditor) => {
     ed.setValue(format(ed.getValue(), { language: 'mysql' }));
-  };
-
-  const emitSelectedOrAllValues = (ed: monaco.editor.ICodeEditor) => {
-    let s = ed.getModel() as monaco.editor.ITextModel;
-    let sel = s.getValueInRange(ed.getSelection() as monaco.Selection);
-    return sel;
   };
 
   const beautyFunc: monaco.editor.IActionDescriptor = {
@@ -128,7 +157,7 @@
 
   const GetValueFunc: monaco.editor.IActionDescriptor = {
     id: 'ms-test',
-    label: getValBtnName,
+    label: getValBtnName.value,
     keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyE],
     contextMenuGroupId: 'navigation',
     contextMenuOrder: 1.5,
@@ -205,10 +234,22 @@
   };
 
   onMounted(() => {
+    if (!monaco.languages.getLanguages().some(({ id }) => id === 'redis')) {
+      monaco.languages.register({ id: 'redis' });
+      monaco.languages.setMonarchTokensProvider('redis', {
+        tokenizer: {
+          root: [
+            [/^\s*[A-Za-z][\w.-]*/, 'keyword'],
+            [/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/, 'string'],
+            [/\b\d+\b/, 'number'],
+          ],
+        },
+      });
+    }
     model = monaco.editor.create(
       document.getElementById(props.containerId) as HTMLElement,
       {
-        language: props.jsonQuery ? 'json' : 'sql',
+        language: language.value,
         fontSize: 16,
         theme:
           localStorage.getItem('theme') === 'light' ? 'vs-light' : 'vs-dark',
@@ -219,12 +260,11 @@
     );
     model.addAction(GetValueFunc);
     watch(
-      () => props.jsonQuery,
-      (json, _, onCleanup) => {
+      language,
+      (mode, _, onCleanup) => {
         const document = model.getModel();
-        if (document)
-          monaco.editor.setModelLanguage(document, json ? 'json' : 'sql');
-        if (json) return;
+        if (document) monaco.editor.setModelLanguage(document, mode);
+        if (mode !== 'sql') return;
         const format = model.addAction(beautyFunc);
         const merge = props.isQuery ? undefined : model.addAction(mergeDDL);
         onCleanup(() => {
@@ -234,7 +274,7 @@
       },
       { immediate: true },
     );
-    model.focus();
+    if (props.focusOnMount) model.focus();
     model.onDidChangeModelContent(() => {
       emit('changeContent');
     });
@@ -247,6 +287,9 @@
   defineExpose({
     ChangeEditorText,
     GetValue,
+    focus: () => model.focus(),
+    selectedOrAll,
+    insertQuery,
   });
 </script>
 

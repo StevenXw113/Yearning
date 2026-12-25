@@ -70,7 +70,7 @@ func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api
 			return postgresNotStarted(req.Order.Sql, "PostgresReadOnlySemantics：工单类型与实际语句分类不一致，请拆分 DDL/DML"), nil
 		}
 	}
-	cfg := postgresConfigRules(req.RuleSet)
+	cfg := postgresReviewRules(req.Source, req.RuleSet)
 	ctx, cancelCause := context.WithCancelCause(ctx)
 	defer cancelCause(nil)
 	stopObserver, err := observePostgres(ctx, session, cfg, cancelCause)
@@ -170,7 +170,9 @@ func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api
 			if req.MaxAffectRows > 0 && uint64(req.MaxAffectRows) < uint64(limit) {
 				limit = int(req.MaxAffectRows)
 			}
-			if limit > 0 && affected > uint64(limit) {
+			if limit > 0 && affected > uint64(limit) && advisory(req.Source) && cfg.PostgresMaxAffectRows > 0 && (req.MaxAffectRows == 0 || affected <= uint64(req.MaxAffectRows)) {
+				rec.Level, rec.Error = 2, "规则提醒：累计顶层影响行数超过规则上限"
+			} else if limit > 0 && affected > uint64(limit) {
 				rec.Error = "PostgresPreCommitValidation：累计顶层影响行数超过规则上限，事务已停止提交"
 				return rollback(rec.Error), nil
 			}

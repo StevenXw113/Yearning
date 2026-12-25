@@ -11,7 +11,8 @@
 | 集群部署（Kubernetes） | [部署指南](DEPLOY_K8S.md) · [K8s 清单](../deploy/k8s) · [内网 NodePort](../deploy/k8s/nodeport.yaml) |
 | 配置和处理高危操作审批 | [DBA 特批策略](engine-refactor/dba-approval.md) |
 | 本地开发、构建与隔离测试 | [开发指南](DEVELOPMENT.md) / [故障重验](DEVELOPMENT.md#故障重验) |
-| 接入企业 SSO | [企业平台 SSO（含内网 IP + HTTP）](SSO_HTTP.md) · [标准 OIDC](SSO_OIDC.md) |
+| 接入企业 SSO | [标准 OIDC](SSO_OIDC.md) · [SDK / HTTP SSO](SSO_HTTP.md) |
+| 通过统一平台接入企业微信 | [统一 SSO 与成员授权（方案 B）](SSO_MEMBERS.md) |
 | 使用和配置 AI 助手 | [实施说明](assistant-implementation.md) / [知识库与数据源覆盖](assistant-knowledge.md) |
 
 ## 开发与接口约定
@@ -33,6 +34,7 @@
 
 | 主题 | 入口 |
 | --- | --- |
+| SSO 登录后的权限分配 | [当前授权操作](USER_GUIDE.md#企业账号授权) · [Yearning 人员、权限与变更架构](YEARNING_AUTHORIZATION.md) |
 | 未验证问题、验证缺口与待实施状态 | [统一清单](PENDING_VALIDATION.md) |
 | 主程序职责、数据源契约与新增源接入 | [引擎架构与专题索引](engine-refactor/README.md) |
 | 连接池、并发准入与调度预算 | [并发治理指南](engine-refactor/concurrency-design.md)，持久队列、跨实例共享预算及未知占用对账 |

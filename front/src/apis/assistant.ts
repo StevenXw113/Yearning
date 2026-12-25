@@ -100,10 +100,15 @@ export function createSubmissionKey(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function assistantError(code: number, text?: string) {
+  return Object.assign(new Error(text || '助手请求失败 (' + code + ')'), {
+    code,
+  });
+}
+
 async function payload<T>(pending: Promise<{ data: Res<T> }>): Promise<T> {
   const { data } = await pending;
-  if (data.code !== 1200)
-    throw new Error(data.text || `请求失败 (${data.code})`);
+  if (data.code !== 1200) throw assistantError(data.code, data.text);
   return data.payload;
 }
 const local = { feedback: 'local' as const };
@@ -201,7 +206,7 @@ export async function sendAssistantTurn(
     !response.headers.get('content-type')?.includes('text/event-stream')
   ) {
     const data = await response.json().catch(() => null);
-    throw new Error(data?.text || `助手请求失败 (${response.status})`);
+    throw assistantError(data?.code || response.status, data?.text);
   }
   if (!response.body) throw new Error('助手未返回响应');
   const reader = response.body.getReader();
@@ -231,7 +236,7 @@ export async function sendAssistantTurn(
           done?: boolean;
         };
         if (event.code && event.code !== 1200)
-          throw new Error(event.text || `助手请求失败 (${event.code})`);
+          throw assistantError(event.code, event.text);
         if (event.phase) onPhase(event.phase);
         if (event.done) return;
       }

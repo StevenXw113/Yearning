@@ -42,8 +42,6 @@ func FetchResourceForGet(y yee.Context) (err error) {
 		return fetch.FetchTableInfo(y)
 	case "steps":
 		return fetch.FetchStepsProfile(y)
-	case "groups":
-		return fetch.FetchUserGroups(y)
 	case "comment":
 		return fetch.FetchOrderComment(y)
 	}

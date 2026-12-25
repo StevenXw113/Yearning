@@ -5,7 +5,9 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
+	"fmt"
 	"github.com/cookieY/yee"
+	"gorm.io/gorm"
 	"net/http"
 )
 
@@ -17,9 +19,7 @@ type batchExecuteResult struct {
 	Msg      string `json:"msg"`
 }
 
-// BatchExecute 项目级工单批量执行：按提交顺序串行执行批次内所有
-// 已审批通过、等待执行(status=5)的子工单；任一失败即停止（后续 SQL 可能依赖前面的变更）。
-// 每条子工单执行前先原子抢占(5→3)，并发触发的批次/人工执行不会重复落库。
+// BatchExecute records all approved execution intents atomically.
 func BatchExecute(c yee.Context) (err error) {
 	u := new(Confirm)
 	user := new(factory.Token).JwtParse(c)
@@ -30,7 +30,9 @@ func BatchExecute(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
 	var orders []model.CoreSqlOrder
-	model.DB().Where("batch_id =?", u.BatchId).Order("id").Find(&orders)
+	if err := model.DB().Where("batch_id =?", u.BatchId).Order("id").Find(&orders).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	if len(orders) == 0 {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH)))
 	}
@@ -40,64 +42,57 @@ func BatchExecute(c yee.Context) (err error) {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RELATED)))
 		}
 	}
-	results := make([]batchExecuteResult, 0, len(orders))
-	for i := range orders {
-		o := &orders[i]
-		r := batchExecuteResult{WorkId: o.WorkId, Source: o.Source, DataBase: o.DataBase, Ok: true}
-		// 每条执行前重新读取，避免并发批次用旧快照越过失败或仍在执行的前序工单。
-		if err := model.DB().Where("work_id =?", o.WorkId).First(o).Error; err != nil {
-			r.Ok = false
-			r.Msg = "读取工单状态失败，请刷新后重试"
-			results = append(results, r)
-			break
-		}
-		if err := checkPreparedSQL(o); err != nil {
-			r.Ok = false
-			r.Msg = "批次已停止：" + err.Error()
-			results = append(results, r)
-			break
-		}
-		if o.Status == model.OrderStatusFailed || o.Status == model.OrderStatusExecuting {
-			r.Ok = false
-			r.Msg = "批次已停止：该工单执行失败或仍在执行，请处理后再继续"
-			results = append(results, r)
-			break
-		}
-		if o.Status != 5 {
-			r.Msg = "批次已停止：前序工单尚未完成"
-			results = append(results, r)
-			if o.Status == model.OrderStatusFinished {
-				continue
-			}
-			break
-		}
-		if err := ensureOrderDBARequirement(o); err != nil {
-			r.Ok = false
-			r.Msg = err.Error()
-			results = append(results, r)
-			break
-		}
-		if !dbaApprovalSatisfied(o) {
-			r.Ok = false
-			r.Msg = "批次已停止：高危操作尚未完成 DBA 特批"
-			results = append(results, r)
-			break
-		}
-		if o.QueueState == "queued" || o.QueueState == "claimed" {
-			r.Msg = "已在持久执行队列中"
-			results = append(results, r)
-			continue
-		}
-		_, err := executeClaimedOrder(o, user.Username, model.OrderStatusWaiting)
-		if err != nil {
-			r.Ok = false
-			r.Msg = err.Error()
-			results = append(results, r)
-			// 失败即停：版本迭代的 SQL 往往存在前后依赖
-			break
-		}
-		r.Msg = "已排队，等待前序工单完成后执行"
-		results = append(results, r)
+	after, err := executionTime(u.Delay)
+	if err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
+	results, err := queueProject(orders, user.Username, after)
+	if err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(results))
+}
+
+func queueProject(items []model.CoreSqlOrder, actor, after string) ([]batchExecuteResult, error) {
+	results := make([]batchExecuteResult, 0, len(items))
+	var waiting []*model.CoreSqlOrder
+	for i := range items {
+		o := &items[i]
+		result := batchExecuteResult{WorkId: o.WorkId, Source: o.Source, DataBase: o.DataBase, Ok: true, Msg: "已完成，跳过"}
+		if o.Status != model.OrderStatusFinished {
+			if o.Status != model.OrderStatusWaiting {
+				result.Ok = false
+				result.Msg = "工单未通过审批、执行中或已失败，未新增执行请求"
+				return []batchExecuteResult{result}, nil
+			}
+			if after != "" && o.ProductionApprover == "" {
+				return nil, fmt.Errorf("工单 %s 尚未进入生产系统管理员节点", o.WorkId)
+			}
+			if err := validateQueueRequest(o, actor, after); err != nil {
+				return nil, fmt.Errorf("工单 %s：%w", o.WorkId, err)
+			}
+			result.Msg = "已排队"
+			if after != "" {
+				result.Msg = "已定时：" + after + "（服务器时间）"
+			}
+			if len(waiting) > 0 {
+				result.Msg = "等待前序工单完成"
+			}
+			waiting = append(waiting, o)
+		}
+		results = append(results, result)
+	}
+	err := workOrderDB().Transaction(func(tx *gorm.DB) error {
+		for i, o := range waiting {
+			if i == 0 {
+				if err := orders.EnqueueTx(tx, o, actor, 0, after, model.OrderStatusWaiting); err != nil {
+					return err
+				}
+			} else if err := orders.SequenceTx(tx, o, actor, after); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return results, err
 }

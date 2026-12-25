@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"engine/api"
 	"errors"
 	"fmt"
 
@@ -24,9 +25,25 @@ func syncDBARequirement(order *model.CoreSqlOrder, source *model.CoreDataSource)
 	if order == nil || source == nil {
 		return errors.New("工单或数据源不存在")
 	}
+	if order.BatchId != "" {
+		desc, ok := api.EngineByDBType(source.DBType)
+		if !ok || source.IsQuery == 1 || model.IsTestEnvironment(source) || (order.ChangeEngine != "" && order.ChangeEngine != desc.Name) {
+			return errors.New("项目数据源环境、用途或引擎已变化，请重新提单")
+		}
+	}
+	if order.TestExempt && (!model.TestChangeExempt(source) || (order.Delay != "manual" && order.Delay != "none")) {
+		return errors.New("数据源或执行条件已变化，请重新提单")
+	}
 	required, err := dbengine.For(source.DBType).RequiresDBAApproval(order.SQL)
 	if err != nil {
 		return fmt.Errorf("DBA 特批预检失败: %w", err)
+	}
+	// Never turn a queued direct change into a pending approval on recheck.
+	if order.TestExempt && (required || order.RequiresDBAApproval) {
+		return dbengine.ErrTestApprovalOnly
+	}
+	if model.ProtectedSource(source) && (required || order.RequiresDBAApproval) {
+		return errors.New("生产工单涉及引擎强制限制，不允许转为独立特批")
 	}
 	if !required && !order.RequiresDBAApproval {
 		return nil

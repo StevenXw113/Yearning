@@ -3,7 +3,7 @@ package pusher
 import "Yearning-go/src/model"
 
 type messageToUserList struct {
-	ToUser  []model.CoreAccount
+	ToUser  []model.CoreMember
 	Message model.Message
 }
 

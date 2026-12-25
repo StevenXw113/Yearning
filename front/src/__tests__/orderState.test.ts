@@ -23,24 +23,39 @@ describe('order store: SET_QUERY_HISTORY 环形缓冲', () => {
     setActivePinia(createPinia());
   });
 
+  const query = (sql: string) => ({
+    sql,
+    sourceId: 'source',
+    source: 'dev',
+    schema: 'test',
+    createdAt: 1,
+  });
+
   it('空串不入历史', () => {
     const s = useOrderStore();
-    s.SET_QUERY_HISTORY('');
+    s.SET_QUERY_HISTORY(query(''), 'alice');
     expect(s.history).toHaveLength(0);
   });
 
   it('新查询插入队头', () => {
     const s = useOrderStore();
-    s.SET_QUERY_HISTORY('SELECT 1');
-    s.SET_QUERY_HISTORY('SELECT 2');
-    expect(s.history).toEqual(['SELECT 2', 'SELECT 1']);
+    s.SET_QUERY_HISTORY(query('SELECT 1'), 'alice');
+    s.SET_QUERY_HISTORY(query('SELECT 2'), 'alice');
+    expect(s.history).toEqual([query('SELECT 2'), query('SELECT 1')]);
+  });
+
+  it('同一页面切换账号后不混入旧历史', () => {
+    const s = useOrderStore();
+    s.SET_QUERY_HISTORY(query('SELECT 1'), 'alice');
+    s.SET_QUERY_HISTORY(query('SELECT 2'), 'bob');
+    expect(s.history).toEqual([query('SELECT 2')]);
   });
 
   it('超过 100 条时淘汰最旧的（环容量恒为 100）', () => {
     const s = useOrderStore();
-    for (let i = 0; i < 105; i++) s.SET_QUERY_HISTORY(`q${i}`);
+    for (let i = 0; i < 105; i++) s.SET_QUERY_HISTORY(query(`q${i}`), 'alice');
     expect(s.history).toHaveLength(100);
-    expect(s.history[0]).toBe('q104'); // 最新在队头
-    expect(s.history[99]).toBe('q5'); // q0..q4 被淘汰
+    expect(s.history[0].sql).toBe('q104'); // 最新在队头
+    expect(s.history[99].sql).toBe('q5'); // q0..q4 被淘汰
   });
 });

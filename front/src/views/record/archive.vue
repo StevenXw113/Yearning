@@ -1,10 +1,10 @@
 <template>
-  <div style="padding: 0 8px">
+  <div class="archive-list">
     <a-space style="margin-bottom: 12px" wrap>
       <a-input
         v-model:value="searchWorkId"
         :placeholder="$t('record.archive.workIdPh')"
-        style="width: 260px"
+        style="width: min(260px, 100%)"
         allow-clear
         @press-enter="load(1)"
       />
@@ -13,12 +13,13 @@
         $t('common.query')
       }}</a-button>
       <a-button size="small" @click="resetFilters">{{
-        $t('common.cancel')
+        $t('common.reset')
       }}</a-button>
     </a-space>
 
     <a-table
       size="small"
+      :scroll="{ x: 1260 }"
       :columns="columns"
       :data-source="rows"
       :loading="loading"
@@ -26,12 +27,23 @@
       row-key="work_id"
       :custom-row="customRow"
     >
-      <template #bodyCell="{ column, text }">
+      <template #bodyCell="{ column, text, record }">
+        <RiskSummary
+          v-if="column.key === 'risk_level'"
+          :review="record"
+          compact
+        />
         <template v-if="column.key === 'status'">
           <a-tag :color="statusColor(text)">{{ statusText(text) }}</a-tag>
         </template>
         <template v-else-if="column.key === 'type'">
-          {{ text === 0 ? 'DDL' : 'DML' }}
+          {{
+            record.change_category
+              ? $t(`order.change.${record.change_category}`)
+              : text === 0
+                ? 'DDL'
+                : 'DML'
+          }}
         </template>
       </template>
     </a-table>
@@ -43,6 +55,7 @@
       destroy-on-close
     >
       <a-spin :spinning="detailLoading">
+        <RiskSummary v-if="detail?.order.risk_level" :review="detail.order" />
         <a-tabs size="small">
           <a-tab-pane
             key="records"
@@ -123,6 +136,7 @@
 </template>
 
 <script lang="ts" setup>
+  import RiskSummary from '@/components/orderProfile/riskSummary.vue';
   import { onMounted, reactive, ref } from 'vue';
   import { useI18n } from 'vue-i18n';
   import { OrderState } from '@/types';
@@ -171,7 +185,29 @@
       key: 'status',
       width: 90,
     },
-    { title: 'DML/DDL', dataIndex: 'type', key: 'type', width: 80 },
+    {
+      title: t('common.table.db_type'),
+      dataIndex: 'change_engine',
+      width: 110,
+    },
+    {
+      title: t('order.change.type'),
+      dataIndex: 'type',
+      key: 'type',
+      width: 110,
+    },
+    {
+      title: t('order.risk.title'),
+      dataIndex: 'risk_level',
+      key: 'risk_level',
+      width: 100,
+    },
+    {
+      title: t('order.change.operation'),
+      dataIndex: 'change_operation',
+      width: 150,
+      ellipsis: true,
+    },
     { title: t('common.table.source'), dataIndex: 'source', width: 120 },
     { title: t('common.table.schema'), dataIndex: 'data_base', width: 120 },
     { title: t('user.username'), dataIndex: 'username', width: 110 },

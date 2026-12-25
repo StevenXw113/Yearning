@@ -1,4 +1,16 @@
 <template>
+  <a-alert
+    v-if="loadFailed"
+    type="error"
+    role="alert"
+    show-icon
+    :message="translate('common.loadFailed')"
+    ><template #action
+      ><a-button size="small" @click="manual()">{{
+        translate('common.retryLoad')
+      }}</a-button></template
+    ></a-alert
+  >
   <a-table
     v-bind="restAttrs"
     ref="tableEl"
@@ -7,6 +19,7 @@
     :size="props.size"
     :data-source="props.tblRef.data"
     :loading="loading"
+    :aria-busy="loading"
     :pagination="pagination"
     :bordered="props.bordered"
     :table-layout="isResizable ? 'fixed' : 'auto'"
@@ -133,7 +146,7 @@
           showQuickJumper: true,
           pageSizeOptions: ['10', '20', '50', '100'],
           current: pNumber.value,
-          defaultPageSize: props.tblRef.defaultPageSize,
+          pageSize: pSize.value,
         },
   );
 
@@ -143,35 +156,39 @@
 
   const pNumber = ref(1);
 
-  watch(props.tblRef, () => {
-    if (!props.isAll) loading.value = false;
-  });
-
+  const loadFailed = ref(false);
+  let requestId = 0;
+  const load = async (filters?: unknown) => {
+    const { fn, isloop, expr } = props.tblRef;
+    if (!fn) return;
+    const id = ++requestId;
+    loadFailed.value = false;
+    loading.value = !props.isAll && !isloop;
+    try {
+      await fn({
+        expr,
+        current: pNumber.value,
+        pageSize: pSize.value,
+        filters,
+      });
+    } catch {
+      if (id === requestId) loadFailed.value = true;
+    } finally {
+      if (id === requestId) loading.value = false;
+    }
+  };
   const currentPage = (
     page: { current: number; pageSize: number },
-    filters?: any,
+    filters?: unknown,
   ) => {
+    pNumber.value = page.pageSize === pSize.value ? page.current : 1;
     pSize.value = page.pageSize;
-    pNumber.value = page.current;
-    props.tblRef.fn?.({
-      expr: props.tblRef.expr,
-      current: page.current,
-      pageSize: page.pageSize,
-      filters,
-    });
-    if (!props.isAll && !props.tblRef.isloop) loading.value = true;
+    return load(filters);
   };
-
-  // 搜索从第一页开始，避免过滤后当前页超出范围。
   const manual = (reset = false) => {
     if (reset) pNumber.value = 1;
-    props.tblRef.fn?.({
-      expr: props.tblRef.expr,
-      current: pNumber.value,
-      pageSize: pSize.value,
-    });
+    return load();
   };
-
   onUnmounted(() => clearInterval(pollTimer));
 
   onMounted(() => {
@@ -184,7 +201,10 @@
       manual();
     });
     fillCellTitles();
-    if (props.tblRef.isloop) pollTimer = setInterval(() => manual(), 5000);
+    if (props.tblRef.isloop)
+      pollTimer = setInterval(() => {
+        if (!document.hidden) manual();
+      }, 5000);
   });
 
   defineExpose({

@@ -72,22 +72,22 @@ func SystemAlert(subject, content string) {
 }
 
 func (m *Msg) Order() *Msg {
-	var user model.CoreAccount
+	var user model.CoreMember
 	var order model.CoreSqlOrder
 	model.DB().Select("work_id,username,text,assigned,source").Where("work_id =?", m.orderId).First(&order)
 	model.DB().Select("email").Where("username = ?", order.Username).First(&user)
-	m.ll.ToUser = []model.CoreAccount{user}
+	m.ll.ToUser = []model.CoreMember{user}
 	m.ll.Message = *model.GloMessage.Load()
 	m.orderInfo = order
 	return m
 }
 
 func (m *Msg) Query() *Msg {
-	var user model.CoreAccount
+	var user model.CoreMember
 	var order model.CoreQueryOrder
 	model.DB().Select("work_id,username,text,assigned").Where("work_id =?", m.orderId).First(&order)
 	model.DB().Select("email").Where("username = ?", order.Username).First(&user)
-	m.ll.ToUser = []model.CoreAccount{user}
+	m.ll.ToUser = []model.CoreMember{user}
 	m.ll.Message = *model.GloMessage.Load()
 	m.queryInfo = order
 	return m

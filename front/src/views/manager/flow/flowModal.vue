@@ -1,274 +1,265 @@
 <template>
   <a-modal
-    v-model:open="is_open"
-    :title="props.title"
-    :width="800"
-    :ok-text="$t('common.save')"
-    @ok="postFlow"
+    v-if="draft"
+    open
+    :width="660"
+    :title="draft.id ? '编辑流程' : '新增流程'"
+    :mask-closable="false"
+    ok-text="保存流程"
+    :confirm-loading="saving"
+    :ok-button-props="{ disabled: invalid }"
+    @ok="save"
+    @cancel="!saving && (draft = undefined)"
   >
-    <a-row>
-      <a-col :span="10">
-        <a-form ref="formRef" :model="step" :rules="rules">
-          <a-form-item
-            :label="$t('menu.manage.flow') + $t('common.table.name')"
-            required
-          >
-            <a-input v-model:value="flow.source"></a-input>
-          </a-form-item>
-          <a-divider orientation="left">{{ $t('flow.step') }}</a-divider>
-          <a-form-item
-            :label="$t('flow.step') + $t('common.table.name')"
-            name="desc"
-          >
-            <a-input v-model:value="step.desc"></a-input>
-          </a-form-item>
-          <a-form-item
-            :label="$t('flow.step') + $t('common.table.type')"
-            name="type"
-          >
-            <a-select v-model:value="step.type">
-              <a-select-option :value="0">{{
-                $t('flow.audit')
-              }}</a-select-option>
-              <a-select-option :value="1">{{
-                $t('flow.execute')
-              }}</a-select-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item :label="$t('flow.auditor')" name="auditor">
-            <a-select v-model:value="step.auditor" mode="multiple">
-              <a-select-option
-                v-for="i in auditor"
-                :key="i.username"
-                :value="i.username"
-                >{{ i.username }}</a-select-option
-              >
-            </a-select>
-          </a-form-item>
-          <a-form-item :label="$t('common.action')">
-            <a-button type="primary" style="margin-left: 10%" @click="addStep">
-              {{ $t('common.add') }}</a-button
-            >
-          </a-form-item>
-        </a-form>
-      </a-col>
-      <a-col :span="13" :offset="1">
-        <a-steps direction="vertical" progress-dot size="small" :current="0">
-          <a-step
-            v-for="(element, idx) in flow.steps"
-            :key="idx"
-            :title="`${element.desc} ${
-              element.type === 1
-                ? `(${$t('flow.execute') + ' ' + $t('flow.phase')})`
-                : element.type === 0
-                  ? `(${$t('flow.audit') + ' ' + $t('flow.phase')})`
-                  : ''
-            }`"
-            class="empty"
-          >
-            <template #description>
-              <template v-if="element.type !== -1">
-                <a-space>
-                  <a-button
-                    v-if="!element.edit"
-                    type="primary"
-                    ghost
-                    size="small"
-                    @click="element.edit = true"
-                    >{{ $t('common.edit') }}
-                  </a-button>
-                  <a-button
-                    v-else
-                    type="primary"
-                    ghost
-                    size="small"
-                    @click="element.edit = false"
-                  >
-                    {{ $t('common.save') }}</a-button
-                  >
-                  <a-button
-                    v-if="!element.edit"
-                    type="primary"
-                    ghost
-                    size="small"
-                    @click="del(idx)"
-                    >{{ $t('common.delete') }}</a-button
-                  >
-                  <a-button
-                    v-if="!element.edit"
-                    type="primary"
-                    ghost
-                    size="small"
-                    @click="upward(idx)"
-                    >{{ $t('flow.up') }}</a-button
-                  >
-                  <a-button
-                    v-if="!element.edit"
-                    type="primary"
-                    ghost
-                    size="small"
-                    @click="down(idx)"
-                    >{{ $t('flow.down') }}</a-button
-                  >
-                </a-space>
-                <br />
+    <a-form layout="vertical">
+      <a-form-item label="流程名称" required
+        ><a-input
+          v-model:value="draft.source"
+          :maxlength="50"
+          placeholder="例如：订单库生产变更"
+      /></a-form-item>
+      <a-form-item label="适用场景">
+        <a-radio-group
+          :value="!!draft.production"
+          :disabled="!!draft.id"
+          @change="changeKind($event.target.value)"
+          ><a-radio-button :value="false">通用变更</a-radio-button
+          ><a-radio-button :value="true"
+            >生产标准变更</a-radio-button
+          ></a-radio-group
+        >
+      </a-form-item>
+      <a-alert
+        v-if="draft.production"
+        type="info"
+        show-icon
+        message="开发提交，审批角色任一合格成员通过后，由独立的系统管理员安排执行。"
+      />
+      <div class="nodes">
+        <section v-for="(step, index) in draft.steps" :key="index">
+          <span class="number">{{ index + 1 }}</span>
+          <div class="node">
+            <div class="row">
+              <b>{{
+                !index
+                  ? '提交'
+                  : draft.production
+                    ? '审批'
+                    : step.type === 1
+                      ? '终审执行'
+                      : '审批'
+              }}</b>
+              <a-input
+                v-model:value="step.desc"
+                :aria-label="`节点 ${index + 1} 名称`"
+                :maxlength="100"
+                :disabled="draft.production"
+                placeholder="节点名称"
+              />
+              <template v-if="index && step.type === 0">
+                <a-button
+                  type="text"
+                  :disabled="index === 1"
+                  aria-label="上移"
+                  @click="move(index, -1)"
+                  ><ArrowUpOutlined
+                /></a-button>
+                <a-button
+                  type="text"
+                  :disabled="index === draft.steps.length - 2"
+                  aria-label="下移"
+                  @click="move(index, 1)"
+                  ><ArrowDownOutlined
+                /></a-button>
+                <a-button
+                  type="text"
+                  danger
+                  aria-label="移除节点"
+                  @click="draft.steps.splice(index, 1)"
+                  ><DeleteOutlined
+                /></a-button>
               </template>
-
-              <div style="margin-top: 2%">
-                <template v-for="k in element.auditor" :key="k">
-                  <a-tag v-if="!element.edit" color="#108ee9">{{ k }}</a-tag>
-                </template>
-                <a-select
-                  v-if="element.edit"
-                  v-model:value="element.auditor"
-                  mode="multiple"
-                  style="width: 100%"
-                >
-                  <a-select-option
-                    v-for="j in auditor"
-                    :key="j.username"
-                    :value="j.username"
-                    >{{ j.username }}</a-select-option
-                  >
-                </a-select>
-              </div>
+            </div>
+            <template v-if="index">
+              <p>{{
+                !draft.production && step.type === 1
+                  ? '系统管理员审批并执行'
+                  : '审批角色 · 任一人通过'
+              }}</p>
+              <a-select
+                v-model:value="step.auditor"
+                mode="multiple"
+                allow-clear
+                show-search
+                option-filter-prop="label"
+                :aria-label="`节点 ${index + 1} 处理人`"
+                :options="
+                  !draft.production && step.type === 1
+                    ? users.filter((user) => user.admin)
+                    : users
+                "
+                placeholder="可选：限定处理人，留空表示全部合格成员"
+              />
             </template>
-          </a-step>
-        </a-steps>
-      </a-col>
-    </a-row>
+          </div>
+        </section>
+      </div>
+      <a-button
+        v-if="!draft.production"
+        block
+        type="dashed"
+        :disabled="draft.steps.length >= 7"
+        @click="addReview"
+        >添加审批节点</a-button
+      >
+      <p v-else class="ending">审批通过 → 系统管理员立即执行或定时执行</p>
+    </a-form>
   </a-modal>
 </template>
-
-<script lang="ts" setup>
-  import CommonMixins from '@/mixins/common';
-  import { App } from 'ant-design-vue';
-  const { message } = App.useApp();
-  import { onMounted, ref } from 'vue';
-  import { RespSteps, Steps, createFlow, getFlowUsers } from '@/apis/flow';
-  import { AuditorList } from '@/types';
-  import { useI18n } from 'vue-i18n';
-
-  const props = defineProps<{
-    title: string;
-  }>();
-
-  const formRef = ref();
-
-  const { t } = useI18n();
-
+<script setup lang="ts">
+  import { computed, ref } from 'vue';
+  import {
+    ArrowUpOutlined,
+    ArrowDownOutlined,
+    DeleteOutlined,
+  } from '@ant-design/icons-vue';
+  import {
+    getFlowUsers,
+    createFlow,
+    type RespSteps,
+    type Steps,
+  } from '@/apis/flow';
   const emit = defineEmits(['success']);
-
-  const flow = ref({
-    steps: [
+  const draft = ref<RespSteps>();
+  const saving = ref(false);
+  const users = ref<{ value: string; label: string; admin?: boolean }[]>([]);
+  function defaults(production: boolean): Steps[] {
+    return [
+      { desc: production ? '开发提交' : '提交申请', auditor: [], type: -1 },
       {
-        desc: t('flow.commit'),
-        auditor: [t('flow.applicant')],
-        type: -1, // 0 audit 1 executor
+        desc: production ? '变更审批' : '审批并执行',
+        type: 1,
+        auditor: [],
       },
-    ] as Steps[],
-  } as RespSteps);
-
-  const step = ref({} as Steps);
-
-  let auditor = ref([] as AuditorList[]);
-
-  const { is_open, turnState } = CommonMixins();
-
-  const rules = {
-    desc: [
-      { required: true, trigger: 'blur', message: t('common.check.flow') },
-    ],
-    type: [
-      { required: true, trigger: 'change', message: t('common.check.type') },
-    ],
-    auditor: [
-      { required: true, trigger: 'change', message: t('common.check.auditor') },
-    ],
-  };
-
-  const addStep = () => {
-    if (step.value.type === 1) {
-      for (let i of flow.value.steps) {
-        if (i.type === 1) {
-          message.error(t('flow.execute.tips'));
-          return;
-        }
-      }
-    }
-    if (flow.value.steps.length === 7) {
-      message.error(t('flow.audit.tips'));
-      return;
-    }
-    formRef.value.validateFields().then(() => {
-      flow.value.steps.push(Object.assign({}, step.value));
-      step.value = {} as Steps;
-    });
-  };
-
-  const upward = (idx: number) => {
-    if (idx - 1 == 0) {
-      message.error(t('flow.commit.tips'));
-      return;
-    }
-    flow.value.steps[idx] = flow.value.steps.splice(
-      idx - 1,
-      1,
-      flow.value.steps[idx],
-    )[0];
-  };
-
-  const down = (idx: number) => {
-    if (idx + 1 == flow.value.steps.length) {
-      return;
-    }
-    flow.value.steps[idx] = flow.value.steps.splice(
-      idx + 1,
-      1,
-      flow.value.steps[idx],
-    )[0];
-  };
-
-  const del = (idx: number) => {
-    flow.value.steps.splice(idx, 1);
-  };
-
-  const postFlow = async () => {
-    if (flow.value.steps[flow.value.steps.length - 1].type !== 1) {
-      message.error(t('flow.save.tips'));
-      return;
-    }
-    await createFlow(flow.value);
-    turnState();
-    emit('success');
-  };
-
-  const editFlow = (vl: RespSteps) => {
-    flow.value = Object.assign({}, vl);
-    turnState();
-  };
-
-  const newFlow = () => {
-    step.value = {} as Steps;
-    flow.value.id = -1;
-    flow.value.steps = [
-      {
-        desc: t('flow.commit'),
-        auditor: [t('flow.applicant')],
-        type: -1, // 0 audit 1 executor
-      },
-    ] as Steps[];
-    flow.value.source = '';
-    turnState();
-  };
-
-  onMounted(async () => {
+    ];
+  }
+  function changeKind(production: boolean) {
+    if (!draft.value) return;
+    draft.value.production = production;
+    draft.value.steps = defaults(production);
+  }
+  async function open(row?: RespSteps, copy = false) {
+    draft.value = {
+      id: copy ? 0 : row?.id || 0,
+      version: copy ? 0 : row?.version || 0,
+      source: copy ? `${row?.source} · 副本` : row?.source || '',
+      production: !!row?.production,
+      steps:
+        row?.steps?.map((s) => ({
+          desc: s.desc,
+          type: s.type,
+          auditor: [...(s.auditor || [])],
+        })) || defaults(false),
+    };
     const { data } = await getFlowUsers();
-    auditor.value = data.payload;
-  });
-
-  defineExpose({
-    newFlow,
-    editFlow,
-  });
+    if (data.code === 1200)
+      users.value = data.payload.map((u) => ({
+        value: u.username,
+        admin: u.system_admin,
+        label: u.real_name ? `${u.real_name} · ${u.username}` : u.username,
+      }));
+  }
+  const invalid = computed(
+    () =>
+      !draft.value?.source.trim() ||
+      draft.value.steps.length < 2 ||
+      draft.value.steps.some((s) => !s.desc.trim()),
+  );
+  function addReview() {
+    const steps = draft.value!.steps;
+    steps.splice(steps.length - 1, 0, {
+      desc: `审批 ${steps.length - 1}`,
+      type: 0,
+      auditor: [],
+    });
+  }
+  function move(i: number, delta: number) {
+    const rows = draft.value!.steps;
+    const [step] = rows.splice(i, 1);
+    rows.splice(i + delta, 0, step);
+  }
+  async function save() {
+    if (!draft.value || invalid.value || saving.value) return;
+    saving.value = true;
+    try {
+      const { data } = await createFlow(draft.value);
+      if (data.code === 1200) {
+        draft.value = undefined;
+        emit('success');
+      }
+    } finally {
+      saving.value = false;
+    }
+  }
+  defineExpose({ open });
 </script>
+<style scoped>
+  .nodes {
+    margin: 20px 0;
+  }
+  .nodes section,
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .nodes section {
+    align-items: flex-start;
+    margin-bottom: 16px;
+    gap: 12px;
+  }
+  .number {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-top: 3px;
+    border-radius: 50%;
+    background: var(--ui-accent-soft);
+    color: var(--ui-focus);
+    font-variant-numeric: tabular-nums;
+  }
+  .node {
+    flex: 1;
+    min-width: 0;
+  }
+  .row b {
+    font-weight: 500;
+    min-width: 60px;
+  }
+  .row input {
+    flex: 1;
+    min-width: 60px;
+  }
+  .row button {
+    padding: 0 4px;
+  }
+  .assignment {
+    margin-top: 10px;
+    font-size: 13px;
+  }
+  .node small {
+    display: block;
+    margin-top: 5px;
+    color: var(--ui-text-muted);
+    line-height: 1.5;
+  }
+  .node .ant-select {
+    width: 100%;
+    margin-top: 8px;
+  }
+  .ending {
+    margin-left: 38px;
+    color: var(--ui-text-muted);
+  }
+</style>

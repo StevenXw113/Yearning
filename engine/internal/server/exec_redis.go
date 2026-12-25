@@ -35,6 +35,7 @@ func (e *Engine) execRedis(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	if err != nil {
 		return &api.ExecReply{Error: err.Error()}, nil
 	}
+	redisReview(req.Source, findings)
 	if redischeck.Blocked(findings) != nil {
 		return &api.ExecReply{Error: redischeck.Messages(findings)}, nil
 	}

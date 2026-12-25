@@ -52,16 +52,16 @@ describe('HBase test gateway', () => {
     expect(sourcePayload(form, 'mysql')).not.toHaveProperty('hbaseNamespace');
   });
   it.each(['ddl', 'dml'] as const)(
-    'keeps %s separate and requires a workflow and policy',
+    'keeps %s separate and requires rules but no approval on test',
     (access) => {
       const form = sourceForm(source, 'hbase');
       form.hbaseAccess = access;
-      expect(connectionProblem(form, 'hbase', 'zh_CN')).not.toBe('');
+      expect(connectionProblem(form, 'hbase', 'zh_CN')).toBe('');
       form.flow_id = 9;
       const payload = sourcePayload(form, 'hbase');
       expect(payload).toMatchObject({
         is_query: 0,
-        flow_id: 9,
+        flow_id: 0,
         rule_id: 1,
         connection: { hbase: { access } },
       });
@@ -79,6 +79,9 @@ describe('HBase test gateway', () => {
     form.hbaseSecurity = 'production';
     expect(connectionProblem(form, 'hbase', 'en_US')).not.toBe('');
     form.hbaseCluster = 'cluster-1';
+    form.flow_id = 0;
+    expect(connectionProblem(form, 'hbase', 'en_US')).not.toBe('');
+    form.flow_id = 1;
     expect(connectionProblem(form, 'hbase', 'en_US')).toBe('');
     const payload = sourcePayload(form, 'hbase');
     expect(payload).toMatchObject({

@@ -51,6 +51,15 @@ func Fingerprint(o *model.CoreSqlOrder) string {
 }
 
 func (q *Queue) EnqueueTx(tx *gorm.DB, order *model.CoreSqlOrder, actor string, limit uint32, after string, from ...int) error {
+	return q.enqueue(tx, order, actor, limit, after, "queued", from...)
+}
+
+// SequenceTx records explicitly requested successors outside runnable queue limits.
+func (q *Queue) SequenceTx(tx *gorm.DB, order *model.CoreSqlOrder, actor, after string) error {
+	return q.enqueue(tx, order, actor, 0, after, "sequenced", model.OrderStatusWaiting)
+}
+
+func (q *Queue) enqueue(tx *gorm.DB, order *model.CoreSqlOrder, actor string, limit uint32, after, state string, from ...int) error {
 	// One existing singleton row serializes bounded queue admission across callers.
 	var settings model.CoreGlobalConfiguration
 	if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&settings).Error; err != nil {
@@ -60,6 +69,14 @@ func (q *Queue) EnqueueTx(tx *gorm.DB, order *model.CoreSqlOrder, actor string, 
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("work_id = ?", order.WorkId).First(&current).Error; err != nil {
 		return err
 	}
+	if state == "promote" {
+		if current.BatchId == "" || current.QueueState != "sequenced" || current.QueueActor != actor || actor == "" || current.QueueHash != Fingerprint(&current) {
+			return errors.New("批次执行请求已变化")
+		}
+		state = "queued"
+	} else if current.QueueState == "sequenced" {
+		return errors.New("该工单已在等待前序工单完成")
+	}
 	if current.QueueState == "queued" || current.QueueState == "claimed" || current.QueueState == "running" || current.QueueState == "cancelling" || current.QueueState == "unknown" {
 		return errors.New("该工单已有持久执行请求，请查看等待原因或核对未知结果")
 	}
@@ -67,8 +84,18 @@ func (q *Queue) EnqueueTx(tx *gorm.DB, order *model.CoreSqlOrder, actor string, 
 	for _, status := range from {
 		allowed = allowed || current.Status == uint(status)
 	}
-	if !allowed || current.CurrentStep != order.CurrentStep || Fingerprint(&current) != Fingerprint(order) {
+	if !allowed || current.BatchId != order.BatchId || current.CurrentStep != order.CurrentStep || Fingerprint(&current) != Fingerprint(order) {
 		return errors.New("工单内容或状态已变化")
+	}
+	// Individual execution must not reserve a slot ahead of a dependency.
+	if state == "queued" && current.BatchId != "" {
+		var unfinished int64
+		if err := tx.Model(&model.CoreSqlOrder{}).Where("batch_id=? AND id<? AND status<>?", current.BatchId, current.ID, model.OrderStatusFinished).Count(&unfinished).Error; err != nil {
+			return err
+		}
+		if unfinished > 0 {
+			return errors.New("前序工单尚未成功，请按项目顺序执行")
+		}
 	}
 	var records []model.CoreSqlRecord
 	if err := tx.Where("work_id = ?", current.WorkId).Find(&records).Error; err != nil {
@@ -79,27 +106,34 @@ func (q *Queue) EnqueueTx(tx *gorm.DB, order *model.CoreSqlOrder, actor string, 
 			return err
 		}
 	}
-	var pending []model.CoreSqlOrder
-	if err := tx.Select("id,username,source_id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("queue_state IN ?", []string{"queued", "claimed", "running", "cancelling"}).Limit(q.config.Queue + 1).Find(&pending).Error; err != nil {
-		return err
-	}
-	user, source := 0, 0
-	for _, o := range pending {
-		if o.Username == current.Username {
-			user++
-		}
-		if o.SourceId == current.SourceId {
-			source++
-		}
-	}
-	if len(pending) >= q.config.Queue || user >= q.config.QueuePerUser || source >= q.config.PerSource {
-		return governance.ErrBusy
-	}
 	reason := "等待执行名额"
-	if after != "" {
+	if state == "sequenced" {
+		if current.BatchId == "" || actor == "" {
+			return errors.New("无效批次执行请求")
+		}
+		reason = "等待批次前序工单完成"
+	} else {
+		var pending []model.CoreSqlOrder
+		if err := tx.Select("id,username,source_id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("queue_state IN ?", []string{"queued", "claimed", "running", "cancelling"}).Limit(q.config.Queue + 1).Find(&pending).Error; err != nil {
+			return err
+		}
+		user, source := 0, 0
+		for _, o := range pending {
+			if o.Username == current.Username {
+				user++
+			}
+			if o.SourceId == current.SourceId {
+				source++
+			}
+		}
+		if len(pending) >= q.config.Queue || user >= q.config.QueuePerUser || source >= q.config.PerSource {
+			return governance.ErrBusy
+		}
+	}
+	if after != "" && state != "sequenced" {
 		reason = "等待定时执行：" + after
 	}
-	result := tx.Model(&current).Updates(map[string]any{"status": model.OrderStatusWaiting, "queue_state": "queued", "queue_reason": reason, "queue_actor": actor, "queue_owner": "", "queue_hash": Fingerprint(&current), "queue_after": after, "queue_at": time.Now().UnixMilli(), "queue_limit": limit, "queue_step": order.QueueStep})
+	result := tx.Model(&current).Updates(map[string]any{"status": model.OrderStatusWaiting, "queue_state": state, "queue_reason": reason, "queue_actor": actor, "queue_owner": "", "queue_hash": Fingerprint(&current), "queue_after": after, "queue_at": time.Now().UnixMilli(), "queue_limit": limit, "queue_step": order.QueueStep})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -140,6 +174,36 @@ func (q *Queue) Finalize(workID string, execErr error) error {
 	})
 }
 
+// RunOne and the final execution claim independently check predecessors.
+func (q *Queue) PromoteReady(ctx context.Context) error {
+	db := q.db().WithContext(ctx)
+	var ready []model.CoreSqlOrder
+	if err := db.Where("queue_state = 'sequenced' AND status = ? AND batch_id <> ''", model.OrderStatusWaiting).
+		Where("NOT EXISTS (SELECT 1 FROM core_sql_orders p WHERE p.batch_id=core_sql_orders.batch_id AND p.id<core_sql_orders.id AND p.status<>?)", model.OrderStatusFinished).
+		Order("queue_at,id").Limit(q.config.Queue).Find(&ready).Error; err != nil {
+		return err
+	}
+	for i := range ready {
+		o := &ready[i]
+		if o.QueueState != "sequenced" || o.BatchId == "" {
+			continue
+		}
+		if o.QueueHash != Fingerprint(o) || o.QueueActor == "" {
+			if err := db.Model(o).Where("queue_state='sequenced' AND queue_hash=?", o.QueueHash).Updates(map[string]any{"queue_state": "blocked", "queue_reason": "排队后执行请求已变化，禁止执行"}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return q.enqueue(tx, o, o.QueueActor, 0, o.QueueAfter, "promote", model.OrderStatusWaiting)
+		})
+		if err != nil && !errors.Is(err, governance.ErrBusy) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (q *Queue) Run(ctx context.Context, dispatch Dispatch) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -147,6 +211,9 @@ func (q *Queue) Run(ctx context.Context, dispatch Dispatch) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
+		if err := q.PromoteReady(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("batch_queue_promotion_failed")
+		}
 		var orders []model.CoreSqlOrder
 		if err := q.db().WithContext(ctx).Select("id, work_id, source_id, username").Where("queue_state = 'queued' AND status = ? AND (queue_after = '' OR queue_after <= ?)", model.OrderStatusWaiting, time.Now().Format("2006-01-02 15:04")).Order("queue_at, id").Limit(q.config.Queue).Find(&orders).Error; err != nil {
 			if ctx.Err() != nil {
@@ -195,7 +262,7 @@ func (q *Queue) RunOne(ctx context.Context, id uint, dispatch Dispatch) {
 			_ = q.db().Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_owner = ?", id, owner).Updates(map[string]any{"queue_state": "unknown", "queue_reason": "执行工作进程异常，结果待核对，禁止重放"}).Error
 		}
 	}()
-	claim := q.db().WithContext(ctx).Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_state = 'queued' AND status = ?", id, model.OrderStatusWaiting).Updates(map[string]any{"queue_state": "claimed", "queue_owner": owner, "queue_reason": "正在申请执行名额"})
+	claim := q.db().WithContext(ctx).Model(&model.CoreSqlOrder{}).Where("id = ? AND queue_state = 'queued' AND status = ? AND (queue_after = '' OR queue_after <= ?)", id, model.OrderStatusWaiting, time.Now().Format("2006-01-02 15:04")).Updates(map[string]any{"queue_state": "claimed", "queue_owner": owner, "queue_reason": "正在申请执行名额"})
 	if claim.Error != nil {
 		// A lost commit response can still leave our claim in the database.
 		needsRecovery = true
@@ -272,7 +339,7 @@ func (q *Queue) RunOne(ctx context.Context, id uint, dispatch Dispatch) {
 func (q *Queue) CancelQueued(workID, actor string) (bool, error) {
 	var changed bool
 	err := q.db().Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND status = ? AND queue_state IN ?", workID, model.OrderStatusWaiting, []string{"queued", "claimed", "blocked"}).Updates(map[string]any{"queue_state": "cancelled", "queue_reason": "执行请求已取消，未派发", "status": model.OrderStatusFailed})
+		result := tx.Model(&model.CoreSqlOrder{}).Where("work_id = ? AND status = ? AND queue_state IN ?", workID, model.OrderStatusWaiting, []string{"queued", "sequenced", "claimed", "blocked"}).Updates(map[string]any{"queue_state": "cancelled", "queue_reason": "执行请求已取消，未派发", "status": model.OrderStatusFailed})
 		if result.Error != nil {
 			return result.Error
 		}

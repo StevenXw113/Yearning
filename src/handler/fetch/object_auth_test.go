@@ -1,6 +1,7 @@
 package fetch_test
 
 import (
+	"Yearning-go/internal/handlertest"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,7 @@ import (
 
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
-	"Yearning-go/src/lib/permission"
+
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
 	"github.com/cookieY/yee"
@@ -26,12 +27,12 @@ func objectAuthDB(t *testing.T, query func(*gorm.DB), create func(*gorm.DB)) {
 		model.UseDB(oldDB)
 		model.C.General = oldGeneral
 		model.DefaultLogger = oldLogger
-		permission.InvalidateAll()
+
 	})
 	model.C.General.SecretKey = "object-authentication-test-secret"
 	model.DefaultLogger = yeelogger.DefaultLogger
 	i18n.MakeBuild(i18n.CN)
-	permission.InvalidateAll()
+
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: checkNoSQL{t}, SkipInitializeWithVersion: true}), &gorm.Config{DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +55,7 @@ func objectAuthRequest(t *testing.T, method, path, body string) *httptest.Respon
 		t.Fatal(err)
 	}
 	app := yee.New()
-	router.AddRouter(app)
+	router.MountBusinessAPI(app, handlertest.Claims)
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
@@ -83,14 +84,15 @@ func TestRetiredAIAdviceDoesNotAccessDataSources(t *testing.T) {
 
 func TestOrderCommentRequiresObjectPermissionAndPersistedWrite(t *testing.T) {
 	for _, tc := range []struct {
-		name, owner, assigned string
-		relevant              model.JSON
-		readErr, writeErr     error
-		allowed               bool
+		name, owner, assigned, role string
+		relevant                    model.JSON
+		readErr, writeErr           error
+		allowed                     bool
 	}{
 		{name: "owner", owner: "alice", allowed: true},
-		{name: "assigned", owner: "bob", assigned: "alice", allowed: true},
-		{name: "relevant", owner: "bob", relevant: model.JSON(`["alice"]`), allowed: true},
+		{name: "assigned", owner: "bob", assigned: "alice", role: "approver", allowed: true},
+		{name: "relevant", owner: "bob", relevant: model.JSON(`["alice"]`), role: "approver", allowed: true},
+		{name: "revoked approver", owner: "bob", assigned: "alice", role: "auditor"},
 		{name: "unrelated", owner: "bob"},
 		{name: "unknown order", readErr: gorm.ErrRecordNotFound},
 		{name: "read failure", owner: "alice", readErr: errors.New("driver-secret-canary")},
@@ -99,6 +101,14 @@ func TestOrderCommentRequiresObjectPermissionAndPersistedWrite(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writes := 0
 			objectAuthDB(t, func(tx *gorm.DB) {
+				switch dest := tx.Statement.Dest.(type) {
+				case *model.CoreMember:
+					*dest = model.CoreMember{Username: "alice", ID: 1}
+					return
+				case *[]model.CoreMemberRole:
+					*dest = []model.CoreMemberRole{{Role: tc.role}}
+					return
+				}
 				order, ok := tx.Statement.Dest.(*model.CoreSqlOrder)
 				if !ok {
 					tx.AddError(errors.New("unexpected query"))

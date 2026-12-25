@@ -1,5 +1,11 @@
 <template>
   <div v-watermark="{ text: userStore.account.user }" class="app-shell">
+    <a
+      class="skip-content"
+      href="#main-content"
+      @click.prevent="focusContent"
+      >{{ t('common.skip') }}</a
+    >
     <a-layout class="app-layout">
       <a-layout-sider
         v-if="!isMobile"
@@ -72,8 +78,14 @@
           >
             <template #icon><MenuUnfoldOutlined /></template>
           </a-button>
+          <RouterLink
+            class="mobile-brand"
+            to="/home/workplace"
+            :aria-label="t('menu.home')"
+            >{{ branding.product_name }}</RouterLink
+          >
         </a-layout-header>
-        <a-layout-content id="main-content" class="app-content"
+        <a-layout-content id="main-content" tabindex="-1" class="app-content"
           ><router-view
         /></a-layout-content>
       </a-layout>
@@ -86,7 +98,7 @@
   import { ref, watch } from 'vue';
   import { RouterLink } from 'vue-router';
   import { useI18n } from 'vue-i18n';
-  import { useMediaQuery } from '@vueuse/core';
+  import { useMediaQuery, useLocalStorage } from '@vueuse/core';
   import { MenuUnfoldOutlined, MenuFoldOutlined } from '@ant-design/icons-vue';
   import Menu from '@/components/menu/menu.vue';
   import NavigationActions from './navigationActions.vue';
@@ -96,7 +108,10 @@
 
   const { t } = useI18n();
   const userStore = useUserStore();
-  const collapsed = ref(false);
+  const collapsed = useLocalStorage('yearning.navigation.collapsed', false);
+  function focusContent() {
+    document.getElementById('main-content')?.focus();
+  }
   const mobileOpen = ref(false);
   const isMobile = useMediaQuery('(max-width: 991px)');
   const toggleNavigation = () =>
@@ -109,6 +124,32 @@
 </script>
 
 <style scoped>
+  .skip-content {
+    position: fixed;
+    left: 12px;
+    top: 12px;
+    z-index: 1100;
+    transform: translateY(-160%);
+    padding: 8px 16px;
+    background: var(--ui-surface);
+    color: var(--ui-focus);
+    border-radius: 8px;
+  }
+  .skip-content:focus {
+    transform: none;
+  }
+  .app-content:focus {
+    outline: none;
+  }
+  .mobile-brand {
+    margin: 0 56px 0 8px;
+    color: var(--ui-text);
+    font-size: 17px;
+    font-weight: 600;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .app-layout {
     min-height: 100dvh;
   }
@@ -127,7 +168,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 80px;
+    height: 68px;
     flex-shrink: 0;
     padding: 0 12px 0 20px;
   }
@@ -198,7 +239,7 @@
   .app-content {
     min-width: 0;
     margin: 0;
-    padding: 28px 32px 40px;
+    padding: 24px 28px 80px;
   }
   @media (max-width: 1200px) {
     .app-content {
@@ -207,7 +248,7 @@
   }
   @media (max-width: 767px) {
     .app-content {
-      padding: 20px 16px 32px;
+      padding: 16px 16px max(28px, env(safe-area-inset-bottom));
     }
     .navigation-toggle.ant-btn {
       width: 44px;

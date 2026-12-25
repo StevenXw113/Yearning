@@ -1,0 +1,82 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+type Config struct {
+	Server  struct{ Listen, PublicURL, StaticDir string }
+	HTTPS   struct{ CertFile, KeyFile string }
+	Backend struct {
+		URL                                                string
+		ConnectTimeout, ResponseHeaderTimeout, IdleTimeout int
+	}
+	Static struct {
+		EnableCache, EnableGzip bool
+		AssetMaxAge             int
+	}
+	Security struct{ MaxBodyMiB int }
+	Log      struct{ AccessLog bool }
+}
+
+func Load(path string) (Config, error) {
+	var c Config
+	c.Server.Listen = ":8443"
+	c.Backend.ConnectTimeout, c.Backend.ResponseHeaderTimeout, c.Backend.IdleTimeout = 10, 300, 90
+	c.Static.EnableCache, c.Static.EnableGzip, c.Static.AssetMaxAge = true, true, 31536000
+	c.Security.MaxBodyMiB, c.Log.AccessLog = 50, true
+	meta, err := toml.DecodeFile(path, &c)
+	if err != nil {
+		return c, err
+	}
+	if keys := meta.Undecoded(); len(keys) > 0 {
+		return c, fmt.Errorf("unrecognized web configuration: %s", keys[0])
+	}
+	if v := os.Getenv("WEB_PUBLIC_URL"); v != "" {
+		c.Server.PublicURL = v
+	}
+	return c, c.validate()
+}
+
+func origin(raw string, allowHTTP bool) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && !(allowHTTP && u.Scheme == "http")) || raw != u.Scheme+"://"+u.Host || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if u.Port() != "" {
+		p, err := strconv.ParseUint(u.Port(), 10, 16)
+		return err == nil && p > 0
+	}
+	return true
+}
+
+func (c Config) validate() error {
+	if !origin(c.Server.PublicURL, false) || !origin(c.Backend.URL, true) || c.Server.PublicURL == c.Backend.URL {
+		return errors.New("expected distinct HTTPS PublicURL and HTTP(S) Backend.URL origins without paths")
+	}
+	host, port, err := net.SplitHostPort(c.Server.Listen)
+	p, e := strconv.ParseUint(port, 10, 16)
+	if err != nil || e != nil || p == 0 || host != "" && net.ParseIP(host) == nil {
+		return errors.New("Listen must be IP:port or :port")
+	}
+	if c.Server.StaticDir == "" || c.HTTPS.CertFile == "" || c.HTTPS.KeyFile == "" {
+		return errors.New("StaticDir, CertFile and KeyFile required")
+	}
+	if c.Security.MaxBodyMiB < 1 || c.Security.MaxBodyMiB > 1024 || c.Static.AssetMaxAge < 0 || c.Static.AssetMaxAge > 31536000 {
+		return errors.New("invalid body size or cache lifetime")
+	}
+	for _, s := range []int{c.Backend.ConnectTimeout, c.Backend.ResponseHeaderTimeout, c.Backend.IdleTimeout} {
+		if s < 1 || s > 86400 {
+			return errors.New("backend timeouts must be 1..86400 seconds")
+		}
+	}
+	return nil
+}

@@ -120,8 +120,11 @@ func execSQLStatements(
 		if n, err := res.RowsAffected(); err == nil {
 			rec.AffectRows = uint32(n)
 		}
-		// 规则集影响行数上限：超限即中止（已执行的不可撤回，但不再放行后续语句）
-		if over, limit := affectRowOverLimit(req.RuleSet, orderType(req.Order.Type), rec.AffectRows); over {
+		// Only the ruleset threshold is advisory. Explicit execution budgets remain mandatory.
+		if over, limit := affectRowOverLimit(req.RuleSet, orderType(req.Order.Type), rec.AffectRows); over && advisory(req.Source) && (req.MaxAffectRows == 0 || rec.AffectRows <= req.MaxAffectRows) {
+			rec.Level = 2
+			rwarn = fmt.Sprintf("规则提醒：影响行数 %d 超过规则集上限 %d。%s", rec.AffectRows, limit, rwarn)
+		} else if over {
 			rec.Error = fmt.Sprintf("影响行数 %d 超过规则集上限 %d，已中止执行", rec.AffectRows, limit)
 			rec.Status, rec.Level = "执行失败", 1
 			recs = append(recs, rec)

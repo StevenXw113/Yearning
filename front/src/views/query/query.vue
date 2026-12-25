@@ -1,89 +1,145 @@
 <template>
-  <a-spin :spinning="spinning">
-    <div class="query-toolbar">
-      <a-space wrap>
+  <a-spin :spinning="spinning" :delay="180">
+    <header class="query-toolbar">
+      <a-button
+        type="text"
+        :aria-label="t('common.back')"
+        :title="t('common.back')"
+        @click="$router.go(-1)"
+      >
+        <template #icon><ArrowLeftOutlined /></template>
+      </a-button>
+      <div class="source">
+        <strong :title="source">{{ source }}</strong>
+        <span>{{
+          [dbTypeDescriptor(dbType)?.name, route.query.idc]
+            .filter(Boolean)
+            .join(' · ')
+        }}</span>
+      </div>
+      <a-button v-if="!isOnly" type="link" @click="ss?.turnState()">
+        <template #icon><SwapOutlined /></template>{{ t('query.query.switch') }}
+      </a-button>
+      <div class="session-actions">
         <a-button
-          type="text"
-          :aria-label="$t('common.back')"
-          @click="$router.go(-1)"
-          ><template #icon><ArrowLeftOutlined /></template
-        ></a-button>
-        <a-button size="small" type="primary" @click="() => (hide = !hide)">{{
-          hide ? $t('common.visible') : $t('common.hide')
-        }}</a-button>
-        <a-button size="small" @click="m.turnState()"
-          >{{ $t('common.new') }}{{ $t('common.clip') }}</a-button
+          :aria-expanded="!hide"
+          aria-controls="query-explorer"
+          :title="toggleLabel"
+          @click="hide = !hide"
         >
-        <a-button v-if="!isOnly" size="small" @click="ss.turnState()">{{
-          $t('query.query.switch')
-        }}</a-button>
-        <a-popconfirm :title="$t('query.query.end.tips')" @confirm="undo">
-          <a-button size="small">{{ $t('query.query.end') }}</a-button>
+          <template #icon
+            ><MenuUnfoldOutlined v-if="hide" /><MenuFoldOutlined v-else
+          /></template>
+          {{ toggleLabel }}
+        </a-button>
+        <a-popconfirm :title="t('query.query.end.tips')" @confirm="undo">
+          <a-button danger type="text"
+            ><template #icon><PoweroffOutlined /></template
+            >{{ t('query.query.end') }}</a-button
+          >
         </a-popconfirm>
-      </a-space>
-    </div>
-    <a-row :gutter="[16, 16]">
-      <a-col v-show="!hide" :xs="24" :lg="6" :xl="4">
-        <a-card size="small">
-          <a-tabs v-model:activeKey="tool">
-            <a-tab-pane key="tree" :tab="$t('common.table.schema')">
-              <Tree :height="treeHeight" @show-table-ref="showTableRef"></Tree>
-            </a-tab-pane>
-            <a-tab-pane key="history" :tab="$t('common.history')">
-              <History></History>
-            </a-tab-pane>
-          </a-tabs>
-        </a-card>
-      </a-col>
-      <a-col :xs="24" :lg="hide ? 24 : 18" :xl="hide ? 24 : 20">
-        <div class="query-workspace">
-          <a-card ref="rightSize" size="small">
-            <a-tabs v-model:activeKey="feat">
-              <a-tab-pane key="edit" :tab="$t('query.query')">
-                <a-tabs
-                  v-model:activeKey="activeKey"
-                  type="editable-card"
-                  @edit="onEdit"
-                >
-                  <a-tab-pane
-                    v-for="pane in panes"
-                    :key="pane.key"
-                    :tab="pane.title"
-                    :closable="pane.closable"
-                  >
-                    <div class="editor_border">
-                      <Input
-                        :key="String(dbType === 5)"
-                        :hbase="dbType === 5"
-                        :id="pane.title"
-                        @on-change="fetchFields"
-                      />
-                    </div>
-                  </a-tab-pane>
-                </a-tabs>
-              </a-tab-pane>
-              <!-- Redis 没有表：这个页签在 Redis 下展示的是「键数据」，标题与空态都跟着换 -->
+      </div>
+    </header>
+    <div class="query-workspace" :class="{ collapsed: hide }">
+      <aside v-show="!hide" id="query-explorer">
+        <a-tabs
+          v-model:activeKey="tool"
+          class="explorer-tabs"
+          :tab-bar-gutter="16"
+        >
+          <a-tab-pane key="tree">
+            <template #tab
+              ><DatabaseOutlined />{{ t('common.table.schema') }}</template
+            >
+            <Tree :key="sourceId" @show-table-ref="showTableRef" />
+          </a-tab-pane>
+          <a-tab-pane key="history">
+            <template #tab
+              ><HistoryOutlined />{{ t('common.history') }}</template
+            >
+            <History
+              :key="owner"
+              :entries="history"
+              :favorites="favorites"
+              @insert="insert"
+              @toggle="toggle"
+            />
+          </a-tab-pane>
+          <a-tab-pane key="favorites">
+            <template #tab><StarOutlined />{{ t('query.favorites') }}</template>
+            <History
+              :key="owner"
+              saved
+              :entries="favorites"
+              :favorites="favorites"
+              @insert="insert"
+              @toggle="toggle"
+              @rename="rename"
+            />
+          </a-tab-pane>
+        </a-tabs>
+      </aside>
+      <section class="query-main">
+        <a-tabs v-model:activeKey="feat" class="mode-tabs">
+          <a-tab-pane key="edit">
+            <template #tab><CodeOutlined />{{ t('query.query') }}</template>
+            <a-tabs
+              v-model:activeKey="activeKey"
+              type="editable-card"
+              size="small"
+              @edit="onEdit"
+            >
               <a-tab-pane
-                key="table"
-                :tab="dbType === 3 ? $t('query.keytab') : $t('query.table')"
-                force-render
+                v-for="pane in panes"
+                :key="pane.key"
+                :tab="t('query.sheet', { number: pane.key })"
+                :closable="pane.closable"
               >
-                <p
-                  v-if="dbType === 3 && !tableShown"
-                  class="input-format-hint"
-                  >{{ $t('query.redis.tips') }}</p
-                >
-                <Table id="tblInfo" ref="tbl" :height="800"></Table>
+                <Input
+                  ref="editors"
+                  @sent="record"
+                  @save="save"
+                  :hbase="dbType === 5"
+                  :redis="dbType === 3"
+                  :id="`query-editor-${pane.key}`"
+                  @on-change="fetchFields"
+                />
               </a-tab-pane>
             </a-tabs>
-          </a-card>
-        </div>
-      </a-col>
-    </a-row>
+          </a-tab-pane>
+          <a-tab-pane v-if="dbType !== 5" key="table" force-render>
+            <template #tab
+              ><KeyOutlined v-if="dbType === 3" /><TableOutlined v-else />{{
+                dbType === 3 ? t('query.keytab') : t('query.table')
+              }}</template
+            >
+            <div v-if="!tableShown" class="preview-empty">
+              <KeyOutlined v-if="dbType === 3" /><TableOutlined v-else />
+              <p>{{
+                t(dbType === 3 ? 'query.redis.tips' : 'query.table.tips')
+              }}</p>
+              <a-button
+                v-if="hide || tool !== 'tree'"
+                @click="
+                  hide = false;
+                  tool = 'tree';
+                "
+                >{{ t('query.tree.open') }}</a-button
+              >
+            </div>
+            <Table
+              @sent="record"
+              :key="sourceId"
+              id="tblInfo"
+              ref="tbl"
+              :height="540"
+            />
+          </a-tab-pane>
+        </a-tabs>
+      </section>
+    </div>
   </a-spin>
-  <Clip></Clip>
-  <Modal ref="m"></Modal>
-  <Switch ref="ss"></Switch>
+  <Switch v-if="!isOnly" ref="ss" />
 </template>
 
 <script lang="ts" setup>
@@ -92,67 +148,80 @@
   import Tree from './tree.vue';
   import Input from './input.vue';
   import Table from './table.vue';
-  import Clip from './clip.vue';
-  import Modal from './modal.vue';
+  import { useQueryLibrary } from './library';
+  import type { QueryEntry } from '@/store/module/order';
   import Switch from './switch.vue';
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
+  import { computed, nextTick, onMounted, ref, watch } from 'vue';
   import { useUserStore, useCommonStore } from '@/store';
-  import { ArrowLeftOutlined } from '@ant-design/icons-vue';
+  import {
+    ArrowLeftOutlined,
+    SwapOutlined,
+    MenuFoldOutlined,
+    MenuUnfoldOutlined,
+    PoweroffOutlined,
+    HistoryOutlined,
+    DatabaseOutlined,
+    StarOutlined,
+    TableOutlined,
+    KeyOutlined,
+    CodeOutlined,
+  } from '@ant-design/icons-vue';
   import { checkIsQuery, queryUndoOrder } from '@/apis/query';
   import router from '@/router';
-  import { onBeforeRouteUpdate, useRoute } from 'vue-router';
+  import { useRoute } from 'vue-router';
   import { useSqlCompletion } from '@/components/editor/impl';
-  import { useElementSize, useWebSocket } from '@vueuse/core';
+  import { useMediaQuery, useWebSocket } from '@vueuse/core';
   import { checkSchema } from '@/lib';
   import { COMMON_URI } from '@/config/request';
   import { App } from 'ant-design-vue';
-  const { message } = App.useApp();
   import { useI18n } from 'vue-i18n';
 
-  const panes = ref([{ title: 'Untitled 1', key: '1', closable: false }]);
-
-  const activeKey = ref();
-
+  import { dbCatalogEmpty, dbTypeDescriptor, loadDBTypes } from '@/apis/db';
+  import type { Preview } from './preview';
+  const { message } = App.useApp();
+  const panes = ref([{ key: '1', closable: false }]);
+  const activeKey = ref('1');
   const { t } = useI18n();
-
-  const rightSize = ref();
-
-  const rightHeight = useElementSize(rightSize).height;
-
-  // 左栏那棵树的高度跟着右侧卡片走，两栏底边对齐。
-  // 128 = 树上方占位（tabs 头 46 + 搜索框 40 + 卡片内边距 24 等），原值写死 700，
-  // 比右侧 SQL 卡片高出一大截，左栏会比右栏长出一块。
-  const treeHeight = computed(() =>
-    Math.max(240, Math.round(rightHeight.value) - 128),
-  );
-
   const hide = ref(false);
-
+  const compact = useMediaQuery('(max-width: 767px)');
+  const toggleLabel = computed(() =>
+    t(hide.value ? 'query.sidebar.open' : 'query.sidebar.close'),
+  );
   const newTabIndex = ref(1);
-
   const feat = ref('edit');
-
   const tool = ref('tree');
-
-  const tbl = ref();
+  const tbl = ref<InstanceType<typeof Table>>();
 
   const isOnly = ref(true);
-
-  const m = ref();
-
-  const ss = ref();
+  const direct = ref(false);
+  const editors = ref<InstanceType<typeof Input>[]>([]);
+  const ss = ref<InstanceType<typeof Switch>>();
 
   const userStore = useUserStore();
   const commonStore = useCommonStore();
 
   const route = useRoute();
 
-  // 数据源类型（3 = Redis）：键数据查看的标题与空态提示按它切换
-  const dbType = computed(() => parseInt(route.query.db_type as string) || 0);
-
-  // 是否已经通过右键「查看数据」执行过命令（未执行时给引导，而不是一张空表）
+  const sourceId = computed(() => String(route.query.source_id || ''));
+  const source = computed(() => String(route.query.source || sourceId.value));
+  const dbType = computed(() => Number(route.query.db_type) || 0);
+  const { owner, history, favorites, record, save, toggle, rename } =
+    useQueryLibrary(sourceId, source);
+  const insert = async (entry: QueryEntry) => {
+    feat.value = 'edit';
+    if (compact.value) hide.value = true;
+    await nextTick();
+    const editor = editors.value.find(
+      (pane) => pane.id === 'query-editor-' + activeKey.value,
+    );
+    editor?.insertQuery(entry.sql);
+    if (
+      entry.sourceId !== sourceId.value ||
+      entry.schema !== commonStore.schema
+    )
+      message.warning(t('query.library.context'));
+  };
   const tableShown = ref(false);
-
   const {
     nonFields,
     register: registerCompletion,
@@ -169,51 +238,38 @@
     }
   };
 
-  const showTableRef = (vl: any) => {
-    // 空命令不执行：会让查询页报「SQL 不能为空」，且把页签切成一张空表
-    if (!vl?.sql) {
-      return;
-    }
-    tbl.value.runResults(vl.schema, vl.sql, vl.extras);
+  const showTableRef = (preview: Preview) => {
+    if (!preview.sql || spinning.value || !tbl.value) return;
+    tbl.value.runResults(preview.schema, preview.sql, preview);
     tableShown.value = true;
     feat.value = 'table';
+    if (compact.value) hide.value = true;
   };
 
   const add = () => {
-    activeKey.value = `Untitled${++newTabIndex.value}`;
-    panes.value.push({
-      title: activeKey.value,
-      key: activeKey.value,
-      closable: true,
-    });
+    activeKey.value = String(++newTabIndex.value);
+    panes.value.push({ key: activeKey.value, closable: true });
   };
 
   const remove = (targetKey: string) => {
-    let lastIndex = 0;
-    panes.value.forEach((pane, i) => {
-      if (pane.key === targetKey) {
-        lastIndex = i - 1;
-      }
-    });
-    panes.value = panes.value.filter((pane) => pane.key !== targetKey);
-    if (panes.value.length && activeKey.value === targetKey) {
-      if (lastIndex >= 0) {
-        activeKey.value = panes.value[lastIndex].key;
-      } else {
-        activeKey.value = panes.value[0].key;
-      }
-    }
+    const index = panes.value.findIndex((pane) => pane.key === targetKey);
+    if (index < 1) return;
+    panes.value.splice(index, 1);
+    if (activeKey.value === targetKey)
+      activeKey.value = panes.value[index - 1].key;
   };
 
   const undo = async () => {
-    await queryUndoOrder();
-    router.go(-1);
+    if (direct.value) { router.go(-1); return; }
+    const { data } = await queryUndoOrder();
+    if (data.code === 1200) router.go(-1);
   };
 
   const initQuery = (source_id: string) => {
-    let sock = useWebSocket(
+    const sock = useWebSocket(
       `${checkSchema()}${COMMON_URI}/query/results?source_id=${source_id}`,
       {
+        autoClose: false,
         autoReconnect: {
           retries: 3,
           delay: 1000,
@@ -221,20 +277,22 @@
             message.error(t('query.ws.error'));
           },
         },
-        onDisconnected: () => {
-          commonStore.SET_DISABLED_SPINNING();
-        },
-        heartbeat: wsHeartbeat(),
+        // 查询与 ping 共用服务端串行消息队列，慢查询期间不要堆积心跳。
+        heartbeat: wsHeartbeat({
+          canPing: () => !spinning.value,
+          pongTimeout: 30_000,
+        }),
         protocols: [userStore.account.token],
       },
     );
 
     commonStore.QUERY_CONN(sock);
+    return sock.close;
   };
 
   // SQL 补全:字段级(带 schema)注册时并入 nonFields 里缓存的库/表名词条
   const fetchFields = () => {
-    if (dbType.value === 5) return;
+    if (dbType.value === 5 || dbType.value === 3) return;
     registerCompletion(
       route.query.source_id as string,
       commonStore.schema,
@@ -243,34 +301,174 @@
     );
   };
 
-  const initial = (source_id: string, type = dbType.value) => {
-    if (type === 5) return;
-    registerCompletion(source_id, source_id, false, []);
-  };
-
-  onBeforeRouteUpdate((to) => {
-    disposeCompletion();
-    initial(to.query.source_id as string, Number(to.query.db_type));
-    initQuery(to.query.source_id as string);
-  });
+  watch(
+    sourceId,
+    (id, _, onCleanup) => {
+      let current = true;
+      isOnly.value = true;
+      direct.value = false;
+      if (id) void checkIsQuery(id).then(({ data }) => {
+        if (!current || data.code !== 1200) return;
+        direct.value = !!data.payload.test_exempt;
+        isOnly.value = data.payload.status && !direct.value;
+      }).catch(() => undefined);
+      feat.value = 'edit';
+      tool.value = 'tree';
+      tableShown.value = false;
+      commonStore.SET_DISABLED_SPINNING();
+      const close = initQuery(id);
+      if (dbType.value !== 5 && dbType.value !== 3)
+        registerCompletion(id, id, false, []);
+      onCleanup(() => {
+        current = false;
+        disposeCompletion();
+        close();
+        commonStore.SET_DISABLED_SPINNING();
+      });
+    },
+    { immediate: true },
+  );
 
   onMounted(async () => {
-    const { data } = await checkIsQuery();
-    isOnly.value = data.payload.status;
-    initQuery(route.query.source_id as string);
-    initial(route.query.source_id as string);
-  });
-
-  onUnmounted(() => {
-    disposeCompletion();
+    if (dbCatalogEmpty.value) void loadDBTypes();
   });
 </script>
 
 <style scoped>
+  .query-toolbar,
+  .source,
+  .session-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .query-toolbar {
-    margin-bottom: 20px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .session-actions {
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+  .source {
+    min-width: 0;
+    gap: 12px;
+    max-width: 40%;
+  }
+  .source strong {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--ui-text);
+  }
+  .source span {
+    color: var(--ui-text-muted);
+  }
+  .source > * {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .query-toolbar :deep(.ant-btn-link) {
+    padding-inline: 4px;
   }
   .query-workspace {
+    display: grid;
+    grid-template-columns: clamp(312px, 25%, 390px) minmax(0, 1fr);
+    min-height: max(520px, calc(100dvh - 124px));
+    background: var(--ui-surface);
+    border: 1px solid var(--ui-border);
+    border-radius: 12px;
+  }
+  .query-workspace.collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #query-explorer {
     min-width: 0;
+    border-right: 1px solid var(--ui-border);
+    padding: 0 14px;
+    contain: size;
+  }
+  .query-main {
+    min-width: 0;
+    padding: 0 20px 18px;
+  }
+  .explorer-tabs {
+    height: 100%;
+  }
+  .explorer-tabs :deep(.ant-tabs-tab .anticon) {
+    margin-inline-end: 5px;
+  }
+  .explorer-tabs :deep(.ant-tabs-content-holder) {
+    min-height: 0;
+  }
+  .explorer-tabs :deep(.ant-tabs-content),
+  .explorer-tabs :deep(.ant-tabs-tabpane) {
+    height: 100%;
+  }
+  .explorer-tabs :deep(.ant-tabs-tabpane) {
+    overflow: auto;
+  }
+  .mode-tabs > :deep(.ant-tabs-nav),
+  .explorer-tabs > :deep(.ant-tabs-nav) {
+    margin-bottom: 14px;
+    min-height: 52px;
+  }
+  .preview-empty {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    min-height: 300px;
+    color: var(--ui-text-muted);
+    text-align: center;
+  }
+  .preview-empty > .anticon {
+    font-size: 28px;
+  }
+  @media (max-width: 1200px) {
+    .source {
+      max-width: 65%;
+    }
+    .session-actions {
+      flex-basis: 100%;
+    }
+  }
+  @media (max-width: 767px) {
+    .query-workspace {
+      grid-template-columns: minmax(0, 1fr);
+      min-height: 0;
+    }
+    #query-explorer {
+      height: min(43dvh, 360px);
+      min-height: 240px;
+      border-right: none;
+      border-bottom: 1px solid var(--ui-border);
+      padding: 0 12px;
+    }
+    .query-main {
+      padding: 0 12px 12px;
+    }
+    .session-actions {
+      gap: 4px;
+    }
+    .session-actions :deep(.ant-btn) {
+      padding-inline: 7px;
+      min-height: 40px;
+    }
+    .session-actions :deep(.ant-btn .anticon + span) {
+      margin-inline-start: 4px;
+    }
+    .source {
+      flex: 1;
+      display: block;
+    }
+    .source > * {
+      display: block;
+    }
+    .source span {
+      font-size: 12px;
+    }
+    .source strong {
+      font-size: 16px;
+    }
   }
 </style>

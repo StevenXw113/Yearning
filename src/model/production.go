@@ -27,3 +27,18 @@ func ProductionAuditRequired(source *CoreDataSource) bool {
 	}
 	return false
 }
+
+// ProtectedSource never lets a change in configured audit tags declassify production.
+func ProtectedSource(s *CoreDataSource) bool {
+	if s == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(s.EnvironmentTag)) {
+	case "prod", "production", "pre-production":
+		return true
+	}
+	return s.IsProduction || ProductionAuditRequired(s)
+}
+func ConflictingTestSource(s *CoreDataSource) bool {
+	return s != nil && strings.EqualFold(strings.TrimSpace(s.EnvironmentTag), "test") && !TestChangeExempt(s)
+}

@@ -13,7 +13,8 @@
         }}</a-button></template
       >
     </a-alert>
-    <a-tabs v-model:activeKey="activeKey">
+    <a-skeleton v-else-if="!loaded" active :paragraph="{ rows: 6 }" />
+    <a-tabs v-else v-model:activeKey="activeKey">
       <a-tab-pane key="basic" :tab="$t('setting.basic')"><Basic /></a-tab-pane>
       <a-tab-pane key="advanced" :tab="$t('setting.adv')"
         ><Advanced

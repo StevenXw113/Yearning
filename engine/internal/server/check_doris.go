@@ -49,6 +49,7 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 		cmd := sqltext.Command(tokens)
 		checkDorisSharedPolicies(rec, req.RuleSet, tokens, sharedPlan)
 		checkAdditionalSQLPolicies(ctx, conn, text, req.Schema, options, req.RuleSet, rec, true, nil)
+		advisePolicy(req.Source, rec)
 		switch cmd {
 		case "CREATE":
 			stmt, err := dorischeck.ParseWithOptions(text, options)
@@ -72,6 +73,7 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 				}
 				addDorisFinding(rec, dorisHit(f.Rule, "MEDIUM", action, f.Message))
 			}
+			advisePolicy(req.Source, rec)
 			if req.RuleSet != nil && req.RuleSet.DorisBucketLimit > 0 && stmt.Buckets == 0 {
 				addDorisFinding(rec, dorisUnknown("DorisBucketLimit", "CAPABILITY_UNVERIFIED", "未显式设置桶数，无法证明不超过规则上限", "DENY"))
 			}
@@ -140,7 +142,9 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 			addDorisFinding(rec, dorisHit("DORIS.DDL.001", "HIGH", "REQUIRE_APPROVAL", "删除或清空数据需要专项 DBA 审批及明确恢复方案；平台不生成通用反向 SQL"))
 		}
 	}
+	before := len(records)
 	records = appendMultiDDLCheck(records, statements, req.RuleSet)
+	adviseBatch(req.Source, records, before)
 	return &api.CheckReply{Ok: true, Records: records}
 }
 

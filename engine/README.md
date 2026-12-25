@@ -72,6 +72,6 @@ go test ./...
 
 OSC 故障专项设置 `YEARNING_OSC_TEST_DSN`，账号须能创建和删除独立测试库。`go test ./internal/osc -count=1` 会创建随机 `pv009_*` 库，在专用源上实际执行 gh-ost、进程退出、双向网络分区、丢弃 MySQL 切表 OK 包、持久化失败和接管竞争，并清理各用例自建库。不可指向生产实例。
 
-共享资源故障测试同样读取 `YEARNING_OSC_TEST_DSN`，在独立 `pv008_*` 库验证 owner 竞争、正常/强制退出、控制链路 TCP 分区及状态写入失败。`YEARNING_NATIVE_POSTGRES_DSN` 用于双 owner 连接预算测试，保持 `max_connections=40`；`YEARNING_POSTGRES_VALIDATION` 指向受保护的专用 PostgreSQL 测试配置，供慢客户端、大结果、真实锁等待取消及 10/50/100/200 客户端负载测试使用。Linux 可对上述包运行 `go test -race`；主程序 race 编译需先构建并复制前端资源到 `src/service/dist`。
+共享资源故障测试同样读取 `YEARNING_OSC_TEST_DSN`，在独立 `pv008_*` 库验证 owner 竞争、正常/强制退出、控制链路 TCP 分区及状态写入失败。`YEARNING_NATIVE_POSTGRES_DSN` 用于双 owner 连接预算测试，保持 `max_connections=40`；`YEARNING_POSTGRES_VALIDATION` 指向受保护的专用 PostgreSQL 测试配置，供慢客户端、大结果、真实锁等待取消及 10/50/100/200 客户端负载测试使用。Linux 可对上述包运行 `go test -race`；主程序和 Web 模块独立编译。
 
 真实容量入口为 `go test ./internal/server -run '^TestPV008' -v -count=1`，需同时配置真实 SQL 环境及上述 OSC 测试 DSN。PostgreSQL 用例要求原规格 `max_connections=40`，验证跨池 socket 上限、10/50/100/200 客户端受控拒绝、慢上传/响应、大结果及锁等待取消；OSC 用例验证后台持续占用、同源原生变更拒绝和取消释放。共享控制库和主程序持久队列另有真实故障与部署入口测试，见[并发治理指南](../docs/engine-refactor/concurrency-design.md)。隔离环境容量测试不构成生产吞吐或任意数据形态的内存保证。

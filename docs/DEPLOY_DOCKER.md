@@ -5,10 +5,10 @@
 适用于一台已安装 Docker Engine 和 Compose v2 的 Linux 主机。以下 Bash 命令从仓库根目录开始。使用 `deploy/` 下的清单，部署前端、主程序和审核引擎三个服务。平台 MySQL 由现有环境提供。
 
 ```text
-浏览器 → 服务器 IP:8000 → frontend:80 → yearning:8000 → engine:13307
+浏览器 → 服务器内网 IP:443 → frontend:8443 → yearning:8000 → engine:13307
 ```
 
-只有前端发布宿主机端口。Nginx 提供页面和 `/front/` 静态资源，将登录、API、WebSocket 和 SSE 转发给主程序。默认使用单主程序、单引擎。
+只有前端发布宿主机端口。Echo v5.5.0 通过 HTTPS 提供页面和 `/front/` 静态资源，将登录、API、WebSocket 和 SSE 转发给主程序。默认使用单主程序、单引擎。
 
 ## 1. 填写应用配置
 
@@ -29,10 +29,12 @@ vi .env
 | `MYSQL_ADDR`、`MYSQL_DB`、`MYSQL_USER`、`MYSQL_PASSWORD` | 现有平台库的 `主机:端口`、库名、用户名和密码。地址须能从主程序容器访问。 |
 | `SECRET_KEY` | 首次部署用 `openssl rand -hex 32` 生成并保存。后续沿用原值，否则已保存的数据源密码无法解密。 |
 | `RPC_TOKEN` | 再独立生成一个随机值。清单将它同时传给主程序和引擎。 |
-| `FRONT_BIND_ADDR`、`FRONT_PORT` | 可追加到 `.env`，默认 `0.0.0.0`、`8000`。仅供本机反向代理访问时绑定 `127.0.0.1`。 |
+| `FRONT_BIND_ADDR`、`FRONT_PORT` | 指定固定内网 IPv4，端口默认 `443`。另填 `WEB_PUBLIC_URL`（完整 HTTPS 源，不带路径）。 |
 | `Y_LANG`、`TZ` | 默认 `zh_CN`、`Asia/Shanghai`。 |
 
 如口令含 `$` 或 `#`，在 Compose 的 `.env` 中用单引号包住原值。主程序的 `RPC_ADDR` 由清单固定为 `engine:13307`。需要在线 DDL 时，按[引擎说明](../engine/README.md)通过部署环境向 Compose 提供 `ENGINE_OSC_DSN` 和 `ENGINE_OSC_KEY`，两项配套使用。
+
+启动前将企业 CA 签发的证书链和私钥放到 `deploy/certs/tls.crt`、`deploy/certs/tls.key`，仅挂载到 Web 容器。证书 IP SAN 必须匹配访问 IP。目录和私钥允许容器 GID `65532` 遍历、读取（建议目录 `0750`、私钥 `0640`）。证书不得置于 `front/dist` 中，不随镜像交付。更新证书对后每分钟热加载，失败保留上次有效证书，临期 30 天告警。确保员工终端和企业 SSO 信任签发链。
 
 ## 2. 准备镜像
 
@@ -61,35 +63,32 @@ docker compose ps
 docker compose logs --tail=100 yearning engine frontend
 ```
 
-浏览器访问 `http://<服务器内网IP>:8000/`。首次登录使用 `admin` / `Yearning_admin`，登录后立即修改密码。如仅看到 API 占位页，检查访问地址是否指向 `frontend`。
+浏览器访问 `https://<服务器内网IP>/front/`。启动前必须配置可用的登录方式。保留常驻管理员时，将含 `[LocalAdmin]` 的配置只读挂载到 API 的 `/opt/conf.toml`，`Origin` 与 `WEB_PUBLIC_URL` 完全一致。
 
-## 4. 可选：内网 IP 接入企业 SSO
+## 4. OIDC 内网 IP 示例
 
-假设用户访问 `http://192.168.2.100:8000/`，在 `deploy/.env` 中**修改已有项**：
+在 `deploy/.env` 填入实际值。以下仅为入口及回调示例，仍需按 [OIDC 接入指南](SSO_OIDC.md) 配置 Issuer、Client ID、密钥和管理员，登记三条回调地址。Web 不读取 API 的 `.env`。
 
 ```dotenv
-SSO_ENABLE=true
-SSO_ALLOW_HTTP=true
-SSO_REDIRECT_URI=http://192.168.2.100:8000/sso/callback
+FRONT_BIND_ADDR=192.168.2.100
+FRONT_PORT=443
+WEB_PUBLIC_URL=https://192.168.2.100
+OIDC_ENABLE=true
+OIDC_REDIRECT_URI=https://192.168.2.100/sso/callback
+SSO_ENABLE=false
 ```
 
-同时按[企业平台 SSO 指南](SSO_HTTP.md)填写门户、服务端地址、应用编码、客户端 ID、密钥标识与密钥。向平台登记上面的回调和 `http://192.168.2.100:8000/sso/backchannel-logout`。把示例 IP 和端口替换为实际入口。HTTP 仅用于平台允许的受控内网联调；使用 HTTPS 时关闭 `SSO_ALLOW_HTTP`。标准 OIDC 另见 [OIDC 指南](SSO_OIDC.md)。
-
-在运行中的环境修改这些变量后，重新创建主程序，等 `docker compose ps` 显示 `yearning` 为 `healthy` 后再重启前端，让 Nginx 重新解析主程序地址：
-
-```bash
-docker compose up -d --no-build --no-deps --force-recreate --wait yearning
-docker compose restart frontend
-```
+非 443 请在所有访问地址和回调中明确包含端口。前端的探针 `-check` 使用挂载证书验证本机 HTTPS 页面，不对外发布 API 健康检查。修改 Web 配置需重新创建前端，单独更新前端不要求重启 API。
 
 ## 5. 确认服务状态
 
 在部署主机执行，按实际绑定地址和端口调整 `BASE`：
 
 ```bash
-BASE=http://127.0.0.1:8000
-curl -fsS "$BASE/readyz"
-curl -fsS "$BASE/health"
+BASE=https://192.168.2.100
+curl -fsS "$BASE/front/" >/dev/null
+docker compose exec yearning wget -qO- http://127.0.0.1:8000/readyz
+docker compose exec yearning wget -qO- http://127.0.0.1:8000/health
 curl -fsS "$BASE/sso/state"
 ```
 

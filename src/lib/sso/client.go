@@ -29,13 +29,15 @@ type tokens struct {
 }
 
 type Identity struct {
-	Active    bool        `json:"active"`
-	UserID    json.Number `json:"user_id"`
-	Username  string      `json:"username"`
-	RealName  string      `json:"real_name"`
-	AppCode   string      `json:"app_code"`
-	SessionID string      `json:"session_id"`
-	ACR       int         `json:"acr"`
+	OIDCSub       string      `json:"-"`
+	VerifiedEmail string      `json:"-"`
+	Active        bool        `json:"active"`
+	UserID        json.Number `json:"user_id"`
+	Username      string      `json:"username"`
+	RealName      string      `json:"real_name"`
+	AppCode       string      `json:"app_code"`
+	SessionID     string      `json:"session_id"`
+	ACR           int         `json:"acr"`
 }
 
 // Never propagate response bodies, credentials or transport details to callers.

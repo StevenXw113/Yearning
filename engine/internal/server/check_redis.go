@@ -19,6 +19,12 @@ func checkRedis(req *api.CheckRequest) *api.CheckReply {
 	if err != nil {
 		return &api.CheckReply{Ok: false, Error: err.Error()}
 	}
+	if advisory(req.Source) {
+		if _, _, err := rediscommand.Validate(req.Sql); err != nil {
+			return &api.CheckReply{Ok: false, Error: err.Error()}
+		}
+	}
+	redisReview(req.Source, findings)
 	rec := findingsRecord(strings.TrimSpace(req.Sql), req.Schema,
 		redischeck.Messages(findings), redischeck.Severity(findings), redischeck.Blocked(findings) != nil)
 	// Static audit knows potential write targets, but cannot confirm actual changes.

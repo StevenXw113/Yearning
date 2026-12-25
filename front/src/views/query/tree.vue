@@ -1,66 +1,115 @@
 <template>
-  <a-input-search
-    v-model:value="searchValue"
-    style="margin-bottom: 8px"
-    :placeholder="$t('common.search')"
-  />
-  <a-alert
-    v-if="dbType === 3"
-    type="info"
-    show-icon
-    message="Redis 键树是有预算的 SCAN 抽样，可能截断；数据库列表可能由 keyspace 推断，不代表完整快照。"
-    style="margin-bottom: 8px"
-  />
-  <a-spin :spinning="spinning">
-    <a-tree
-      v-model:expandedKey="expandedKeys"
-      :auto-expand-parent="autoExpandParent"
-      :tree-data="gData"
-      :height="props.height"
-      style="overflow: auto"
-      show-icon
-      @expand="onLoadData"
+  <div class="browser">
+    <a-input
+      v-model:value="search"
+      :placeholder="searchLabel"
+      :aria-label="searchLabel"
+      allow-clear
+      @keydown.esc="search = ''"
     >
-      <template #switcherIcon="{ dataRef }">
-        <hdd-outlined v-if="dataRef.meta === 'Schema'" />
-      </template>
-      <template #title="{ title, meta, key: treeKey }">
-        <a-dropdown :trigger="['contextmenu']">
-          <template v-if="title !== undefined">
-            <span v-if="title.indexOf(searchValue) > -1">
-              {{ title.substr(0, title.indexOf(searchValue)) }}
-              <span style="color: #f50">{{ searchValue }}</span>
-              {{
-                title.substr(title.indexOf(searchValue) + searchValue.length)
-              }}
-            </span>
-            <span v-else>{{ title }}</span>
-          </template>
-          <template #overlay>
-            <a-menu v-if="meta === 'Table'">
-              <a-menu-item
-                v-if="dbType !== 5"
-                key="1"
-                @click="showTableData(treeKey)"
-              >
-                {{
-                  dbType === 3 ? $t('query.show.key') : $t('query.show.table')
-                }}</a-menu-item
-              >
-              <!-- Redis 的「结构」就是类型/TTL/大小，已在查看数据时一并给出 -->
-              <a-menu-item
-                v-if="dbType !== 3"
-                key="2"
-                @click="showTableArch(treeKey)"
-              >
-                {{ $t('query.show.arch') }}</a-menu-item
-              >
-            </a-menu>
-          </template>
-        </a-dropdown>
-      </template>
-    </a-tree>
-  </a-spin>
+      <template #prefix><SearchOutlined /></template>
+    </a-input>
+    <a-tooltip
+      v-if="redis"
+      :title="t('query.sample.details')"
+      :trigger="['hover', 'focus', 'click']"
+    >
+      <button class="sample" type="button"
+        ><InfoCircleOutlined />{{ t('query.sample') }}</button
+      >
+    </a-tooltip>
+    <div ref="viewport" class="viewport">
+      <a-skeleton
+        v-if="loading"
+        active
+        :title="false"
+        :paragraph="{ rows: 4 }"
+      />
+      <div v-else-if="!visible.length" class="empty" role="status">
+        <p>{{
+          failure || t(term ? 'query.search.none' : 'query.tree.empty')
+        }}</p>
+        <a-button v-if="!term || failure" size="small" @click="initial">{{
+          t('common.refresh')
+        }}</a-button>
+        <a-button v-else size="small" type="link" @click="search = ''">{{
+          t('query.search.clear')
+        }}</a-button>
+      </div>
+      <a-tree
+        v-else
+        block-node
+        :motion="null"
+        :tree-data="visible"
+        :height="height || 320"
+        :expanded-keys="expandedKeys"
+        :selected-keys="selected ? [selected] : []"
+        @expand="onExpand"
+        @select="onSelect"
+      >
+        <template #title="{ dataRef: item }">
+          <button
+            v-if="!item.isLeaf"
+            type="button"
+            class="node database"
+            :aria-expanded="expandedKeys.includes(item.key)"
+            @click.stop="toggle(item)"
+            @keydown.stop
+          >
+            <DatabaseOutlined /><span class="label" :title="item.title">{{
+              item.title
+            }}</span>
+            <LoadingOutlined v-if="pending.has(item.key)" />
+            <span v-else-if="item.children" class="count">{{
+              item.children.length
+            }}</span>
+          </button>
+          <a-dropdown
+            v-else
+            :trigger="
+              redis || hbase ? ['contextmenu'] : ['click', 'contextmenu']
+            "
+          >
+            <button
+              type="button"
+              class="node object"
+              :title="item.title"
+              :aria-label="item.title"
+              @click.stop="activate(item)"
+              @keydown.stop
+            >
+              <LoadingOutlined v-if="inspecting === item.key" /><KeyOutlined
+                v-else-if="redis"
+              /><TableOutlined v-else />
+              <span class="label">{{
+                item.title.slice(
+                  0,
+                  item.title.length - suffixLength(item.title),
+                )
+              }}</span>
+              <span v-if="suffixLength(item.title)" class="suffix">{{
+                item.title.slice(-suffixLength(item.title))
+              }}</span>
+              <MoreOutlined v-if="!redis && !hbase" />
+            </button>
+            <template #overlay>
+              <a-menu>
+                <a-menu-item v-if="!hbase" key="data" @click="showData(item)">{{
+                  t(redis ? 'query.show.key' : 'query.show.table')
+                }}</a-menu-item>
+                <a-menu-item
+                  v-if="!redis"
+                  key="structure"
+                  @click="showStructure(item)"
+                  >{{ t('query.show.arch') }}</a-menu-item
+                >
+              </a-menu>
+            </template>
+          </a-dropdown>
+        </template>
+      </a-tree>
+    </div>
+  </div>
   <a-modal
     v-model:open="fieldsOpen"
     :title="fieldsTitle"
@@ -72,166 +121,218 @@
       :columns="fieldColumns"
       :pagination="false"
       size="small"
+      :scroll="{ x: 540 }"
     />
   </a-modal>
 </template>
 
 <script lang="ts" setup>
-  import { inspectObject } from '@/apis/objects';
-  import { onMounted, ref, watch } from 'vue';
-  import { queryRedisKey, querySchemaList, queryTable } from '@/apis/query';
-  import { onBeforeRouteUpdate, useRoute } from 'vue-router';
-  import { HddOutlined } from '@ant-design/icons-vue';
-  import { useCommonStore } from '@/store';
-  import { TreeNodeProps } from 'ant-design-vue/lib/vc-tree';
+  import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+  import { useElementSize } from '@vueuse/core';
+  import { useRoute } from 'vue-router';
+  import { useI18n } from 'vue-i18n';
+  import {
+    DatabaseOutlined,
+    InfoCircleOutlined,
+    KeyOutlined,
+    LoadingOutlined,
+    MoreOutlined,
+    SearchOutlined,
+    TableOutlined,
+  } from '@ant-design/icons-vue';
   import { App } from 'ant-design-vue';
-  import i18n from '@/lang';
+  import { inspectObject } from '@/apis/objects';
+  import { queryRedisKey, querySchemaList, queryTable } from '@/apis/query';
+  import { useCommonStore } from '@/store';
+  import type { Preview } from './preview';
 
+  interface TreeItem {
+    key: string;
+    title: string;
+    db_type?: number;
+  }
+  interface Leaf extends TreeItem {
+    schema: string;
+    object: string;
+    isLeaf: true;
+  }
+  interface Database extends TreeItem {
+    isLeaf: false;
+    children?: Leaf[];
+  }
+  const emit = defineEmits<{ showTableRef: [preview: Preview] }>();
   const { message } = App.useApp();
-  const { t } = i18n.global;
-
-  const props = withDefaults(defineProps<{ height?: number }>(), {
-    height: 700,
-  });
-
-  const emit = defineEmits(['showTableRef']);
-
-  const route = useRoute();
-
-  const searchValue = ref<string>('');
-
+  const { t } = useI18n();
   const commonStore = useCommonStore();
-
-  const expandedKeys = ref<string[]>([]);
-
-  const autoExpandParent = ref<boolean>(false);
-
-  const spinning = ref(false);
-
-  const gData = ref<TreeNodeProps[]>([]);
-
-  const schema = ref('');
-
-  watch(searchValue, (value) => {
-    let expanded: string[] = [];
-    gData.value.forEach((item: any) => {
-      // 下钻失败或没有表时，children 可能为空。
-      if (item.children?.length && item.children[0].key !== undefined) {
-        item.children.forEach((el: any) => {
-          if (el.title?.indexOf(value) > -1) {
-            if (expanded.indexOf(item.title) == -1) expanded.push(item.title);
-          }
-        });
-      }
+  const route = useRoute();
+  // 父组件按数据源切换整棵树，忽略卸载后到达的旧请求。
+  const sourceId = route.query.source_id as string;
+  let disposed = false;
+  onBeforeUnmount(() => {
+    disposed = true;
+  });
+  const databases = ref<Database[]>([]);
+  const dbType = computed(
+    () => databases.value[0]?.db_type ?? Number(route.query.db_type),
+  );
+  const redis = computed(() => dbType.value === 3);
+  const hbase = computed(() => dbType.value === 5);
+  const loading = ref(false);
+  const pending = ref(new Set<string>());
+  const failure = ref('');
+  const inspecting = ref('');
+  let detailRequest = 0;
+  const selected = ref('');
+  const viewport = ref<HTMLElement>();
+  const { height } = useElementSize(viewport);
+  const search = ref('');
+  const searchLabel = computed(() =>
+    t(redis.value ? 'query.search.key' : 'query.search.table'),
+  );
+  const term = computed(() => search.value.trim().toLowerCase());
+  const suffixLength = (title: string) => (title.length > 24 ? 8 : 0);
+  const expanded = ref<string[]>([]);
+  const filteredExpanded = ref<string[]>([]);
+  const expandedKeys = computed(() =>
+    term.value ? filteredExpanded.value : expanded.value,
+  );
+  const matches = (item: TreeItem) =>
+    item.title.toLowerCase().includes(term.value);
+  const visible = computed(() => {
+    if (!term.value) return databases.value;
+    return databases.value.flatMap((db) => {
+      if (matches(db)) return [db];
+      const children = db.children?.filter(matches);
+      return children?.length ? [{ ...db, children }] : [];
     });
-    expandedKeys.value = expanded;
-    searchValue.value = value;
-    autoExpandParent.value = false;
+  });
+  watch(term, () => {
+    filteredExpanded.value = visible.value
+      .filter(
+        (db) => db.children?.some(matches) || expanded.value.includes(db.key),
+      )
+      .map((db) => db.key);
   });
 
-  const onLoadData = async (_keys: string, { expanded, node }: any) => {
-    if (expanded) {
-      if (node.dataRef.meta === 'Table') {
+  const initial = async () => {
+    loading.value = true;
+    failure.value = '';
+    commonStore.SET_SCHEMA('');
+    commonStore.SET_SCHEMA_List({
+      schema: [],
+      source: route.query.source as string,
+      source_id: sourceId,
+    });
+    try {
+      const { data } = await querySchemaList(sourceId);
+      if (disposed) return;
+      if (data.code !== 1200) {
+        failure.value = data.text || t('query.tree.error');
         return;
       }
-      // 展开时同步选库，右键操作需要当前库名。
-      schema.value = node.dataRef.title;
-      spin();
-      try {
-        const { data } = await queryTable(
-          route.query.source_id as string,
-          node.dataRef.title,
-        );
-        const tables = data.payload?.table || [];
-        gData.value.filter((item: any) => {
-          if (item.key === node.dataRef.key) {
-            item.children = tables;
-          }
-        });
-      } finally {
-        spin();
-      }
+      databases.value = (data.payload || []).map((item: TreeItem) => ({
+        ...item,
+        isLeaf: false,
+      }));
+      commonStore.SET_SCHEMA_List({
+        schema: databases.value.map((item) => item.key),
+        source: route.query.source as string,
+        source_id: sourceId,
+      });
+      if (hbase.value && databases.value.length)
+        commonStore.SET_SCHEMA(databases.value[0].key);
+    } catch {
+      failure.value = t('query.tree.error');
+    } finally {
+      loading.value = false;
     }
   };
+  onMounted(initial);
 
-  const spin = () => {
-    spinning.value = !spinning.value;
-  };
-
-  const dbType = ref(0);
-
-  const showTableData = async (key: string) => {
-    if (dbType.value === 5) return;
-    if (dbType.value === 3) {
-      // Redis 按键类型选择只读命令，避免 WRONGTYPE。
-      const { data } = await queryRedisKey(
-        commonStore.queryInfo.source_id,
-        schema.value,
-        key,
-      );
-      if (data.code !== 1200) {
-        message.error(data.text);
-        return;
-      }
-      if (!data.payload?.sql) {
-        message.warning(`键 ${key} 不存在或已过期`);
-        return;
-      }
-      emit('showTableRef', {
-        source_id: commonStore.queryInfo.source_id,
-        schema: schema.value,
-        sql: data.payload.sql,
-        extras: redisKeyMeta(data.payload),
-      });
+  const toggle = async (item: Database) => {
+    const db = databases.value.find((d) => d.key === item.key);
+    if (!db) return;
+    const keys = term.value ? filteredExpanded : expanded;
+    if (keys.value.includes(db.key)) {
+      keys.value = keys.value.filter((key) => key !== db.key);
       return;
     }
-    emit('showTableRef', {
-      source_id: commonStore.queryInfo.source_id,
-      schema: schema.value,
+    keys.value.push(db.key);
+    if (pending.value.has(db.key) || (term.value && db.children)) return;
+    pending.value.add(db.key);
+    try {
+      const { data } = await queryTable(sourceId, db.title);
+      if (disposed) return;
+      if (data.code !== 1200) {
+        keys.value = keys.value.filter((key) => key !== db.key);
+        return;
+      }
+      // 同名对象按库区分，SQL 仍用引擎返回的限定名。
+      db.children = (data.payload?.table || []).map((child: TreeItem) => ({
+        key: JSON.stringify([db.key, child.key]),
+        title: child.title,
+        object: child.key,
+        schema: db.title,
+        isLeaf: true,
+      }));
+    } catch {
+      keys.value = keys.value.filter((key) => key !== db.key);
+      if (!disposed) message.error(t('query.tree.error'));
+    } finally {
+      pending.value.delete(db.key);
+    }
+  };
+  const onExpand = (_: unknown, { node }: any) => toggle(node.dataRef);
+  const onSelect = (_: unknown, { node }: any) => {
+    if (node.dataRef.isLeaf) activate(node.dataRef);
+    else toggle(node.dataRef);
+  };
+  const activate = (item: Leaf) => {
+    if (redis.value) showData(item);
+    else if (hbase.value) showStructure(item);
+  };
+  const open = (item: Leaf, preview: Preview) => {
+    if (commonStore.spinning || disposed) return;
+    selected.value = item.key;
+    emit('showTableRef', preview);
+  };
+  const showData = async (item: Leaf) => {
+    const { object: key, schema, title } = item;
+    if (redis.value) {
+      if (inspecting.value === item.key || commonStore.spinning) return;
+      const request = ++detailRequest;
+      inspecting.value = item.key;
+      try {
+        const { data } = await queryRedisKey(sourceId, schema, key);
+        if (disposed || request !== detailRequest || data.code !== 1200) return;
+        if (!data.payload?.sql) {
+          message.warning(t('query.key.expired', { key }));
+          return;
+        }
+        open(item, {
+          schema,
+          title,
+          sql: data.payload.sql,
+          redis: data.payload,
+        });
+      } catch {
+        if (!disposed && request === detailRequest)
+          message.error(t('query.tree.error'));
+      } finally {
+        if (request === detailRequest) inspecting.value = '';
+      }
+      return;
+    }
+    open(item, {
+      schema,
+      title,
       sql:
         dbType.value === 2
           ? JSON.stringify({ find: key, limit: 20 })
           : dbType.value === 1
-            ? // PostgreSQL：双引号保留标识符大小写，依赖 SET search_path 落到当前 schema
-              `SELECT * FROM "${key}"`
+            ? `SELECT * FROM "${key}"`
             : `select * from ${key}`,
     });
-  };
-
-  // 复用键元数据作为附加结果集。
-  const redisKeyMeta = (d: any) => {
-    const field = [
-      {
-        title: 'field',
-        dataIndex: 'field',
-        width: 140,
-        fixed: 'left',
-        ellipsis: true,
-        resizable: true,
-      },
-      {
-        title: 'value',
-        dataIndex: 'value',
-        width: 240,
-        ellipsis: true,
-        resizable: true,
-      },
-    ];
-    const rows: any[] = [{ field: 'type', value: d.type }];
-    if (typeof d.ttl === 'number') {
-      rows.push({
-        field: 'ttl',
-        value:
-          d.ttl === -1 ? 'no expire' : d.ttl === -2 ? 'missing' : `${d.ttl}s`,
-      });
-    }
-    if (typeof d.size === 'number') {
-      rows.push({ field: 'size', value: `${d.size} B` });
-    }
-    if (d.encoding) {
-      rows.push({ field: 'encoding', value: d.encoding });
-    }
-    return [{ label: t('query.key.meta'), field, data: rows }];
   };
 
   const fieldsOpen = ref(false);
@@ -240,73 +341,156 @@
   const fieldColumns = ['field', 'type', 'comment', 'extra'].map(
     (dataIndex) => ({ dataIndex, title: dataIndex }),
   );
-  const showTableArch = async (key: string) => {
-    if (dbType.value === 5) {
-      const source_id = route.query.source_id as string;
-      const data_base = schema.value;
+  const showStructure = async (item: Leaf) => {
+    const { object: key, schema, title } = item;
+    if (hbase.value) {
+      if (inspecting.value === item.key) return;
+      const request = ++detailRequest;
+      inspecting.value = item.key;
       try {
         const { data } = await inspectObject({
-          source_id,
-          data_base,
+          source_id: sourceId,
+          data_base: schema,
           object: key,
           tab: 'fields',
         });
-        if (source_id !== route.query.source_id) return;
-        if (data.code !== 1200 || !data.payload) {
-          message.error(data.text);
+        if (
+          disposed ||
+          request !== detailRequest ||
+          data.code !== 1200 ||
+          !data.payload
+        )
           return;
-        }
         fields.value = data.payload.rows.map((field, i) => ({
           ...field,
           key: i,
         }));
-        fieldsTitle.value = `${data_base}:${key}`;
+        fieldsTitle.value = `${schema}:${key}`;
         fieldsOpen.value = true;
       } catch {
-        message.error(t('query.show.arch') + ' · HBase Thrift2');
+        if (!disposed && request === detailRequest)
+          message.error(t('query.show.arch') + ' · HBase Thrift2');
+      } finally {
+        if (request === detailRequest) inspecting.value = '';
       }
       return;
     }
-    emit('showTableRef', {
-      source_id: commonStore.queryInfo.source_id,
-      schema: schema.value,
+    open(item, {
+      schema,
+      title,
       sql:
         dbType.value === 2
           ? JSON.stringify({ listIndexes: key })
           : dbType.value === 1
-            ? // PostgreSQL：没有 SHOW COLUMNS，用 information_schema.columns
-              `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = '${schema.value}' AND table_name = '${key}' ORDER BY ordinal_position`
+            ? `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = '${schema}' AND table_name = '${key}' ORDER BY ordinal_position`
             : `SHOW COLUMNS FROM ${key}`,
     });
   };
-
-  const initial = async (source_id: string) => {
-    spin();
-    try {
-      const { data } = await querySchemaList(source_id);
-      // 请求失败时用空数组，树组件不接受 null。
-      const list = data.payload || [];
-      gData.value = list;
-      dbType.value = list.length > 0 ? (list[0].db_type ?? 0) : 0;
-      if (list.length > 0) {
-        commonStore.SET_SCHEMA_List({
-          schema: list.map((item: { key: string }) => item.key),
-          source: route.query.source as string,
-          source_id: route.query.source_id as string,
-        });
-        commonStore.SET_SCHEMA(dbType.value === 5 ? list[0].key : '');
-      }
-    } finally {
-      spin();
-    }
-  };
-
-  onBeforeRouteUpdate((to) => {
-    fieldsOpen.value = false;
-    initial(to.query.source_id as string);
-  });
-
-  onMounted(() => {
-    initial(route.query.source_id as string);
-  });
 </script>
+
+<style scoped>
+  .browser {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    gap: 10px;
+    padding-bottom: 12px;
+  }
+  .viewport {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .browser :deep(.ant-input-prefix),
+  .sample,
+  .count,
+  .node .anticon {
+    color: var(--ui-text-muted);
+  }
+  .browser :deep(input::placeholder) {
+    color: var(--ui-text-muted);
+  }
+  .node,
+  .sample {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: none;
+    border: 0;
+    color: inherit;
+    text-align: left;
+    font: inherit;
+    padding: 0;
+  }
+  .sample {
+    color: var(--ui-text-muted);
+    font-size: 13px;
+    align-self: flex-start;
+    min-height: 24px;
+  }
+  .sample:hover {
+    color: var(--ui-focus);
+  }
+  .browser :deep(.ant-tree-treenode) {
+    width: 100%;
+    max-width: 100%;
+    align-items: center;
+    padding-bottom: 2px;
+  }
+  .browser :deep(.ant-tree-node-content-wrapper) {
+    min-width: 0;
+    padding: 0 6px;
+  }
+  .browser :deep(.ant-tree-switcher-noop) {
+    display: none;
+  }
+  .browser :deep(.ant-tree-node-selected) {
+    background: var(--ui-accent-soft);
+    color: var(--ui-focus);
+  }
+  .node {
+    width: 100%;
+    min-height: 34px;
+  }
+  .node:focus-visible,
+  .sample:focus-visible {
+    outline-offset: -2px;
+  }
+  .database {
+    font-weight: 600;
+  }
+  .count {
+    margin-left: auto;
+    font-weight: 400;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .object {
+    font:
+      13px/1.5 Consolas,
+      monospace;
+  }
+  .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .suffix {
+    margin-left: -8px;
+    flex: none;
+    white-space: pre;
+  }
+  .object :deep(.anticon-more) {
+    margin-left: auto;
+  }
+  .empty {
+    text-align: center;
+    color: var(--ui-text-muted);
+    margin-top: 24px;
+  }
+  @media (pointer: coarse) {
+    .node {
+      min-height: 44px;
+    }
+  }
+</style>

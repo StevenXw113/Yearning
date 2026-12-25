@@ -1,18 +1,18 @@
 <template>
-  <PageHeader :title="title.title"></PageHeader>
-  <a-card>
-    <AutotaskTable></AutotaskTable>
-  </a-card>
+  <PageHeader :title="$t('auto.title')">
+    <template #extra
+      ><a-button type="primary" @click="tasks?.newTask()"
+        ><template #icon><PlusOutlined /></template
+        >{{ $t('auto.create') }}</a-button
+      ></template
+    >
+  </PageHeader>
+  <AutotaskTable ref="tasks" />
 </template>
-
-<script lang="ts" setup>
+<script setup lang="ts">
+  import { ref } from 'vue';
+  import { PlusOutlined } from '@ant-design/icons-vue';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import AutotaskTable from './autotaskTable.vue';
-  import { useI18n } from 'vue-i18n';
-
-  const { t } = useI18n();
-
-  const title = {
-    title: t('auto.title'),
-  };
+  const tasks = ref<InstanceType<typeof AutotaskTable>>();
 </script>

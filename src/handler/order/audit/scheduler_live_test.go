@@ -1,8 +1,10 @@
 package audit
 
 import (
+	wireapi "Yearning-go/src/lib/calls"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"engine/api"
 	"errors"
 	"fmt"
@@ -96,6 +98,37 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("test submission queues once under the applicant and runs without manual execution", func(t *testing.T) {
+		if err := db.Model(&src).Update("environment_tag", "test").Error; err != nil {
+			t.Fatal(err)
+		}
+		defer db.Model(&src).Update("environment_tag", "")
+		desc, _ := api.EngineByDBType(src.DBType)
+		before := calls.Load()
+		o := model.CoreSqlOrder{WorkId: "direct", SourceId: src.SourceId, Username: "applicant", Status: model.OrderStatusWaiting, Delay: "none", Type: 1, SQL: "SET pv008:direct value"}
+		o.ChangeEngine, o.TestExempt = desc.Name, true
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(&o).Error; err != nil {
+				return err
+			}
+			return FinalizeTestSubmission(tx, &o)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if current := load(t, o); current.QueueState != "queued" || current.QueueActor != "applicant" || calls.Load() != before {
+			t.Fatal("wrong execution intent")
+		}
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		done := make(chan struct{})
+		go func() { defer close(done); orders.Run(ctx, dispatchOrder) }()
+		defer func() { stop(); <-done }()
+		for ctx.Err() == nil && load(t, o).Status != model.OrderStatusFinished {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if current := load(t, o); current.Status != model.OrderStatusFinished || current.QueueState != "done" || calls.Load() != before+1 {
+			t.Fatal("direct order did not complete exactly once")
+		}
+	})
 	t.Run("duplicate request and worker competition", func(t *testing.T) {
 		o := create(t, "competition")
 		var accepted atomic.Int32
@@ -206,13 +239,142 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		second = load(t, second)
-		queue(t, &second)
+		if err := QueueOrder(&second, "operator", 0, "", model.OrderStatusWaiting); err == nil {
+			t.Fatal("individual request bypassed predecessor")
+		}
+		// Legacy queued children must also be guarded by the worker.
+		if err := db.Model(&second).Update("queue_state", "queued").Error; err != nil {
+			t.Fatal(err)
+		}
 		before := calls.Load()
 		orders.RunOne(t.Context(), second.ID, dispatchOrder)
 		if calls.Load() != before || load(t, second).QueueState != "queued" {
 			t.Fatal("batch crossed unfinished predecessor")
 		}
 		_, _ = orders.CancelQueued(second.WorkId, "operator")
+	})
+	t.Run("project promotes only the next approved child beyond queue limits", func(t *testing.T) {
+		var items []model.CoreSqlOrder
+		targets := []model.CoreDataSource{
+			{SourceId: "chain-mysql", IP: "mysql.invalid", Port: 3306},
+			{SourceId: "chain-mongo", DBType: model.DBTypeMongoDB, Connection: &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "mongo.invalid", Port: 27017, AuthDB: "admin"}}},
+			{SourceId: "chain-redis", DBType: model.DBTypeRedis, Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "cluster.invalid", Port: 6379, Mode: "cluster"}}},
+			{SourceId: "chain-postgres", DBType: model.DBTypePostgreSQL, Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "postgres.invalid", Port: 5432, Database: "inventory", SSLMode: "disable"}}},
+			{SourceId: "chain-doris", DBType: model.DBTypeDoris, IP: "doris.invalid", Port: 9030},
+		}
+		for i := range targets {
+			targets[i].EnvironmentTag = "production"
+			targets[i].IsProduction = true
+			if err := db.Create(&targets[i]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		commands := []string{"ALTER TABLE t ADD x INT", `{"insert":"t","documents":[{"value":1}]}`, "SET t val EX 60", "UPDATE t SET x=1 WHERE id=1", "CREATE TABLE t (id INT) DISTRIBUTED BY HASH(id) BUCKETS 1", "UPDATE t SET x=1 WHERE id=2"}
+		for i, command := range commands {
+			target := &targets[i%len(targets)]
+			o := create(t, fmt.Sprintf("chain-%d", i))
+			o.BatchId = "chain"
+			o.Username = "chain-applicant"
+			o.SQL = command
+			o.SourceId = target.SourceId
+			o.DataBase = "fixture"
+			o.Type = []int{0, 1, 1, 1, 0, 1}[i]
+			desc, _ := api.EngineByDBType(target.DBType)
+			o.ChangeEngine = desc.Name
+			if target.DBType == model.DBTypePostgreSQL {
+				o.RequiresDBAApproval = true
+				o.DBAApprovalStatus = "approved"
+				o.DBAApprover = "reviewer"
+				o.DBAApprovalReason = "fixture review"
+				wire, err := wireapi.DataSourceToAPI(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now().UTC()
+				o.ExecutionAuthorization, err = json.Marshal(api.ExecutionAuthorization{ApprovedBy: "reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: "fixture", Digest: api.ApprovalDigest(wireapi.OrderToAPI(&o), wire, hostengine.AuditRoleToAPI(model.GloRole.Load()))})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Save(&o).Error; err != nil {
+				t.Fatal(err)
+			}
+			items = append(items, o)
+		}
+		previous := workOrderClient
+		defer func() { workOrderClient = previous }()
+		var next int
+		workOrderClient = func() (workOrderExecutor, error) {
+			return executionRPC(func(ctx context.Context, r *api.ExecRequest) (*api.ExecReply, error) {
+				want := items[next]
+				if r.Source.SourceID != want.SourceId || r.Order.Sql != want.SQL || r.Order.WorkId != want.WorkId {
+					return nil, errors.New("wrong project dispatch")
+				}
+				next++
+				client, _ := previous()
+				return client.Exec(ctx, r)
+			}), nil
+		}
+		items[4].Status = model.OrderStatusAuditing
+		if results, err := queueProject(items, "operator", ""); err != nil || len(results) != 1 || results[0].Ok || results[0].WorkId != items[4].WorkId || load(t, items[0]).QueueState != "" {
+			t.Fatalf("partial admission or wrong rejection: %v %v", results, err)
+		}
+		items[4].Status = model.OrderStatusWaiting
+		if _, err := queueProject(items, "operator", ""); err != nil {
+			t.Fatal(err)
+		}
+		before := calls.Load()
+		for i, o := range items {
+			if err := orders.PromoteReady(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if load(t, o).QueueState != "queued" || i+1 < len(items) && load(t, items[i+1]).QueueState != "sequenced" {
+				t.Fatalf("invalid order %d", i)
+			}
+			orders.RunOne(t.Context(), o.ID, dispatchOrder)
+			got := load(t, o)
+			if got.Status != model.OrderStatusFinished || calls.Load() != before+int32(i)+1 {
+				t.Fatalf("child %d: status %d, reason %s", i, got.Status, got.QueueReason)
+			}
+		}
+	})
+	t.Run("failed predecessor keeps next child cancellable and undispatched", func(t *testing.T) {
+		a, b := create(t, "stop-first"), create(t, "stop-second")
+		a.BatchId = "stop"
+		b.BatchId = "stop"
+		if err := db.Save(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Save(&b).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := queueProject([]model.CoreSqlOrder{a, b}, "operator", ""); err != nil {
+			t.Fatal(err)
+		}
+		previous := workOrderClient
+		defer func() { workOrderClient = previous }()
+		workOrderClient = func() (workOrderExecutor, error) {
+			return executionRPC(func(context.Context, *api.ExecRequest) (*api.ExecReply, error) {
+				return &api.ExecReply{Ok: false, Error: "fixture failure", ExecutionState: "failed"}, nil
+			}), nil
+		}
+		orders.RunOne(t.Context(), a.ID, dispatchOrder)
+		if load(t, a).Status != model.OrderStatusFailed {
+			t.Fatal("expected failed predecessor")
+		}
+		if err := orders.PromoteReady(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if load(t, b).QueueState != "sequenced" {
+			t.Fatal("ran past failed predecessor")
+		}
+		var count int64
+		if err := db.Model(&a).Where("id=?", a.ID).Where(model.NoActiveBatch).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("predecessor archivable: %d %v", count, err)
+		}
+		if ok, err := orders.CancelQueued(b.WorkId, "operator"); !ok || err != nil {
+			t.Fatal(err)
+		}
 	})
 	t.Run("future schedule stays durable", func(t *testing.T) {
 		o := create(t, "future")

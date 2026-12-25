@@ -8,7 +8,7 @@ spec:
   selector:
     app: yearning-frontend
   ports:
-    - name: http
-      port: 80
-      targetPort: http
-      nodePort: 30080
+    - name: https
+      port: 443
+      targetPort: https
+      nodePort: 30443

@@ -124,6 +124,8 @@ export function sourcePayload(
   // Only the selected engine may populate connection fields in the payload.
   delete common.connection;
   delete common.redis_mode;
+  // Drop stale policy values from rows cached before the workflow upgrade.
+  Reflect.deleteProperty(common, 'production_auto');
   if (kind === 'hbase') {
     return {
       ...common,
@@ -136,7 +138,8 @@ export function sourcePayload(
       is_production: hbaseSecurity === 'production',
       environment_tag: hbaseSecurity === 'production' ? 'production' : 'test',
       rule_id: common.rule_id ?? 0,
-      flow_id: hbaseAccess ? common.flow_id : 0,
+      flow_id:
+        hbaseAccess && hbaseSecurity === 'production' ? common.flow_id : 0,
       connection: {
         kind,
         hbase: {
@@ -210,10 +213,16 @@ export function connectionProblem(
       return english
         ? 'Admin requires mTLS. Enter the pinned cluster ID for secure gateways.'
         : '管理源必须使用 mTLS；安全网关须填写绑定的集群 ID。';
-    if (form.hbaseAccess && (!form.flow_id || !form.rule_id))
+    if (form.hbaseAccess && !form.rule_id)
       return english
-        ? 'Select an approval workflow and dedicated HBase rules.'
-        : '变更源必须选择审批流与专用 HBase 规则集。';
+        ? 'Select dedicated HBase rules.'
+        : '请选择专用 HBase 规则集。';
+    if (
+      form.hbaseAccess &&
+      form.hbaseSecurity === 'production' &&
+      !form.flow_id
+    )
+      return english ? 'Select a production workflow.' : '请选择生产审批流程。';
     if (
       !form.ip ||
       /[\s/@?=#\\]/.test(form.ip) ||

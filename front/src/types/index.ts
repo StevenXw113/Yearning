@@ -7,7 +7,6 @@ export interface LoginRespPayload {
   real_name: string;
   rule: string;
   user: string;
-  is_record: number;
 }
 
 export { OrderState } from './contracts.generated';
@@ -19,7 +18,37 @@ export enum QueryState {
   REJECT,
 }
 
-export interface OrderTableData {
+export interface RiskPolicy {
+  high: number;
+  critical: number;
+  dba_from: number;
+}
+export interface ChangeReview {
+  production_approver?: string;
+  approved_until?: number;
+  risk_level?: number;
+  test_exempt?: boolean;
+  risk_snapshot?: {
+    version: number;
+    policy: RiskPolicy;
+    rule_id: number;
+    rules_digest: string;
+    production?: boolean;
+    impact: string | null;
+    unit: string;
+    requires_dba: boolean;
+    objects?: string[];
+    reasons?: string[];
+    hits?: string[];
+  } | null;
+}
+export interface ChangeSummary extends ChangeReview {
+  change_engine?: string;
+  change_category?: 'DATA' | 'SCHEMA' | 'ADMIN' | '';
+  change_operation?: string;
+}
+
+export interface OrderTableData extends ChangeSummary {
   queue_state?: string;
   queue_reason?: string;
   queue_actor?: string;
@@ -145,11 +174,6 @@ export interface AuditorList {
 export interface LabelInValue {
   label: string;
   value: string;
-}
-
-export interface Clip {
-  title: string;
-  desc: string;
 }
 
 export interface CommonPage<T> {

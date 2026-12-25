@@ -1,7 +1,7 @@
 <template>
-  <div>
+  <div ref="container">
     <PageHeader v-if="!props.isRecord" :title="title.title"></PageHeader>
-    <a-card>
+    <a-card :bordered="!props.isRecord" class="query-requests">
       <QuerySearch
         :key="route.fullPath"
         :initial-expr="initialExpr"
@@ -12,7 +12,24 @@
           }
         "
       ></QuerySearch>
-      <c-table ref="tbl" :tbl-ref="tblRef" :size="props.size">
+      <a-alert
+        v-if="failed"
+        type="error"
+        show-icon
+        :message="t('order.mine.failed')"
+        ><template #action
+          ><a-button @click="reconnect">{{
+            t('common.bash.sourceRanking.retry')
+          }}</a-button></template
+        ></a-alert
+      >
+      <c-table
+        :bordered="false"
+        :scroll="{ x: 840 }"
+        ref="tbl"
+        :tbl-ref="tblRef"
+        :size="props.size"
+      >
         <template #bodyCell="{ column, text, record }">
           <template v-if="column.dataIndex === 'action'">
             <a-space>
@@ -71,8 +88,11 @@
   import { tableRef } from '@/components/table';
   import { useElementSize, useWebSocket } from '@vueuse/core';
   import { useUserStore } from '@/store';
-  import { App } from 'ant-design-vue';
-  const { message } = App.useApp();
+  const failed = ref(false);
+  const reconnect = () => {
+    failed.value = false;
+    tblRef.websocket?.open();
+  };
 
   interface propsAttr {
     isRecord?: boolean;
@@ -97,7 +117,8 @@
 
   const tbl = ref();
 
-  const { width } = useElementSize(tbl);
+  const container = ref<HTMLElement>();
+  const { width } = useElementSize(container);
 
   const tblRef = reactive<tableRef>({
     col: [
@@ -146,22 +167,25 @@
           retries: 3,
           delay: 1000,
           onFailed() {
-            message.error(t('query.ws.error'));
+            failed.value = true;
           },
         },
         protocols: [userStore.account.token],
         // 挂载时那次查询可能早于 socket 打开而被丢弃，连接成功后再补发一次，
         // 否则页面会一直停在「暂无数据」。
-        onConnected: () => tbl.value?.manual(),
+        onConnected: () => {
+          failed.value = false;
+          tbl.value?.manual();
+        },
         onMessage: (_e, event) => {
           let payload = JSON.parse(event.data);
-          tblRef.data = payload.payload.data;
+          tblRef.data = payload.payload.data || [];
           tblRef.pageCount = payload.payload.page;
         },
       },
     ),
     fn: async (expr: QueryParams) => {
-      tblRef.websocket?.send(JSON.stringify(expr));
+      tblRef.websocket?.send(JSON.stringify(expr), false);
     },
   });
 

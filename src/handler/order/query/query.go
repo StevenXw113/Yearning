@@ -16,10 +16,10 @@ import (
 )
 
 func queryListScope(mine, isRecord bool, user string) func(*gorm.DB) *gorm.DB {
-	if mine {
+	if mine || !isRecord {
 		return common.AccordingToUsernameEqual(user)
 	}
-	return common.AccordingQueryToAssigned(isRecord, user)
+	return func(db *gorm.DB) *gorm.DB { return db }
 }
 
 func FetchQueryOrder(c yee.Context) (err error) {
@@ -28,7 +28,7 @@ func FetchQueryOrder(c yee.Context) (err error) {
 		isRecord := permission.NewPermissionService(model.DB()).CanViewRecords(user)
 		scope := queryListScope(mine, isRecord, user)
 		u.Paging().OrderBy("(status = 2) DESC, date DESC").Query(
-			// 审批人只看分派给自己的工单，审计员与超管可查看全部。
+			// 非管理员只能查看自己的申请。
 			scope,
 			common.AccordingToUsername(u.Expr.Username),
 			common.AccordingToRealName(u.Expr.RealName),
@@ -44,13 +44,13 @@ func FetchQueryRecordProfile(c yee.Context) (err error) {
 	if err = c.Bind(u); err != nil {
 		return
 	}
-	// 查询明细含用户执行过的全部 SQL，仅工单归属人、审批人、审计员或超级管理员可查看
+	// 查询明细含用户执行过的全部 SQL，仅工单归属人和系统管理员可查看
 	token := new(factory.Token).JwtParse(c)
 	var order model.CoreQueryOrder
-	if err := model.DB().Model(model.CoreQueryOrder{}).Select("username,assigned").Where("work_id =?", u.WorkId).First(&order).Error; err != nil {
+	if err := model.DB().Model(model.CoreQueryOrder{}).Select("username").Where("work_id =?", u.WorkId).First(&order).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
-	if order.Username != token.Username && order.Assigned != token.Username && !permission.NewPermissionService(model.DB()).CanViewRecords(token.Username) {
+	if order.Username != token.Username && !permission.NewPermissionService(model.DB()).CanViewRecords(token.Username) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RELATED)))
 	}
 	start, end := factory.Paging(u.Page, 15)
@@ -101,14 +101,17 @@ func QueryHandlerSets(c yee.Context) (err error) {
 		t := new(factory.Token)
 		t.JwtParse(c)
 		var order model.CoreQueryOrder
-		model.DB().Model(model.CoreQueryOrder{}).Select("work_id").Where("username =?", t.Username).Last(&order)
+		model.DB().Model(model.CoreQueryOrder{}).Select("work_id").Where("username =? AND status = 2", t.Username).Last(&order)
 		model.DB().Model(model.CoreQueryOrder{}).Where("work_id =?", order.WorkId).Updates(&model.CoreSqlOrder{Status: 3})
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_END)))
 	case "stop":
-		// 仅能终止自己提交或指派给自己的查询工单，且不得影响他人
-		model.DB().Model(model.CoreQueryOrder{}).
-			Where("work_id =? AND (username =? OR assigned =?)", u.WorkId, token.Username, token.Username).
-			Updates(&model.CoreQueryOrder{Status: 3})
+		q := model.DB().Model(&model.CoreQueryOrder{}).Where("work_id = ? AND status = 2", u.WorkId)
+		if !permission.IsSuperUser(token.Username) {
+			q = q.Where("username = ?", token.Username)
+		}
+		if res := q.Update("status", 3); res.Error != nil || res.RowsAffected != 1 {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
+		}
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_END)))
 	case "cancel":
 		// 必须限定到当前用户，否则会把全表查询工单置为结束
@@ -129,9 +132,13 @@ func updateQueryApproval(workID, user string, status int) bool {
 	if status == 2 {
 		updates["approval_time"] = time.Now().Format("2006-01-02 15:04")
 	}
-	result := model.DB().Model(&model.CoreQueryOrder{}).
-		Where("work_id = ? AND status = ? AND assigned = ?", workID, 1, user).
-		Updates(updates)
+	q := model.DB().Model(&model.CoreQueryOrder{}).Where("username <> ?", user)
+	if !permission.IsSuperUser(user) {
+		return false
+	}
+	updates["assigned"] = user
+	q = q.Where("work_id = ? AND status = ?", workID, 1)
+	result := q.Updates(updates)
 	return result.Error == nil && result.RowsAffected == 1
 }
 

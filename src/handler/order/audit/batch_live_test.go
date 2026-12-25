@@ -34,11 +34,11 @@ func TestBatchFailureReplayLive(t *testing.T) {
 	nonce := fmt.Sprintf("%x", time.Now().UnixNano())
 	devUser, dbaUser := "batch_dev_"+nonce, "batch_dba_"+nonce
 	for _, name := range []string{devUser, dbaUser} {
-		if err := model.CreateAccount(&model.CoreAccount{Username: name, RealName: name, Password: factory.DjangoEncrypt(nonce, string(factory.GetRandom()))}); err != nil {
+		if err := model.DB().Create(&model.CoreMember{Username: name, RealName: name}).Error; err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			for _, table := range []any{&model.CoreGrained{}, &model.CoreAccount{}} {
+			for _, table := range []any{&model.CoreMember{}} {
 				if err := model.DB().Where("username = ?", name).Delete(table).Error; err != nil {
 					t.Error(err)
 				}
@@ -61,6 +61,8 @@ func TestBatchFailureReplayLive(t *testing.T) {
 	source.ID = 0
 	source.SourceId, source.Source = "pv_batch_"+nonce, "batch-validation-"+nonce
 	source.FlowID = int(tpl.ID)
+	source.EnvironmentTag = "staging"
+	source.IsProduction = false
 	if err := model.DB().Create(&source).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -69,17 +71,23 @@ func TestBatchFailureReplayLive(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	group := model.CoreRoleGroup{GroupId: "pv_batch_" + nonce, Name: "batch-validation-" + nonce, Permissions: factory.JsonStringify(model.PermissionList{DMLSource: []string{source.SourceId}})}
-	if err := model.DB().Create(&group).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := model.DB().Delete(&group).Error; err != nil {
-			t.Error(err)
+	for _, user := range []string{devUser, dbaUser} {
+		var account model.CoreMember
+		if err := model.DB().Where("username=?", user).Take(&account).Error; err != nil {
+			t.Fatal(err)
 		}
-	})
-	if err := model.DB().Model(&model.CoreGrained{}).Where("username IN ?", []string{devUser, dbaUser}).Update("group", factory.JsonStringify([]string{group.GroupId})).Error; err != nil {
-		t.Fatal(err)
+		if err := model.DB().Model(&account).Update("role_version", 1).Error; err != nil {
+			t.Fatal(err)
+		}
+		grant := model.CoreMemberRole{MemberID: account.ID, Role: "system_admin"}
+		if err := model.DB().Create(&grant).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := model.DB().Delete(&grant).Error; err != nil {
+				t.Error(err)
+			}
+		})
 	}
 
 	type response struct {

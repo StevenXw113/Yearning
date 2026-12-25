@@ -11,7 +11,7 @@ import (
 )
 
 // IsOrderRelated 判断用户是否与工单相关：提交人、当前审批人之一，或审批链上的历史审批人之一。
-// 工单不存在时返回 false，避免通过响应差异枚举工单号；超级管理员与任何工单都相关。
+// 工单不存在时返回 false，避免通过响应差异枚举工单号；系统管理员与任何工单都相关。
 func IsOrderRelated(workId, user string) bool {
 	var o model.CoreSqlOrder
 	if err := model.DB().Model(model.CoreSqlOrder{}).
@@ -19,12 +19,16 @@ func IsOrderRelated(workId, user string) bool {
 		Where("work_id =?", workId).First(&o).Error; err != nil {
 		return false
 	}
-	// 超级管理员拥有所有权限，可操作任意工单
-	if permission.IsSuperUser(user) {
-		return true
-	}
+	// 系统管理员拥有所有权限，可操作任意工单
 	if o.Username == user {
 		return true
+	}
+	p := permission.NewPermissionService(model.DB())
+	if p.HasRole(user, permission.SystemAdmin) {
+		return true
+	}
+	if !p.HasRole(user, permission.Approver) {
+		return false
 	}
 	for _, auditor := range strings.Split(o.Assigned, ",") {
 		if strings.TrimSpace(auditor) == user {
@@ -45,17 +49,7 @@ func IsOrderRelated(workId, user string) bool {
 
 // CanViewOrder grants reviewers read access without adding execution rights.
 func CanViewOrder(workId, user string) bool {
-	if IsOrderRelated(workId, user) {
-		return true
-	}
-	if !permission.NewPermissionService(model.DB()).CanApproveDBA(user) {
-		return false
-	}
-	var order model.CoreSqlOrder
-	if err := model.DB().Select("requires_dba_approval, needs_dba_input, source_id, type").Where("work_id = ?", workId).First(&order).Error; err != nil {
-		return false
-	}
-	return order.RequiresDBAApproval || order.NeedsDBAInput && HasSourcePermission(user, order.SourceId, order.Type)
+	return IsOrderRelated(workId, user)
 }
 
 // HasSourcePermission 判断用户对数据源是否具备指定类型（vars.DDL/DML/QUERY）的权限
@@ -82,6 +76,12 @@ func HasAnySourcePermission(user, sourceId string) bool {
 // 历史行由 UpdateData 启动迁移回填），建有索引；别退回 IF(batch_id=”,id,batch_id)
 // 表达式分组——表达式无法走索引，工单量上来后每条列表请求都是全表扫+临时表。
 func GroupedOrderPage(p *PageList[[]model.CoreSqlOrder], fields string, scopes ...func(*gorm.DB) *gorm.DB) {
+	if p.Expr.RiskLevel > 0 {
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB { return db.Where("risk_level = ?", p.Expr.RiskLevel) })
+	}
+	if p.Expr.ChangeEngine != "" {
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB { return db.Where("change_engine = ?", p.Expr.ChangeEngine) })
+	}
 	pageSize := p.PageSize
 	if pageSize <= 0 {
 		pageSize = 20

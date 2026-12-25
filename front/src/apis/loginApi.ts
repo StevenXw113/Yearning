@@ -1,15 +1,6 @@
 import { request } from '@/config/request';
 
-export interface LoginForm {
-  username: string;
-  password: string;
-}
-
-export function signIn(login: LoginForm) {
-  return request.post('/login', login);
-}
-
-export function systemRegisterState() {
+export function getPublicBranding() {
   return request.get('/fetch');
 }
 
@@ -17,16 +8,34 @@ export function systemLang() {
   return request.get('/lang');
 }
 
-export type LoginProvider = 'sso' | 'oidc';
-
-export function getLoginState(provider: LoginProvider) {
-  return request.get(`/${provider}/state`, { feedback: 'local' });
+export function getLoginState() {
+  return request.get('/sso/state', { feedback: 'local' });
 }
-
-export function getLoginSession(provider: LoginProvider) {
-  return request.post(`/${provider}/session`, {}, { feedback: 'local' });
+export function getLoginSession() {
+  return request.post('/sso/session', {}, { feedback: 'local' });
 }
 
 export function ssoLogout() {
   return request.post('/sso/logout', {}, { feedback: 'local' });
+}
+
+export function localAdminLogin(username: string, password: string) {
+  return request.post(
+    '/sso/local/login',
+    { username, password },
+    { feedback: 'local' },
+  );
+}
+export function localAdminLogout() {
+  return request.post('/sso/local/logout', {}, { feedback: 'local' });
+}
+export function changeLocalPassword(
+  currentPassword: string,
+  newPassword: string,
+) {
+  return request.post(
+    '/api/v2/local-admin/password',
+    { currentPassword, newPassword },
+    { feedback: 'local' },
+  );
 }

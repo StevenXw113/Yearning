@@ -119,7 +119,7 @@ func ListSessions(c yee.Context) error {
 func CreateSession(c yee.Context) error {
 	s := model.AssistantSession{ID: uuid.NewString(), Username: username(c), Title: "新会话", CreatedAt: time.Now(), UpdatedAt: time.Now(), LeaseUntil: time.Now(), ExpiresAt: time.Now().Add(30 * 24 * time.Hour)}
 	err := model.DB().Transaction(func(tx *gorm.DB) error {
-		var account model.CoreAccount
+		var account model.CoreMember
 		if tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("username = ?", s.Username).First(&account).Error != nil {
 			return fail(6002)
 		}

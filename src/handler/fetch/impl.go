@@ -38,13 +38,6 @@ func denyOrder(c yee.Context) error {
 	return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RELATED)))
 }
 
-type userProfile struct {
-	Department string `gorm:"type:varchar(50);" json:"department"`
-	RealName   string `gorm:"type:varchar(50);" json:"real_name"`
-	Username   string `gorm:"type:varchar(50);not null;index:user_idx" json:"username"`
-	Email      string `gorm:"type:varchar(50);" json:"email"`
-}
-
 type referOrder struct {
 	Data model.CoreSqlOrder `json:"data"`
 	SQLs string             `json:"sqls"`

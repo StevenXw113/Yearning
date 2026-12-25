@@ -3,6 +3,7 @@ package dbengine
 import (
 	"errors"
 
+	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 
 	"engine/api"
@@ -54,19 +55,22 @@ func (redisEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error)
 	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
-// ValidateChange 提交硬保底：命令必须是受支持的变更命令（查询命令走查询页）。
-func (redisEngine) ValidateChange(_ *model.CoreDataSource, sql string, orderType int) error {
-	if orderType != 1 {
-		return errors.New("Redis 只支持 DML 变更工单类型")
-	}
-	kind, _, err := rediscommand.Validate(sql)
+func (redisEngine) classifyChange(_ *model.CoreDataSource, text string) (Change, error) {
+	kind, args, err := rediscommand.Validate(text)
 	if err != nil {
-		return err
+		return Change{}, err
 	}
 	if kind == rediscommand.KindQuery {
-		return errors.New("不是变更命令")
+		return Change{}, errors.New("只读命令请使用查询入口")
 	}
-	return nil
+	// Even Redis management commands must use the existing DML permission.
+	change := Change{Type: vars.DML}
+	change.ChangeOperation = rediscommand.CommandName(args)
+	return change, nil
+}
+
+func (e redisEngine) ValidateChange(src *model.CoreDataSource, text string, orderType int) error {
+	return validateChangeType(e, src, text, orderType)
 }
 
 func (redisEngine) RequiresDBAApproval(command string) (bool, error) {

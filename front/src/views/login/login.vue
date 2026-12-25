@@ -4,9 +4,6 @@
       <a-button type="text" @click="toggleTheme">{{
         isDark === 'dark' ? $t('common.theme.light') : $t('common.theme.dark')
       }}</a-button>
-      <a-button v-if="is_register" @click="is_open = true">{{
-        $t('user.form.title')
-      }}</a-button>
     </div>
     <section class="login-card" aria-labelledby="login-heading">
       <div class="login-brand"
@@ -21,29 +18,13 @@
       <LoginForm />
     </section>
     <footer class="login-version">{{ Version }}</footer>
-    <a-modal
-      v-model:open="is_open"
-      :title="$t('user.form.title')"
-      :footer="null"
-    >
-      <Register :is-manager="false" @registered="is_open = false" />
-    </a-modal>
   </main>
 </template>
 <script lang="ts" setup>
-  import { ref, onMounted } from 'vue';
   import LoginForm from './login-form.vue';
   import { Version } from '@/config/vars';
-  import Register from '@/components/user/registerForm.vue';
-  import { systemRegisterState } from '@/apis/loginApi';
   import { branding, defaultBrandIcon } from '@/config/branding';
   import { isDark, toggleTheme } from '@/style/theme';
-  const is_register = ref(false);
-  const is_open = ref(false);
-  onMounted(async () => {
-    const { data } = await systemRegisterState();
-    is_register.value = data.payload.reg;
-  });
 </script>
 <style scoped>
   .login-page {
@@ -105,6 +86,15 @@
     bottom: 20px;
     color: var(--ui-text-muted);
     font-size: 12px;
+  }
+  @media (max-height: 620px) {
+    .login-version {
+      position: static;
+      margin-top: 16px;
+    }
+    .login-page {
+      padding-block: 84px 20px;
+    }
   }
   @media (max-width: 480px) {
     .login-page {

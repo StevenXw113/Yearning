@@ -8,7 +8,7 @@ export interface menuStore {
 export const useMenuStore = defineStore('menu', {
   state: (): menuStore => ({
     selectedKey: ['/home'],
-    activeKey: 'dml',
+    activeKey: 'change',
   }),
   actions: {
     CHANGE_SELECTED(vl: string[]) {

@@ -155,6 +155,7 @@ func TestChangeSubmissionLive(t *testing.T) {
 				}
 			})
 			source := original
+			source.EnvironmentTag = "integration" // Review-only fixture: never schedule business writes.
 			source.ID, source.SourceId, source.Source = 0, nonce+"_"+kind, nonce
 			source.RuleId = int(rule.ID)
 			if err := meta.Create(&source).Error; err != nil {
@@ -223,7 +224,7 @@ func TestChangeSubmissionLive(t *testing.T) {
 							if err := meta.Model(&model.CoreWorkflowDetail{}).Where("work_id = ?", order.WorkId).Count(&workflows).Error; err != nil {
 								t.Fatal(err)
 							}
-							if order.Status != model.OrderStatusAuditing || records != 0 || workflows != 1 || order.DBAApprover != "" || order.RequiresDBAApproval && order.DBAApprovalStatus != "pending" {
+							if order.TestExempt || order.Status != model.OrderStatusAuditing || order.Delay != "manual" || order.QueueState != "" || order.RiskLevel == 0 || len(order.ReviewRules) == 0 || records != 0 || workflows != 1 || order.DBAApprover != "" || order.RequiresDBAApproval && order.DBAApprovalStatus != "pending" {
 								t.Fatal("submission persisted inconsistent approval or execution evidence")
 							}
 						}

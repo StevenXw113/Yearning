@@ -22,7 +22,7 @@ func allowedSource(user, id, operation string) (*model.CoreDataSource, error) {
 	p := permission.NewPermissionService(model.DB()).CreatePermissionList(user)
 	allowed := slices.Contains(p.QuerySource, id) || slices.Contains(p.DMLSource, id) || slices.Contains(p.DDLSource, id)
 	if operation == "select" {
-		allowed = slices.Contains(p.QuerySource, id) || slices.Contains(p.DMLSource, id) || slices.Contains(p.DDLSource, id)
+		allowed = slices.Contains(p.QuerySource, id)
 	}
 	if operation == "insert" || operation == "update" || operation == "delete" {
 		allowed = slices.Contains(p.DMLSource, id)
@@ -55,7 +55,7 @@ func Sources(c yee.Context) error {
 		if s.DBType == model.DBTypeHBase {
 			continue
 		}
-		out = append(out, map[string]any{"source_id": s.SourceId, "source": s.Source, "db_type": s.DBType, "kind": dbengine.For(s.DBType).Kind(), "can_query": slices.Contains(p.QuerySource, s.SourceId) || slices.Contains(p.DMLSource, s.SourceId) || slices.Contains(p.DDLSource, s.SourceId), "can_dml": slices.Contains(p.DMLSource, s.SourceId), "can_ddl": slices.Contains(p.DDLSource, s.SourceId) && dbengine.For(s.DBType).Policy().SupportsDDL, "supported": s.DBType >= 0 && s.DBType <= 4})
+		out = append(out, map[string]any{"source_id": s.SourceId, "source": s.Source, "db_type": s.DBType, "kind": dbengine.For(s.DBType).Kind(), "can_query": slices.Contains(p.QuerySource, s.SourceId), "can_dml": slices.Contains(p.DMLSource, s.SourceId), "can_ddl": slices.Contains(p.DDLSource, s.SourceId) && dbengine.For(s.DBType).Policy().SupportsDDL, "supported": s.DBType >= 0 && s.DBType <= 4})
 	}
 	return respond(c, map[string]any{"sources": out, "dialects": []string{"mysql", "postgres", "mongodb", "redis", "doris"}, "is_admin": permission.IsSuperUser(user)}, nil)
 }

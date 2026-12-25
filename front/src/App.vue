@@ -13,7 +13,7 @@
   import { locale } from 'dayjs';
   import 'dayjs/locale';
   import { onMounted, ref } from 'vue';
-  import { systemLang, systemRegisterState } from './apis/loginApi';
+  import { systemLang, getPublicBranding } from './apis/loginApi';
   import i18n from '@/lang';
   import { themeConfig, applyTheme, isDark } from '@/style/theme';
   import AntdAppBridge from '@/config/antdAppBridge.vue';
@@ -29,7 +29,7 @@
 
   onMounted(async () => {
     try {
-      const { data } = await systemRegisterState();
+      const { data } = await getPublicBranding();
       if (data.code === 1200) applyBranding(data.payload.brand);
     } catch {
       // Keep the default branding when the public configuration is unavailable.

@@ -17,20 +17,27 @@
   </a-collapse>
 </template>
 <script setup lang="ts">
-  import { computed } from 'vue';
+  import { reactive } from 'vue';
   import AuditEvidence from './auditEvidence.vue';
   import type { SQLTesting } from '@/types';
   import type { tableRef } from '@/components/table';
   import JunoMixin from '@/mixins/juno';
   const props = defineProps<{ records: SQLTesting[] }>();
   const { col } = JunoMixin();
-  const table = computed<tableRef>(() => ({
+  const table = reactive<tableRef>({
     col,
-    data: props.records,
-    pageCount: props.records.length,
+    get data() {
+      return props.records;
+    },
+    get pageCount() {
+      return props.records.length;
+    },
+    get hidePagination() {
+      return props.records.length <= 10;
+    },
     defaultPageSize: 10,
     resizable: true,
-  }));
+  });
 </script>
 <style scoped>
   .audit-results {

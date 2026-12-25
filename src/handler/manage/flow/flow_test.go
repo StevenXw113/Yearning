@@ -1,78 +1,72 @@
-//go:build dbtest
-
-// 这套用例是上游遗留的集成测试：需要可用的元数据库、并会启动完整 HTTP 栈，
-// 因此用 dbtest 构建标签隔离，默认不参与 go test ./...（CI 里也就不会因缺库而红）。
-//
-// 需要时执行：go test -tags dbtest ./src/handler/manage/flow/
 package flow
 
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/model"
-	"Yearning-go/src/test"
 	"encoding/json"
 	"fmt"
-	"github.com/stretchr/testify/assert"
-	"os"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/cookieY/yee"
+	yeelogger "github.com/cookieY/yee/logger"
+	"gorm.io/gorm"
 )
 
-func setup() {
-	//model.NewDBSub()
-	apis.NewTest()
-}
-
-func teardown() {
-	model.DB().Model(model.CoreWorkflowTpl{}).Where("source =?", "test").Delete(&model.CoreWorkflowTpl{})
-}
-
-var apis = test.Case{
-	Uri:     "/api/v2/manage/flow",
-	Handler: TplRestApis(),
-}
-
-func TestMain(m *testing.M) {
-	setup()
-	code := m.Run()
-	teardown()
-	os.Exit(code)
-}
-
-func TestGeneralAllSources(t *testing.T) {
-	var Ref common.Resp
-	apis.Get("").Do().Unmarshal(&Ref)
-	assert.NotEqual(t, 0, len(Ref.Payload.([]interface{})))
-	assert.Equal(t, 1200, Ref.Code)
-}
-
-func TestTplPostSourceTemplate(t *testing.T) {
-	var Ref common.Resp
-	args := `{"steps":[{"desc": "提交阶段", "type": 0, "auditor": ["提交人"]}, {"desc": "321", "type": 1, "auditor": ["admin", "hj"]}],"source":"test"}`
-	apis.Post(args).Do().Unmarshal(&Ref)
-	assert.Equal(t, i18n.DefaultLang.Load(i18n.INFO_DATA_IS_UPDATED), Ref.Text)
-
-	args = `{"steps":[{"desc": "提交阶段", "type": 0, "auditor": ["提交人"]}, {"desc": "321", "type": 2, "auditor": ["admin", "hj"]}],"source":"test"}`
-	apis.Post(args).Do().Unmarshal(&Ref)
-	var tpl model.CoreWorkflowTpl
-	var steps []Tpl
-	model.DB().Where("source =?", "test").Find(&tpl)
-	_ = json.Unmarshal(tpl.Steps, &steps)
-	assert.Equal(t, 2, steps[1].Type)
-
-	args = `{"steps:{"desc": "提交阶段", "type": 0, "auditor": ["提交人"]}, {"desc": "321", "type": 2, "auditor": ["admin", "hj"]}],"source":"test"}`
-	apis.Post(args).Do().Unmarshal(&Ref)
-	assert.Equal(t, 1310, Ref.Code)
-}
-
-func TestTplEditSourceTemplateInfo(t *testing.T) {
-	var Ref common.Resp
-	apis.Put(`{"source": "test"}`).Do().Unmarshal(&Ref)
-	assert.NotNil(t, Ref.Payload.(map[string]interface{})["steps"])
-	apis.Put(`{"source": 123}`).Do().Unmarshal(&Ref)
-	assert.Equal(t, 1310, Ref.Code)
-}
-
-func TestGeneralAllSources2(t *testing.T) {
-	fmt.Println(1<<20 - 1)
+// Exercise the real handlers only inside the isolated loopback fixture, never
+// delete records by display name from a configured application database.
+func checkTemplateAPI(t *testing.T, db *gorm.DB, id uint) {
+	t.Helper()
+	oldDB, oldLogger := model.DB(), model.DefaultLogger
+	model.UseDB(db)
+	model.DefaultLogger = yeelogger.DefaultLogger
+	defer func() { model.UseDB(oldDB); model.DefaultLogger = oldLogger }()
+	i18n.MakeBuild(i18n.CN)
+	app := yee.New()
+	app.Restful("/tpl", TplRestApis())
+	call := func(method, path, body string) common.Resp {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		var result common.Resp
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &result) != nil {
+			t.Fatalf("bad template response: %d", rec.Code)
+		}
+		return result
+	}
+	list := call("GET", "/tpl?tp=flow", "")
+	rows, ok := list.Payload.([]any)
+	if list.Code != 1200 || !ok || len(rows) != 4 {
+		t.Fatal("missing templates")
+	}
+	var found bool
+	for _, r := range rows {
+		row := r.(map[string]any)
+		if row["id"] == float64(id) {
+			found = row["production_bound"] == true && row["bindings"] == float64(1)
+		}
+	}
+	if !found {
+		t.Fatal("production reference missing")
+	}
+	if got := call("PUT", "/tpl", fmt.Sprintf(`{"id":%d}`, id)); got.Code != 1200 || got.Payload.(map[string]any)["steps"] == nil {
+		t.Fatal("could not open template")
+	}
+	for _, typ := range []int{2, 1} {
+		body := fmt.Sprintf(`{"source":"api fixture","steps":[{"desc":"submit"},{"desc":"end","type":%d,"auditor":["admin"]}]}`, typ)
+		if got := call("POST", "/tpl", body); (got.Code == 1200) != (typ == 1) {
+			t.Fatalf("unexpected result for terminal node %d: %d", typ, got.Code)
+		}
+	}
+	var created model.CoreWorkflowTpl
+	if err := db.Where("source=?", "api fixture").Take(&created).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := call("DELETE", fmt.Sprintf("/tpl?id=%d", created.ID), ""); got.Code != 1200 {
+		t.Fatal("failed to remove unbound custom workflow")
+	}
 }

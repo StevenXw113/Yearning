@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,7 +34,7 @@ type workOrderExecutor interface {
 }
 
 var (
-	workOrderPermission = hasExecutionPermission
+	workOrderPermission = CanExecuteOrder
 	workOrderDB         = model.DB
 	workOrderClient     = func() (workOrderExecutor, error) { return calls.Client() }
 )
@@ -53,15 +54,22 @@ type Confirm struct {
 func (e *Confirm) GetTPL() []flow.Tpl {
 	var order model.CoreSqlOrder
 	var s model.CoreDataSource
-	var tpl []flow.Tpl
-	var flow model.CoreWorkflowTpl
-	// 必须从工单自身查出 source_id：请求体里的 source_id 由客户端提供，
-	// 用它来决定审批链会让攻击者为任意工单挑选审批人
-	model.DB().Model(model.CoreSqlOrder{}).Select("source_id").Where("work_id =?", e.WorkId).First(&order)
-	model.DB().Model(model.CoreDataSource{}).Select("flow_id").Where("source_id =?", order.SourceId).First(&s)
-	model.DB().Model(model.CoreWorkflowTpl{}).Where("id =?", s.FlowID).First(&flow)
-	_ = json.Unmarshal(flow.Steps, &tpl)
-	return tpl
+	db := workOrderDB()
+	// Only the stored order may select an approval source.
+	if db.Select("source_id,username,source_revision,assigned,current_step").Where("work_id = ?", e.WorkId).Take(&order).Error != nil || db.Where("source_id = ?", order.SourceId).Take(&s).Error != nil || order.SourceRevision != "" && order.SourceRevision != model.SourceRevision(&s) {
+		return nil
+	}
+	steps, _, err := flow.ResolveSteps(db, &s, order.Username)
+	if err != nil {
+		return nil
+	}
+	// A new grant must not automatically add an actor to an in-flight order.
+	i := order.CurrentStep
+	if i > 0 && i < len(steps) {
+		assigned := strings.Split(order.Assigned, ",")
+		steps[i].Auditor = slices.DeleteFunc(steps[i].Auditor, func(u string) bool { return !slices.Contains(assigned, u) })
+	}
+	return steps
 }
 
 // claimExecution 原子抢占执行权：把工单置为「执行中」(status=3) 并记录开始时间。
@@ -90,7 +98,7 @@ func claimExecution(ctx context.Context, order *model.CoreSqlOrder, from ...int)
 		query = query.Where("queue_state = 'claimed' AND queue_owner = ? AND queue_hash = ?", order.QueueOwner, scheduler.Fingerprint(order))
 		updates["queue_state"], updates["queue_reason"] = "running", "正在执行"
 	} else {
-		query = query.Where("queue_state NOT IN ?", []string{"queued", "claimed", "running", "unknown", "cancelling"})
+		query = query.Where("queue_state NOT IN ?", []string{"queued", "sequenced", "claimed", "running", "unknown", "cancelling"})
 	}
 	if order.BatchId != "" {
 		query = query.Where("NOT EXISTS (SELECT 1 FROM (SELECT id, batch_id, status FROM core_sql_orders) AS preceding WHERE preceding.batch_id = ? AND preceding.id < ? AND preceding.status <> ?)", order.BatchId, order.ID, model.OrderStatusFinished)
@@ -102,7 +110,13 @@ func claimExecution(ctx context.Context, order *model.CoreSqlOrder, from ...int)
 // dbaApprovalSatisfied keeps the DBA approval invariant in one place. A required approval
 // is only satisfied by an approved status with the approver and reason recorded.
 func dbaApprovalSatisfied(order *model.CoreSqlOrder) bool {
-	return order == nil || !order.RequiresDBAApproval || dba.Valid(&api.DBAApproval{
+	if order == nil || !order.RequiresDBAApproval {
+		return true
+	}
+	if order.RiskLevel > 0 && strings.TrimSpace(order.Username) == strings.TrimSpace(order.DBAApprover) {
+		return false
+	}
+	return dba.Valid(&api.DBAApproval{
 		Approved: order.DBAApprovalStatus == "approved",
 		Approver: order.DBAApprover,
 		Reason:   order.DBAApprovalReason,
@@ -210,15 +224,21 @@ func ExecuteOrder(u *Confirm, user string) common.Resp {
 	if order.Status != model.OrderStatusWaiting {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_EXECUTABLE))
 	}
-	oscAsync, err := executeClaimedOrder(&order, user, model.OrderStatusWaiting)
+	after, err := executionTime(u.Delay)
 	if err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
+	}
+	if after != "" && order.ProductionApprover == "" {
+		return common.ERR_COMMON_TEXT_MESSAGE("仅支持在生产系统管理员节点设置定时执行")
+	}
+	if err := QueueOrder(&order, user, 0, after, model.OrderStatusWaiting); err != nil {
 		slog.Error("order_execution_request_failed", "order_id", order.WorkId)
 		return common.ERR_COMMON_MESSAGE(err)
 	}
-	if oscAsync {
-		return common.SuccessPayLoadToMessage("已提交持久执行队列，等待原因见工单状态")
+	if after != "" {
+		return common.SuccessPayLoadToMessage("已安排定时执行：" + after + "（服务器时间）")
 	}
-	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.ORDER_EXECUTE_STATE))
+	return common.SuccessPayLoadToMessage("已提交持久执行队列，等待原因见工单状态")
 }
 
 // withTxMode 工单级事务模式覆写：tx=1 时强制 DML 走事务（引擎按 DmlTransaction
@@ -291,6 +311,14 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	}()
 	if err := workOrderDB().Model(model.CoreDataSource{}).Where("source_id =?", order.SourceId).First(&source).Error; err != nil {
 		return false, fmt.Errorf("读取工单数据源失败: %w", err)
+	}
+	if err := validateBoundSource(workOrderDB(), order, &source, actor); err != nil {
+		return false, err
+	}
+	if model.ProtectedSource(&source) {
+		if err := verifyProductionSessions(parent, order, actor); err != nil {
+			return false, err
+		}
 	}
 	if err := ValidateDDLMethod(order, &source); err != nil {
 		return false, err
@@ -687,7 +715,11 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 	if !dbaApprovalSatisfied(&od) {
 		return common.ERR_COMMON_TEXT_MESSAGE("高危操作尚未完成 DBA 特批")
 	}
-	if !permission.IsSuperUser(user) && !isAuditor(strings.Split(od.Assigned, ","), user) {
+	var target model.CoreDataSource
+	if workOrderDB().Where("source_id = ?", od.SourceId).Take(&target).Error != nil || model.ProtectedSource(&target) || od.TestExempt || od.ProductionApprover != "" {
+		return common.ERR_COMMON_TEXT_MESSAGE("该工单仅允许在平台内执行")
+	}
+	if !permission.IsSuperUser(user) {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_MARK_PERMISSION))
 	}
 	switch od.Status {
@@ -696,10 +728,17 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_MARKABLE))
 	}
 	// 状态迁移带原状态守卫，与撤销/执行等并发操作互斥
-	res := model.DB().Model(model.CoreSqlOrder{}).
+	query := model.DB().Model(model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", u.WorkId, []int{model.OrderStatusAuditing, model.OrderStatusFailed, model.OrderStatusWaiting}).
 		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", od.SQLRevision).
-		Updates(map[string]interface{}{"status": model.OrderStatusFinished, "execute_time": time.Now().Format("2006-01-02 15:04")})
+		Where("queue_state NOT IN ?", []string{"queued", "sequenced", "claimed", "running", "unknown", "cancelling"})
+	if od.BatchId != "" {
+		if !workOrderPermission(od.WorkId, user) {
+			return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_MARK_PERMISSION))
+		}
+		query = query.Where("status IN ?", []int{model.OrderStatusWaiting, model.OrderStatusFailed}).Where("NOT EXISTS (SELECT 1 FROM (SELECT id, batch_id, status FROM core_sql_orders) AS preceding WHERE preceding.batch_id = ? AND preceding.id < ? AND preceding.status <> ?)", od.BatchId, od.ID, model.OrderStatusFinished)
+	}
+	res := query.Updates(map[string]interface{}{"status": model.OrderStatusFinished, "execute_time": time.Now().Format("2006-01-02 15:04")})
 	if res.Error != nil || res.RowsAffected != 1 {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_MARKABLE))
 	}
@@ -734,6 +773,15 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 	if err := workOrderDB().Where("work_id = ?", req.WorkId).First(&reviewed).Error; err != nil {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
+	if reviewed.TestExempt || req.Flag < 1 || reviewed.CurrentStep != req.Flag || reviewed.Status != model.OrderStatusAuditing {
+		return common.ERR_COMMON_TEXT_MESSAGE("该工单不处于审核中")
+	}
+	if reviewed.NeedsDBAInput {
+		var target model.CoreDataSource
+		if workOrderDB().Where("source_id = ?", reviewed.SourceId).Take(&target).Error != nil || model.ProtectedSource(&target) || model.TestChangeExempt(&target) {
+			return common.ERR_COMMON_TEXT_MESSAGE("请按当前数据源流程重新提交完整工单")
+		}
+	}
 	if reviewed.NeedsDBAInput && (req.SQLRevision == nil || *req.SQLRevision != reviewed.SQLRevision || reviewed.Status != model.OrderStatusAuditing || reviewed.CurrentStep != req.Flag) {
 		return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本或审批层级已变化，请刷新并核对当前 SQL 后重新审批")
 	}
@@ -755,8 +803,21 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 			if od.NeedsDBAInput && od.SQLPreparedBy == user {
 				return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订人不能进行最终审批，请由审批链中的其他审批人确认")
 			}
+			if od.RiskLevel > 0 && !dbaApprovalSatisfied(&od) {
+				return common.ERR_COMMON_TEXT_MESSAGE("请先完成当前变更的 DBA 特批")
+			}
 			if err := bindOrderApproval(&od, user, req.Flag); err != nil {
 				return common.ERR_COMMON_MESSAGE(err)
+			}
+			var target model.CoreDataSource
+			if err := workOrderDB().Where("source_id = ?", od.SourceId).First(&target).Error; err != nil {
+				return common.ERR_COMMON_MESSAGE(err)
+			}
+			if model.ProtectedSource(&target) {
+				return approveProduction(&od, &target, user, req.Flag)
+			}
+			if od.SourceRevision != "" && model.SourceRevision(&target) != od.SourceRevision {
+				return common.ERR_COMMON_TEXT_MESSAGE("目标配置已变化，请重新提单")
 			}
 			if od.NeedsDBAInput {
 				return finishExampleApproval(&od, user, req.Flag)
@@ -840,7 +901,7 @@ func RejectOrder(req *Confirm, user string) common.Resp {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
 	}
 	res := model.DB().Model(&model.CoreSqlOrder{}).
-		Where("work_id =? AND `status` =?", req.WorkId, model.OrderStatusAuditing).
+		Where("work_id =? AND `status` =? AND current_step=?", req.WorkId, model.OrderStatusAuditing, od.CurrentStep).
 		Updates(map[string]interface{}{"status": model.OrderStatusRejected})
 	if res.Error != nil || res.RowsAffected != 1 {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH))
@@ -867,7 +928,7 @@ func RejectOrder(req *Confirm, user string) common.Resp {
 // 返回是否确实终止了工单（0 行命中说明状态不符，调用方不应再写流水/返回成功）。
 func delayKill(workId string) (string, bool) {
 	res := model.DB().Model(&model.CoreSqlOrder{}).
-		Where("work_id =? AND `status` IN ?", workId, []int{model.OrderStatusAuditing, model.OrderStatusWaiting}).
+		Where("work_id =? AND `status` IN ?", workId, []int{model.OrderStatusAuditing, model.OrderStatusWaiting}).Where("batch_id = '' OR status = ?", model.OrderStatusWaiting).
 		Updates(map[string]interface{}{"status": model.OrderStatusFailed, "execute_time": time.Now().Format("2006-01-02 15:04")})
 	if res.Error != nil || res.RowsAffected != 1 {
 		return "", false
@@ -877,16 +938,35 @@ func delayKill(workId string) (string, bool) {
 
 // hasOrderPermission 判断用户是否有权操作该工单
 func hasOrderPermission(workId, user string) bool {
-	return common.IsOrderRelated(workId, user)
+	if !common.IsOrderRelated(workId, user) {
+		return false
+	}
+	var o model.CoreSqlOrder
+	var s model.CoreDataSource
+	if workOrderDB().Select("source_id").Where("work_id = ?", workId).Take(&o).Error != nil || workOrderDB().Where("source_id = ?", o.SourceId).Take(&s).Error != nil {
+		return false
+	}
+	p := permission.NewPermissionService(workOrderDB())
+	if model.TestChangeExempt(&s) {
+		return p.HasRole(user, permission.Developer)
+	}
+	return p.HasRole(user, permission.SystemAdmin)
 }
 
-func hasExecutionPermission(workID, user string) bool {
-	if !hasOrderPermission(workID, user) {
+func CanExecuteOrder(workID, user string) bool {
+	if systemActor(user) || !hasOrderPermission(workID, user) {
 		return false
 	}
 	var order model.CoreSqlOrder
-	if err := workOrderDB().Select("source_id,type").Where("work_id = ?", workID).First(&order).Error; err != nil {
+	if err := workOrderDB().Where("work_id = ?", workID).First(&order).Error; err != nil {
 		return false
+	}
+	var source model.CoreDataSource
+	if workOrderDB().Where("source_id = ?", order.SourceId).Take(&source).Error != nil || validateBoundSource(workOrderDB(), &order, &source, user) != nil {
+		return false
+	}
+	if model.ProtectedSource(&source) {
+		return true
 	}
 	return permission.NewPermissionService(workOrderDB()).Equal(&permission.Control{User: user, Kind: order.Type, SourceId: order.SourceId})
 }

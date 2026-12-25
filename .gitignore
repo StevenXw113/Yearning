@@ -60,3 +60,11 @@ tmp_probe/
 /.runtime/
 /.work-engine/
 /engine/.work-engine/
+
+# HTTPS runtime settings and private certificate material
+**/certs/
+**/web.toml
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12

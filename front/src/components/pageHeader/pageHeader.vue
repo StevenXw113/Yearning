@@ -36,14 +36,14 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 16px;
-    margin-bottom: 24px;
+    margin-bottom: 20px;
   }
   .page-header-main {
     display: flex;
     align-items: center;
     gap: 12px;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 auto;
   }
   .page-heading {
     min-width: 0;
@@ -67,16 +67,19 @@
     color: var(--ui-text-muted);
   }
   .page-header-extra {
+    flex-wrap: wrap;
+    max-width: 100%;
     display: flex;
     gap: 8px;
     align-items: center;
   }
   @media (max-width: 767px) {
     .page-header {
-      margin-bottom: 20px;
+      gap: 8px 12px;
+      margin-bottom: 16px;
     }
     .page-header-main {
-      flex-basis: 100%;
+      gap: 4px;
     }
     .page-heading h1 {
       font-size: 21px;

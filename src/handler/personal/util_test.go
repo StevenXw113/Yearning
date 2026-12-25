@@ -80,14 +80,16 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 	t.Helper()
 	s := &autoTaskStore{
 		source: model.CoreDataSource{SourceId: "source", DBType: kind, Password: enc.Encrypt(model.C.General.SecretKey, "test-password")},
-		order:  model.CoreSqlOrder{ID: 1, WorkId: "auto-order", SourceId: "source", SQL: "command", Type: 1, Status: model.OrderStatusAuditing},
-		task:   model.CoreAutoTask{Affectrow: 7, Status: 1},
+		order:  model.CoreSqlOrder{ID: 1, WorkId: "auto-order", SourceId: "source", SQL: "INSERT INTO fixture (id) VALUES (1)", DataBase: "app", Table: "fixture", Type: 1, Status: model.OrderStatusAuditing},
+		task:   model.CoreAutoTask{SourceId: "source", DataBase: "app", Table: "fixture", Affectrow: 7, Status: 1},
 	}
 	switch kind {
 	case model.DBTypePostgreSQL:
+		s.task.Tp = 1
 		s.order.SQL = "UPDATE app.fixture SET value=1 WHERE id=1"
 		s.source.Connection = &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "localhost", Port: 5432, Database: "fixture", SSLMode: "disable"}}
 	case model.DBTypeDoris:
+		s.task.Tp = 1
 		s.order.SQL = "UPDATE fixture SET value=1 WHERE id=1"
 		s.source.IP, s.source.Port = "localhost", 9030
 		s.source.Username = "fixture"
@@ -95,6 +97,8 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 		s.order.SQL = `{"insert":"fixture","documents":[{"value":1}]}`
 		s.source.Connection = &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "localhost", Port: 27017, AuthDB: "admin"}}
 	case model.DBTypeRedis:
+		s.task.Tp = 10
+		s.order.SQL = "SET fixture 1"
 		s.source.Connection = &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "localhost", Port: 6379, Mode: "standalone"}}
 	}
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: s, SkipInitializeWithVersion: true}), &gorm.Config{
@@ -309,8 +313,32 @@ func TestAutoTaskQueuesDurableIntent(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		kind int
+		sql  string
+	}{
+		{"upsert is not plain insert", 0, "INSERT INTO fixture(id) VALUES(1) ON DUPLICATE KEY UPDATE id=2"},
+		{"query write is not plain insert", 0, "INSERT INTO fixture(id) SELECT id FROM source_table"},
+		{"different operation", 0, "UPDATE fixture SET value=1 WHERE id=1"},
+		{"mixed", 0, "INSERT INTO fixture(id) VALUES(1); DELETE FROM fixture WHERE id=2"},
+		{"different table", 0, "INSERT INTO other(id) VALUES(1)"},
+		{"different Redis operation", 3, "HSET fixture k value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newAutoTaskStore(t, tc.kind)
+			s.order.SQL = tc.sql
+			s.order.ChangeOperation = "INSERT"
+			if err := queueAutoTask(model.DB(), &s.order, 3); err != nil {
+				t.Fatal(err)
+			}
+			if s.order.QueueState != "" || len(s.history) != 0 || s.order.Status != model.OrderStatusAuditing {
+				t.Fatal("unmatched order bypassed review")
+			}
+		})
+	}
 	t.Run("existing unknown", func(t *testing.T) {
-		s := newAutoTaskStore(t, 3)
+		s := newAutoTaskStore(t, 0)
 		s.records = []model.CoreSqlRecord{{ExecutionState: "unknown", AttemptState: "unknown"}}
 		if err := queueAutoTask(model.DB(), &s.order, 3); err == nil {
 			t.Fatal("unknown automatic intent accepted")
@@ -320,7 +348,7 @@ func TestAutoTaskQueuesDurableIntent(t *testing.T) {
 		}
 	})
 	t.Run("disabled configuration", func(t *testing.T) {
-		s := newAutoTaskStore(t, 3)
+		s := newAutoTaskStore(t, 0)
 		s.task.Status = 0
 		if err := queueAutoTask(model.DB(), &s.order, 3); err != nil {
 			t.Fatal(err)
@@ -329,4 +357,54 @@ func TestAutoTaskQueuesDurableIntent(t *testing.T) {
 			t.Fatal("disabled automatic task bypassed approval")
 		}
 	})
+}
+
+func TestDirectChangeIntent(t *testing.T) {
+	old := model.C.General
+	model.C.General.SecretKey = "offline-direct-test"
+	t.Cleanup(func() { model.C.General = old })
+	for _, tc := range []struct {
+		name                              string
+		kind, typ                         int
+		approval, production, failHistory bool
+	}{
+		{name: "ddl"}, {name: "dml", typ: 1}, {name: "redis", kind: model.DBTypeRedis, typ: 1},
+		{name: "pending approval", approval: true}, {name: "reclassified", production: true},
+		{name: "audit rollback", failHistory: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newAutoTaskStore(t, tc.kind)
+			s.failTaskRead = true // No AutoTask Robot lookup, including for DML.
+			s.source.EnvironmentTag, s.source.IsProduction = "test", tc.production
+			desc, _ := api.EngineByDBType(tc.kind)
+			s.order.ChangeEngine, s.order.TestExempt = desc.Name, true
+			s.order.Status, s.order.Delay, s.order.Type = model.OrderStatusWaiting, "none", tc.typ
+			s.order.Username = "applicant"
+			s.order.RequiresDBAApproval = tc.approval
+			if tc.failHistory {
+				if err := model.DB().Callback().Create().Replace("gorm:create", func(tx *gorm.DB) { tx.AddError(errors.New("history unavailable")) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			submit := func() error {
+				return model.DB().Transaction(func(tx *gorm.DB) error { return queueAutoTask(tx, &s.order, 0) })
+			}
+			err := submit()
+			if (err != nil) != (tc.production || tc.failHistory || tc.approval) {
+				t.Fatalf("submission error: %v", err)
+			}
+			if tc.approval || err != nil {
+				if s.order.QueueState != "" || len(s.history) != 0 {
+					t.Fatal("unexpected queue intent")
+				}
+				return
+			}
+			if s.order.QueueState != "queued" || s.order.QueueActor != "applicant" || s.order.QueueLimit != 0 || len(s.history) != 1 || s.order.QueueHash == "" {
+				t.Fatal("missing submitter execution intent")
+			}
+			if submit() == nil || len(s.history) != 1 {
+				t.Fatal("duplicate intent accepted")
+			}
+		})
+	}
 }

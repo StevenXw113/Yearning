@@ -17,7 +17,7 @@ import (
 
 // QueryField 审批列表字段。id 用于把项目的子工单按创建顺序排列；
 // batch_id 供前端按项目（批次）聚合展示：先看项目，展开后逐条审核。
-const QueryField = "queue_state,queue_reason,queue_actor,queue_after,queue_at,id, work_id, username, text, backup, date, real_name, `status`, `type`, `delay`, `source`, `source_id`,`id_c`,`data_base`,`table`,`execute_time`,assigned,current_step,relevant,batch_id,tx_mode,ddl_method,requires_dba_approval,dba_approval_status,dba_approver,dba_approval_reason,dba_approval_time,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision"
+const QueryField = "production_approver,approved_until,queue_state,queue_reason,queue_actor,queue_after,queue_at,id, work_id, username, text, backup, date, real_name, `status`, `type`, `delay`, `source`, `source_id`,`id_c`,`data_base`,`table`,`execute_time`,assigned,current_step,relevant,batch_id,tx_mode,ddl_method,requires_dba_approval,dba_approval_status,dba_approver,dba_approval_reason,dba_approval_time,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision,change_engine,change_category,change_operation,risk_level,test_exempt"
 
 func AuditOrderState(c yee.Context) (err error) {
 	u := new(Confirm)
@@ -29,12 +29,13 @@ func AuditOrderState(c yee.Context) (err error) {
 
 	switch u.Tp {
 	case "undo":
-		if !hasOrderPermission(u.WorkId, user.Username) {
+		var own model.CoreSqlOrder
+		if !hasOrderPermission(u.WorkId, user.Username) && model.DB().Select("id").Where("work_id=? AND username=? AND status=?", u.WorkId, user.Username, model.OrderStatusAuditing).Take(&own).Error != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RELATED)))
 		}
-		// 仅审核中(2)可撤销；0 行命中说明状态已被并发操作改变，不再推送/报成功
+		// 免审工单没有审核中阶段，仅发起人可在尚未排队时撤销。
 		res := model.DB().Model(model.CoreSqlOrder{}).
-			Where("work_id =? AND `status` =?", u.WorkId, model.OrderStatusAuditing).
+			Where("work_id = ? AND (status = ? OR (test_exempt = true AND username = ? AND status = ? AND queue_state = '' AND `delay` IN ('manual', 'none')))", u.WorkId, model.OrderStatusAuditing, user.Username, model.OrderStatusWaiting).
 			Updates(&model.CoreSqlOrder{Status: model.OrderStatusUndo})
 		if res.Error != nil || res.RowsAffected != 1 {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.UNDO_MESSAGE_ERROR)))
@@ -88,6 +89,9 @@ func ScheduledChange(c yee.Context) (err error) {
 	if od.WorkId == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH)))
 	}
+	if od.TestExempt || od.ProductionApprover != "" {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该工单不支持修改执行时间"))
+	}
 	if od.AssistantOrigin {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("助手工单仅支持审批后人工执行，请使用执行按钮"))
 	}
@@ -116,7 +120,7 @@ func ScheduledChange(c yee.Context) (err error) {
 	}
 	res := model.DB().Model(model.CoreSqlOrder{}).
 		Where("work_id =? AND `status` =?", u.WorkId, model.OrderStatusWaiting).
-		Where("queue_state NOT IN ?", []string{"claimed", "running", "unknown", "cancelling"}).
+		Where("queue_state NOT IN ?", []string{"sequenced", "claimed", "running", "unknown", "cancelling"}).
 		Updates(map[string]interface{}{"delay": u.Delay, "queue_after": u.Delay})
 	if res.Error != nil || res.RowsAffected != 1 {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_EXECUTABLE)))
@@ -176,16 +180,12 @@ func FetchAuditOrder(c yee.Context) (err error) {
 			common.AccordingToAllOrderState(u.Expr.Status),
 			common.AccordingToAllOrderType(u.Expr.Type),
 		}
-		// DBA reviewers can discover sample orders only for sources they may change.
-		if !permission.IsSuperUser(user) {
-			if permission.NewPermissionService(model.DB()).CanApproveDBA(user) {
-				grants := permission.NewPermissionService(model.DB()).CreatePermissionList(user)
-				scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
-					return db.Where("(work_id IN (SELECT work_id FROM core_order_relevants WHERE username = ?) OR requires_dba_approval = ? OR (needs_dba_input = ? AND ((`type` = 0 AND source_id IN ?) OR (`type` = 1 AND source_id IN ?))))",
-						user, true, true, grants.DDLSource, grants.DMLSource)
-				})
-			} else {
+		p := permission.NewPermissionService(model.DB())
+		if !p.HasRole(user, permission.SystemAdmin) {
+			if p.HasRole(user, permission.Approver) {
 				scopes = append(scopes, common.AccordingToRelevant(user))
+			} else {
+				scopes = append(scopes, common.AccordingToUsernameEqual(user))
 			}
 		}
 		scopes = append(scopes,

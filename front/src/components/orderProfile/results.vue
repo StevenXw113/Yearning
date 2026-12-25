@@ -37,6 +37,9 @@
       />
     </a-collapse-panel>
     <a-collapse-panel key="2" header="回滚语句 / 恢复计划">
+      <p v-if="dbType != null">{{
+        recoveryAdvice(dbType, Number(orderStore.order.type))
+      }}</p>
       <a-alert
         v-if="recoveryPlans.length"
         type="info"
@@ -53,7 +56,8 @@
   </a-collapse>
 </template>
 
-<script lang="ts" setup>
+<script setup lang="ts">
+  import { recoveryAdvice } from '@/lib/changeTools';
   import {
     getOrderResult,
     getOrderRollSQLS,
@@ -95,11 +99,7 @@
   const dbType = ref<number>();
   const recoveryPlans = ref<string[]>([]);
   const canSubmitRollback = computed(
-    () =>
-      dbType.value !== undefined &&
-      dbType.value !== 2 &&
-      dbType.value !== 3 &&
-      recoveryPlans.value.length === 0,
+    () => dbType.value === 0 && recoveryPlans.value.length === 0,
   );
 
   const resultTable = reactive<tableRef>({

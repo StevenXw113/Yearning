@@ -1,17 +1,21 @@
 import { request, COMMON_URI, Res } from '@/config/request';
 
 export interface Timeline {
+  production?: boolean;
   desc: string;
   auditor: string[];
   type: number;
 }
 
 export interface ISource {
+  test_exempt?: boolean;
+  batch_allowed?: boolean;
   source: string;
   source_id: string;
   idc?: string;
   // 数据源类型：0 mysql / 1 PostgreSQL / 2 mongodb / 3 redis / 4 Doris（fetch/source 会返回）
   db_type?: number;
+  access?: 'dml' | 'ddl' | 'admin';
 }
 
 export interface IKindCount {
@@ -36,8 +40,13 @@ export function queryIDCList() {
   return request.get<Res<string[]>>(`${COMMON_URI}/fetch/idc`);
 }
 
-export function querySchemaList(source_id: string, hide?: boolean) {
+export function querySchemaList(
+  source_id: string,
+  hide?: boolean,
+  feedback?: 'local',
+) {
   return request.get<Res<string[]>>(`${COMMON_URI}/fetch/base`, {
+    feedback,
     params: {
       source_id: source_id,
       hide: hide,
@@ -61,11 +70,16 @@ export function queryTableList(
   });
 }
 
-export function queryTimeline(source_id: string, work_id: string) {
+export function queryTimeline(
+  source_id: string,
+  work_id: string,
+  needs_dba_input = false,
+) {
   return request.get<Res<Timeline[]>>(`${COMMON_URI}/fetch/timeline`, {
     params: {
       source_id: source_id,
       work_id: work_id,
+      needs_dba_input,
     },
   });
 }

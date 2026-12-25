@@ -19,7 +19,7 @@
         </a-button>
       </a-space>
     </div>
-    <a-table bordered :columns="col" :data-source="list">
+    <a-table :scroll="{ x: 960 }" bordered :columns="col" :data-source="list">
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'ref_sources'">
           <a-tag v-for="s in record.ref_sources || []" :key="s">{{ s }}</a-tag>
@@ -67,6 +67,7 @@
       }}</a-button>
     </div>
     <a-table
+      :scroll="{ x: 960 }"
       bordered
       size="small"
       :columns="ruleCol"
@@ -222,6 +223,7 @@
     :footer="null"
   >
     <a-table
+      :scroll="{ x: 960 }"
       bordered
       size="small"
       :columns="manifestCol"

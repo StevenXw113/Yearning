@@ -27,11 +27,11 @@ func TestQueryListScope(t *testing.T) {
 	}{
 		{name: "own submitted queries", user: "alice", mine: true, where: "username = ?", args: []interface{}{"alice"}},
 		{name: "admin own queries stay restricted", user: "admin", mine: true, where: "username = ?", args: []interface{}{"admin"}},
-		{name: "auditor own queries stay restricted", user: "alice", mine: true, record: true, where: "username = ?", args: []interface{}{"alice"}},
+		{name: "assigned administrator own queries stay restricted", user: "alice", mine: true, record: true, where: "username = ?", args: []interface{}{"alice"}},
 		{name: "username is exact and bound", user: "a_%'", mine: true, where: "username = ?", args: []interface{}{"a_%'"}},
-		{name: "ordinary approval view", user: "alice", where: "`assigned` = ?", args: []interface{}{"alice"}},
+		{name: "ordinary approval view", user: "alice", where: "username = ?", args: []interface{}{"alice"}},
 		{name: "admin approval view", user: "admin", record: true},
-		{name: "auditor approval view", user: "alice", record: true},
+		{name: "assigned administrator approval view", user: "alice", record: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stmt := db.Model(&model.CoreQueryOrder{}).Scopes(queryListScope(tc.mine, tc.record, tc.user)).Find(&[]model.CoreQueryOrder{}).Statement

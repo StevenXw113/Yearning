@@ -69,7 +69,7 @@ func ConnTest(u *model.CoreDataSource) error {
 	return dbengine.For(u.DBType).TestConnection(context.Background(), u, u.Password)
 }
 
-func SuperEditSource(source *model.CoreDataSource, fields tlsFields) common.Resp {
+func SuperEditSource(source *model.CoreDataSource, fields tlsFields, saved *model.CoreDataSource) common.Resp {
 	if err := validateConnection(source); err != nil {
 		return common.ERR_COMMON_TEXT_MESSAGE(err.Error())
 	}
@@ -77,12 +77,11 @@ func SuperEditSource(source *model.CoreDataSource, fields tlsFields) common.Resp
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	source.EnvironmentTag = strings.TrimSpace(source.EnvironmentTag)
-	// Engine selection is immutable: validate the submitted profile against the
-	// stored type before changing either connection settings or group grants.
-	var saved model.CoreDataSource
-	if err := model.DB().Select("db_type,connection,is_production").Where("source_id = ?", source.SourceId).Take(&saved).Error; err != nil {
-		return common.ERR_COMMON_MESSAGE(err)
+	if model.TestChangeExempt(source) || source.IsQuery == 1 {
+		source.FlowID = 0
 	}
+	// Engine selection is immutable: validate the submitted profile against the
+	// stored type before changing connection settings.
 	if saved.DBType != source.DBType {
 		return common.ERR_COMMON_TEXT_MESSAGE("不允许修改数据源类型")
 	}
@@ -132,32 +131,30 @@ func SuperEditSource(source *model.CoreDataSource, fields tlsFields) common.Resp
 		}
 		updates["password"] = pwd
 	}
-	if err := model.DB().Model(&model.CoreDataSource{}).Where("source_id =? AND db_type = ?", source.SourceId, source.DBType).Updates(updates).Error; err != nil {
-		return common.ERR_COMMON_MESSAGE(err)
+	if model.ProtectedSource(saved) && !model.ProtectedSource(source) {
+		return common.ERR_COMMON_TEXT_MESSAGE("生产源不能原地降级，请使用独立的测试连接")
 	}
-	model.DB().Model(model.CoreQueryOrder{}).Where("status =? and source_id =?", 1, source.SourceId).Updates(&model.CoreQueryOrder{Assigned: source.Principal})
-	var k []model.CoreRoleGroup
-	model.DB().Find(&k)
-	for i := range k {
-		var p model.PermissionList
-		if err := json.Unmarshal(k[i].Permissions, &p); err != nil {
-			return common.ERR_COMMON_MESSAGE(err)
+	err := model.DB().Transaction(func(tx *gorm.DB) error {
+		if err := validateEnvironment(tx, source); err != nil {
+			return err
 		}
-		// 权限列表里存的是 source_id（不是展示名），用 source.Source 会永不相等、删除变空操作
-		if source.IsQuery == 0 {
-			p.QuerySource = factory.RemoveString(p.QuerySource, source.SourceId)
+		result := tx.Model(&model.CoreDataSource{}).Where("id = ? AND source_id = ? AND db_type = ? AND is_production = ? AND COALESCE(environment_tag,'') = ?", saved.ID, source.SourceId, source.DBType, saved.IsProduction, saved.EnvironmentTag).Updates(updates)
+		if result.Error != nil {
+			return result.Error
 		}
-		if source.IsQuery == 1 {
-			p.DDLSource = factory.RemoveString(p.DDLSource, source.SourceId)
-			p.DMLSource = factory.RemoveString(p.DMLSource, source.SourceId)
+		if result.RowsAffected != 1 {
+			return errors.New("数据源未修改或配置已变化，请刷新后核对")
 		}
-		r, _ := json.Marshal(p)
-		model.DB().Model(&model.CoreRoleGroup{}).Where("id =?", k[i].ID).Updates(model.CoreRoleGroup{Permissions: r})
+		return tx.Model(model.CoreQueryOrder{}).Where("status =? and source_id =?", 1, source.SourceId).Updates(&model.CoreQueryOrder{Assigned: source.Principal}).Error
+	})
+	if err != nil {
+		return common.ERR_COMMON_MESSAGE(err)
 	}
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.DB_EDIT_SUCCESS))
 }
 
 func SuperCreateSource(source *model.CoreDataSource) common.Resp {
+	// Creating sources is a separate capability from managing an existing production source.
 	if err := validateConnection(source); err != nil {
 		return common.ERR_COMMON_TEXT_MESSAGE(err.Error())
 	}
@@ -165,6 +162,9 @@ func SuperCreateSource(source *model.CoreDataSource) common.Resp {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
 	source.EnvironmentTag = strings.TrimSpace(source.EnvironmentTag)
+	if model.TestChangeExempt(source) || source.IsQuery == 1 {
+		source.FlowID = 0
+	}
 	// 空口令(如无认证 MongoDB / 默认 root 的 Doris)存空串,不落密文:
 	// 否则解密回空明文会撞上「解密失败」的判定,数据源在引擎链路上不可用。
 	pwd := ""
@@ -176,55 +176,18 @@ func SuperCreateSource(source *model.CoreDataSource) common.Resp {
 	}
 	source.Password = pwd
 	// 4 位短 ID（查重分配）：source_id 会在工单、权限配置里被人眼看，UUID 太长
+	source.ID = 0
 	source.SourceId = factory.NextSourceId()
-	if err := model.DB().Create(source).Error; err != nil {
+	if err := model.DB().Transaction(func(tx *gorm.DB) error {
+		if err := validateEnvironment(tx, source); err != nil {
+			return err
+		}
+		return tx.Create(source).Error
+	}); err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
-	// 新建数据源默认授权给所有权限组：数据源是团队资源，默认可见、再按需收紧，
-	// 比「默认谁都看不到、要逐个组去勾」更符合直觉，也避免漏授权导致「看不到数据源」。
-	// （曾出现过：新加的 MongoDB 源只有 admin 可见，因为超管走特判、其余组没勾。）
-	if source.DBType != model.DBTypeHBase { // HBase gateway uses a shared identity; require explicit grants.
-		grantSourceToAllGroups(source.SourceId, int(source.IsQuery))
-	}
+	// New sources receive no individual grants. Test access is evaluated at request time.
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.DB_SAVE_SUCCESS))
-}
-
-// grantSourceToAllGroups 把新数据源按读写属性追加进所有已有权限组。
-// IsQuery 语义（与 SuperEditSource 的清理逻辑一致）：0 = 可变更（ddl/dml）、
-// 1 = 只读（query）、2 = 读写（三者都给）。组里已存在则跳过，不重复添加。
-func grantSourceToAllGroups(sourceId string, isQuery int) {
-	if sourceId == "" {
-		return
-	}
-	var groups []model.CoreRoleGroup
-	model.DB().Find(&groups)
-	for i := range groups {
-		var p model.PermissionList
-		if err := json.Unmarshal(groups[i].Permissions, &p); err != nil {
-			// 单个组的权限 JSON 坏掉不该影响数据源创建，跳过并留痕
-			model.DefaultLogger.Errorf("解析权限组 %s 失败，跳过授权: %v", groups[i].Name, err)
-			continue
-		}
-		if isQuery != 1 {
-			p.DDLSource = appendIfMissing(p.DDLSource, sourceId)
-			p.DMLSource = appendIfMissing(p.DMLSource, sourceId)
-		}
-		if isQuery != 0 {
-			p.QuerySource = appendIfMissing(p.QuerySource, sourceId)
-		}
-		r, _ := json.Marshal(p)
-		model.DB().Model(&model.CoreRoleGroup{}).Where("id =?", groups[i].ID).Updates(model.CoreRoleGroup{Permissions: r})
-	}
-}
-
-// appendIfMissing 追加且去重
-func appendIfMissing(list []string, v string) []string {
-	for _, x := range list {
-		if x == v {
-			return list
-		}
-	}
-	return append(list, v)
 }
 
 // dataSourceDialect 返回数据源类型对应的规则集方言。

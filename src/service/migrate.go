@@ -15,13 +15,13 @@ package service
 
 import (
 	"Yearning-go/src/engine"
+	"Yearning-go/src/handler/manage/flow"
 	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/factory"
+
 	"Yearning-go/src/model"
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"github.com/google/uuid"
 	"os"
 	"strings"
 	"time"
@@ -134,37 +134,18 @@ var SQLAgentPrompt = `
 As a MySQL language teaching specialist, you must follow the above rules and communicate with users in {{lang}}, the default language.
 `
 
-func DataInit(o *engine.AuditRole, other *model.Other, message *model.Message, a *model.PermissionList, ai *model.AI) {
+func DataInit(o *engine.AuditRole, other *model.Other, message *model.Message, ai *model.AI) {
 	c, _ := json.Marshal(o)
 	oh, _ := json.Marshal(other)
 	m, _ := json.Marshal(message)
-	ak, _ := json.Marshal(a)
+
 	aigc, _ := json.Marshal(ai)
-	sId := uuid.New().String()
-	group, _ := json.Marshal([]string{sId})
-	model.DB().Debug().Create(&model.CoreAccount{
-		Username:   "admin",
-		RealName:   "超级管理员",
-		Password:   factory.DjangoEncrypt("Yearning_admin", string(factory.GetRandom())),
-		Department: "DBA",
-		Email:      "",
-		IsRecorder: 2,
-	})
 	model.DB().Debug().Create(&model.CoreGlobalConfiguration{
 		Authorization: "global",
 		Other:         oh,
 		AuditRole:     c,
 		Message:       m,
 		AI:            aigc,
-	})
-	model.DB().Debug().Create(&model.CoreGrained{
-		Username: "admin",
-		Group:    group,
-	})
-	model.DB().Debug().Create(&model.CoreRoleGroup{
-		Name:        "admin",
-		Permissions: ak,
-		GroupId:     sId,
 	})
 }
 
@@ -183,13 +164,16 @@ func confirm(question string) bool {
 }
 
 func Migrate() {
-	if !model.DB().Migrator().HasTable("core_accounts") {
+	if !model.DB().Migrator().HasTable(&model.CoreGlobalConfiguration{}) {
 		if os.Getenv("IS_DOCKER") == "" {
 			if !confirm("是否已将数据库字符集设置为UTF8/UTF8MB4?") {
 				return
 			}
 		}
 		autoMigrate(coreModels...)
+		if err := flow.SeedTemplates(model.DB()); err != nil {
+			panic(fmt.Errorf("初始化流程模板失败：%w", err))
+		}
 		migrateAssistant()
 		// 其余字段零值即默认关闭,只写非零项
 		o := engine.AuditRole{
@@ -202,10 +186,10 @@ func Migrate() {
 		}
 
 		other := model.Other{
-			Limit:       1000,
-			IDC:         []string{"Aliyun", "AWS"},
-			Query:       false,
-			Register:    false,
+			Limit: 1000,
+			IDC:   []string{"Aliyun", "AWS"},
+			Query: false,
+
 			Export:      false,
 			ExQueryTime: 60,
 		}
@@ -222,11 +206,6 @@ func Migrate() {
 			Ssl:      false,
 		}
 
-		a := model.PermissionList{
-			DDLSource:   []string{},
-			DMLSource:   []string{},
-			QuerySource: []string{},
-		}
 		ai := model.AI{
 			BaseUrl:          "https://api.openai.com/v1",
 			APIKey:           "",
@@ -241,8 +220,8 @@ func Migrate() {
 			SQLAgentPrompt:   SQLAgentPrompt,
 		}
 		time.Sleep(2)
-		DataInit(&o, &other, &message, &a, &ai)
-		fmt.Println(i18n.DefaultLang.Load(i18n.INFO_INITIALIZATION_SUCCESS_USERNAME_PASSWORD_RUN_COMMAND))
+		DataInit(&o, &other, &message, &ai)
+		fmt.Println("初始化完成。请配置统一 SSO 和首批管理员，或配置常驻本地管理员。")
 	} else {
 		fmt.Println(i18n.DefaultLang.Load(i18n.INFO_ALREADY_INITIALIZED))
 	}
@@ -254,16 +233,15 @@ func UpdateData() {
 	if err := migrateLegacyTaskDatabase(model.DB()); err != nil {
 		panic(fmt.Errorf("任务数据库字段迁移失败: %w", err))
 	}
-	// 清理旧账号列后再按当前模型升级，避免历史必填列阻止创建账号。
+	// 旧登录表只允许在完成 SSO 接管后由独立命令清理。
 	migrator := model.DB().Migrator()
-	for _, column := range []string{"role", "mfa_secret", "mfa_enabled", "mfa_last_step"} {
-		if migrator.HasColumn(&model.CoreAccount{}, column) {
-			if err := migrator.DropColumn(&model.CoreAccount{}, column); err != nil {
-				panic(fmt.Errorf("删除账户废弃字段 %s 失败: %w", column, err))
-			}
-		}
+	if err := resetOldAuthorization(model.DB()); err != nil {
+		panic(fmt.Errorf("重建角色权限失败: %w", err))
 	}
 	autoMigrate(coreModels...)
+	if err := flow.SeedTemplates(model.DB()); err != nil {
+		panic(fmt.Errorf("初始化流程模板失败：%w", err))
+	}
 	migrateAssistant()
 	if err := migratePostgresRuleIDs(); err != nil {
 		panic(fmt.Errorf("PostgreSQL 规则编号迁移失败: %w", err))
@@ -333,8 +311,6 @@ func DelCol() {
 func MargeRuleGroup() {
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_FIX_DESTRUCTIVE_CHANGE))
 	_ = model.DB().Migrator().DropColumn(&model.CoreSqlOrder{}, "rejected")
-	_ = model.DB().Migrator().DropColumn(&model.CoreGrained{}, "permissions")
-	_ = model.DB().Migrator().DropColumn(&model.CoreGrained{}, "rule")
 	_ = model.DB().Exec("alter table core_sql_orders modify assigned varchar(550) not null")
 	_ = model.DB().Exec("alter table core_workflow_details modify action varchar(550) not null")
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_FIX_SUCCESS))
@@ -343,10 +319,10 @@ func MargeRuleGroup() {
 // coreModels 是全部核心表清单,install 与每次启动的升级迁移共用同一份,
 // 避免 Migrate/UpdateData 两处列表漂移。
 var coreModels = []any{
-	&model.CoreAccount{}, &model.CoreDataSource{}, &model.CoreGlobalConfiguration{},
-	&model.CoreGrained{}, &model.CoreSqlOrder{}, &model.CoreSqlRecord{},
+	&model.CoreMember{}, &model.CoreLocalCredential{}, &model.CoreDataSource{}, &model.CoreGlobalConfiguration{},
+	&model.CoreMemberRole{}, &model.CoreMemberRoleEvent{}, &model.CoreSqlOrder{}, &model.CoreSqlRecord{},
 	&model.CoreRollback{}, &model.CoreQueryRecord{}, &model.CoreQueryOrder{},
-	&model.CoreAutoTask{}, &model.CoreRoleGroup{}, &model.CoreWorkflowTpl{},
+	&model.CoreAutoTask{}, &model.CoreWorkflowTpl{},
 	&model.CoreCustomRule{},
 	&model.CoreWorkflowDetail{}, &model.CoreOrderComment{}, &model.CoreRules{},
 	&model.CoreTotalTickets{}, &model.CoreRuleSetHistory{},

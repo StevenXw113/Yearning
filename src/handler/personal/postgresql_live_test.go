@@ -194,7 +194,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	rule := model.CoreRules{Desc: "FT-PostgreSQL-" + suffix, Dialect: "postgres", Scope: "data_source", AuditRole: factory.JsonStringify(engine.AuditRole{PostgresRules: api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true, "PostgresWritePredicate": true}}})}
 	if err = model.DB().Transaction(func(tx *gorm.DB) error {
 		for _, user := range []string{dev, dba, other} {
-			if e := tx.Create(&model.CoreAccount{Username: user, RealName: user, Password: factory.DjangoEncrypt(secrets.Password, string(factory.GetRandom())), Department: "PostgresFT", IsRecorder: 2}).Error; e != nil {
+			if e := tx.Create(&model.CoreMember{Username: user, RealName: user, Department: "PostgresFT"}).Error; e != nil {
 				return e
 			}
 		}
@@ -206,7 +206,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	src := model.CoreDataSource{Source: rule.Desc, DBType: model.DBTypePostgreSQL, EnvironmentTag: "test", IP: "stale.invalid", Port: 1, Username: dbUser, Password: sourcePassword, CAFile: string(ca), IDC: "FT-Postgres", IsQuery: 2, FlowID: int(flow.ID), Principal: dba, RuleId: int(rule.ID), ExcludeDbList: "hidden", InsulateWordList: "secret", Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: secrets.PostgresHost, Port: secrets.PostgresPort, Database: database, SSLMode: "verify-full"}}}
+	src := model.CoreDataSource{Source: rule.Desc, DBType: model.DBTypePostgreSQL, EnvironmentTag: "integration", IP: "stale.invalid", Port: 1, Username: dbUser, Password: sourcePassword, CAFile: string(ca), IDC: "FT-Postgres", IsQuery: 2, FlowID: int(flow.ID), Principal: dba, RuleId: int(rule.ID), ExcludeDbList: "hidden", InsulateWordList: "secret", Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: secrets.PostgresHost, Port: secrets.PostgresPort, Database: database, SSLMode: "verify-full"}}}
 	mutation := func(tp string, s model.CoreDataSource) reply {
 		return call(admin, "POST", "/api/v2/manage/db", map[string]any{"tp": tp, "db": s})
 	}
@@ -244,34 +244,16 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	src.SourceId = saved.SourceId
 	check("password encrypted at rest", saved.Password != "" && saved.Password != sourcePassword)
 	check("connection round trip", saved.Connection.Postgres.Database == database)
-	for _, user := range []string{dev, dba, other} {
-		permissions := model.PermissionList{DBAApproval: user == dba}
-		if user != other {
-			permissions.DDLSource = []string{src.SourceId}
-			permissions.DMLSource = []string{src.SourceId}
-			permissions.QuerySource = []string{src.SourceId}
-		}
-		if err = model.DB().Create(&model.CoreRoleGroup{Name: user, GroupId: user, Permissions: factory.JsonStringify(permissions)}).Error; err != nil {
+	for _, user := range []string{dev, dba} {
+		var account model.CoreMember
+		if err := model.DB().Where("username=?", user).Take(&account).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err = model.DB().Create(&model.CoreGrained{Username: user, Group: factory.JsonStringify([]string{user})}).Error; err != nil {
+		if err := model.DB().Model(&account).Update("role_version", 1).Error; err != nil {
 			t.Fatal(err)
 		}
-	}
-	// Source creation grants existing groups access; remove only this new source
-	// from those pre-existing groups, leaving their previous permissions untouched.
-	var groups []model.CoreRoleGroup
-	model.DB().Find(&groups)
-	for _, group := range groups {
-		if group.GroupId == dev || group.GroupId == dba {
-			continue
-		}
-		b, e := factory.MultiArrayRemove(group.Permissions, []string{"ddl_source", "dml_source", "query_source"}, src.SourceId)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = model.DB().Model(&group).Update("permissions", b).Error; e != nil {
-			t.Fatal(e)
+		if err := model.DB().Create(&model.CoreMemberRole{MemberID: account.ID, Role: "system_admin"}).Error; err != nil {
+			t.Fatal(err)
 		}
 	}
 	devToken, dbaToken, otherToken := login(dev), login(dba), login(other)
@@ -386,9 +368,10 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	check("rollback order approved", ok(act(dbaToken, id, "agree")))
 	check("failed transaction rolls back earlier statement", ok(execute(id)) && order(id).Status == 4 && value() == 1)
 	id = batch("CREATE TABLE audit.created_by_order(id int PRIMARY KEY)", 0)
-	ddlApproval := act(dbaToken, id, "agree")
-	check("DDL requires separate DBA approval", order(id).RequiresDBAApproval && order(id).DBAApprovalStatus == "pending" && ok(execute(id)) && order(id).Status == 5)
+	check("pending DBA blocks final approval", !ok(act(dbaToken, id, "agree")))
+	check("DDL requires separate DBA approval", order(id).RequiresDBAApproval && order(id).DBAApprovalStatus == "pending" && ok(execute(id)) && order(id).Status == 2)
 	check("DDL DBA approval", ok(call(dbaToken, "POST", "/api/v2/audit/order/dba", map[string]string{"work_id": order(id).WorkId, "action": "approve", "reason": "isolated functional table creation"})))
+	ddlApproval := act(dbaToken, id, "agree")
 	ddlExecution := execute(id)
 	check("DDL approved and executed", ok(ddlApproval) && ok(ddlExecution) && order(id).Status == 1)
 	err = pg.QueryRowContext(ctx, "SELECT to_regclass('audit.created_by_order')::text").Scan(&object)

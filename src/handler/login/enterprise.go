@@ -1,8 +1,6 @@
 package login
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -11,20 +9,25 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/lib/permission"
+	"Yearning-go/src/lib/sso"
 	"Yearning-go/src/model"
 	"github.com/cookieY/yee"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"slices"
 )
 
 type loginFlow struct {
-	expires    time.Time
-	nonce      string
-	verifier   string
-	account    *model.CoreAccount
-	returnTo   string
-	sessionKey string
+	expires                    time.Time
+	nonce                      string
+	state                      string
+	verifier                   string
+	identity                   sso.Identity
+	returnTo                   string
+	sessionKey                 string
+	logoutEndpoint, logoutHint string
 }
 
 // 各协议独立保存登录事务，take 只允许消费一次。
@@ -60,52 +63,63 @@ func (store *flowStore) take(key string) (loginFlow, bool) {
 	return flow, ok && time.Now().Before(flow.expires)
 }
 
-func enterpriseAccount(subject, username, realname, email string, disableAutoCreate bool) (*model.CoreAccount, error) {
-	identityHash := sha256.Sum256([]byte(subject))
-	identity := hex.EncodeToString(identityHash[:])
-	var account model.CoreAccount
-	lookupErr := model.DB().Where("oidc_identity = ?", identity).First(&account).Error
-	if lookupErr == nil {
-		return &account, nil
+// Provision only after the browser redeemed its one-time flow and SSO revalidated the session.
+func provisionMember(db *gorm.DB, id sso.Identity) (*model.CoreMember, error) {
+	name, display := strings.TrimSpace(id.Username), strings.TrimSpace(id.RealName)
+	if !id.Active || name == "" || utf8.RuneCountInString(name) > 128 || utf8.RuneCountInString(display) > 128 || utf8.RuneCountInString(id.VerifiedEmail) > 254 {
+		return nil, sso.ErrInvalid
 	}
-	if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-		return nil, lookupErr
+	if display == "" {
+		display = name
 	}
-	if disableAutoCreate {
-		return nil, errors.New("Enterprise automatic account creation is disabled")
-	}
-	username = strings.TrimSpace(username)
-	if username == "" || utf8.RuneCountInString(username) > 50 {
-		return nil, errors.New("Enterprise username is missing or exceeds 50 characters")
-	}
-	for _, reserved := range strings.Split("admin,"+model.C.General.SuperUsers, ",") {
-		if strings.EqualFold(username, strings.TrimSpace(reserved)) {
-			return nil, errors.New("Enterprise cannot automatically provision a superuser")
+	var key, subject string
+	var bootstrap bool
+	if model.C.OIDC.Enable {
+		subject = id.OIDCSub
+		if !model.ValidOIDCSubject(subject) {
+			return nil, sso.ErrInvalid
 		}
-	}
-	if utf8.RuneCountInString(realname) > 50 || utf8.RuneCountInString(email) > 50 {
-		return nil, errors.New("Enterprise profile exceeds account field limits")
-	}
-	account = model.CoreAccount{
-		Username: username, RealName: realname, Email: email, IsRecorder: 2, OidcIdentity: &identity,
-		Password: factory.DjangoEncrypt(oauth2.GenerateVerifier(), string(factory.GetRandom())),
-	}
-	// A username collision must never link an enterprise identity to a local account.
-	if err := model.CreateAccount(&account); err != nil {
-		var existing model.CoreAccount
-		if lookupErr := model.DB().Where("oidc_identity = ?", identity).First(&existing).Error; lookupErr == nil {
-			return &existing, nil
+		key = model.OIDCSubject(subject)
+		bootstrap = slices.Contains(model.C.OIDC.AdminSubjects, subject)
+	} else {
+		uid, err := id.UserID.Int64()
+		if err != nil || uid <= 0 || id.AppCode != model.C.SSO.AppCode {
+			return nil, sso.ErrInvalid
 		}
-		return nil, err
+		subject = id.UserID.String()
+		key = model.MemberSubject(uid)
+		bootstrap = slices.Contains(model.C.SSO.Bootstrap.AdminUserIDs, uid)
 	}
-	return &account, nil
-}
-
-// 兑换会话时重新核对身份绑定，使用账号的最新权限。
-func (flow loginFlow) currentAccount() (*model.CoreAccount, error) {
-	var account model.CoreAccount
-	err := model.DB().Where("id = ? AND oidc_identity = ?", flow.account.ID, flow.account.OidcIdentity).First(&account).Error
-	return &account, err
+	now := time.Now()
+	var member model.CoreMember
+	err := db.Transaction(func(tx *gorm.DB) error {
+		// Immutable actor keys never reuse a renamed account's login name or a legacy local name.
+		seed := model.CoreMember{Subject: key, Username: "sso_" + key[:24], SSOUserID: subject, LoginName: name, RealName: display}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&seed).Error; err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("subject=?", key).Take(&member).Error; err != nil {
+			return err
+		}
+		if member.Disabled {
+			return errors.New("成员已停用")
+		}
+		if member.LastLoginAt == nil && member.RoleVersion == 0 && bootstrap {
+			if err := permission.GrantInitialAdmin(tx, &member, "bootstrap"); err != nil {
+				return err
+			}
+		}
+		member.LastLoginAt = &now
+		member.LoginName = name
+		member.RealName = display
+		columns := []string{"last_login_at", "login_name", "real_name"}
+		if model.C.OIDC.Enable {
+			member.Email = id.VerifiedEmail
+			columns = append(columns, "email")
+		}
+		return tx.Model(&member).Select(columns).Updates(&member).Error
+	})
+	return &member, err
 }
 
 func setLoginCookie(c yee.Context, redirectURI, name, path, value string, ttl time.Duration) {

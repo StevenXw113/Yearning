@@ -2,19 +2,23 @@ package personal
 
 import (
 	"Yearning-go/src/handler/common"
+	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
-	"Yearning-go/src/lib/pusher"
+
 	"Yearning-go/src/model"
+	"engine/api"
 	"fmt"
 	"github.com/cookieY/yee"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"net/http"
 	"time"
 )
 
 type batchItem struct {
+	Type          *int   `json:"type"`
 	NeedsDBAInput bool   `json:"needs_dba_input"`
 	DDLMethod     string `json:"ddl_method"`
 	SourceId      string `json:"source_id"`
@@ -28,7 +32,7 @@ type batchItem struct {
 
 type batchOrderReq struct {
 	Type int `json:"type"`
-	// TxMode 工单级事务模式（1=开启）：整批统一，作用于每个子工单
+	// 旧客户端只传整批 type；新版逐条传 type，事务和备份按引擎适配。
 	TxMode uint        `json:"tx_mode"`
 	Backup uint        `json:"backup"`
 	Delay  string      `json:"delay"`
@@ -52,22 +56,33 @@ func BatchOrderPost(c yee.Context) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("项目级工单最多 %d 条明细，请拆分为多个项目", maxBatchItems)))
 	}
 	// 先整批预检（权限 + 审批流），全部通过才落库，避免提交一半
+	sourceIDs := make(map[string]string)
 	orders := make([]*model.CoreSqlOrder, 0, len(req.Items))
-	steps := make([]int, 0, len(req.Items))
+	perItem := req.Items[0].Type != nil
 	for i, item := range req.Items {
 		if item.SourceId == "" || item.DataBase == "" || item.SQL == "" {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("第 %d 条明细缺少数据源 / 目标库 / SQL", i+1)))
 		}
-		if !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: req.Type, SourceId: item.SourceId}) {
+		if (item.Type != nil) != perItem {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("请为每条明细指定变更类型"))
+		}
+		typ := req.Type
+		if perItem {
+			typ = *item.Type
+		}
+		if typ != 0 && typ != 1 {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("变更工单类型必须为 DDL 或 DML"))
+		}
+		if !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: typ, SourceId: item.SourceId}) {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf(i18n.DefaultLang.Load(i18n.ER_USER_NO_PERMISSION), user, item.SourceId)))
 		}
 		order := &model.CoreSqlOrder{
 			NeedsDBAInput: item.NeedsDBAInput,
 			DDLMethod:     item.DDLMethod,
-			Type:          req.Type,
+			Type:          typ,
 			Backup:        req.Backup,
 			TxMode:        req.TxMode,
-			Delay:         req.Delay,
+			Delay:         "manual",
 			Text:          req.Text,
 			SourceId:      item.SourceId,
 			DataBase:      item.DataBase,
@@ -76,18 +91,45 @@ func BatchOrderPost(c yee.Context) (err error) {
 			SQL:           item.SQL,
 		}
 
-		step, werr := wrapperPostOrderInfo(order, c)
+		_, werr := prepareChange(model.DB(), order, c, true)
 		if werr != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("第 %d 条明细: %v", i+1, werr)))
 		}
+		if !perItem && len(orders) > 0 && orders[0].ChangeCategory != order.ChangeCategory {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("项目工单的明细类型不一致，请分开提交"))
+		}
+		if name, ok := sourceIDs[order.SourceId]; ok && name != order.ChangeEngine {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("项目数据源已变化，请重新选择"))
+		}
+		sourceIDs[order.SourceId] = order.ChangeEngine
 		orders = append(orders, order)
-		steps = append(steps, step)
 	}
 	// 整批落库放同一事务：先批量 Create 拿到自增 id（此时编号留空），第一条子工单的 id 即
 	// 项目工单号，各子工单编号为「项目号-序号」（如 123-1、123-2），编号/批次号回填与
 	// 流水写入也进事务——循环中途失败不会留下一半有编号一半没有的批次
 	var projectNo string
 	err = model.DB().Transaction(func(tx *gorm.DB) error {
+		// The environment can change while the other items are being checked.
+		ids := make([]string, 0, len(sourceIDs))
+		for id := range sourceIDs {
+			ids = append(ids, id)
+		}
+		var sources []model.CoreDataSource
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("source_id,environment_tag,is_production,is_query,db_type").Where("source_id IN ?", ids).Find(&sources).Error; err != nil {
+			return err
+		}
+		if len(sources) != len(ids) {
+			return fmt.Errorf("项目数据源已变化，请重新选择")
+		}
+		for i := range sources {
+			desc, ok := api.EngineByDBType(sources[i].DBType)
+			if !ok || sourceIDs[sources[i].SourceId] != desc.Name {
+				return fmt.Errorf("项目数据源已变化，请重新选择")
+			}
+			if sources[i].IsQuery == 1 || model.IsTestEnvironment(&sources[i]) {
+				return fmt.Errorf("项目包含只读或仅支持单库工单的数据源，请重新选择")
+			}
+		}
 		for _, order := range orders {
 			if err := tx.Create(order).Error; err != nil {
 				return err
@@ -118,18 +160,15 @@ func BatchOrderPost(c yee.Context) (err error) {
 			if err := insertOrderRelevants(tx, order.WorkId, order.Relevant); err != nil {
 				return err
 			}
-			if err := queueAutoTask(tx, order, steps[i]); err != nil {
-				return err
-			}
 		}
 		return nil
 	})
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	// 事务外：推送 / autoTask 是外部副作用，不参与回滚；顺序保持提交顺序
+	// 项目由审批人逐项审核，不能通过自动任务跳过审批。
 	for _, order := range orders {
-		pusher.NewMessagePusher(order.WorkId).Order().OrderBuild(pusher.SummitStatus).Push()
+		notifySubmission(order)
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(projectNo))
 }
@@ -150,9 +189,11 @@ func BatchOrders(c yee.Context) (err error) {
 	}
 	user := new(factory.Token).JwtParse(c).Username
 	var orders []model.CoreSqlOrder
-	model.DB().
-		Select("work_id, username, real_name, text, assigned, current_step, `status`, `type`, `source`, `source_id`, `data_base`, `date`, `execute_time`, `delay`, batch_id, tx_mode,ddl_method,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision").
-		Where("batch_id =?", batchId).Order("id").Find(&orders)
+	if err := model.DB().
+		Select("production_approver,approved_until,queue_state,queue_reason,queue_after,queue_actor,work_id, username, real_name, text, assigned, current_step, `status`, `type`, `source`, `source_id`, `data_base`, `date`, `execute_time`, `delay`, batch_id, tx_mode,ddl_method,needs_dba_input,sql_ready,sql_revision,sql_prepared_by,sql_approved_revision,change_engine,change_category,change_operation,risk_level,test_exempt").
+		Where("batch_id =?", batchId).Order("id").Find(&orders).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	if len(orders) == 0 {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ORDER_NOT_SEARCH)))
 	}
@@ -161,12 +202,25 @@ func BatchOrders(c yee.Context) (err error) {
 		for i := range orders {
 			if common.IsOrderRelated(orders[i].WorkId, user) {
 				related = true
-				break
+				continue
 			}
+			// Keep sequence and progress visible without disclosing another team's targets.
+			orders[i] = model.CoreSqlOrder{WorkId: orders[i].WorkId, Status: orders[i].Status}
 		}
 		if !related {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RELATED)))
 		}
 	}
-	return c.JSON(http.StatusOK, common.SuccessPayload(orders))
+	type progress struct {
+		model.CoreSqlOrder
+		CanOperate bool `json:"can_operate_order"`
+	}
+	rows := make([]progress, len(orders))
+	for i, o := range orders {
+		rows[i].CoreSqlOrder = o
+		if o.Status == model.OrderStatusWaiting && o.ProductionApprover != "" && o.QueueState == "" {
+			rows[i].CanOperate = audit.CanExecuteOrder(o.WorkId, user)
+		}
+	}
+	return c.JSON(http.StatusOK, common.SuccessPayload(rows))
 }

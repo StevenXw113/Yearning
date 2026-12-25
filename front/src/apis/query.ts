@@ -13,7 +13,7 @@ export interface QueryExpr {
   work_id: string;
   username: string;
   status: number;
-  real_name: '';
+  real_name: string;
   export: number;
   picker?: RangeValue | string[];
 }
@@ -27,6 +27,7 @@ export interface QueryPost {
 export interface IQueryStatus {
   status: boolean;
   export: boolean;
+  test_exempt?: boolean;
 }
 
 export interface IQueryListResp {
@@ -34,8 +35,8 @@ export interface IQueryListResp {
   page: number;
 }
 
-export function checkIsQuery() {
-  return request.get<Res<IQueryStatus>>(`${COMMON_URI}/fetch/is_query`);
+export function checkIsQuery(source_id?: string) {
+  return request.get<Res<IQueryStatus>>(`${COMMON_URI}/fetch/is_query`, { params: { source_id } });
 }
 
 export function queryPostOrder(args: QueryPost) {

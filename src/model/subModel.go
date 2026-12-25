@@ -1,13 +1,14 @@
 package model
 
 type Other struct {
-	Limit       uint64   `json:"limit"`
-	IDC         []string `json:"idc"`
-	Query       bool     `json:"query"`
-	Register    bool     `json:"register"`
-	Export      bool     `json:"export"`
-	ExQueryTime int      `json:"ex_query_time"`
-	Domain      string   `json:"domain"`
+	RiskPolicy RiskPolicy `json:"risk_policy"`
+	Limit      uint64     `json:"limit"`
+	IDC        []string   `json:"idc"`
+	Query      bool       `json:"query"`
+
+	Export      bool   `json:"export"`
+	ExQueryTime int    `json:"ex_query_time"`
+	Domain      string `json:"domain"`
 	// ManualExecute 为 true 时，末级审批通过只把工单置为「等待执行」(status=5)，
 	// 由人工点「执行」触发；false（默认）保持审批通过即自动执行。
 	ManualExecute bool `json:"manual_execute"`
@@ -49,7 +50,6 @@ type Message struct {
 }
 
 type PermissionList struct {
-	DBAApproval bool     `json:"dba_approval"`
 	DDLSource   []string `json:"ddl_source"`
 	DMLSource   []string `json:"dml_source"`
 	QuerySource []string `json:"query_source"`

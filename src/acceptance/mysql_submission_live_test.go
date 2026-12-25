@@ -137,6 +137,7 @@ func TestMySQLSubmissionLive(t *testing.T) {
 	for _, on := range []int{0, 1} {
 		exec("SET GLOBAL explicit_defaults_for_timestamp = " + fmt.Sprint(on))
 		fixture := source
+		fixture.EnvironmentTag = "integration" // Review-only fixture: never schedule business writes.
 		fixture.ID, fixture.SourceId, fixture.Source = 0, fmt.Sprintf("%s_%d", database, on), database
 		fixture.RuleId = int(rule.ID)
 		if err := meta.Create(&fixture).Error; err != nil {
@@ -201,7 +202,7 @@ func TestMySQLSubmissionLive(t *testing.T) {
 							if err := meta.Model(&model.CoreWorkflowDetail{}).Where("work_id = ?", order.WorkId).Count(&workflows).Error; err != nil {
 								t.Fatal(err)
 							}
-							if order.Status != model.OrderStatusAuditing || records != 0 || workflows != 1 {
+							if order.TestExempt || order.Status != model.OrderStatusAuditing || order.Delay != "manual" || order.QueueState != "" || order.RiskLevel == 0 || len(order.ReviewRules) == 0 || records != 0 || workflows != 1 {
 								t.Fatal("submission persisted inconsistent state or executed SQL")
 							}
 						}

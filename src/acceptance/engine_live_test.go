@@ -101,35 +101,20 @@ func TestEngineOwnershipLive(t *testing.T) {
 	}
 	nonce := hex.EncodeToString(random[:])
 	actor := "engine_accept_" + nonce
-	if err := model.CreateAccount(&model.CoreAccount{Username: actor, RealName: actor, Password: factory.DjangoEncrypt(nonce, string(factory.GetRandom())), IsRecorder: 2}); err != nil {
+	if err := model.DB().Create(&model.CoreMember{Username: actor, RealName: actor}).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, table := range []any{&model.CoreGrained{}, &model.CoreAccount{}} {
-			if err := model.DB().Where("username = ?", actor).Delete(table).Error; err != nil {
-				t.Error(err)
-			}
-		}
-		if err := model.DB().Where("group_id = ?", actor).Delete(&model.CoreRoleGroup{}).Error; err != nil {
+		if err := model.DB().Where("username=?", actor).Delete(&model.CoreMember{}).Error; err != nil {
 			t.Error(err)
 		}
 	})
-	var ids []string
-	for _, source := range sources {
-		ids = append(ids, source.SourceId)
-	}
-	grants := model.PermissionList{DDLSource: ids, DMLSource: ids, QuerySource: ids}
-	if err := model.DB().Create(&model.CoreRoleGroup{Name: actor, GroupId: actor, Permissions: factory.JsonStringify(grants)}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := model.DB().Model(&model.CoreGrained{}).Where("username = ?", actor).Update("group", factory.JsonStringify([]string{actor})).Error; err != nil {
-		t.Fatal(err)
-	}
+	bindFixtureSources(t, actor, sources)
 	token, err := factory.JwtAuth(factory.Token{Username: actor, RealName: actor})
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin, err := factory.JwtAuth(factory.Token{Username: "admin", RealName: "admin", IsRecord: true})
+	admin, err := factory.JwtAuth(factory.Token{Username: "admin", RealName: "admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,25 +412,38 @@ func (r *liveRun) exercise(target liveTarget, kind int) {
 	}
 	r.note(target.SourceID + " host query audit persisted")
 	// Keep the websocket open while withdrawing its committed datasource grant.
-	var group model.CoreRoleGroup
-	if err := model.DB().Where("group_id = ?", r.actor).First(&group).Error; err != nil {
+	var ac model.CoreMember
+	if err := model.DB().Where("username=?", r.actor).Take(&ac).Error; err != nil {
 		r.t.Fatal(err)
 	}
-	var grant model.PermissionList
-	if err := json.Unmarshal(group.Permissions, &grant); err != nil {
-		r.t.Fatal(err)
-	}
-	original := group.Permissions
-	grant.QuerySource = nil
-	if err := model.DB().Model(&group).Update("permissions", factory.JsonStringify(grant)).Error; err != nil {
+	if err := model.DB().Model(&ac).Update("disabled", true).Error; err != nil {
 		r.t.Fatal(err)
 	}
 	rejected := r.query(ws, target.Database, read)
-	if err := model.DB().Model(&group).Update("permissions", original).Error; err != nil {
+	if err := model.DB().Model(&ac).Update("disabled", false).Error; err != nil {
 		r.t.Fatal(err)
 	}
 	if !rejected.Status && rejected.Error == "" {
 		r.t.Fatal("open websocket ignored grant revocation")
 	}
 	r.note(target.SourceID + " open websocket grant revocation")
+}
+
+func bindFixtureSources(t *testing.T, actor string, sources []model.CoreDataSource) {
+	t.Helper()
+	var account model.CoreMember
+	if err := model.DB().Where("username=?", actor).Take(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := model.DB().Model(&account).Update("role_version", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := model.DB().Create(&model.CoreMemberRole{MemberID: account.ID, Role: "developer"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := model.DB().Where("member_id=?", account.ID).Delete(&model.CoreMemberRole{}).Error; err != nil {
+			t.Error(err)
+		}
+	})
 }

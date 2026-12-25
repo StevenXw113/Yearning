@@ -173,15 +173,6 @@ require(
         token,
     )
 )
-mysql(
-    "INSERT INTO "
-    + META
-    + ".core_role_groups(name,group_id,permissions) VALUES('pv003-process','pv003-process',JSON_OBJECT('ddl_source',JSON_ARRAY(),'dml_source',JSON_ARRAY(),'query_source',JSON_ARRAY(),'dba_approval',true)); UPDATE "
-    + META
-    + ".core_graineds SET `group`=JSON_ARRAY('pv003-process') WHERE username='"
-    + reviewer
-    + "'"
-)
 review_token = require(api("/login", {"username": reviewer, "password": "pv003-reviewer-fixture"}))["token"]
 steps = [
     {"desc": "submit", "type": 0, "auditor": ["admin"]},
@@ -190,12 +181,12 @@ steps = [
 mysql(
     "INSERT INTO "
     + META
-    + ".core_workflow_tpls(source,steps) VALUES('pv003-process',CAST('"
+    + ".core_approval_templates(source,steps) VALUES('pv003-process',CAST('"
     + json.dumps(steps)
     + "' AS JSON))"
 )
 flow = int(
-    scalar("SELECT id FROM " + META + ".core_workflow_tpls WHERE source='pv003-process' ORDER BY id DESC LIMIT 1")
+    scalar("SELECT id FROM " + META + ".core_approval_templates WHERE source='pv003-process' ORDER BY id DESC LIMIT 1")
 )
 sources = {}
 try:

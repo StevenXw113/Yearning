@@ -10,6 +10,7 @@ import (
 
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/lib/localadmin"
 	"Yearning-go/src/lib/sso"
 	"Yearning-go/src/model"
 	"github.com/cookieY/yee"
@@ -25,12 +26,19 @@ func ssoCookie(c yee.Context, name, value string, ttl time.Duration) {
 	if name == sso.CookieName {
 		path = "/"
 	}
-	setLoginCookie(c, model.C.SSO.RedirectURI, name, path, value, ttl)
+	setLoginCookie(c, model.EnterpriseCallback(), name, path, value, ttl)
 }
 
 func SSOState(c yee.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]any{"enabled": model.C.SSO.Enable, "displayName": model.C.SSO.DisplayName}))
+	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]any{"enabled": model.EnterpriseEnabled(), "localAdminEnabled": localadmin.Allowed(c.Request()), "displayName": enterpriseDisplayName()}))
+}
+
+func enterpriseDisplayName() string {
+	if model.C.OIDC.Enable {
+		return model.C.OIDC.DisplayName
+	}
+	return model.C.SSO.DisplayName
 }
 
 func returnPath(raw string) string {
@@ -52,7 +60,7 @@ func SSOLogin(c yee.Context) error {
 	cfg := &model.C.SSO
 	const ttl = 10 * time.Minute
 	flow := loginFlow{
-		expires: time.Now().Add(ttl), nonce: oauth2.GenerateVerifier(),
+		expires: time.Now().Add(ttl), state: oauth2.GenerateVerifier(), nonce: oauth2.GenerateVerifier(),
 		verifier: oauth2.GenerateVerifier(), returnTo: returnPath(c.QueryParam("returnTo")),
 	}
 	key, err := ssoFlows.save(flow)
@@ -60,8 +68,16 @@ func SSOLogin(c yee.Context) error {
 		return ssoFailure(c, "unavailable")
 	}
 	ssoCookie(c, flowCookie, key, ttl)
+	if model.C.OIDC.Enable {
+		destination, err := sso.AuthorizationURL(c.Request().Context(), flow.state, flow.nonce, flow.verifier)
+		if err != nil {
+			ssoFlows.take(key)
+			return ssoFailure(c, "unavailable")
+		}
+		return c.Redirect(http.StatusFound, destination)
+	}
 	q := url.Values{
-		"appCode": {cfg.AppCode}, "redirectUri": {cfg.RedirectURI}, "state": {flow.nonce},
+		"appCode": {cfg.AppCode}, "redirectUri": {cfg.RedirectURI}, "state": {flow.state},
 		"code_challenge":        {oauth2.S256ChallengeFromVerifier(flow.verifier)},
 		"code_challenge_method": {"S256"},
 	}
@@ -77,22 +93,26 @@ func SSOCallback(c yee.Context) error {
 	}
 	flow, ok := ssoFlows.take(cookie.Value)
 	q := c.Request().URL.Query()
-	if !ok || flow.verifier == "" || len(q["state"]) != 1 || subtle.ConstantTimeCompare([]byte(flow.nonce), []byte(q.Get("state"))) != 1 {
+	if !ok || flow.verifier == "" || len(q["state"]) != 1 || subtle.ConstantTimeCompare([]byte(flow.state), []byte(q.Get("state"))) != 1 {
 		return ssoFailure(c, "expired")
 	}
 	if q.Has("error") || len(q["code"]) != 1 || q.Get("code") == "" {
 		return ssoFailure(c, "denied")
 	}
-	session, id, err := sso.Exchange(c.Request().Context(), q.Get("code"), flow.verifier)
+	// Do not accept a mix-up response from another issuer.
+	if model.C.OIDC.Enable && q.Has("iss") && (len(q["iss"]) != 1 || q.Get("iss") != model.C.OIDC.Issuer) {
+		return ssoFailure(c, "denied")
+	}
+	var session *sso.Session
+	var id sso.Identity
+	if model.C.OIDC.Enable {
+		session, id, err = sso.ExchangeOIDC(c.Request().Context(), q.Get("code"), flow.verifier, flow.nonce)
+	} else {
+		session, id, err = sso.Exchange(c.Request().Context(), q.Get("code"), flow.verifier)
+	}
 	if err == sso.ErrUnavailable {
 		return ssoFailure(c, "unavailable")
 	}
-	if err != nil {
-		return ssoFailure(c, "denied")
-	}
-	cfg := &model.C.SSO
-	subject := "sso-http\x00" + cfg.ServerBaseURL + "\x00" + cfg.AppCode + "\x00" + id.UserID.String()
-	account, err := enterpriseAccount(subject, id.Username, id.RealName, "", cfg.DisableAutoCreate)
 	if err != nil {
 		return ssoFailure(c, "denied")
 	}
@@ -100,8 +120,9 @@ func SSOCallback(c yee.Context) error {
 	if err != nil {
 		return ssoFailure(c, "unavailable")
 	}
-	key, err := ssoFlows.save(loginFlow{expires: time.Now().Add(time.Minute), account: account, sessionKey: sessionKey, returnTo: flow.returnTo})
+	key, err := ssoFlows.save(loginFlow{expires: time.Now().Add(time.Minute), identity: id, sessionKey: sessionKey, returnTo: flow.returnTo})
 	if err != nil {
+		sso.Discard(sessionKey)
 		return ssoFailure(c, "unavailable")
 	}
 	ssoCookie(c, flowCookie, key, time.Minute)
@@ -111,7 +132,7 @@ func SSOCallback(c yee.Context) error {
 // The SPA and callback share one public origin, including behind a reverse proxy.
 func sameSSOOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	u, _ := url.Parse(model.C.SSO.RedirectURI)
+	u, _ := url.Parse(model.EnterpriseCallback())
 	// Browser Origin omits an explicit default port in the registered callback.
 	host := u.Host
 	if (u.Scheme == "http" && u.Port() == "80") || (u.Scheme == "https" && u.Port() == "443") {
@@ -135,15 +156,20 @@ func SSOSession(c yee.Context) error {
 	}
 	ssoCookie(c, flowCookie, "", 0)
 	flow, ok := ssoFlows.take(cookie.Value)
-	if !ok || flow.account == nil || flow.sessionKey == "" {
+	if !ok || !flow.identity.Active || flow.sessionKey == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SSO session expired"))
 	}
-	account, err := flow.currentAccount()
+	if err := sso.Activate(c.Request().Context(), flow.sessionKey); err != nil {
+		return c.String(http.StatusForbidden, "")
+	}
+	account, err := provisionMember(model.DB(), flow.identity)
 	if err != nil {
+		sso.Discard(flow.sessionKey)
 		return c.String(http.StatusForbidden, "")
 	}
 	token, err := signLogin(account, flow.sessionKey)
-	if err != nil || sso.Activate(c.Request().Context(), flow.sessionKey) != nil {
+	if err != nil || !sso.BindMember(flow.sessionKey, account.Username) {
+		sso.Discard(flow.sessionKey)
 		return c.String(http.StatusForbidden, "")
 	}
 	ssoCookie(c, sso.CookieName, token, sso.Lifetime)
@@ -158,11 +184,14 @@ func SSOLogout(c yee.Context) error {
 	if !sameSSOOrigin(c.Request()) {
 		return c.String(http.StatusForbidden, "")
 	}
-	key, err := factory.SSOLogoutKey(c.Request())
+	key, err := factory.LogoutKey(c.Request(), "sso")
 	if err != nil {
 		return c.String(http.StatusForbidden, "")
 	}
 	ssoCookie(c, sso.CookieName, "", 0)
+	if model.C.OIDC.Enable {
+		return oidcLogout(c, key)
+	}
 	if err := sso.Logout(key); err != nil {
 		return c.String(http.StatusBadGateway, "")
 	}

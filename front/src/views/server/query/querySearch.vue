@@ -1,148 +1,90 @@
 <template>
-  <div class="table-page-search-wrapper">
-    <a-form>
-      <a-row :gutter="12">
-        <a-col :xs="24" :sm="8">
-          <a-form-item :label="$t('order.query.table.work_id')">
-            <a-input v-model:value="expr.work_id"></a-input>
-          </a-form-item>
-        </a-col>
-        <a-col :xs="24" :sm="8">
-          <a-form-item :label="$t('order.query.table.username')">
-            <a-input v-model:value="expr.username"></a-input>
-          </a-form-item>
-        </a-col>
-        <template v-if="advanced">
-          <a-col :xs="24" :sm="8">
-            <a-form-item :label="$t('order.query.table.status')">
-              <a-select v-model:value="expr.status">
-                <a-select-option :value="7">{{
-                  $t('common.all')
-                }}</a-select-option>
-                <a-select-option :value="1"
-                  >{{ $t('order.state.audit') }}
-                </a-select-option>
-                <a-select-option :value="2"
-                  >{{ $t('order.query.audit.state.process') }}
-                </a-select-option>
-                <a-select-option :value="3"
-                  >{{ $t('order.query.audit.state.done') }}
-                </a-select-option>
-                <a-select-option :value="4"
-                  >{{ $t('order.state.reject') }}
-                </a-select-option>
-              </a-select>
-            </a-form-item>
-          </a-col>
-          <a-col :xs="24" :sm="8">
-            <a-form-item :label="$t('order.query.table.real_name')">
-              <a-input v-model:value="expr.real_name"></a-input>
-            </a-form-item>
-          </a-col>
-          <a-col :xs="24" :sm="8">
-            <a-form-item :label="$t('order.query.table.time')">
-              <a-range-picker
-                v-model:value="expr.picker"
-                value-format="YYYY-MM-DD HH:mm"
-                format="YYYY-MM-DD HH:mm"
-                show-time
-                :ranges="{
-                  'This week': [dayjs().startOf('week'), dayjs().endOf('week')],
-                  'This month': [
-                    dayjs().startOf('month'),
-                    dayjs().endOf('month'),
-                  ],
-                }"
-              />
-            </a-form-item>
-          </a-col>
-        </template>
-        <a-col :xs="24" :sm="8">
-          <span
-            class="table-page-search-submitButtons"
-            :style="(advanced && { overflow: 'hidden' }) || {}"
-          >
-            <a-button type="primary" @click="search">{{
-              $t('common.search')
-            }}</a-button>
-            <a-button style="margin-left: 8px" @click="cancel"
-              >{{ $t('common.cancel') }}
-            </a-button>
-            <a style="margin-left: 8px" @click="toggleAdvanced">{{
-              advanced ? $t('common.pick') : $t('common.unfold')
-            }}</a>
-          </span>
-        </a-col>
-      </a-row>
-    </a-form>
-  </div>
+  <form class="filter-bar" role="search" @submit.prevent="search">
+    <label
+      >{{ t('order.mine.id')
+      }}<a-input
+        v-model:value="expr.work_id"
+        allow-clear
+        :placeholder="t('order.mine.idHint')"
+    /></label>
+    <label
+      >{{ t('common.table.state')
+      }}<a-select v-model:value="expr.status" :options="states"
+    /></label>
+    <FilterActions
+      v-model:expanded="expanded"
+      :extra-count="
+        [expr.username, expr.real_name, expr.picker?.length].filter(Boolean)
+          .length
+      "
+      @reset="reset"
+    />
+    <div
+      v-show="expanded || (narrow && expr.picker?.length)"
+      class="query-extra"
+    >
+      <template v-if="expanded">
+        <label
+          >{{ t('order.query.table.username')
+          }}<a-input v-model:value="expr.username" allow-clear
+        /></label>
+        <label
+          >{{ t('order.query.table.real_name')
+          }}<a-input v-model:value="expr.real_name" allow-clear
+        /></label>
+      </template>
+      <PeriodFilter v-model="expr.picker" :narrow="narrow" />
+    </div>
+  </form>
 </template>
-
 <script lang="ts" setup>
-  import { QueryExpr } from '@/apis/query';
-  import { ref } from 'vue';
-  import dayjs from 'dayjs';
-
-  const emit = defineEmits(['search']);
-  const props = defineProps<{ initialExpr?: QueryExpr }>();
-
-  let expr = ref<QueryExpr>({
-    username: '',
-    status: 7,
-    work_id: '',
-    export: 0,
-    real_name: '',
-    ...props.initialExpr,
-  });
-
-  const initExpr = Object.assign({}, expr.value);
-
-  const advanced = ref(false);
-
-  const cancel = () => {
-    expr.value = Object.assign({}, initExpr);
-    emit('search', expr.value);
-  };
-
-  const search = () => {
-    emit('search', expr.value);
-  };
-
-  const toggleAdvanced = () => {
-    advanced.value = !advanced.value;
+  import type { QueryExpr } from '@/apis/query';
+  import { ref, computed } from 'vue';
+  import { useI18n } from 'vue-i18n';
+  import { useMediaQuery } from '@vueuse/core';
+  import FilterActions from '@/components/table/filterActions.vue';
+  import PeriodFilter from '@/components/table/periodFilter.vue';
+  import { queryListFilters } from '@/lib/orderListFilters';
+  const { t } = useI18n();
+  const props = defineProps<{ initialExpr: QueryExpr }>();
+  const emit = defineEmits<{ search: [value: QueryExpr] }>();
+  const narrow = useMediaQuery('(max-width: 780px)');
+  const expanded = ref(Boolean(props.initialExpr.picker?.length));
+  const expr = ref({ ...props.initialExpr });
+  const states = computed(() => [
+    { value: 7, label: t('common.all') },
+    { value: 1, label: t('order.state.audit') },
+    { value: 2, label: t('order.query.audit.state.process') },
+    { value: 3, label: t('order.query.audit.state.done') },
+    { value: 4, label: t('order.state.reject') },
+  ]);
+  const search = () =>
+    emit('search', {
+      ...expr.value,
+      work_id: expr.value.work_id.trim(),
+      username: expr.value.username.trim(),
+      real_name: expr.value.real_name.trim(),
+      picker: expr.value.picker?.map(String) || [],
+    });
+  const reset = () => {
+    expr.value = queryListFilters({});
+    search();
   };
 </script>
-
-<style lang="less" scoped>
-  .table-page-search-wrapper {
-    .ant-form-inline {
-      .ant-form-item {
-        display: flex;
-        margin-bottom: 24px;
-        margin-right: 0;
-
-        .ant-form-item-control-wrapper {
-          flex: 1 1;
-          display: inline-block;
-          vertical-align: middle;
-        }
-
-        > .ant-form-item-label {
-          line-height: 32px;
-          padding-right: 5px;
-        }
-
-        .ant-form-item-control {
-          height: 32px;
-          line-height: 32px;
-        }
-      }
+<style scoped>
+  .query-extra {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: 1fr 1fr minmax(360px, 2fr);
+    gap: 16px;
+  }
+  @container (max-width:760px) {
+    .query-extra {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
     }
-
-    .table-page-search-submitButtons {
-      display: block;
-      margin-bottom: 24px;
-      white-space: nowrap;
+    .query-extra .period {
+      grid-column: 1/-1;
     }
   }
 </style>

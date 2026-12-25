@@ -25,3 +25,23 @@ func TestProductionAuditRequired(t *testing.T) {
 		})
 	}
 }
+
+func TestExemptionRequiresUnambiguousTestSource(t *testing.T) {
+	old := GloOther.Swap(&Other{})
+	defer GloOther.Store(old)
+	for _, tag := range []string{"", "pre-production", "production", "staging", "dev", "test-prod"} {
+		if TestChangeExempt(&CoreDataSource{EnvironmentTag: tag, IDC: "test"}) {
+			t.Fatal(tag)
+		}
+	}
+	if !TestChangeExempt(&CoreDataSource{EnvironmentTag: " Test "}) || TestChangeExempt(&CoreDataSource{EnvironmentTag: "test", IsProduction: true}) {
+		t.Fatal("wrong test protection")
+	}
+	GloOther.Store(&Other{ProductionAuditTags: []string{"TEST"}})
+	if !IsTestEnvironment(&CoreDataSource{EnvironmentTag: " Test "}) || TestChangeExempt(&CoreDataSource{EnvironmentTag: "test"}) {
+		t.Fatal("production enforcement ignored")
+	}
+	if !(RiskPolicy{}).Defaults().Valid() || (RiskPolicy{High: 50, Critical: 50, DBAFrom: 2}).Valid() || (RiskPolicy{High: 1, Critical: 2, DBAFrom: 5}).Valid() {
+		t.Fatal("invalid risk policy validation")
+	}
+}

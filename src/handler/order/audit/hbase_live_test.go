@@ -15,6 +15,7 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
 	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
 	"Yearning-go/src/scheduler"
 	"engine/api"
@@ -62,7 +63,7 @@ func TestHBaseChangesLive(t *testing.T) {
 	if len(tables) != 0 {
 		t.Fatal("empty metadata required")
 	}
-	must(db.AutoMigrate(&model.CoreRules{}, &model.CoreCustomRule{}, &model.CoreRoleGroup{}, &model.CoreGrained{}, &model.CoreDataSource{}, &model.CoreSqlOrder{}, &model.CoreSqlRecord{}, &model.CoreWorkflowDetail{}))
+	must(db.AutoMigrate(&model.CoreRules{}, &model.CoreCustomRule{}, &model.CoreMemberRole{}, &model.CoreMember{}, &model.CoreDataSource{}, &model.CoreSqlOrder{}, &model.CoreSqlRecord{}, &model.CoreWorkflowDetail{}))
 	oldDB, oldGeneral, oldOther := model.DB(), model.C.General, model.GloOther.Swap(&model.Other{})
 	defer func() { model.UseDB(oldDB); model.C.General = oldGeneral; model.GloOther.Store(oldOther) }()
 	model.UseDB(db)
@@ -102,9 +103,12 @@ func TestHBaseChangesLive(t *testing.T) {
 	}
 	ddl := source("ddl", os.Getenv("ENGINE_HBASE_DDL_GATEWAY"))
 	dml := source("dml", os.Getenv("ENGINE_HBASE_DML_GATEWAY"))
-	group := model.CoreRoleGroup{GroupId: "writers", Permissions: model.JSON(`{"ddl_source":["ddl","admin"],"dml_source":["dml"]}`)}
-	must(db.Create(&group).Error)
-	must(db.Create(&model.CoreGrained{Username: "applicant", Group: model.JSON(`["writers"]`)}).Error)
+
+	must(db.Create(&model.CoreMember{Username: "admin"}).Error)
+	ac := model.CoreMember{Username: "applicant", RoleVersion: 1}
+	must(db.Create(&ac).Error)
+	bind := func() { must(db.Create(&model.CoreMemberRole{MemberID: ac.ID, Role: permission.Developer}).Error) }
+	bind()
 	app := yee.New()
 	app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
 	app.POST("/dba", DBAApprovalOrder)
@@ -160,11 +164,11 @@ func TestHBaseChangesLive(t *testing.T) {
 		}
 		must(db.First(&o, o.ID).Error)
 		if id == "create" {
-			must(db.Model(&group).Update("permissions", model.JSON(`{}`)).Error)
+			must(db.Where("member_id=?", ac.ID).Delete(&model.CoreMemberRole{}).Error)
 			if _, err := executeAdmittedOrder(t.Context(), &o, actor, 0, model.OrderStatusWaiting); err == nil {
 				t.Fatal("revoked grant accepted")
 			}
-			must(db.Model(&group).Update("permissions", model.JSON(`{"ddl_source":["ddl","admin"],"dml_source":["dml"]}`)).Error)
+			bind()
 		}
 		_, err := executeAdmittedOrder(t.Context(), &o, actor, 0, model.OrderStatusWaiting)
 		must(err)

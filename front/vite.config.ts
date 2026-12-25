@@ -3,6 +3,27 @@ import vue from '@vitejs/plugin-vue';
 import Components from 'unplugin-vue-components/vite';
 import { AntDesignVueResolver } from 'unplugin-vue-components/resolvers';
 import * as path from 'path';
+import { readFileSync, readdirSync } from 'node:fs';
+
+// Vditor loads these scripts at runtime, even for an empty announcement.
+const editorRoot = path.resolve(__dirname, 'node_modules/vditor/dist');
+const editorFiles = new Map<string, string>();
+for (const dir of [
+  'js/lute',
+  'js/i18n',
+  'js/icons',
+  'js/highlight.js',
+  'js/highlight.js/styles',
+  'css/content-theme',
+]) {
+  for (const file of readdirSync(path.join(editorRoot, dir))) {
+    if (!/\.(js|css)$/.test(file)) continue;
+    editorFiles.set(
+      `vendor/vditor/dist/${dir}/${file}`,
+      path.join(editorRoot, dir, file),
+    );
+  }
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -52,6 +73,29 @@ export default defineConfig({
   },
   plugins: [
     vue(),
+    {
+      name: 'local-board-editor',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const key = req.url?.split('?')[0].replace(/^\/front\//, '') || '';
+          const file = editorFiles.get(key);
+          if (!file) return next();
+          res.setHeader(
+            'Content-Type',
+            key.endsWith('.css') ? 'text/css' : 'text/javascript',
+          );
+          res.end(readFileSync(file));
+        });
+      },
+      generateBundle() {
+        for (const [fileName, file] of editorFiles)
+          this.emitFile({
+            type: 'asset',
+            fileName,
+            source: readFileSync(file),
+          });
+      },
+    },
     // Antd 按需:全量 .use(Antd) 使整库进入口 chunk,tree-shaking 失效
     Components({
       dts: false,

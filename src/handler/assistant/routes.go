@@ -13,7 +13,7 @@ import (
 // LegacyUnavailable closes the old unfiltered chat/advisor routes, including
 // direct API calls that bypass the new UI and shared privacy/budget controls.
 func LegacyUnavailable(c yee.Context) error {
-	return c.JSON(http.StatusOK, map[string]any{"code": 6001, "text": "旧 AI 接口已迁移，请使用数据库 AI 助手 /assistant", "payload": map[string]string{"path": "/assistant"}})
+	return c.JSON(http.StatusOK, map[string]any{"code": 6001, "text": "旧 AI 接口已停用，请使用悬浮助手", "payload": nil})
 }
 
 func Register(e *yee.Core) {

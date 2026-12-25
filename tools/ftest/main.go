@@ -379,7 +379,7 @@ func main() {
 	r = call(roTok, "/api/v2/audit/order/state", map[string]any{"tp": "execute", "work_id": "not-exist"})
 	check("T1.3", "无关人执行他人工单被拒", codeOf(r) != 1200, fmt.Sprintf("code=%v text=%s", r["code"], textOf(r)))
 
-	// 超级管理员拥有所有权限：不受「相关人」与权限组约束
+	// 超级管理员身份不替代数据源授权。
 	submit(devTok, marker+"管理员执行", fmt.Sprintf("UPDATE %s SET email = email WHERE %s = %d;", *tableName, *idColumn, *idValue), "manual", 0)
 	widAdm, _, _ := orderOf(marker + "管理员执行")
 	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": widAdm, "flag": *approveFlag})
@@ -548,14 +548,13 @@ func main() {
 
 	fmt.Println("\n=== 组 5 权限管理 ===")
 	applicant, _ := cred(1)
-	r = call(adminTok, "/api/v2/fetch/groups?user="+applicant, nil, "GET")
+	r = call(adminTok, "/api/v2/access", nil, "GET")
+	access, _ := r["payload"].(map[string]any)
+	check("T5.1", "读取系统管理员角色", codeOf(r) == 1200 && access["admin"] == true, fmt.Sprintf("code=%v", r["code"]))
+	r = call(adminTok, "/api/v2/manage/bindings?user="+applicant, nil, "GET")
 	pay, _ := r["payload"].(map[string]any)
-	groups, _ := pay["groups"].([]any)
-	own, _ := pay["own"].([]any)
-	check("T5.1", "读取用户权限组（own + 可选组）", len(groups) > 0 && own != nil,
-		fmt.Sprintf("groups=%d own=%d", len(groups), len(own)))
-	r = call(adminTok, "/api/v2/manage/user?tp=policy", map[string]any{"username": applicant, "group": own})
-	check("T5.2", "写用户权限组（原值回写）", codeOf(r) == 1200, fmt.Sprintf("code=%v", r["code"]))
+	memberRoles, _ := pay["roles"].([]any)
+	check("T5.2", "读取用户角色", codeOf(r) == 1200 && len(memberRoles) > 0 && memberRoles[0] == "tester", fmt.Sprintf("code=%v", r["code"]))
 
 	fmt.Println("\n=== 组 7 项目级工单（批量，多条 SQL） ===")
 	batchItem := func(sql string) map[string]any {

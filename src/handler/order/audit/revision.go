@@ -29,6 +29,13 @@ type sqlRevisionRequest struct {
 
 func canPrepareSQL(db *gorm.DB, order *model.CoreSqlOrder, user string) bool {
 	service := permission.NewPermissionService(db)
+	var src model.CoreDataSource
+	if db.Where("source_id = ?", order.SourceId).Take(&src).Error != nil {
+		return false
+	}
+	if model.ProtectedSource(&src) {
+		return false
+	} // legacy examples require a new, complete production submission
 	return service.CanApproveDBA(user) && service.Equal(&permission.Control{
 		User: user, Kind: order.Type, SourceId: order.SourceId,
 	})
@@ -41,14 +48,20 @@ func sqlRevisionAllowed(order *model.CoreSqlOrder) bool {
 
 // Revision history stays keyed by work_id after the order itself is archived.
 func canViewArchivedSQL(order *model.CoreSqlOrder, user string) bool {
-	if permission.IsSuperUser(user) || order.Username == user || isAuditor(strings.Split(order.Assigned, ","), user) {
+	if permission.IsSuperUser(user) || order.Username == user {
+		return true
+	}
+	if !permission.NewPermissionService(model.DB()).HasRole(user, permission.Approver) {
+		return false
+	}
+	if isAuditor(strings.Split(order.Assigned, ","), user) {
 		return true
 	}
 	var relevant []string
 	if order.Relevant != nil {
 		_ = order.Relevant.UnmarshalToJSON(&relevant)
 	}
-	return isAuditor(relevant, user) || order.NeedsDBAInput && canPrepareSQL(model.DB(), order, user)
+	return isAuditor(relevant, user)
 }
 
 func FetchSQLRevisions(c yee.Context) error {
@@ -125,18 +138,15 @@ func SaveSQLRevision(c yee.Context) error {
 	if err := CheckChange(c.Request().Context(), &revised, &source); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	required, err := dbengine.For(source.DBType).RequiresDBAApproval(req.SQL)
-	if err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
-	err = saveSQLRevision(model.DB(), &order, req, user, required)
+	err := saveSQLRevision(model.DB(), &order, req, user, &revised)
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("真实 SQL 已保存，原审批已失效，请重新完成审批后人工执行"))
 }
 
-func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRequest, user string, required bool) error {
+func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRequest, user string, revised *model.CoreSqlOrder) error {
+	summary, required := revised.ChangeSummary, revised.RequiresDBAApproval
 	return db.Transaction(func(tx *gorm.DB) error {
 		var order model.CoreSqlOrder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("work_id = ?", req.WorkId).First(&order).Error; err != nil {
@@ -161,22 +171,9 @@ func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRe
 		if err := tx.Where("source_id = ?", order.SourceId).First(&source).Error; err != nil {
 			return err
 		}
-		var template model.CoreWorkflowTpl
-		if err := tx.Where("id = ?", source.FlowID).First(&template).Error; err != nil {
+		steps, _, err := flow.ResolveSteps(tx, &source, order.Username)
+		if err != nil {
 			return err
-		}
-		var steps []flow.Tpl
-		if err := json.Unmarshal(template.Steps, &steps); err != nil || len(steps) < 2 {
-			return errors.New("数据源审批流程不完整，无法重新发起审批")
-		}
-		for _, step := range steps[1:] {
-			hasAuditor := false
-			for _, auditor := range step.Auditor {
-				hasAuditor = hasAuditor || strings.TrimSpace(auditor) != ""
-			}
-			if !hasAuditor {
-				return errors.New("数据源审批流程存在空审批人，请先调整流程后再保存")
-			}
 		}
 		independentAuditor := false
 		for _, auditor := range steps[len(steps)-1].Auditor {
@@ -201,6 +198,8 @@ func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRe
 		result := tx.Model(&model.CoreSqlOrder{}).
 			Where("work_id = ? AND status = ? AND sql_revision = ? AND `sql` = ?", order.WorkId, order.Status, req.BaseRevision, order.SQL).
 			Updates(map[string]interface{}{
+				"risk_level": revised.RiskLevel, "risk_snapshot": revised.RiskSnapshot, "review_rules": revised.ReviewRules, "test_exempt": false,
+				"change_engine": summary.ChangeEngine, "change_category": summary.ChangeCategory, "change_operation": summary.ChangeOperation,
 				"sql": req.SQL, "sql_ready": true, "sql_revision": version, "sql_prepared_by": user, "sql_approved_revision": 0,
 				"status": model.OrderStatusAuditing, "current_step": 1, "assigned": strings.Join(steps[1].Auditor, ","),
 				"relevant": relevant,
@@ -221,7 +220,7 @@ func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRe
 		}
 		now := time.Now().Format("2006-01-02 15:04:05")
 		if err := tx.Create(&model.CoreSqlRevision{
-			WorkId: order.WorkId, Version: version, SQL: req.SQL, Username: user, Reason: req.Reason, Time: now,
+			ChangeReview: revised.ChangeReview, WorkId: order.WorkId, Version: version, SQL: req.SQL, Username: user, Reason: req.Reason, Time: now,
 		}).Error; err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 # Yearning 容器部署
 
-应用部署使用 [`deploy/`](../deploy) 下的三组件清单。本目录提供构建镜像所需的 Dockerfile、主程序默认配置和前端 Nginx 配置。
+应用部署使用 [`deploy/`](../deploy) 下的三组件清单。本目录提供构建镜像所需的 Dockerfile、主程序默认配置和 [Echo 前端配置](../web/web.toml.template)。
 
 | 场景 | 指南与文件 |
 | --- | --- |

@@ -56,12 +56,18 @@ func (postgresqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, e
 	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
-// ValidateChange rejects type mismatches and credentials before persistence.
-func (postgresqlEngine) ValidateChange(_ *model.CoreDataSource, text string, orderType int) error {
-	if err := dba.ValidateSQLOrderType("postgres", text, orderType); err != nil {
-		return err
+func (e postgresqlEngine) classifyChange(_ *model.CoreDataSource, text string) (Change, error) {
+	var change Change
+	var err error
+	change.Type, change.ChangeOperation, err = dba.ClassifySQLChange(e.Kind(), text)
+	if err == nil {
+		err = dba.CheckPostgresSubmission(text)
 	}
-	return dba.CheckPostgresSubmission(text)
+	return change, err
+}
+
+func (e postgresqlEngine) ValidateChange(src *model.CoreDataSource, text string, orderType int) error {
+	return validateChangeType(e, src, text, orderType)
 }
 
 func (postgresqlEngine) RequiresDBAApproval(command string) (bool, error) {

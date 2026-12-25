@@ -6,7 +6,7 @@
 
 | 组件 | 集群内地址 | 探针与用途 |
 | --- | --- | --- |
-| [前端](../deploy/k8s/frontend.yaml) | `yearning-frontend:80` | `/` 提供页面；所有浏览器请求从这里进入。 |
+| [前端](../deploy/k8s/frontend.yaml) | `yearning-frontend:443` | `/` 提供页面；所有浏览器请求从这里进入。 |
 | [主程序](../deploy/k8s/yearning.yaml) | `yearning:8000` | `/livez` 检查存活，`/readyz` 只放行已就绪的主实例。 |
 | [引擎](../deploy/k8s/engine.yaml) | `yearning-engine:13307` | `/healthz` 检查引擎进程；引擎负责连接业务数据源。 |
 
@@ -65,7 +65,12 @@ vi .runtime/yearning/app.env
 - `SECRET_KEY`、`RPC_TOKEN`：首次安装分别使用 `openssl rand -hex 32` 生成并保存。迁入或升级时保留原主密钥。引擎从同一 Secret 单独读取 `RPC_TOKEN` 作为 `ENGINE_AUTH_TOKEN`。
 - 主程序清单指定 `RPC_ADDR=yearning-engine:13307`。需要在线 DDL 时，按[引擎说明](../engine/README.md)将 `ENGINE_OSC_DSN`、`ENGINE_OSC_KEY` 配置到独立 Secret `yearning-engine-options`。
 
-**可选：无域名的内网 SSO。** 如第 5 节使用 `192.168.2.100:30080`，将 `app.env` 中的 `SSO_ENABLE`、`SSO_ALLOW_HTTP` 设为 `true`，`SSO_REDIRECT_URI` 设为 `http://192.168.2.100:30080/sso/callback`。按[企业平台 SSO 指南](SSO_HTTP.md)填写其余 `SSO_*` 值，登记该回调和登出地址 `http://192.168.2.100:30080/sso/backchannel-logout`。替换为浏览器和平台均可访问的固定内网 IP。HTTP 仅用于平台允许的受控联调。标准 OIDC 见 [OIDC 指南](SSO_OIDC.md)。
+使用实际固定 IP、证书和端口，按 [OIDC 接入指南](SSO_OIDC.md) 配置回调。以下示例通过 NodePort 暴露 HTTPS。Web 只接收自己的证书和公开访问源，不挂载 API 密钥。
+
+```bash
+kubectl -n yearning create secret tls yearning-web-tls --cert=/secure/tls.crt --key=/secure/tls.key
+kubectl -n yearning create configmap yearning-web --from-literal=public-url=https://192.168.2.100:30443
+```
 
 确认当前命名空间中没有需要保留的同名 Secret，再导入应用配置：
 
@@ -105,11 +110,9 @@ kubectl -n yearning get pods,svc -o wide
 
 | 使用方式 | 操作 | 浏览器地址 |
 | --- | --- | --- |
-| 内网 IP，无域名 | 确认 `30080` 可用且网络允许访问，执行 `kubectl apply -f deploy/k8s/nodeport.yaml` | `http://<节点内网IP>:30080/` |
-| 仅本机临时查看 | 保持 `kubectl -n yearning port-forward svc/yearning-frontend 8080:80` 运行 | `http://127.0.0.1:8080/` |
-| 已有 HTTPS 入口 | 将 `/` 原路径转发到 `yearning-frontend:80`，支持 WebSocket 升级并关闭 SSE 缓冲 | 已配置的 HTTPS 地址 |
+| 内网 IP，无域名 | 确认 `30443` 可用且仅允许企业内网访问，执行 `kubectl apply -f deploy/k8s/nodeport.yaml` | `https://192.168.2.100:30443/` |
 
-[NodePort 清单](../deploy/k8s/nodeport.yaml)只暴露前端。临时端口转发不能作为平台登出通知地址。使用 HTTPS 时关闭 `SSO_ALLOW_HTTP`，同步更新平台白名单和 `SSO_REDIRECT_URI`。
+如使用内网负载均衡，选择四层 TLS 透传至 `yearning-frontend:443`。确保 `public-url`、OIDC 及证书匹配最终访问地址。
 
 ### 5.1 可选：单主多备自动接管
 
@@ -126,24 +129,24 @@ kubectl -n yearning get endpointslice -l kubernetes.io/service-name=yearning -o 
 
 ## 6. 核对与排障
 
-以 NodePort 为例，替换 `BASE` 为实际入口。在可信网络检查探针；若入口限制了探针访问，改用第 5 节的本机转发。
+以 NodePort 为例，替换 `BASE` 为实际入口。API 探针只能从集群内部访问。
 
 ```bash
-BASE=http://192.168.2.100:30080
-curl -fsS "$BASE/readyz"
-curl -fsS "$BASE/health"
+BASE=https://192.168.2.100:30443
+curl -fsS "$BASE/front/" >/dev/null
+kubectl -n yearning exec deployment/yearning -- wget -qO- http://127.0.0.1:8000/health
 curl -fsS "$BASE/sso/state"
 kubectl -n yearning logs -l app=yearning --prefix --tail=100
 kubectl -n yearning logs deployment/yearning-engine --tail=100
 ```
 
-首次登录使用 `admin` / `Yearning_admin`，立即修改密码。确认首页、静态资源和查询页可用，检查 `/health` 中 `engine.ok`，再用已授权数据源执行一次只读查询。启用 SSO 后检查登录回跳、主动退出和平台强制下线。
+启动前必须配置[统一 SSO 与首批管理员](SSO_HTTP.md)。确认首页、静态资源和查询页可用，检查 `/health` 中 `engine.ok`，再用已授权数据源执行一次只读查询。启用 SSO 后检查登录回跳、主动退出和平台强制下线。
 
 | 现象 | 检查方向 |
 | --- | --- |
 | `ImagePullBackOff` | 查看 `kubectl -n yearning describe pod <Pod名>`，核对镜像标签、架构和拉取凭据。 |
 | 主程序未就绪 | 查启动日志及旧主实例锁；核对 `yearning-secrets` 和平台网络。 |
-| 前端 502 | 检查 `yearning` Service 的就绪端点。若重建过该 Service，重启前端使 Nginx 重新解析地址。 |
+| 前端 502 | 检查 `yearning` Service 的就绪端点。确认 Web Pod 能解析并连接 `yearning:8000`。 |
 | 认证或查询失败 | 检查入口是否保留请求路径、Cookie、WebSocket 子协议头，主程序与引擎的共享令牌是否一致。 |
 
 ## 7. 修改配置、升级和回退

@@ -73,6 +73,22 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
 	other := model.GloOther.Load()
+	var principal model.CoreDataSource
+	if d.SourceId != "" || other.Query {
+		if d.SourceId == "" || !queryMetadataPermitted(c, d.SourceId) || model.DB().Where("source_id = ?", d.SourceId).First(&principal).Error != nil {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权查询该数据源"))
+		}
+		if model.TestChangeExempt(&principal) {
+			return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("测试数据源无需申请，请直接查询"))
+		}
+	}
+	// Test sources never require a session. Only administrators can start a non-test session.
+	if !permission.IsSuperUser(user.Username) {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅系统管理员可申请非测试查询"))
+	}
+	if !other.Export {
+		d.Export = 0
+	}
 	if !other.Query {
 		o := model.CoreQueryOrder{
 			Username:     user.Username,
@@ -81,7 +97,7 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 			Status:       2,
 			RealName:     user.RealName,
 			Text:         i18n.DefaultLang.Load(i18n.INFO_QUERY_AUDIT_DISABLED),
-			Assigned:     "admin",
+			Assigned:     user.Username,
 			ApprovalTime: time.Now().Format("2006-01-02 15:04"),
 		}
 		model.DB().Create(&o)
@@ -92,12 +108,20 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 
 	// 仅对待审核申请去重，已批准的查询权限不阻止再次申请。
 	if err := model.DB().Model(model.CoreQueryOrder{}).Where("username =? and status =?", user.Username, 1).First(&t).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-		var principal model.CoreDataSource
-		model.DB().Model(model.CoreDataSource{}).Where("source_id = ?", d.SourceId).First(&principal)
 		// 空负责人会导致工单无法在审批列表中显示。
 		assigned := principal.Principal
-		if assigned == "" {
-			assigned = "admin"
+		if assigned == user.Username || !permission.IsSuperUser(assigned) {
+			names, err := permission.NewPermissionService(model.DB()).Candidates(permission.SystemAdmin)
+			assigned = ""
+			for _, name := range names {
+				if name != user.Username {
+					assigned = name
+					break
+				}
+			}
+			if err != nil || assigned == "" {
+				return c.JSON(200, common.ERR_COMMON_TEXT_MESSAGE("没有可独立审批的有效系统管理员，请联系管理员"))
+			}
 		}
 		o := model.CoreQueryOrder{
 			Username: user.Username,
@@ -139,22 +163,17 @@ func FetchQueryDatabaseInfo(c yee.Context) (err error) {
 // 与 WS 执行同一套查询工单鉴权——这里能拿到命令建议，但真正执行仍要过 WS 的只读白名单。
 func FetchRedisKeyDetail(c yee.Context) (err error) {
 	user := new(factory.Token).JwtParse(c).Username
-	queryOrder, ok := permitQueryOrder(user)
-	if !ok {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("查询权限已失效或未申请，请重新申请查询"))
-	}
 	sourceId := c.QueryParam("source_id")
 	key := c.QueryParam("key")
 	if sourceId == "" || key == "" {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
-	if !queryMetadataPermitted(c, sourceId) || (model.GloOther.Load().Query && queryOrder.SourceId != sourceId) {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
-	}
 	var u model.CoreDataSource
-	model.DB().Where("source_id =?", sourceId).First(&u)
-	if u.SourceId == "" || !dbengine.For(u.DBType).Policy().KeyDetail {
+	if model.DB().Where("source_id =?", sourceId).First(&u).Error != nil || u.SourceId == "" || !dbengine.For(u.DBType).Policy().KeyDetail {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
+	}
+	if _, ok := permitSourceQueryOrder(user, &u); !ok {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("无权访问该 Redis 数据源"))
 	}
 	db, dbErr := rediscommand.ParseDB(c.QueryParam("schema"))
 	if dbErr != nil {
@@ -270,22 +289,16 @@ func SocketQueryResults(c yee.Context) (err error) {
 			if err := msgpack.Unmarshal(b, &msg.Ref); err != nil {
 				return
 			}
-			d, ok := permitSourceQueryOrder(user, args.SourceId)
-			if !ok {
-				if !send(queryResults{Status: true}) {
-					return
-				}
-				continue
-			}
-			if !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: vars.QUERY, SourceId: args.SourceId}) {
-				if !send(queryResults{Error: "无权查询该数据源"}) {
-					return
-				}
-				continue
-			}
 			var source model.CoreDataSource
 			if err := model.DB().Where("source_id =?", args.SourceId).First(&source).Error; err != nil {
 				if !send(queryResults{Error: "数据源不存在或已删除"}) {
+					return
+				}
+				continue
+			}
+			d, ok := permitSourceQueryOrder(user, &source)
+			if !ok {
+				if !send(queryResults{Status: true}) {
 					return
 				}
 				continue
@@ -365,28 +378,59 @@ func queryMetadataPermitted(c yee.Context, sourceID string) bool {
 
 // Every command on an open websocket must still belong to its current approval
 // and source grant; approvals can change while a connection stays open.
-func permitSourceQueryOrder(user, sourceID string) (model.CoreQueryOrder, bool) {
-	d, ok := permitQueryOrder(user)
-	if !ok || sourceID == "" || (model.GloOther.Load().Query && d.SourceId != sourceID) {
-		return d, false
+func permitSourceQueryOrder(user string, source *model.CoreDataSource) (model.CoreQueryOrder, bool) {
+	if source == nil || !permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: vars.QUERY, SourceId: source.SourceId}) {
+		return model.CoreQueryOrder{}, false
 	}
-	return d, permission.NewPermissionService(model.DB()).Equal(&permission.Control{User: user, Kind: vars.QUERY, SourceId: sourceID})
+	if model.TestChangeExempt(source) {
+		// A completed audit envelope is not an approved query session. It cannot
+		// authorize another source or replace the user's active production order.
+		return model.CoreQueryOrder{Status: 3, Username: user, AuditSourcePK: source.ID, SourceId: source.SourceId, Export: boolToUint(model.GloOther.Load().Export && permission.NewPermissionService(model.DB()).HasRole(user, permission.SystemAdmin)), Text: "测试数据源直接查询"}, true
+	}
+	d, ok := permitQueryOrder(user)
+	if d.Export == 1 && (!model.GloOther.Load().Export || !permission.IsSuperUser(user)) {
+		d.Export = 0
+	}
+	if !ok || model.GloOther.Load().Query && d.SourceId != source.SourceId {
+		return model.CoreQueryOrder{}, false
+	}
+	// An auto-approved session can switch sources. Audit the actual source per query.
+	d.AuditSourcePK = source.ID
+	return d, true
 }
 
 // saveQueryRecord 落一条查询审计记录。同步写：异步时进程异常退出会丢掉这条日志，
 // 而查询日志本身就是审计依据，单行插入的开销可以忽略。
 // audit 是查询侧规则审核的命中说明。
 func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost int, audit string) error {
-	result := model.DB().Create(&model.CoreQueryRecord{
-		WorkId: d.WorkId,
-		SQL:    sql,
-		ExTime: cost,
-		Time:   time.Now().Format("2006-01-02 15:04"),
-		Source: source,
-		Schema: schema,
-		Audit:  audit,
-	})
-	if result.Error != nil {
+	record := &model.CoreQueryRecord{
+		AuditSourcePK: d.AuditSourcePK,
+		SQL:           sql,
+		ExTime:        cost,
+		Time:          time.Now().Format("2006-01-02 15:04"),
+		Source:        source,
+		Schema:        schema,
+		Audit:         audit,
+	}
+	var err error
+	if d.Status == 3 && d.WorkId == "" && d.Username != "" && d.SourceId != "" {
+		// Keep ownership and query history together without generating a review task.
+		err = model.DB().Transaction(func(tx *gorm.DB) error {
+			d.Date = record.Time
+			if err := tx.Create(&d).Error; err != nil {
+				return err
+			}
+			record.WorkId = factory.OrderNo(d.ID, 0)
+			if err := tx.Model(&d).Update("work_id", record.WorkId).Error; err != nil {
+				return err
+			}
+			return tx.Create(record).Error
+		})
+	} else {
+		record.WorkId = d.WorkId
+		err = model.DB().Create(record).Error
+	}
+	if err != nil {
 		metrics.QueryAuditFailuresTotal.Inc()
 		slog.Error("query audit persistence failed", "event", "query_audit_persist_failed", "work_id", d.WorkId)
 		return errors.New("查询审计保存失败，结果未返回，请联系管理员")

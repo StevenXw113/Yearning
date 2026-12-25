@@ -1,0 +1,26 @@
+[Server]
+Listen = ":8443"
+# Docker/Kubernetes: set WEB_PUBLIC_URL to the exact browser origin (no trailing slash).
+PublicURL = ""
+StaticDir = "/app/dist"
+
+[HTTPS]
+CertFile = "/app/certs/tls.crt"
+KeyFile = "/app/certs/tls.key"
+
+[Backend]
+URL = "http://yearning:8000"
+ConnectTimeout = 10
+ResponseHeaderTimeout = 300
+IdleTimeout = 90
+
+[Static]
+EnableCache = true
+EnableGzip = true
+AssetMaxAge = 31536000
+
+[Security]
+MaxBodyMiB = 50
+
+[Log]
+AccessLog = true

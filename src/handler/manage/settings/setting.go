@@ -65,6 +65,7 @@ func SuperFetchSetting(c yee.Context) (err error) {
 	if s.Brand.ProductName == "" {
 		s.Brand.ProductName = model.DefaultProductName
 	}
+	s.Other.RiskPolicy = s.Other.RiskPolicy.Defaults()
 	maskSensitive(&s)
 
 	return c.JSON(http.StatusOK, common.SuccessPayload(s))
@@ -90,6 +91,10 @@ func SuperSaveSetting(c yee.Context) (err error) {
 	if u.Message.Key == "" {
 		u.Message.Key = model.GloMessage.Load().Key
 	}
+	u.Other.RiskPolicy = u.Other.RiskPolicy.Defaults()
+	if !u.Other.RiskPolicy.Valid() {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("风险策略无效：高风险阈值应小于极高风险阈值，特批起点应为中、高或极高"))
+	}
 	other, _ := json.Marshal(u.Other)
 	message, _ := json.Marshal(u.Message)
 	ai, _ := json.Marshal(u.AI)
@@ -98,7 +103,9 @@ func SuperSaveSetting(c yee.Context) (err error) {
 		model.DB().Model(model.CoreQueryOrder{}).Where("`status` in (?)", []int{1, 2}).Updates(&model.CoreQueryOrder{Status: 3})
 	}
 
-	model.DB().Model(model.CoreGlobalConfiguration{}).Where("1=1").Updates(&model.CoreGlobalConfiguration{Other: other, Message: message, AI: ai})
+	if err := model.DB().Model(model.CoreGlobalConfiguration{}).Where("1=1").Updates(&model.CoreGlobalConfiguration{Other: other, Message: message, AI: ai}).Error; err != nil {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	}
 	model.GloOther.Store(&u.Other)
 	model.GloMessage.Store(&u.Message)
 	model.GloAI.Store(&u.AI)
@@ -146,7 +153,7 @@ func SuperDelOrder(c yee.Context) (err error) {
 		}
 		rows := tx.Model(parent).Clauses(clause.Locking{Strength: "UPDATE"}).Where("`date` >= ? and `date` <= ?", u.Date[0], u.Date[1])
 		if !u.Tp {
-			rows = rows.Where("status IN ? AND queue_state NOT IN ?", model.OrderTerminalStatuses, []string{"queued", "claimed", "running", "cancelling", "unknown"})
+			rows = rows.Where(model.NoActiveBatch).Where("status IN ? AND queue_state NOT IN ?", model.OrderTerminalStatuses, []string{"queued", "claimed", "running", "cancelling", "unknown"})
 		}
 		var selected []struct {
 			ID     uint

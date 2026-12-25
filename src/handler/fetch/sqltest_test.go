@@ -1,6 +1,7 @@
 package fetch_test
 
 import (
+	"Yearning-go/internal/handlertest"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -18,7 +19,7 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
-	"Yearning-go/src/lib/permission"
+
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
 	"engine/api"
@@ -27,6 +28,7 @@ import (
 	yeelogger "github.com/cookieY/yee/logger"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -108,7 +110,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 		model.C.General, model.DefaultLogger = oldGeneral, oldLogger
 		model.UseDB(oldDB)
 		model.GloRole.Store(oldRule)
-		permission.InvalidateAll()
+
 	})
 	model.C.General.RpcAddr = checkEngineServer.URL
 	model.C.General.RpcToken = "offline-check-token"
@@ -122,6 +124,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 	var stored model.CoreDataSource
 	var readErr error
 	var sourceReads int
+	var who string
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: checkNoSQL{t}, SkipInitializeWithVersion: true}), &gorm.Config{
 		DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -130,9 +133,27 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 	}
 	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
+		case *model.CoreMember:
+			who = tx.Statement.Clauses["WHERE"].Expression.(clause.Where).Exprs[0].(clause.Expr).Vars[0].(string)
+			*dest = model.CoreMember{ID: 1, Username: who, RoleVersion: 1}
+			tx.RowsAffected = 1
+		case *[]model.CoreDataSource:
+			*dest = []model.CoreDataSource{{ID: 1, SourceId: "mysql-source", EnvironmentTag: "test"}, {ID: 2, SourceId: "mongo-source", EnvironmentTag: "test"}, {ID: 3, SourceId: "redis-source", EnvironmentTag: "test"}}
+			if stored.SourceId == "mysql-source" && stored.EnvironmentTag != "" {
+				(*dest)[0].EnvironmentTag = stored.EnvironmentTag
+				(*dest)[0].IsQuery = stored.IsQuery
+			}
+			tx.RowsAffected = 1
 		case *[]string:
 			*dest = []string{"mongo-source", "redis-source", "mysql-source"}
 			tx.RowsAffected = 3
+		case *[]model.CoreMemberRole:
+			if who == "admin" {
+				*dest = []model.CoreMemberRole{{Role: "system_admin"}}
+			} else if who == "submitter" || who == "proddev" {
+				*dest = []model.CoreMemberRole{{Role: "developer"}}
+			}
+			tx.RowsAffected = int64(len(*dest))
 		case *model.CoreDataSource:
 			sourceReads++
 			*dest = stored
@@ -151,13 +172,13 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 		t.Fatal(err)
 	}
 	model.UseDB(db)
-	permission.InvalidateAll()
+
 	token, err := factory.JwtAuth(factory.Token{Username: "admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	app := yee.New()
-	router.AddRouter(app)
+	router.MountBusinessAPI(app, handlertest.Claims)
 
 	for _, tc := range []struct {
 		name, sourceID, schema, command string
@@ -264,4 +285,118 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 			}
 		})
 	}
+
+	t.Run("auto detection checks the resolved permission before engine review", func(t *testing.T) {
+		readErr = nil
+		stored = model.CoreDataSource{EnvironmentTag: "test", SourceId: "mysql-source", IP: "mysql.invalid", Port: 3306, Username: "mysql-user", Password: enc.Encrypt(model.C.General.SecretKey, "offline-password")}
+		dmlToken, err := factory.JwtAuth(factory.Token{Username: "submitter"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		readToken, err := factory.JwtAuth(factory.Token{Username: "read_only"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			sql              string
+			example, allowed bool
+		}{
+			{"UPDATE t SET x=1 WHERE id=1", false, true},
+			{"UPDATE t SET x=1 WHERE id=1", true, false},
+			{"ALTER TABLE t ADD x INT", false, false},
+			{"ALTER TABLE t ADD x INT", true, false},
+			{"UPDATE t SET x=1;DROP TABLE t", false, false},
+		} {
+			before := engineCalls.Load()
+			body, _ := json.Marshal(map[string]any{"source_id": stored.SourceId, "sql": tc.sql, "data_base": "inventory", "auto_detect": true, "needs_dba_input": tc.example, "kind": 1})
+			req := httptest.NewRequest(http.MethodPut, "/api/v2/fetch/test", strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			auth := dmlToken
+			stored.IsQuery = 0
+			if strings.HasPrefix(tc.sql, "ALTER") {
+				stored.IsQuery = 1
+				auth = readToken
+			}
+			req.Header.Set("Authorization", "Bearer "+auth)
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+			var response struct {
+				Code    int
+				Payload struct {
+					Change struct {
+						Type      int
+						Operation string `json:"change_operation"`
+						model.ChangeReview
+					}
+					Records []engine.Record
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || (response.Code == 1200) != tc.allowed {
+				t.Fatalf("%s: %v %s", tc.sql, err, rec.Body.String())
+			}
+			if tc.allowed && (response.Payload.Change.Type != 1 || response.Payload.Change.Operation != "UPDATE") {
+				t.Fatalf("missing classification: %s", rec.Body.String())
+			}
+			if tc.allowed && !tc.example {
+				change := response.Payload.Change
+				if !change.TestExempt || change.RiskLevel != 2 || !strings.Contains(string(change.RiskSnapshot), `"impact":"7"`) || strings.Contains(rec.Body.String(), `"review_rules"`) {
+					t.Fatal(rec.Body.String())
+				}
+				if len(response.Payload.Records) != 1 || engineCalls.Load() != before+1 {
+					t.Fatal("missing full engine review")
+				}
+				<-requests
+			} else if engineCalls.Load() != before || len(response.Payload.Records) != 0 {
+				t.Fatal("unauthorized or example SQL dispatched")
+			}
+		}
+	})
+
+	t.Run("split preview is ordered and never a review", func(t *testing.T) {
+		readErr = nil
+		devToken, err := factory.JwtAuth(factory.Token{Username: "proddev"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opsToken, err := factory.JwtAuth(factory.Token{Username: "ops"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			env, auth string
+			allowed   bool
+		}{{"staging", token, true}, {"test", token, false}, {"production", token, true}, {"staging", opsToken, false}, {"production", opsToken, false}, {"production", devToken, true}} {
+			env := tc.env
+			stored = model.CoreDataSource{SourceId: "mysql-source", EnvironmentTag: env}
+			before := engineCalls.Load()
+			req := httptest.NewRequest(http.MethodPut, "/api/v2/fetch/test", strings.NewReader(`{"source_id":"mysql-source","data_base":"inventory","auto_detect":true,"sql":"ALTER TABLE t ADD x INT;UPDATE t SET v='a;b' WHERE id=1; CREATE INDEX ix ON t(x);"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+tc.auth)
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+			var got struct {
+				Code    int
+				Payload struct {
+					Change *struct{}
+					Split  []struct {
+						SQL  string
+						Type int
+					}
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || engineCalls.Load() != before || got.Payload.Change != nil {
+				t.Fatalf("unexpected review: %s", rec.Body.String())
+			}
+			parts := got.Payload.Split
+			if !tc.allowed {
+				if got.Code == 1200 || len(parts) != 0 {
+					t.Fatalf("unauthorized project accepted for %s", env)
+				}
+				continue
+			}
+			if got.Code != 1200 || len(parts) != 3 || parts[0].Type != 0 || parts[1].Type != 1 || parts[2].Type != 0 || parts[1].SQL != "UPDATE t SET v='a;b' WHERE id=1" {
+				t.Fatal(rec.Body.String())
+			}
+		}
+	})
 }

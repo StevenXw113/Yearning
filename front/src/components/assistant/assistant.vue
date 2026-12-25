@@ -1,35 +1,26 @@
 <template>
   <section
     class="database-assistant"
-    :class="{ compact }"
+    @keydown.esc="closeHistory"
     aria-label="数据库 AI 助手"
   >
     <header class="assistant-toolbar">
       <div class="assistant-heading"
-        ><svg
-          class="heading-sparkle"
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linejoin="round"
-          /></svg
-        ><strong>数据库 AI 助手</strong
-        ><span class="safety-badge">仅生成与分析 · 不执行 SQL</span></div
+        ><RobotOutlined aria-hidden="true" /><strong
+          >数据库 AI 助手</strong
+        ></div
       >
       <div class="header-actions">
-        <a-button
-          size="small"
-          :disabled="streaming || busy || creatingSession"
+        <button
+          type="button"
+          class="new-chat"
+          aria-label="新建对话"
+          title="新建对话"
+          :disabled="streaming || busy || !!editing || !activeAssistantSession"
           @click="newSession"
-          ><PlusOutlined />新建对话</a-button
+          ><PlusOutlined /><span>新建对话</span></button
         >
         <button
-          v-if="compact"
           type="button"
           class="icon-action"
           :aria-label="expanded ? '还原助手窗口' : '放大助手窗口'"
@@ -39,10 +30,10 @@
           ><CompressOutlined v-if="expanded" /><ExpandOutlined v-else
         /></button>
         <button
-          v-if="compact"
           type="button"
           class="icon-action"
           aria-label="关闭助手"
+          title="关闭助手"
           @click="$emit('close')"
           ><CloseOutlined
         /></button>
@@ -66,29 +57,30 @@
       <a-button
         type="text"
         size="small"
+        aria-label="历史对话"
+        title="历史对话"
         class="history-toggle"
         :class="{ selected: historyOpen }"
-        :disabled="streaming || busy"
+        :disabled="streaming || busy || !!editing"
         :aria-expanded="historyOpen"
         @click="historyOpen = !historyOpen"
-        ><HistoryOutlined />历史</a-button
+        ><HistoryOutlined /><span class="history-text">历史</span></a-button
       >
     </div>
     <div v-if="historyOpen" class="session-panel">
       <a-select
-        v-model:value="activeAssistantSession"
+        :value="activeAssistantSession || undefined"
+        show-search
+        option-filter-prop="label"
+        :options="sessionOptions"
         :disabled="streaming || busy"
-        placeholder="选择历史会话"
+        placeholder="按标题或日期查找对话"
         aria-label="历史会话"
-        @change="historyOpen = false"
-        ><a-select-option
-          v-for="session in sessions"
-          :key="session.id"
-          :value="session.id"
-          >{{ session.title || '新会话' }} ·
-          {{ session.rounds }}/100</a-select-option
-        ></a-select
-      >
+        :not-found-content="
+          sessions.length ? '未找到匹配的对话' : '还没有历史对话'
+        "
+        @select="selectSession"
+      />
       <div class="session-actions"
         ><a-button
           size="small"
@@ -121,8 +113,12 @@
         class="source-picker"
         show-search
         option-filter-prop="label"
-        :disabled="streaming"
+        :disabled="streaming || loadingSources"
         :options="sourceOptions"
+        :loading="loadingSources"
+        :not-found-content="
+          loadingSources ? '正在读取数据源…' : '未找到可用数据源'
+        "
         placeholder="选择授权数据源"
         aria-label="目标数据源"
         @change="
@@ -136,9 +132,10 @@
         :value="database || undefined"
         class="database-picker"
         show-search
-        :disabled="streaming || !sourceId"
+        :disabled="streaming || loadingSources || !sourceId"
         :options="databases.map((value) => ({ value }))"
-        placeholder="输入库名或 Schema"
+        placeholder="选择数据库或 Schema"
+        :loading="loadingMetadata"
         aria-label="目标数据库或 Schema"
         @change="
           (value: string) => {
@@ -152,7 +149,7 @@
         type="button"
         class="context-toggle"
         :aria-expanded="contextOpen"
-        @click="contextOpen = !contextOpen"
+        @click="toggleContext"
         ><DatabaseOutlined /><span>{{
           table || '选择目标' + targetLabel + '与参数'
         }}</span
@@ -161,6 +158,23 @@
         }}</span></button
       >
     </div>
+    <a-alert
+      v-if="optimizationWarning"
+      type="warning"
+      role="alert"
+      class="optimization-warning"
+      show-icon
+      :message="optimizationWarning"
+    >
+      <template #action
+        ><a-button
+          size="small"
+          :loading="loadingSources || loadingMetadata"
+          @click="reloadAccess"
+          >刷新授权</a-button
+        ></template
+      >
+    </a-alert>
     <div
       ref="history"
       class="assistant-history"
@@ -180,13 +194,18 @@
               aria-label="目标 Redis 键"
               @blur="tableChanged" /><a-select
               v-else
-              v-model:value="table"
+              :value="table || undefined"
               show-search
               :disabled="streaming || !database"
               :options="tables.map((value) => ({ value }))"
               :placeholder="'选择目标' + targetLabel"
               :aria-label="'目标' + targetLabel"
-              @change="tableChanged"
+              @change="
+                (value: string) => {
+                  table = value;
+                  tableChanged();
+                }
+              "
           /></label>
         </div>
         <p v-if="selectedSource" class="inline-hint">{{ engineHint }}</p>
@@ -201,6 +220,7 @@
           <a-select
             v-if="!isRedis && (operation === 'select' || operation === 'ddl')"
             v-model:value="selectedColumns"
+            :max-tag-count="2"
             mode="multiple"
             :disabled="streaming || !fields.length"
             :options="
@@ -302,39 +322,44 @@
         </div>
       </div>
       <div
-        v-if="!messages.length && !drafts.length && !busy && !streaming"
+        v-if="
+          !messages.length &&
+          !drafts.length &&
+          !busy &&
+          !streaming &&
+          !contextOpen &&
+          !optimizationWarning
+        "
         class="assistant-empty"
       >
-        <div class="empty-sparkles" aria-hidden="true"
-          ><svg viewBox="0 0 48 48" fill="none">
-            <path
-              d="m25 8 4.3 11.7L41 24l-11.7 4.3L25 40l-4.3-11.7L9 24l11.7-4.3L25 8Z"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linejoin="round"
-            />
-            <path
-              d="m9 5 1.5 4.5L15 11l-4.5 1.5L9 17l-1.5-4.5L3 11l4.5-1.5L9 5ZM40 34l1.3 3.7L45 39l-3.7 1.3L40 44l-1.3-3.7L35 39l3.7-1.3L40 34Z"
-              fill="currentColor"
-            /></svg
-        ></div>
-        <h2>数据库 AI 助手</h2>
-        <p
-          >支持平台使用咨询、自然语言生成 SQL 与 SQL 分析优化。所有 SQL
-          均经服务端脱敏与结构化校验还原，助手绝不直接执行 SQL
-          或读取业务表数据。</p
-        >
-        <div class="empty-shortcuts"
-          ><button
-            v-for="item in taskItems"
-            :key="item.value"
+        <template v-if="task === 'platform_help'">
+          <h2>想了解什么？</h2>
+          <button
+            v-for="question in questions"
+            :key="question"
             type="button"
-            @click="chooseTask(item.value, true)"
-            ><component :is="item.icon" />{{
-              taskLabel(item.value, item.label)
-            }}</button
-          ></div
-        >
+            class="suggestion"
+            :disabled="input.length + question.length + 1 > 16000"
+            @click="useQuestion(question)"
+          >
+            {{ question }}<ArrowUpOutlined aria-hidden="true" />
+          </button>
+        </template>
+        <div v-else class="sql-state" role="status">
+          <a-spin v-if="loadingSources || loadingMetadata" />
+          <DatabaseOutlined v-else aria-hidden="true" />
+          <span>{{ sqlHint }}</span>
+          <a-button
+            v-if="!loadingSources && !hasSources"
+            @click="refreshSources"
+            >重新加载</a-button
+          >
+          <a-button
+            v-else-if="database && task === 'sql_generate'"
+            @click="toggleContext"
+            >配置{{ targetLabel }}与参数</a-button
+          >
+        </div>
       </div>
       <article
         v-for="message in messages"
@@ -364,20 +389,16 @@
           :message="warning"
           class="result-note"
         />
-        <div v-if="message.result?.citations?.length" class="citations"
-          ><template
+        <div v-if="message.result?.citations?.length" class="citations">
+          <RouterLink
             v-for="citation in message.result.citations"
             :key="citation.path + citation.title"
-            ><RouterLink
-              v-if="isInternalPath(citation.path)"
-              :to="citation.path"
-              >{{ citation.title
-              }}<small v-if="citation.version">
-                · {{ citation.version }}</small
-              ></RouterLink
-            ></template
-          ></div
-        >
+            :to="citation.path"
+          >
+            {{ citation.title
+            }}<small v-if="citation.version"> · {{ citation.version }}</small>
+          </RouterLink>
+        </div>
       </article>
       <article
         v-for="draft in drafts"
@@ -393,7 +414,7 @@
         >
         <p class="draft-target"
           >{{ sourceName(draft.source_id) }} / {{ draft.data_base }} /
-          {{ draft.table }} · 审批流程 #{{ draft.flow_id }}</p
+          {{ draft.table }} · {{ draft.flow_id ? `审批流程 #${draft.flow_id}` : '测试源 · 无需审批' }}</p
         >
         <a-textarea
           v-if="editing === draft.id"
@@ -462,7 +483,7 @@
           :aria-expanded="explainOpen"
           :aria-controls="promptId + '-explain'"
           @click="explainOpen = !explainOpen"
-          >{{ explainOpen ? '−' : '+' }} 附上执行计划文本（可选）<span
+          >{{ explainOpen ? '−' : '+' }} 执行计划（可选）<span
             v-if="explain.trim()"
           >
             · 已附上</span
@@ -484,28 +505,34 @@
           :id="promptId"
           v-model:value="input"
           :disabled="streaming"
-          :auto-size="{ minRows: 3, maxRows: 6 }"
+          :auto-size="{ minRows: 2, maxRows: 5 }"
           :placeholder="inputPlaceholder"
           :maxlength="16000"
+          title="Enter 发送，Shift + Enter 换行"
           @keydown="onEnter"
         />
-        <div class="composer-actions"
-          ><span>{{
-            copyNotice || 'Enter 发送 · Shift+Enter 换行 · /clear 清空上下文'
-          }}</span
-          ><a-space :size="6"
-            ><a-button v-if="streaming" size="small" danger @click="stop"
-              >停止</a-button
-            ><a-button
-              type="primary"
-              size="small"
-              html-type="submit"
-              :loading="streaming"
-              :disabled="busy || !canSend"
-              ><SendOutlined />发送</a-button
-            ></a-space
-          ></div
-        >
+        <div class="composer-actions">
+          <span role="status">{{
+            copyNotice ||
+            (editing
+              ? '请先保存或取消草稿编辑'
+              : task !== 'platform_help' &&
+                  !streaming &&
+                  !optimizationWarning &&
+                  !canSend &&
+                  (messages.length || contextOpen)
+                ? sqlHint
+                : '仅生成与分析，不执行 SQL')
+          }}</span>
+          <a-button v-if="streaming" danger @click="stop">停止</a-button>
+          <a-button
+            v-else
+            type="primary"
+            html-type="submit"
+            :disabled="busy || !canSend"
+            ><template #icon><SendOutlined /></template>发送</a-button
+          >
+        </div>
       </form>
     </div>
     <a-modal
@@ -513,13 +540,13 @@
       title="确认提交变更工单"
       :confirm-loading="submitting"
       :mask-closable="false"
-      ok-text="确认提交"
+      :ok-text="submitTarget?.flow_id === 0 ? '提交并执行' : '确认提交'"
       @ok="confirmSubmit"
     >
       <template v-if="submitTarget"
         ><a-alert
           type="info"
-          message="提交后进入现有人工审批与人工执行流程。助手不会执行 SQL。"
+          :message="submitTarget.flow_id === 0 ? '测试数据源无需审批，自动检测通过后直接排队执行。' : '提交后进入审批流程。生产变更审批通过后，由系统管理员在工单上选择立即执行或定时执行。'"
           show-icon /><a-descriptions
           size="small"
           :column="1"
@@ -531,7 +558,7 @@
             submitTarget.data_base
           }}</a-descriptions-item
           ><a-descriptions-item label="流程"
-            >#{{ submitTarget.flow_id }}</a-descriptions-item
+            >{{ submitTarget.flow_id ? `#${submitTarget.flow_id}` : '无需审批' }}</a-descriptions-item
           ><a-descriptions-item label="草稿版本"
             >v{{ submitTarget.revision }}</a-descriptions-item
           ></a-descriptions
@@ -540,7 +567,7 @@
             v-model:value="orderTitle"
             :maxlength="200"
             placeholder="说明业务目的与变更范围" /></label
-        ><a-checkbox v-model:checked="needsDBAInput"
+        ><a-checkbox v-if="submitTarget.flow_id !== 0" v-model:checked="needsDBAInput"
           >此 SQL 是示例，需 DBA 补充真实 SQL 并重新审批</a-checkbox
         ><pre class="draft-sql submit-sql">{{ submitTarget.sql }}</pre
         ><a-alert
@@ -563,8 +590,12 @@
     useId,
     watch,
   } from 'vue';
-  import { RouterLink } from 'vue-router';
+  import { RouterLink, useRouter } from 'vue-router';
+  import dayjs from 'dayjs';
+  import { optimizationIssue } from './optimizationCheck';
   import {
+    RobotOutlined,
+    ArrowUpOutlined,
     PlusOutlined,
     ExpandOutlined,
     CompressOutlined,
@@ -595,24 +626,13 @@
     type Operation,
     type AssistantSource,
     type Field,
+    type Metadata,
     type Session,
     type AssistantMessage,
     type Draft,
   } from '@/apis/assistant';
-  const props = withDefaults(
-    defineProps<{
-      compact?: boolean;
-      expanded?: boolean;
-      context?: {
-        source?: string;
-        source_id?: string;
-        dataBase?: string;
-        tables?: string[];
-        sql?: string;
-      };
-    }>(),
-    { compact: false, expanded: false },
-  );
+  defineProps<{ expanded: boolean }>();
+  const router = useRouter();
   defineEmits<{ close: []; resize: [] }>();
   const historyOpen = ref(false),
     contextOpen = ref(false),
@@ -639,11 +659,38 @@
     if (!isNativeCommand.value || value === 'platform_help') return label;
     return value === 'sql_generate' ? '生成命令' : '分析命令';
   }
-  function chooseTask(value: AssistantTask, configure = false) {
-    task.value = value;
-    contextOpen.value = configure && value !== 'platform_help';
+  const questions = [
+    '如何申请查询权限？',
+    '如何提交项目工单？',
+    '工单执行失败后怎么处理？',
+  ];
+  function focusPrompt() {
     nextTick(() => document.getElementById(promptId)?.focus());
   }
+  function useQuestion(question: string) {
+    input.value = input.value
+      ? input.value.trimEnd() + '\n' + question
+      : question;
+    focusPrompt();
+  }
+  function chooseTask(value: AssistantTask) {
+    task.value = value;
+    historyOpen.value = false;
+    contextOpen.value =
+      value === 'sql_generate' && !!database.value && !table.value;
+    if (!contextOpen.value && (value === 'platform_help' || database.value))
+      focusPrompt();
+  }
+  function toggleContext() {
+    contextOpen.value = !contextOpen.value;
+  }
+  watch(
+    contextOpen,
+    (visible) => {
+      if (visible && history.value) history.value.scrollTop = 0;
+    },
+    { flush: 'post' },
+  );
   const promptId = `assistant-prompt-${useId()}`;
   const sessions = ref<Session[]>([]),
     messages = ref<AssistantMessage[]>([]),
@@ -657,8 +704,19 @@
   const sourceId = ref(''),
     database = ref(''),
     table = ref(''),
-    input = ref(''),
     explain = ref('');
+  const emptyPrompts = () => ({
+    platform_help: '',
+    sql_generate: '',
+    sql_optimize: '',
+  });
+  const prompts = ref(emptyPrompts());
+  const input = computed({
+    get: () => prompts.value[task.value],
+    set: (text: string) => {
+      prompts.value[task.value] = text;
+    },
+  });
   const nativeCommand = ref('');
   const selectedColumns = ref<string[]>([]),
     values = ref<Record<string, string>>({}),
@@ -672,7 +730,8 @@
     { value: 'null', label: 'NULL' },
   ];
   const busy = ref(false),
-    creatingSession = ref(false),
+    loadingSources = ref(false),
+    loadingMetadata = ref(false),
     streaming = ref(false),
     phase = ref('正在准备…'),
     error = ref('');
@@ -693,6 +752,19 @@
     preserveSessionBindings = false;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   const submitKeys = new Map<string, string>();
+  const sessionOptions = computed(() =>
+    sessions.value.map((session) => ({
+      value: session.id,
+      label: [
+        session.title || '新会话',
+        session.updated_at &&
+          dayjs(session.updated_at).format('YYYY-MM-DD HH:mm'),
+        session.rounds + '/100',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    })),
+  );
   const selectedSource = computed(() =>
     sources.value.find((source) => source.source_id === sourceId.value),
   );
@@ -773,11 +845,63 @@
       ...(source?.can_ddl ? [{ value: 'ddl', label: '结构变更 DDL' }] : []),
     ];
   });
+  const hasSources = computed(() =>
+    sources.value.some((item) => item.supported),
+  );
+  const catalogReady = ref(false);
+  const accessDenied = ref(false);
+  watch([task, sourceId, database, input], () => {
+    accessDenied.value = false;
+  });
+  const optimizationWarning = computed(() => {
+    if (
+      task.value !== 'sql_optimize' ||
+      !selectedSource.value ||
+      !database.value ||
+      loadingMetadata.value ||
+      loadingSources.value ||
+      input.value.trim() === '/clear'
+    )
+      return '';
+    const issue = optimizationIssue(
+      input.value,
+      selectedSource.value,
+      database.value,
+      catalogReady.value ? tables.value : undefined,
+    );
+    if (issue) return issue;
+    return accessDenied.value
+      ? '当前目标或操作未获授权。请刷新授权并核对所选库和表，仍无法访问时请联系管理员。'
+      : '';
+  });
+  const sqlHint = computed(() => {
+    if (loadingSources.value) return '正在读取数据源…';
+    if (!hasSources.value) return '暂无可用的授权数据源';
+    if (!sourceId.value) return '请选择数据源';
+    if (loadingMetadata.value) return '正在读取数据库结构…';
+    if (!database.value) return '请选择数据库或 Schema';
+    if (task.value === 'sql_optimize' && input.value.trim())
+      return '已选择「' + database.value + '」，发送后进行静态分析';
+    if (task.value === 'sql_optimize')
+      return isNativeCommand.value
+        ? '粘贴需要分析的命令'
+        : '粘贴需要优化的 SQL';
+    if (!table.value && !nativeCommand.value.trim())
+      return '请选择目标' + targetLabel.value;
+    return '请描述生成需求';
+  });
   const canSend = computed(() => {
-    if (streaming.value) return false;
+    if (streaming.value || editing.value) return false;
     if (input.value.trim() === '/clear') return true;
     if (task.value === 'platform_help') return !!input.value.trim();
-    if (!sourceId.value || !database.value || !selectedSource.value?.supported)
+    if (
+      loadingMetadata.value ||
+      loadingSources.value ||
+      !!optimizationWarning.value ||
+      !sourceId.value ||
+      !database.value ||
+      !selectedSource.value?.supported
+    )
       return false;
     return task.value === 'sql_optimize'
       ? !!input.value.trim()
@@ -785,11 +909,14 @@
           (isNativeCommand.value && !!nativeCommand.value.trim())) &&
           (!!input.value.trim() || !!nativeCommand.value.trim());
   });
+  const isAccessError = (err: unknown) =>
+    err instanceof Error && 'code' in err && err.code === 6002;
   const messageOf = (err: unknown) =>
     err instanceof Error ? err.message : '请求失败，请重试';
   const sourceName = (id: string) =>
     sources.value.find((source) => source.source_id === id)?.source || id;
-  const isInternalPath = (path: string) => /^\/(?!\/)[^:\\]*$/.test(path);
+  // 历史回答可能引用已下线的页面，仅展示当前路由中仍存在的链接。
+  const citationPaths = new Set(router.getRoutes().map((route) => route.path));
   const orderPath = (id: string) =>
     `/server/order/common/detail/${encodeURIComponent(id)}`;
   const isRequired = (field: Field) =>
@@ -828,7 +955,13 @@
         ),
       );
       if (!mounted || version !== detailVersion) return;
-      messages.value = detail.messages || [];
+      messages.value = (detail.messages || []).map((message) => {
+        if (!message.result?.citations) return message;
+        const citations = message.result.citations.filter((item) =>
+          citationPaths.has(item.path),
+        );
+        return { ...message, result: { ...message.result, citations } };
+      });
       const last = messages.value[messages.value.length - 1]?.result;
       if (
         last?.operation &&
@@ -860,25 +993,27 @@
     }
   }
   watch(activeAssistantSession, (id) => {
-    if (preserveSessionBindings) preserveSessionBindings = false;
-    else resetTurnForm();
+    if (preserveSessionBindings) {
+      preserveSessionBindings = false;
+      return;
+    }
+    resetTurnForm();
     void loadSession(id);
   });
-  async function newSession() {
-    if (busy.value || streaming.value || creatingSession.value) return;
-    creatingSession.value = true;
-    error.value = '';
-    try {
-      const session = await createSession();
-      await refreshSessions();
-      activeAssistantSession.value = session.id;
+  function closeHistory(event: KeyboardEvent) {
+    if (!historyOpen.value) return;
+    if (!(event.target as Element)?.closest('.ant-select-open'))
       historyOpen.value = false;
-      contextOpen.value = false;
-    } catch (err) {
-      error.value = messageOf(err);
-    } finally {
-      creatingSession.value = false;
-    }
+    event.stopPropagation();
+  }
+  function selectSession(id: string) {
+    historyOpen.value = false;
+    activeAssistantSession.value = id;
+  }
+  function newSession() {
+    // 第一条消息发送时才占用会话名额。
+    selectSession('');
+    focusPrompt();
   }
   async function clearContext() {
     busy.value = true;
@@ -907,7 +1042,7 @@
   }
   function resetTurnForm() {
     nativeCommand.value = '';
-    input.value = '';
+    prompts.value = emptyPrompts();
     explain.value = '';
     explainOpen.value = false;
     selectedColumns.value = [];
@@ -931,47 +1066,60 @@
     valueModes.value = {};
     filterModes.value = {};
   }
-  async function sourceChanged() {
+  async function loadMetadata(
+    target: string,
+    apply: (result: Metadata) => void,
+    object = table.value,
+  ) {
     const version = ++metadataVersion;
-    database.value = '';
-    table.value = '';
-    databases.value = [];
-    tables.value = [];
-    resetFields();
-    operation.value = (operations.value[0]?.value || 'select') as Operation;
-    if (!sourceId.value) return;
-    try {
-      const result = await getAssistantMetadata(sourceId.value);
-      if (version === metadataVersion) databases.value = result.databases || [];
-    } catch (err) {
-      if (version === metadataVersion) error.value = messageOf(err);
-    }
-  }
-  async function databaseChanged() {
-    const version = ++metadataVersion;
-    table.value = '';
-    tables.value = [];
-    resetFields();
-    contextOpen.value = task.value === 'sql_generate' && !!database.value;
-    if (!database.value) return;
-    try {
-      const result = await getAssistantMetadata(sourceId.value, database.value);
-      if (version === metadataVersion) tables.value = result.tables || [];
-    } catch (err) {
-      if (version === metadataVersion) error.value = messageOf(err);
-    }
-  }
-  async function tableChanged() {
-    const version = ++metadataVersion;
-    resetFields();
-    if (!table.value) return;
+    loadingMetadata.value = !!target;
+    error.value = '';
+    if (!target) return;
     try {
       const result = await getAssistantMetadata(
         sourceId.value,
         database.value,
-        table.value,
+        object,
       );
+      if (version === metadataVersion) apply(result);
+    } catch (err) {
       if (version !== metadataVersion) return;
+      if (isAccessError(err) && database.value && task.value === 'sql_optimize')
+        accessDenied.value = true;
+      else error.value = messageOf(err);
+    } finally {
+      if (version === metadataVersion) loadingMetadata.value = false;
+    }
+  }
+  function sourceChanged() {
+    contextOpen.value = false;
+    database.value = '';
+    table.value = '';
+    databases.value = [];
+    catalogReady.value = false;
+    tables.value = [];
+    resetFields();
+    operation.value = (operations.value[0]?.value || 'select') as Operation;
+    return loadMetadata(sourceId.value, (result) => {
+      databases.value = result.databases || [];
+    });
+  }
+  function databaseChanged() {
+    catalogReady.value = false;
+    table.value = '';
+    tables.value = [];
+    resetFields();
+    contextOpen.value = task.value === 'sql_generate' && !!database.value;
+    return loadMetadata(database.value, applyCatalog);
+  }
+  function applyCatalog(result: Metadata) {
+    if (result.databases) databases.value = result.databases;
+    tables.value = result.tables || [];
+    catalogReady.value = true;
+  }
+  function tableChanged() {
+    resetFields();
+    return loadMetadata(table.value, (result) => {
       fields.value = isRedis.value
         ? [
             {
@@ -988,9 +1136,7 @@
         valueModes.value[field.field] = 'omit';
         filterModes.value[field.field] = 'omit';
       }
-    } catch (err) {
-      if (version === metadataVersion) error.value = messageOf(err);
-    }
+    });
   }
   const packValues = (
     modes: Record<string, ValueMode>,
@@ -1007,6 +1153,7 @@
   async function send() {
     if (!canSend.value || busy.value) return;
     error.value = '';
+    historyOpen.value = false;
     const original = input.value;
     const sqlTask = task.value !== 'platform_help';
     const generateTask = task.value === 'sql_generate';
@@ -1016,7 +1163,7 @@
       message: original.trim(),
       source_id: sqlTask ? sourceId.value : '',
       data_base: sqlTask ? database.value : '',
-      table: sqlTask ? table.value : '',
+      table: generateTask ? table.value : '',
       operation: operation.value,
       sql: optimizeTask
         ? original.trim()
@@ -1035,16 +1182,18 @@
     }
     streaming.value = true;
     phase.value = '正在校验权限与输入…';
+    scrollBottom();
     controller = new AbortController();
     let id = activeAssistantSession.value;
     try {
       if (!id) {
         const session = await createSession();
+        if (!mounted) return;
         id = session.id;
         preserveSessionBindings = true;
         activeAssistantSession.value = id;
       }
-      input.value = '';
+      if (!mounted || controller.signal.aborted) return;
       await sendAssistantTurn(
         id,
         turn,
@@ -1061,20 +1210,23 @@
         },
         controller.signal,
       );
+      if (!mounted || controller.signal.aborted) return;
+      input.value = '';
       await loadSession(id, true);
-      await refreshSessions();
-    } catch (err) {
-      if (!(err instanceof Error && err.name === 'AbortError')) {
+      await refreshSessions().catch((err) => {
         error.value = messageOf(err);
-        input.value = original;
-      }
+      });
+    } catch (err) {
+      if (!mounted) return;
       try {
         if (id) await loadSession(id);
         await refreshSessions();
       } catch {
         /* Keep the original generation error. */
       }
-      if (!(err instanceof Error && err.name === 'AbortError'))
+      if (optimizeTask && id && isAccessError(err)) {
+        accessDenied.value = true;
+      } else if (!(err instanceof Error && err.name === 'AbortError'))
         error.value = messageOf(err);
     } finally {
       streaming.value = false;
@@ -1093,6 +1245,8 @@
   }
   function onEnter(event: KeyboardEvent) {
     if (
+      event.isComposing ||
+      event.keyCode === 229 ||
       event.key !== 'Enter' ||
       event.shiftKey ||
       event.ctrlKey ||
@@ -1101,7 +1255,7 @@
     )
       return;
     event.preventDefault();
-    if (event.isComposing || event.keyCode === 229 || event.repeat) return;
+    if (event.repeat) return;
     void send();
   }
   function beginEdit(draft: Draft) {
@@ -1177,38 +1331,62 @@
       submitting.value = false;
     }
   }
-  onMounted(async () => {
+  async function reloadAccess() {
+    if (loadingSources.value || loadingMetadata.value || streaming.value)
+      return;
+    const id = sourceId.value;
+    const db = database.value;
+    if (
+      !(await refreshSources()) ||
+      !mounted ||
+      id !== sourceId.value ||
+      db !== database.value
+    )
+      return;
+    if (!selectedSource.value?.supported) {
+      sourceId.value = '';
+      await sourceChanged();
+      error.value = '该数据源不再可用，请重新选择。';
+      return;
+    }
+    await loadMetadata(
+      db,
+      (result) => {
+        accessDenied.value = false;
+        applyCatalog(result);
+        if (
+          table.value &&
+          !isRedis.value &&
+          !tables.value.includes(table.value)
+        ) {
+          table.value = '';
+          resetFields();
+        }
+        if (!operations.value.some((item) => item.value === operation.value))
+          operation.value = 'select';
+      },
+      '',
+    );
+  }
+  async function refreshSources() {
+    loadingSources.value = true;
+    error.value = '';
     try {
-      const [sourceResult] = await Promise.all([
-        getAssistantSources(),
-        refreshSessions(),
-      ]);
-      sources.value = sourceResult.sources || [];
-      const context = props.context;
-      const match = sources.value.find(
-        (source) =>
-          source.source_id === context?.source_id ||
-          source.source === context?.source,
-      );
-      if (match) {
-        sourceId.value = match.source_id;
-        await sourceChanged();
-        if (context?.dataBase) {
-          database.value = context.dataBase;
-          await databaseChanged();
-        }
-        if (context?.tables?.[0]) {
-          table.value = context.tables[0];
-          await tableChanged();
-        }
-      }
-      if (context?.sql) {
-        input.value = context.sql;
-        task.value = 'sql_optimize';
-        contextOpen.value = false;
-      }
-      if (activeAssistantSession.value)
-        await loadSession(activeAssistantSession.value);
+      sources.value = (await getAssistantSources()).sources || [];
+      return true;
+    } catch (err) {
+      error.value = messageOf(err);
+      return false;
+    } finally {
+      loadingSources.value = false;
+    }
+  }
+  onMounted(async () => {
+    if (activeAssistantSession.value)
+      void loadSession(activeAssistantSession.value);
+    void refreshSources();
+    try {
+      await refreshSessions();
     } catch (err) {
       error.value = messageOf(err);
     }
@@ -1230,8 +1408,11 @@
     height: 100%;
     min-height: 0;
     min-width: 0;
-    padding: 12px;
-    gap: 9px;
+    container-type: inline-size;
+    max-width: 980px;
+    margin: auto;
+    padding: 16px 18px;
+    gap: 12px;
     color: var(--ui-text);
     background: var(--ui-surface);
   }
@@ -1253,104 +1434,82 @@
     flex-shrink: 0;
   }
   .assistant-heading {
-    gap: 7px;
     min-width: 0;
-    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 16px;
+    white-space: nowrap;
   }
-  .heading-sparkle {
-    width: 17px;
-    height: 17px;
+  .assistant-heading .anticon {
+    font-size: 21px;
     color: var(--ui-focus);
-    flex-shrink: 0;
-  }
-  .assistant-heading strong {
-    font-size: 14px;
-    line-height: 1.5;
-    white-space: nowrap;
-    font-weight: 600;
-  }
-  .safety-badge {
-    font-size: 10px;
-    line-height: 1.8;
-    white-space: nowrap;
-    padding: 0 5px;
-    border: 1px solid var(--ui-border);
-    border-radius: 4px;
-    color: var(--ui-text-muted);
-    background: var(--ui-surface-2);
   }
   .header-actions {
-    gap: 2px;
-    flex-shrink: 0;
+    gap: 3px;
   }
-  .header-actions :deep(.ant-btn) {
-    padding-inline: 4px;
-    font-size: 12px;
-  }
-  .icon-action {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    width: 25px;
-    height: 28px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--ui-text-muted);
-    border-radius: 5px;
-    cursor: pointer;
-  }
-  .icon-action:hover {
-    color: var(--ui-focus);
-    background: var(--ui-accent-soft);
-  }
-  .assistant-navigation {
-    gap: 8px;
-    padding-bottom: 0;
-  }
-  .task-tabs {
-    gap: 4px;
-  }
+  .icon-action,
+  .new-chat,
   .task-tabs button,
-  .empty-shortcuts button {
+  .suggestion {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 6px 10px;
-    min-height: 30px;
-    border: 1px solid var(--ui-border);
-    border-radius: 5px;
+    min-height: 36px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--ui-radius);
     background: transparent;
     color: var(--ui-text-muted);
-    font-size: 12px;
-    cursor: pointer;
+    font: inherit;
     transition:
-      background 150ms ease,
-      color 150ms ease;
+      color 150ms ease,
+      background 150ms ease;
+  }
+  .icon-action {
+    width: 36px;
+    font-size: 16px;
+  }
+  .new-chat {
+    min-width: 36px;
+    color: var(--ui-focus);
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.62;
+  }
+  .icon-action:hover,
+  .new-chat:hover:enabled,
+  .suggestion:hover:enabled {
+    background: var(--ui-accent-soft);
+    color: var(--ui-focus);
+  }
+  .assistant-navigation {
+    border-bottom: 1px solid var(--ui-border);
+  }
+  .task-tabs {
+    gap: 20px;
+  }
+  .task-tabs button {
+    border-radius: 0;
+    padding: 0 2px;
+    min-height: 42px;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    white-space: nowrap;
   }
   .task-tabs button.active {
-    background: var(--ui-focus);
-    border-color: var(--ui-focus);
-    color: #fff;
-    font-weight: 500;
-  }
-  .task-tabs button:hover:enabled:not(.active),
-  .empty-shortcuts button:hover {
     color: var(--ui-focus);
-    background: var(--ui-accent-soft);
+    border-color: currentColor;
+    font-weight: 600;
   }
-  .task-tabs button:disabled {
-    cursor: wait;
-    opacity: 0.6;
-  }
-  .history-toggle {
-    font-size: 12px;
-    padding: 0 4px;
-    color: var(--ui-text-muted);
-  }
+  .task-tabs button:enabled:hover,
   .history-toggle.selected {
     color: var(--ui-focus);
+  }
+  .history-toggle {
+    min-height: 36px;
+    padding: 0 6px;
+    color: var(--ui-text-muted);
   }
   .session-panel {
     display: flex;
@@ -1369,6 +1528,12 @@
     display: flex;
     gap: 5px;
   }
+  .optimization-warning {
+    overflow-wrap: anywhere;
+  }
+  .optimization-warning :deep(.ant-alert-action) {
+    margin-inline-start: 8px;
+  }
   .context-toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -1379,12 +1544,9 @@
     padding-bottom: 10px;
     border-bottom: 1px solid var(--ui-border);
   }
-  .source-picker {
-    width: 38%;
-    min-width: 0;
-  }
+  .source-picker,
   .database-picker {
-    width: 49%;
+    flex: 1;
     min-width: 0;
   }
   .context-toggle {
@@ -1395,8 +1557,8 @@
     border: 0;
     background: transparent;
     color: var(--ui-text-muted);
-    padding: 0 2px;
-    font-size: 12px;
+    padding: 4px 2px;
+    font-size: 13px;
     text-align: left;
     cursor: pointer;
   }
@@ -1448,57 +1610,42 @@
     display: flex;
     flex-direction: column;
     padding: 2px;
-    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
   }
   .assistant-empty {
-    flex: 1;
-    min-height: 220px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-    padding: 24px 4px;
-    text-align: center;
-    color: var(--ui-text-muted);
-  }
-  .empty-sparkles {
     display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    color: var(--ui-focus);
-    background: var(--ui-surface-2);
-    border-radius: 8px;
-    margin-bottom: 15px;
-  }
-  .empty-sparkles svg {
-    width: 23px;
-    height: 23px;
+    width: min(100%, 400px);
+    margin: auto;
+    padding: 18px 0;
+    gap: 6px;
   }
   .assistant-empty h2 {
-    color: var(--ui-text);
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.5;
+    font-size: 20px;
+    line-height: 1.45;
     font-weight: 600;
+    margin: 0 10px 12px;
+    color: var(--ui-text);
   }
-  .assistant-empty p {
-    max-width: 300px;
-    margin: 9px 0 18px;
-    font-size: 12px;
-    line-height: 1.7;
+  .suggestion {
+    justify-content: space-between;
+    text-align: left;
+    color: var(--ui-text);
+    background: var(--ui-surface-2);
+    min-height: 46px;
+    padding: 8px 12px;
   }
-  .empty-shortcuts {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 7px;
+  .suggestion .anticon {
+    color: var(--ui-focus);
+    transform: rotate(45deg);
   }
-  .empty-shortcuts button {
-    border-color: var(--ui-border);
-    background: var(--ui-surface);
-    padding: 5px 10px;
+  .sql-state {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    color: var(--ui-text-muted);
+  }
+  .sql-state > .anticon {
+    font-size: 24px;
   }
   .generation-context {
     display: flex;
@@ -1509,12 +1656,16 @@
   .generation-hint {
     flex-basis: 100%;
   }
+  .generation-context > .modal-label {
+    width: 100%;
+    margin: 0;
+  }
   .operation-label {
     width: 170px;
   }
   .column-picker {
     flex: 1;
-    min-width: 180px;
+    min-width: min(180px, 100%);
   }
   .field-collapse {
     width: 100%;
@@ -1564,12 +1715,12 @@
     flex-shrink: 0;
     margin: 0 0 12px;
     padding: 10px 12px;
-    background: var(--ui-surface);
-    border: 1px solid var(--ui-border);
-    border-radius: 7px;
+    line-height: 1.7;
   }
   .assistant-message.user {
-    margin-left: 12%;
+    align-self: flex-end;
+    max-width: 90%;
+    border-radius: 12px 12px 2px 12px;
     background: var(--ui-accent-soft);
   }
   .message-label {
@@ -1580,8 +1731,8 @@
   .message-content {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: 13px;
-    line-height: 1.7;
+    font-size: 14px;
+    line-height: 1.8;
   }
   .result-note {
     margin-top: 8px;
@@ -1636,9 +1787,8 @@
   }
   .composer-region {
     flex-shrink: 0;
-    margin: 0 -12px -12px;
-    padding: 12px;
-    border-top: 1px solid var(--ui-border);
+    max-height: 48%;
+    overflow-y: auto;
   }
   .explain-panel {
     margin-bottom: 10px;
@@ -1661,10 +1811,10 @@
     display: flex;
     flex-direction: column;
     gap: 9px;
-    border: 1px solid var(--ui-border);
+    border: 1px solid var(--ui-control-border);
     padding: 12px;
-    border-radius: 9px;
-    background: var(--ui-surface-2);
+    border-radius: 10px;
+    background: var(--ui-surface);
   }
   .assistant-composer:focus-within {
     border-color: var(--ui-focus);
@@ -1676,7 +1826,7 @@
     border-radius: 0;
     background: transparent;
     box-shadow: none;
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.7;
     color: var(--ui-text);
   }
@@ -1685,14 +1835,15 @@
   }
   .composer-actions {
     gap: 8px;
-    align-items: end;
   }
-  .composer-actions > span {
-    font-size: 10px;
-    line-height: 1.6;
+  .draft-card header {
+    flex-wrap: wrap;
   }
-  .composer-actions :deep(.ant-btn) {
-    font-size: 12px;
+  .database-assistant > :deep(.ant-alert) {
+    flex-shrink: 0;
+    max-height: 24%;
+    overflow: auto;
+    overflow-wrap: anywhere;
   }
   .submit-target {
     margin: 12px 0;
@@ -1715,62 +1866,33 @@
     white-space: nowrap;
     border: 0;
   }
-  .compact .field-grid {
-    grid-template-columns: minmax(70px, 1fr) minmax(90px, 1fr) minmax(
-        90px,
-        1fr
-      );
-  }
-  @media (max-width: 600px) {
-    .database-assistant {
-      padding: 12px;
-      gap: 10px;
+  @container (max-width: 460px) {
+    .task-tabs {
+      gap: 12px;
     }
-    .assistant-heading {
-      gap: 3px;
-    }
-    .assistant-heading strong {
-      font-size: 13px;
-    }
-    .safety-badge {
-      font-size: 9px;
-    }
-    .header-actions :deep(.ant-btn) {
-      font-size: 11px;
-      padding-inline: 2px;
-    }
-    .assistant-history {
-      padding: 0;
-    }
-    .assistant-message.user {
-      margin-left: 5%;
+    .task-tabs button {
+      padding-inline: 0;
+      gap: 4px;
     }
     .field-grid {
-      grid-template-columns: minmax(60px, 1fr) minmax(80px, 1fr) minmax(
-          80px,
-          1fr
-        );
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     }
-    .context-panel {
-      padding: 9px;
+    .field-grid-heading {
+      display: none;
     }
-    .task-tabs button {
-      padding-inline: 8px;
+    .field-name {
+      grid-column: 1/-1;
     }
-    .composer-actions > span {
-      max-width: 70%;
+    .field-value::before {
+      font-size: 12px;
+      color: var(--ui-text-muted);
+      content: '写入值';
     }
-  }
-  @media (max-width: 390px) {
-    .assistant-heading .safety-badge {
-      font-size: 8px;
+    .field-value:last-child::before {
+      content: '筛选条件';
     }
-    .task-tabs {
-      gap: 0;
-    }
-    .task-tabs button {
-      padding-inline: 6px;
-      gap: 4px;
+    .field-value :deep(.ant-select) {
+      width: 100%;
     }
     .session-panel {
       flex-wrap: wrap;
@@ -1778,10 +1900,68 @@
     .session-panel :deep(.ant-select) {
       flex-basis: 100%;
     }
+    .context-panel {
+      padding: 10px;
+    }
+    .assistant-message {
+      padding: 8px;
+    }
+  }
+  @container (max-width:390px) {
+    .new-chat span:not(.anticon),
+    .task-tabs .anticon {
+      display: none;
+    }
+    .task-tabs {
+      gap: 14px;
+    }
+    .context-toolbar .database-picker,
+    .context-toolbar .source-picker {
+      flex-basis: 100%;
+    }
+  }
+  @container (max-width:325px) {
+    .history-toggle .history-text {
+      display: none;
+    }
+    .assistant-heading .anticon {
+      display: none;
+    }
+    .task-tabs {
+      gap: 9px;
+    }
+    .header-actions {
+      gap: 0;
+    }
+    .assistant-heading {
+      font-size: 14px;
+    }
+  }
+  @media (max-width: 600px) {
+    .database-assistant {
+      padding: 10px 12px;
+      gap: 8px;
+    }
+    .assistant-composer :deep(textarea.ant-input) {
+      font-size: 16px;
+    }
+  }
+  @media (max-height: 600px) {
+    .database-assistant {
+      overflow: auto;
+    }
+    .assistant-history {
+      min-height: 120px;
+    }
+    .composer-region {
+      max-height: none;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .task-tabs button,
-    .empty-shortcuts button {
+    .suggestion,
+    .icon-action,
+    .new-chat {
       transition: none;
     }
   }

@@ -51,10 +51,10 @@ func TestJwtMiddlewareEndToEnd(t *testing.T) {
 	const authz = yee.HeaderAuthorization
 	const wsProto = yee.HeaderSecWebSocketProtocol
 
-	t.Run("有效令牌到达业务并注入 claims", func(t *testing.T) {
+	t.Run("拒绝旧本地令牌", func(t *testing.T) {
 		code, name := runMiddleware(t, authz, "Bearer "+genTestToken(t, jwt.SigningMethodHS256, time.Minute))
-		assert.Equal(t, http.StatusOK, code)
-		assert.Equal(t, "henry", name)
+		assert.Equal(t, http.StatusUnauthorized, code)
+		assert.Empty(t, name)
 	})
 
 	t.Run("无令牌 400(与 yee 版分档一致)", func(t *testing.T) {
@@ -77,9 +77,9 @@ func TestJwtMiddlewareEndToEnd(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, code)
 	})
 
-	t.Run("ws 子协议头携带裸令牌可用", func(t *testing.T) {
+	t.Run("ws 禁止旧裸令牌", func(t *testing.T) {
 		code, _ := runMiddleware(t, wsProto, genTestToken(t, jwt.SigningMethodHS256, time.Minute))
-		assert.Equal(t, http.StatusOK, code)
+		assert.Equal(t, http.StatusUnauthorized, code)
 	})
 
 	t.Run("Bearer 前缀区分大小写(与 yee 版一致,小写视为缺失)", func(t *testing.T) {

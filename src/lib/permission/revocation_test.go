@@ -3,14 +3,14 @@ package permission
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
-	"github.com/cookieY/yee/logger"
+
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"gorm.io/driver/mysql"
@@ -31,69 +31,49 @@ func permissionDB(t *testing.T, query func(*gorm.DB)) *gorm.DB {
 	return db
 }
 
-func TestRevocationIsAuthoritativeAcrossServices(t *testing.T) {
-	previous := model.DefaultLogger
-	model.DefaultLogger = logger.DefaultLogger
-	t.Cleanup(func() { model.DefaultLogger = previous; InvalidateAll() })
-	InvalidateAll()
-	var revoked atomic.Bool
+func TestRoleMatrixAndRevocation(t *testing.T) {
+	ac := model.CoreMember{ID: 1, Username: "person"}
+	var rows []model.CoreMemberRole
+	outage := false
 	db := permissionDB(t, func(tx *gorm.DB) {
-		switch dest := tx.Statement.Dest.(type) {
-		case *model.CoreGrained:
-			*dest = model.CoreGrained{Group: model.JSON(`["role"]`)}
-		case *model.CoreRoleGroup:
-			if revoked.Load() {
-				*dest = model.CoreRoleGroup{Permissions: model.JSON(`{"query_source":[]}`)}
-			} else {
-				*dest = model.CoreRoleGroup{Permissions: model.JSON(`{"query_source":["source"]}`)}
+		switch d := tx.Statement.Dest.(type) {
+		case *model.CoreMember:
+			*d = ac
+		case *[]model.CoreMemberRole:
+			*d = rows
+			if outage {
+				tx.AddError(errors.New("unavailable"))
 			}
-		default:
-			tx.AddError(errors.New("unexpected permission read"))
+		case *[]model.CoreDataSource:
+			*d = []model.CoreDataSource{
+				{ID: 1, SourceId: "test", EnvironmentTag: "test", IsQuery: 2}, {ID: 2, SourceId: "write", IsProduction: true}, {ID: 3, SourceId: "read", IsProduction: true, IsQuery: 1}, {ID: 4, SourceId: "conflict", EnvironmentTag: "test", IsProduction: true, IsQuery: 2}, {ID: 5, SourceId: "mixed", EnvironmentTag: "production", IsQuery: 2}, {ID: 6, SourceId: "stage", EnvironmentTag: "staging", IsQuery: 2}}
 		}
 		tx.RowsAffected = 1
 	})
-	first, second := NewPermissionService(db), NewPermissionService(db)
-	control := &Control{User: "revocation-user", Kind: vars.QUERY, SourceId: "source"}
-	if !first.Equal(control) {
-		t.Fatal("initial grant missing")
-	}
-	revoked.Store(true) // A different application committed revocation; no local invalidation.
-	var workers sync.WaitGroup
-	for range 32 {
-		workers.Go(func() {
-			if first.Equal(control) || second.Equal(control) {
-				t.Error("committed revocation was bypassed by a cached grant")
-			}
-		})
-	}
-	workers.Wait()
-}
-
-func TestPermissionReadFailureDiscardsPartialGrants(t *testing.T) {
-	previous := model.DefaultLogger
-	model.DefaultLogger = logger.DefaultLogger
-	t.Cleanup(func() { model.DefaultLogger = previous; InvalidateAll() })
-	for _, malformed := range []bool{false, true} {
-		InvalidateAll()
-		var groups atomic.Int32
-		db := permissionDB(t, func(tx *gorm.DB) {
-			switch dest := tx.Statement.Dest.(type) {
-			case *model.CoreGrained:
-				*dest = model.CoreGrained{Group: model.JSON(`["valid","broken"]`)}
-			case *model.CoreRoleGroup:
-				if groups.Add(1) == 1 {
-					*dest = model.CoreRoleGroup{Permissions: model.JSON(`{"query_source":["source"]}`)}
-				} else if malformed {
-					*dest = model.CoreRoleGroup{Permissions: model.JSON(`invalid-json`)}
-				} else {
-					tx.AddError(errors.New("permission database unavailable"))
-				}
-			}
-			tx.RowsAffected = 1
-		})
-		if NewPermissionService(db).Equal(&Control{User: "partial-user", Kind: vars.QUERY, SourceId: "source"}) {
-			t.Fatal("partial permission read granted access")
+	p := NewPermissionService(db)
+	for _, role := range []string{Tester, Developer, Approver, Auditor, SystemAdmin, "unknown"} {
+		rows = []model.CoreMemberRole{{Role: role}}
+		admin := role == SystemAdmin
+		dev := role == Developer || admin
+		perms := p.CreatePermissionList(ac.Username)
+		if !slices.Contains(perms.QuerySource, "test") || slices.Contains(perms.QuerySource, "read") != admin || slices.Contains(perms.QuerySource, "mixed") || slices.Contains(perms.QuerySource, "conflict") || slices.Contains(perms.DDLSource, "test") != dev || slices.Contains(perms.DMLSource, "write") != dev || slices.Contains(perms.DMLSource, "read") || slices.Contains(perms.DMLSource, "stage") != admin || slices.Contains(perms.DMLSource, "conflict") || p.CanViewRecords(ac.Username) != admin || p.HasRole(ac.Username, Approver) != (admin || role == Approver) || p.HasRole(ac.Username, Auditor) != (admin || role == Auditor) {
+			t.Fatalf("%s: %+v", role, perms)
 		}
+	}
+	rows = []model.CoreMemberRole{{Role: SystemAdmin}}
+	outage = true
+	if p.HasRole(ac.Username, SystemAdmin) || len(p.CreatePermissionList(ac.Username).QuerySource) != 0 {
+		t.Fatal("partial read granted access")
+	}
+	outage = false
+	rows = nil
+	ac.Username = "admin"
+	if p.HasRole("admin", SystemAdmin) || p.HasRole("Admin", SystemAdmin) {
+		t.Fatal("admin identity mismatch")
+	}
+	ac.Disabled = true
+	if p.HasRole("admin", SystemAdmin) || len(p.CreatePermissionList("admin").QuerySource) > 0 {
+		t.Fatal("disabled account")
 	}
 }
 
@@ -132,14 +112,16 @@ func TestPermissionLiveRevocationAcrossServices(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	t.Cleanup(func() { pool.Close() })
-	if err := db.AutoMigrate(&model.CoreGrained{}, &model.CoreRoleGroup{}); err != nil {
+	if err := db.AutoMigrate(&model.CoreMemberRole{}, &model.CoreMember{}, &model.CoreDataSource{}); err != nil {
 		t.Fatal("metadata fixture migration failed")
 	}
-	group := model.CoreRoleGroup{GroupId: "security-role", Name: "security fixture", Permissions: model.JSON(`{"query_source":["security-source"]}`)}
-	if err := db.Create(&group).Error; err != nil {
-		t.Fatal("fixture role creation failed")
+	if err := db.Create(&model.CoreMember{ID: 1, Username: "security-reader", RoleVersion: 1}).Error; err != nil {
+		t.Fatal(err)
 	}
-	if err := db.Create(&model.CoreGrained{Username: "security-reader", Group: model.JSON(`["security-role"]`)}).Error; err != nil {
+	if err := db.Create(&model.CoreDataSource{ID: 1, SourceId: "security-source", IsQuery: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.CoreMemberRole{MemberID: 1, Role: SystemAdmin}).Error; err != nil {
 		t.Fatal("fixture assignment creation failed")
 	}
 	first, second := NewPermissionService(db), NewPermissionService(db)
@@ -147,7 +129,7 @@ func TestPermissionLiveRevocationAcrossServices(t *testing.T) {
 	if !first.Equal(control) {
 		t.Fatal("live fixture grant missing")
 	}
-	if err := db.Model(&model.CoreRoleGroup{}).Where("group_id = ?", "security-role").Update("permissions", model.JSON(`{"query_source":[]}`)).Error; err != nil {
+	if err := db.Where("member_id=?", 1).Delete(&model.CoreMemberRole{}).Error; err != nil {
 		t.Fatal("live permission revocation failed")
 	}
 	var workers sync.WaitGroup

@@ -1,11 +1,12 @@
 <template>
-  <a-modal v-model:open="is_open" :title="$t('order.delay')">
-    <a-date-picker show-time :disabled-date="disabledDate" @ok="delayTime" />
+  <a-modal v-model:open="is_open" :title="$t(delay.stopOnly ? 'order.terminate' : 'order.delay')">
+    <p v-if="delay.stopOnly">确认请求终止工单 {{ delay.work_id }}？已执行的操作不会回滚。</p>
+    <a-date-picker v-else show-time :disabled-date="disabledDate" @ok="delayTime" />
     <template #footer>
       <a-button type="danger" @click="killSchedule">
         {{ $t('order.terminate') }}
       </a-button>
-      <a-button type="primary" @click="changeDelayTime">
+      <a-button v-if="!delay.stopOnly" type="primary" @click="changeDelayTime">
         {{ $t('order.change') }}
       </a-button>
     </template>
@@ -22,6 +23,7 @@
 
   const delay = reactive({
     time: '',
+    stopOnly: false,
     work_id: '',
   });
 
@@ -44,7 +46,8 @@
     turnState();
   };
 
-  const openSchedule = (work_id: string) => {
+  const openSchedule = (work_id: string, stopOnly = false) => {
+    delay.stopOnly = stopOnly;
     turnState();
     delay.work_id = work_id;
   };

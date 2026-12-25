@@ -30,7 +30,10 @@
           <a-textarea v-model:value="form.text" :rows="5"></a-textarea>
         </a-form-item>
         <a-form-item>
-          <a-button block :disabled="disabled" @click="postQuery"
+          <a-button
+            block
+            :disabled="!form.source_id || !form.text.trim()"
+            @click="postQuery"
             >{{ $t('common.commit') }}
           </a-button>
         </a-form-item>
@@ -41,14 +44,14 @@
 
 <script lang="ts" setup>
   import { QueryPost, queryPostOrder } from '@/apis/query';
-  import { onMounted, reactive, ref } from 'vue';
+  import { reactive } from 'vue';
   import { useI18n } from 'vue-i18n';
-  import { ISource, querySourceList } from '@/apis/source';
+  import type { ISource } from '@/apis/source';
   import { useDebounceFn } from '@vueuse/core';
 
   defineProps<{
     isExport: boolean;
-    type: string;
+    options: ISource[];
   }>();
 
   const form = reactive<QueryPost>({
@@ -57,25 +60,13 @@
     export: 0,
   });
 
-  const disabled = ref(false);
-
   const { t } = useI18n();
 
   const filterOption = (input: string, option: any) => {
     return option.key.toLowerCase().indexOf(input.toLowerCase()) >= 0;
   };
 
-  const options = ref<any[]>([]);
-
-  const loading = ref(true);
-
   const postQuery = useDebounceFn(() => {
     queryPostOrder(form);
   }, 200);
-
-  onMounted(async () => {
-    const { data } = await querySourceList('query');
-    options.value = data.payload as ISource[];
-    loading.value = false;
-  });
 </script>

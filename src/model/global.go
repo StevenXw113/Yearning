@@ -53,9 +53,6 @@ type general struct {
 	RpcTLSCert       string
 	RpcTLSKey        string
 	RpcTLSServerName string
-	// SuperUsers 超级管理员名单（逗号分隔），内置 admin 恒为超管无需配置。
-	// 此前管理端权限硬编码只认 admin 单账号，多管理员无法表达。
-	SuperUsers string
 	// CorsOrigins 允许的跨域来源（逗号分隔，如 https://yearning.example.com）。
 	// 空 = 保持通配 *（默认，兼容存量部署）；生产环境建议收紧到实际访问域名。
 	CorsOrigins string
@@ -69,29 +66,16 @@ type general struct {
 	GhOstArgs string
 }
 
-type oidc struct {
-	Enable            bool
-	Issuer            string
-	DisplayName       string
-	DisableAutoCreate bool
-	ClientId          string
-	ClientSecret      string
-	Scope             string
-	AuthUrl           string
-	TokenUrl          string
-	UserUrl           string
-	RedirectUrL       string
-
-	UserNameKey string
-	RealNameKey string
-	EmailKey    string
-}
-
 type Config struct {
 	General general
 	Mysql   mysql
-	Oidc    oidc
-	SSO     SSOConfig
+
+	SSO        SSOConfig
+	OIDC       OIDCConfig
+	LocalAdmin struct {
+		Enable bool
+		Origin string
+	}
 }
 
 var C Config

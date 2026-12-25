@@ -61,17 +61,18 @@ func DBAApprovalOrder(c yee.Context) error {
 	if order.NeedsDBAInput && (req.SQLRevision == nil || *req.SQLRevision != order.SQLRevision) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("SQL 修订版本已变化，请刷新并核对当前 SQL 后进行 DBA 特批"))
 	}
+	var target model.CoreDataSource
+	if err := model.DB().Where("source_id = ?", order.SourceId).Take(&target).Error; err != nil || model.ProtectedSource(&target) || model.IsTestEnvironment(&target) || order.TestExempt {
+		return c.JSON(200, common.ERR_COMMON_TEXT_MESSAGE("该环境不支持独立特批"))
+	}
 	if err := ensureOrderDBARequirement(&order); err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 	if !order.RequiresDBAApproval {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("该工单不需要 DBA 特批"))
 	}
-	var source model.CoreDataSource
-	if err := model.DB().Where("source_id = ?", order.SourceId).First(&source).Error; err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
-	if dbengine.For(source.DBType).Policy().ApprovalBinding && strings.TrimSpace(user) == strings.TrimSpace(order.Username) {
+	source := target
+	if (order.RiskLevel > 0 || dbengine.For(source.DBType).Policy().ApprovalBinding) && strings.TrimSpace(user) == strings.TrimSpace(order.Username) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("申请人不能审批自己的高危工单"))
 	}
 	if order.DBAApprovalStatus == "approved" || order.DBAApprovalStatus == "rejected" {
@@ -79,11 +80,14 @@ func DBAApprovalOrder(c yee.Context) error {
 	}
 
 	var snapshot model.JSON
-	if source.DBType == model.DBTypeHBase && action == "approve" {
-		if order.Status != model.OrderStatusAuditing {
+	if (source.DBType == model.DBTypeHBase || order.TestExempt && dbengine.For(source.DBType).Policy().ApprovalBinding) && action == "approve" {
+		approver := ""
+		if order.TestExempt {
+			approver = user
+		} else if order.Status != model.OrderStatusAuditing {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("HBase 仅允许对审核中的工单特批"))
 		}
-		auth, err := reviewApproval(&order, &source, "")
+		auth, err := reviewApproval(&order, &source, approver)
 		if err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
@@ -119,10 +123,17 @@ func saveDBAApproval(db *gorm.DB, order *model.CoreSqlOrder, action, user, reaso
 		if res.RowsAffected != 1 {
 			return errors.New("DBA 特批状态已变化，请刷新后重试")
 		}
-		return tx.Create(&model.CoreWorkflowDetail{
+		if err := tx.Create(&model.CoreWorkflowDetail{
 			WorkId: order.WorkId, Username: user, Time: now,
 			Action: fmt.Sprintf("高危操作 DBA %s：%s", action, reason),
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		// Only newly submitted immediate orders carry an execution intent.
+		if action == "approve" && order.TestExempt && order.BatchId == "" && order.Delay == "none" && order.Status == model.OrderStatusWaiting && order.QueueState == "" {
+			return orders.EnqueueTx(tx, order, order.Username, 0, "", model.OrderStatusWaiting)
+		}
+		return nil
 	})
 }
 

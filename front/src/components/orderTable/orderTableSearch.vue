@@ -1,189 +1,246 @@
 <template>
-  <div class="table-page-search-wrapper">
-    <a-form>
-      <a-row :gutter="12">
-        <a-col :sm="8" :xs="24">
-          <a-form-item :label="$t('common.table.post.time')">
-            <a-range-picker
-              v-model:value="expr.picker"
-              value-format="YYYY-MM-DD HH:mm"
-              :ranges="ranges"
-              format="YYYY-MM-DD HH:mm"
-              show-time
-            >
-            </a-range-picker>
-          </a-form-item>
-        </a-col>
-        <a-col :xs="24" :sm="8">
-          <a-form-item :label="$t('common.table.type')">
-            <a-select v-model:value="expr.type">
-              <a-select-option :value="2">{{
-                $t('order.state.all')
-              }}</a-select-option>
-              <a-select-option :value="0">DDL</a-select-option>
-              <a-select-option :value="1">DML</a-select-option>
-            </a-select>
-          </a-form-item>
-        </a-col>
-        <template v-if="advanced">
-          <a-col :sm="8" :xs="24">
-            <a-form-item :label="$t('common.table.post.user')">
-              <a-input v-model:value="expr.username"></a-input>
-            </a-form-item>
-          </a-col>
-          <a-col :xs="24" :sm="8">
-            <a-form-item :label="$t('common.table.remark')">
-              <a-input v-model:value="expr.text"></a-input>
-            </a-form-item>
-          </a-col>
-          <a-col :xs="24" :sm="8">
-            <a-form-item :label="$t('common.table.state')">
-              <a-select v-model:value="expr.status">
-                <a-select-option :value="8"
-                  >{{ $t('order.state.all') }}
-                </a-select-option>
-                <a-select-option :value="OrderState.WAIT"
-                  >{{ $t('order.state.wait') }}
-                </a-select-option>
-                <a-select-option :value="OrderState.PROCESS">{{
-                  $t('order.state.process')
-                }}</a-select-option>
-                <a-select-option :value="OrderState.AUDIT"
-                  >{{ $t('order.state.audit') }}
-                </a-select-option>
-                <a-select-option :value="OrderState.SUCCESS">{{
-                  $t('order.state.success')
-                }}</a-select-option>
-                <a-select-option :value="OrderState.REJECT">{{
-                  $t('order.state.reject')
-                }}</a-select-option>
-                <a-select-option :value="OrderState.ERROR"
-                  >{{ $t('order.state.error') }}
-                </a-select-option>
-                <a-select-option :value="OrderState.WAIT"
-                  >{{ $t('order.state.wait') }}
-                </a-select-option>
-                <a-select-option :value="OrderState.Undo"
-                  >{{ $t('order.undo') }}
-                </a-select-option>
-                <a-select-option :value="OrderState.Terminate"
-                  >{{ $t('order.terminate') }}
-                </a-select-option>
-              </a-select>
-            </a-form-item>
-          </a-col>
-          <a-col :xs="24" :sm="8">
-            <a-form-item :label="$t('common.table.work_id')">
-              <a-input v-model:value="expr.work_id"></a-input>
-            </a-form-item>
-          </a-col>
-        </template>
-        <a-col :xs="24" :sm="8">
-          <span
-            class="table-page-search-submitButtons"
-            :style="(advanced && { overflow: 'hidden' }) || {}"
-          >
-            <a-space>
-              <a-button type="primary" @click="search">{{
-                $t('common.search')
-              }}</a-button>
-              <a-button style="margin-left: 8px" @click="cancel"
-                >{{ $t('common.cancel') }}
-              </a-button>
-              <a style="margin-left: 8px" @click="toggleAdvanced">{{
-                advanced ? $t('common.pick') : $t('common.unfold')
-              }}</a>
-            </a-space>
-          </span>
-        </a-col>
-      </a-row>
-    </a-form>
-  </div>
+  <form class="order-filters" role="search" @submit.prevent="search">
+    <div class="main-filters">
+      <label v-if="record"
+        >{{ t('common.table.remark')
+        }}<a-input
+          ref="idField"
+          v-model:value="draft.text"
+          :placeholder="t('order.mine.description')"
+          allow-clear
+      /></label>
+      <label v-else>
+        {{ t('order.mine.id') }}
+        <a-input
+          ref="idField"
+          v-model:value="draft.work_id"
+          :placeholder="t('order.mine.idHint')"
+          allow-clear
+        />
+      </label>
+      <label>
+        {{ t('common.table.state') }}
+        <a-select v-model:value="draft.status" :options="states" />
+      </label>
+      <label>
+        {{ t('order.change.type') }}
+        <a-select v-model:value="draft.type" :options="types" />
+      </label>
+      <PeriodFilter
+        v-show="!narrow || expanded || draft.picker?.length"
+        v-model="draft.picker"
+        :narrow="narrow"
+      />
+      <FilterActions
+        v-model:expanded="expanded"
+        :extra-count="extraCount"
+        @reset="reset"
+      />
+    </div>
+    <div
+      v-show="expanded"
+      class="more-filters"
+      :class="{ 'audit-filters': audit }"
+    >
+      <label v-if="audit"
+        >{{ t('common.table.post.user')
+        }}<a-input v-model:value="draft.username" allow-clear
+      /></label>
+      <label v-if="!record"
+        >{{ t('common.table.remark') }}
+        <a-input
+          v-model:value="draft.text"
+          allow-clear
+          :placeholder="t('order.mine.description')"
+        />
+      </label>
+      <label v-if="!record"
+        >{{ t('common.table.source') }}
+        <a-select
+          v-model:value="draft.source"
+          show-search
+          allow-clear
+          :options="sources"
+          :placeholder="t('order.state.all')"
+        />
+      </label>
+      <label
+        >{{ t('common.table.db_type') }}
+        <a-select
+          v-model:value="draft.change_engine"
+          allow-clear
+          :options="engines"
+          :placeholder="t('order.state.all')"
+        />
+      </label>
+      <label
+        >{{ t('order.risk.title') }}
+        <a-select
+          v-model:value="draft.risk_level"
+          allow-clear
+          :options="risks"
+          :placeholder="t('order.state.all')"
+        />
+      </label>
+    </div>
+  </form>
 </template>
 
 <script lang="ts" setup>
-  import { ref } from 'vue';
-  import dayjs from 'dayjs';
-  import { OrderExpr, RangeValue } from '@/apis/orderPostApis';
+  import { computed, ref } from 'vue';
+  import { useI18n } from 'vue-i18n';
+  import FilterActions from '@/components/table/filterActions.vue';
+  import PeriodFilter from '@/components/table/periodFilter.vue';
+  import type { OrderExpr } from '@/apis/orderPostApis';
+  import { orderListFilters } from '@/lib/orderListFilters';
   import { OrderState } from '@/types';
 
-  const props = defineProps<{ initialExpr?: OrderExpr }>();
-  const advanced = ref(false);
-
-  const ranges = {
-    'This week': [dayjs().startOf('week'), dayjs().endOf('week')] as RangeValue,
-    'This month': [
-      dayjs().startOf('month'),
-      dayjs().endOf('month'),
-    ] as RangeValue,
-  };
-
-  const expr = ref<OrderExpr>({
-    status: 8,
-    type: 2,
-    text: '',
-    username: '',
-    work_id: '',
-    ...props.initialExpr,
+  const props = defineProps<{
+    audit?: boolean;
+    record?: boolean;
+    initialExpr: OrderExpr;
+    narrow: boolean;
+    sources: { value: string }[];
+    engines: { value: string }[];
+  }>();
+  const emit = defineEmits<{ search: [value: OrderExpr] }>();
+  const { t } = useI18n();
+  const idField = ref<{ focus: () => void }>();
+  const expanded = ref(false);
+  const draft = ref({ ...props.initialExpr });
+  const extraCount = computed(() => {
+    const { text, source, change_engine, risk_level } = draft.value;
+    return [
+      draft.value.username.trim(),
+      !props.record && text.trim(),
+      source,
+      change_engine,
+      risk_level,
+    ].filter(Boolean).length;
   });
-
-  const init_expr = { ...expr.value };
-
-  const emit = defineEmits(['search']);
-
-  const toggleAdvanced = () => {
-    advanced.value = !advanced.value;
-  };
-
+  const states = computed(() => [
+    { value: 8, label: t('order.state.all') },
+    { value: OrderState.AUDIT, label: t('order.state.audit') },
+    { value: OrderState.WAIT, label: t('order.state.wait') },
+    { value: OrderState.PROCESS, label: t('order.state.process') },
+    { value: OrderState.SUCCESS, label: t('order.state.success') },
+    { value: OrderState.REJECT, label: t('order.state.reject') },
+    { value: OrderState.ERROR, label: t('order.state.error') },
+    { value: OrderState.Undo, label: t('order.undo') },
+    { value: OrderState.Terminate, label: t('order.terminate') },
+  ]);
+  const types = computed(() => [
+    { value: 2, label: t('order.state.all') },
+    ...(props.initialExpr.type === 0 ? [{ value: 0, label: 'DDL' }] : []),
+    { value: 1, label: t('order.change.DATA') },
+    { value: 4, label: t('order.change.SCHEMA') },
+    { value: 3, label: t('order.change.ADMIN') },
+  ]);
+  const risks = computed(() =>
+    [1, 2, 3, 4].map((value) => ({ value, label: t(`order.risk.${value}`) })),
+  );
   const search = () => {
-    if (expr.value.picker !== undefined) {
-      expr.value.picker = expr.value.picker.map((v) => {
-        if (typeof v === 'string') {
-          return dayjs(v).format('YYYY-MM-DD HH:mm');
-        } else {
-          return v.format('YYYY-MM-DD HH:mm');
-        }
-      });
-    }
-    emit('search', expr.value);
+    const value = draft.value;
+    // WebSocket 服务端复用查询对象，清除条件时必须发送明确的空值。
+    emit('search', {
+      ...value,
+      work_id: value.work_id?.trim() || '',
+      text: value.text.trim(),
+      username: value.username.trim(),
+      picker: value.picker?.map(String) || [],
+      source: value.source || '',
+      change_engine: value.change_engine || '',
+      risk_level: value.risk_level || 0,
+    });
   };
-
-  const cancel = () => {
-    expr.value = Object.assign({}, init_expr);
-    emit('search', expr.value);
+  const reset = () => {
+    draft.value = orderListFilters({});
+    search();
+    idField.value?.focus();
   };
+  defineExpose({ reset });
 </script>
 
-<style lang="less" scoped>
-  .table-page-search-wrapper {
-    .ant-form-inline {
-      .ant-form-item {
-        display: flex;
-        margin-bottom: 24px;
-        margin-right: 0;
-
-        .ant-form-item-control-wrapper {
-          flex: 1 1;
-          display: inline-block;
-          vertical-align: middle;
-        }
-
-        > .ant-form-item-label {
-          line-height: 32px;
-          padding-right: 5px;
-        }
-
-        .ant-form-item-control {
-          height: 32px;
-          line-height: 32px;
-        }
-      }
+<style scoped>
+  .order-filters {
+    padding: 20px;
+  }
+  .main-filters,
+  .more-filters {
+    display: grid;
+    grid-template-columns:
+      minmax(172px, 1.4fr) minmax(128px, 1fr) minmax(156px, 1fr)
+      minmax(364px, 2fr) auto;
+    align-items: end;
+    gap: 16px;
+  }
+  .more-filters {
+    margin-top: 16px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  @container orders (min-width:1051px) {
+    .audit-filters {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
     }
-
-    .table-page-search-submitButtons {
-      display: block;
-      margin-bottom: 24px;
-      white-space: nowrap;
+  }
+  label,
+  .period {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    font-weight: 500;
+    color: var(--ui-text-muted);
+  }
+  @container orders (max-width:1260px) {
+    .main-filters {
+      grid-template-columns:
+        minmax(126px, 1.3fr) minmax(92px, 1fr) minmax(120px, 1.1fr)
+        minmax(324px, 2.4fr) auto;
+      gap: 12px;
+    }
+  }
+  @container orders (max-width:1050px) {
+    .main-filters {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .main-filters label {
+      grid-column: span 2;
+    }
+    .period {
+      grid-column: span 3;
+    }
+    .actions {
+      grid-column: span 3;
+      justify-content: flex-end;
+    }
+    .more-filters {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container orders (max-width:780px) {
+    .order-filters {
+      padding: 16px;
+    }
+    .main-filters,
+    .more-filters {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .main-filters label {
+      grid-column: span 1;
+    }
+    .main-filters > label:first-child,
+    .period,
+    .actions {
+      grid-column: 1/-1;
+    }
+    .actions {
+      justify-content: flex-start;
+    }
+  }
+  @container orders (max-width:490px) {
+    .more-filters {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

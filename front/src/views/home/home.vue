@@ -233,7 +233,7 @@
       label: t('menu.manage.user'),
       value: banner.value?.user,
       icon: TeamOutlined,
-      to: '/manager/user',
+      to: '/manager/members',
     },
   ]);
   const personal = computed(() => [

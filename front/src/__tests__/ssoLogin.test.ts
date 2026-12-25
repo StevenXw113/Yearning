@@ -1,0 +1,172 @@
+import { mount, flushPromises } from '@vue/test-utils';
+import { it, expect, vi } from 'vitest';
+import Antd from 'ant-design-vue';
+import LocalPassword from '@/views/home/LocalPassword.vue';
+import LoginForm from '@/views/login/login-form.vue';
+import {
+  getLoginState,
+  getLoginSession,
+  localAdminLogin,
+  changeLocalPassword,
+} from '@/apis/loginApi';
+const mocks = vi.hoisted(() => ({
+  query: {} as Record<string, string>,
+  store: vi.fn(),
+  clear: vi.fn(),
+  replace: vi.fn(),
+}));
+vi.mock('@/apis/loginApi', () => ({
+  getLoginState: vi.fn(),
+  localAdminLogin: vi.fn(),
+  changeLocalPassword: vi.fn(),
+  getLoginSession: vi.fn(),
+}));
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }));
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRouter: () => ({ replace: mocks.replace }),
+  useRoute: () => ({ query: mocks.query }),
+}));
+vi.mock('@/router', () => ({
+  default: {
+    replace: mocks.replace,
+    resolve: (path: string) => ({ path, matched: [{}] }),
+  },
+}));
+vi.mock('@/store', () => ({
+  useUserStore: () => ({ USER_STORE: mocks.store, clearSession: mocks.clear }),
+  useMenuStore: () => ({ CHANGE_SELECTED: vi.fn() }),
+}));
+vi.mock('@/config/antdApp', () => ({
+  antdFeedback: { notification: { success: vi.fn() } },
+}));
+const global = { plugins: [Antd] };
+it('does not offer a local login without explicit configuration', async () => {
+  mocks.query = {};
+  vi.mocked(getLoginState, { partial: true }).mockResolvedValueOnce({
+    data: { code: 1200, payload: { enabled: false } },
+  });
+  const w = mount(LoginForm, { global });
+  try {
+    await flushPromises();
+    expect(w.text()).toContain('尚未启用');
+    expect(w.find('input').exists()).toBe(false);
+    expect(getLoginSession).not.toHaveBeenCalled();
+  } finally {
+    w.unmount();
+  }
+});
+it('redeems the SSO callback once and returns to the requested internal route', async () => {
+  mocks.query = { ssoLogin: '1' };
+  vi.mocked(getLoginState, { partial: true }).mockResolvedValueOnce({
+    data: { code: 1200, payload: { enabled: true } },
+  });
+  vi.mocked(getLoginSession, { partial: true }).mockResolvedValueOnce({
+    data: {
+      code: 1200,
+      payload: {
+        returnTo: '/apply/list',
+        token: 'sso.fixture',
+        user: 'member',
+      },
+    },
+  });
+  const w = mount(LoginForm, { global });
+  try {
+    await flushPromises();
+    expect(w.text()).toContain('企业统一登录');
+    expect(getLoginSession).toHaveBeenCalledOnce();
+    expect(mocks.store).toHaveBeenCalledWith({
+      token: 'sso.fixture',
+      user: 'member',
+    });
+    expect(mocks.replace).toHaveBeenLastCalledWith('/apply/list');
+  } finally {
+    w.unmount();
+  }
+});
+
+it('supports a dedicated local login without an enterprise provider and clears the password', async () => {
+  mocks.query = { returnTo: '//other.site' };
+  vi.mocked(getLoginState, { partial: true }).mockResolvedValueOnce({
+    data: { code: 1200, payload: { enabled: false, localAdminEnabled: true } },
+  });
+  vi.mocked(localAdminLogin, { partial: true })
+    .mockRejectedValueOnce({ response: { status: 429 } })
+    .mockResolvedValueOnce({
+      data: {
+        code: 1200,
+        payload: { user: 'local_admin', token: 'local.fixture' },
+      },
+    });
+  const w = mount(LoginForm, { global });
+  try {
+    await flushPromises();
+    expect(w.text()).toContain('本地系统管理员');
+    expect(w.get('input#local-user').element).toHaveProperty(
+      'value',
+      'local_admin',
+    );
+    const input = w.get('input[type=password]');
+    await input.setValue('fixture');
+    await w.get('form').trigger('submit');
+    await flushPromises();
+    expect(w.text()).toContain('一分钟后重试');
+    expect(input.element).toHaveProperty('value', '');
+    expect(localAdminLogin).toHaveBeenCalledWith('local_admin', 'fixture');
+    await input.setValue('fixture');
+    await w.get('form').trigger('submit');
+    await flushPromises();
+    expect(mocks.store).toHaveBeenLastCalledWith({
+      user: 'local_admin',
+      token: 'local.fixture',
+    });
+    expect(mocks.replace).toHaveBeenLastCalledWith('/home');
+  } finally {
+    w.unmount();
+  }
+});
+it('prefers enterprise SSO and only opens the local form on request', async () => {
+  mocks.query = {};
+  vi.mocked(getLoginState, { partial: true }).mockResolvedValueOnce({
+    data: { code: 1200, payload: { enabled: true, localAdminEnabled: true } },
+  });
+  const w = mount(LoginForm, { global });
+  try {
+    await flushPromises();
+    expect(w.find('input').exists()).toBe(false);
+    await w.get('.ant-btn-link').trigger('click');
+    expect(w.get('#local-password').attributes('type')).toBe('password');
+    await w.get('.ant-btn-link').trigger('click');
+    expect(w.find('input').exists()).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});
+
+it('requires matching new passwords and signs out on credential change', async () => {
+  vi.mocked(changeLocalPassword, { partial: true }).mockResolvedValueOnce({
+    data: { code: 1200 },
+  });
+  const w = mount(LocalPassword, {
+    global: {
+      plugins: [Antd],
+      stubs: { AModal: { template: '<section><slot /></section>' } },
+    },
+  });
+  try {
+    await w.get('#current-password').setValue('fixture');
+    await w.get('#new-password').setValue('example for testing');
+    await w.get('form').trigger('submit');
+    expect(w.text()).toContain('两次输入的新密码不一致');
+    expect(changeLocalPassword).not.toHaveBeenCalled();
+    await w.get('#confirm-password').setValue('example for testing');
+    await w.get('form').trigger('submit');
+    await flushPromises();
+    expect(changeLocalPassword).toHaveBeenCalledOnce();
+    expect(mocks.clear).toHaveBeenCalledOnce();
+    expect(mocks.replace).toHaveBeenLastCalledWith('/login');
+  } finally {
+    w.unmount();
+  }
+});

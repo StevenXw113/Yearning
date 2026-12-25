@@ -15,14 +15,14 @@ package service
 
 import (
 	"Yearning-go/src/engine"
-	"Yearning-go/src/handler/login"
+
 	"Yearning-go/src/handler/order/audit"
+	"Yearning-go/src/lib/localadmin"
 	"Yearning-go/src/lib/observability"
 	"Yearning-go/src/lib/sso"
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
 	"context"
-	"embed"
 	"encoding/json"
 	"engine/governance"
 	"errors"
@@ -39,14 +39,6 @@ import (
 	"syscall"
 	"time"
 )
-
-// Include generated assets whose filenames begin with an underscore.
-//
-//go:embed all:dist/*
-var f embed.FS
-
-//go:embed dist/index.html
-var html string
 
 // loadDBInit 加载全局配置到进程内缓存。
 // 解析失败必须中断启动：否则查询行数上限、审核规则等会静默变成零值。
@@ -105,6 +97,12 @@ func StartYearning(port string) {
 }
 
 func serve(parent context.Context, port string) error {
+	if model.C.LocalAdmin.Enable && !localadmin.ValidOrigin(model.C.LocalAdmin.Origin) {
+		return errors.New("LocalAdmin.Origin 必须为不带路径的 HTTPS 站点地址，或留空仅供回环访问")
+	}
+	if !model.EnterpriseEnabled() && !model.C.LocalAdmin.Enable {
+		return errors.New("请配置企业统一登录或常驻本地管理员")
+	}
 	cors, err := corsMiddleware(model.C.General.CorsOrigins)
 	if err != nil {
 		return fmt.Errorf("跨域配置无效: %w", err)
@@ -123,7 +121,7 @@ func serve(parent context.Context, port string) error {
 			return fmt.Errorf("YEARNING_STANDBY: %w", err)
 		}
 	}
-	ln, err := net.Listen("tcp", ":"+port)
+	ln, err := listenAPI(port)
 	if err != nil {
 		return err
 	}
@@ -140,6 +138,9 @@ func serve(parent context.Context, port string) error {
 			initialize: func(ctx context.Context) (http.Handler, error) {
 				audit.ConfigureAdmission(ctx, config)
 				UpdateData()
+				if err := checkAdminSetup(model.DB()); err != nil {
+					return nil, err
+				}
 				if err := loadDBInit(); err != nil {
 					return nil, fmt.Errorf("全局配置加载失败: %w", err)
 				}
@@ -148,7 +149,7 @@ func serve(parent context.Context, port string) error {
 				}
 				return businessHandler(cors), nil
 			},
-			tasks: []func(context.Context){audit.RunExecutionQueue, runCron, reconcileOSC, assistantRetention, login.CleanupAttempts, sso.Cleanup},
+			tasks: []func(context.Context){audit.RunExecutionQueue, runCron, reconcileOSC, assistantRetention, sso.Cleanup},
 		}
 		if standby {
 			// Give the previous owner time to detect a broken session before migration.
@@ -171,9 +172,19 @@ func serve(parent context.Context, port string) error {
 	return errors.Join(err, shutdownErr, serveErr)
 }
 
+// Containers use the default interface; native installations can bind loopback.
+func listenAPI(port string) (net.Listener, error) {
+	if ip := os.Getenv("YEARNING_BIND_IP"); ip != "" {
+		if net.ParseIP(ip) == nil {
+			return nil, errors.New("YEARNING_BIND_IP must be an IP address")
+		}
+		return net.Listen("tcp", net.JoinHostPort(ip, port))
+	}
+	return net.Listen("tcp", ":"+port)
+}
+
 func businessHandler(cors yee.HandlerFunc) http.Handler {
 	e := yee.New()
-	e.Pack("/front", f, "dist")
 	e.Use(cors)
 	e.Use(middleware.Secure())
 	e.Use(middleware.Recovery())
@@ -182,9 +193,6 @@ func businessHandler(cors yee.HandlerFunc) http.Handler {
 	}))
 	observability.Install(e)
 	e.SetLogLevel(model.TransferLogLevel())
-	e.GET("/", func(c yee.Context) error {
-		return c.HTML(http.StatusOK, html)
-	})
 	router.AddRouter(e)
 	return e
 }

@@ -21,10 +21,6 @@ COPY src ./src
 # engine/ 源码是 go.mod replace 的目标，主程序编译需要
 COPY engine ./engine
 
-# go:embed 要求目录非空，只放占位页（真实前端在 frontend 镜像里）
-RUN mkdir -p src/service/dist \
- && printf '%s' '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Yearning</title></head><body><p>Yearning API 服务运行中。前端页面请访问前端容器。</p></body></html>' > src/service/dist/index.html
-
 RUN go build -trimpath -ldflags "-s -w" -o /out/Yearning .
 
 # ---------- 阶段二：运行时 ----------

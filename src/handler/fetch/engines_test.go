@@ -62,7 +62,7 @@ func TestEngineCatalogUsesExistingJWTFetchRoute(t *testing.T) {
 		{"missing token", "", http.StatusBadRequest},
 		{"invalid token", "Bearer invalid", http.StatusUnauthorized},
 		{"expired token", sign(time.Now().Add(-time.Hour)), http.StatusUnauthorized},
-		{"authenticated", sign(time.Now().Add(time.Hour)), http.StatusOK},
+		{"local token rejected", sign(time.Now().Add(time.Hour)), http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()

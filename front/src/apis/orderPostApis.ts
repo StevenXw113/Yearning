@@ -1,5 +1,5 @@
 import { request, COMMON_URI, Res } from '@/config/request';
-import { OrderItem, SQLTesting } from '@/types';
+import { OrderItem, SQLTesting, type ChangeSummary } from '@/types';
 import { Dayjs } from 'dayjs';
 import type { ExecutionRecord, RecoveryRecord } from '@/types/execution';
 
@@ -29,6 +29,8 @@ export interface SQLAuditOrder {
 }
 
 export interface OrderExpr {
+  change_engine?: string;
+  risk_level?: number;
   type: number;
   status: number;
   text: string;
@@ -57,6 +59,26 @@ export function checkUri(tp: string) {
   }
 }
 
+export interface DetectedChange extends ChangeSummary {
+  type: 0 | 1;
+}
+
+export interface SplitPart extends DetectedChange {
+  sql: string;
+}
+
+export function reviewChange(
+  params: Omit<SQLTestParams, 'kind'> & { needs_dba_input: boolean },
+) {
+  return request.put<
+    Res<{
+      change?: DetectedChange;
+      records?: SQLTesting[];
+      split?: SplitPart[];
+    }>
+  >(`${COMMON_URI}/fetch/test`, { ...params, auto_detect: true });
+}
+
 export function checkSQLS(params: SQLTestParams) {
   return request.put<Res<SQLTesting[]>>(`${COMMON_URI}/fetch/test`, params);
 }
@@ -82,10 +104,11 @@ export function scheduledChange(
 }
 
 // 人工执行：把已通过、停在「等待执行」(status=5) 的工单落到引擎执行
-export function executeOrder(work_id: string, sql_revision?: number) {
+export function executeOrder(work_id: string, sql_revision?: number, delay?: string) {
   return request.post(`${COMMON_URI}/audit/order/state`, {
     tp: 'execute',
     work_id,
+    delay,
     sql_revision,
   });
 }
@@ -147,6 +170,7 @@ export function userPostOrder(args: OrderItem) {
 
 // 项目级工单（批量提交）：一次提交多条明细，每条明细一个子工单，共享批次号
 export interface BatchOrderItem {
+  type: 0 | 1;
   needs_dba_input?: boolean;
   ddl_method?: 'native' | 'gh-ost';
   source_id: string;
@@ -168,8 +192,8 @@ export interface RetryPreview {
 }
 
 export interface BatchOrderParams {
-  type: number;
-  // 工单级事务模式（1=开启）：整批统一，作用于每个子工单
+  type?: number;
+  // 仅适用于每条支持事务的 DML，不跨库。
   tx_mode?: number;
   backup: number;
   delay: string;
@@ -195,10 +219,10 @@ export function getBatchOrders(batch_id: string) {
   });
 }
 
-export function executeBatchOrder(batch_id: string) {
+export function executeBatchOrder(batch_id: string, delay?: string) {
   return request.post<Res<BatchExecuteResult[]>>(
     `${COMMON_URI}/audit/order/batch`,
-    { batch_id },
+    { batch_id, delay },
   );
 }
 

@@ -4,7 +4,6 @@
 
 ## 入口与界面
 
-- 工作台右下角悬浮入口，独立页 `/assistant`；旧 `/advisor/ai` 跳转到助手。
 - 页签区分平台咨询、SQL 生成和 SQL 优化。
 - 数据源、表结构、字段值及手工执行计划按需展开；支持历史会话、新建、删除、`/clear`、停止、草稿编辑与确认提单。
 - Provider：`/admin/review-engine/providers`；预算：`/admin/review-engine/ai-budget`。服务端校验管理员权限，旧设置页提供迁移入口。

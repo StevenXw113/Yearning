@@ -1,6 +1,7 @@
 package model
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"net/url"
@@ -11,28 +12,27 @@ import (
 )
 
 type SSOConfig struct {
-	Enable            bool
-	DisplayName       string
-	BrowserBaseURL    string
-	ServerBaseURL     string
-	RedirectURI       string
-	AllowHTTP         bool
-	AppCode           string
-	ClientID          string
-	KeyID             string
-	PreviousKeyID     string
-	MinACR            int
-	DisableAutoCreate bool
-	ClientSecret      string `toml:"-" json:"-"`
-	PreviousSecret    string `toml:"-" json:"-"`
+	Enable         bool
+	DisplayName    string
+	BrowserBaseURL string
+	ServerBaseURL  string
+	RedirectURI    string
+	AllowHTTP      bool
+	AppCode        string
+	ClientID       string
+	KeyID          string
+	PreviousKeyID  string
+	MinACR         int
+	Bootstrap      struct{ AdminUserIDs []int64 }
+	ClientSecret   string `toml:"-" json:"-"`
+	PreviousSecret string `toml:"-" json:"-"`
 }
 
 func configureSSO() error {
 	cfg := &C.SSO
 	for key, dst := range map[string]*bool{
-		"SSO_ENABLE":              &cfg.Enable,
-		"SSO_ALLOW_HTTP":          &cfg.AllowHTTP,
-		"SSO_DISABLE_AUTO_CREATE": &cfg.DisableAutoCreate,
+		"SSO_ENABLE":     &cfg.Enable,
+		"SSO_ALLOW_HTTP": &cfg.AllowHTTP,
 	} {
 		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
 			value, err := strconv.ParseBool(raw)
@@ -44,6 +44,21 @@ func configureSSO() error {
 	}
 	if !cfg.Enable {
 		return nil
+	}
+	if raw := os.Getenv("SSO_BOOTSTRAP_ADMIN_IDS"); raw != "" {
+		cfg.Bootstrap.AdminUserIDs = nil
+		for _, v := range strings.Split(raw, ",") {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return fmt.Errorf("invalid SSO_BOOTSTRAP_ADMIN_IDS")
+			}
+			cfg.Bootstrap.AdminUserIDs = append(cfg.Bootstrap.AdminUserIDs, n)
+		}
+	}
+	for _, n := range cfg.Bootstrap.AdminUserIDs {
+		if n <= 0 {
+			return fmt.Errorf("SSO bootstrap IDs must be positive")
+		}
 	}
 	for key, dst := range map[string]*string{
 		"SSO_DISPLAY_NAME": &cfg.DisplayName, "SSO_BROWSER_BASE_URL": &cfg.BrowserBaseURL,
@@ -104,4 +119,9 @@ func configureSSO() error {
 		}
 	}
 	return nil
+}
+
+// Preserve the exact namespace of the existing HTTP SSO protocol.
+func MemberSubject(id int64) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("sso-http\x00"+C.SSO.ServerBaseURL+"\x00"+C.SSO.AppCode+"\x00"+strconv.FormatInt(id, 10))))
 }

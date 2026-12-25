@@ -65,6 +65,11 @@ func queryDialect(ctx context.Context, d sqltext.Dialect, req *api.QueryRequest)
 			rec.Level, rec.Error = 1, fmt.Sprintf("数据库原生语法/语义校验失败: %v", err)
 		} else {
 			_ = prepared.Close()
+			if advisory(req.Source) {
+				review := auditTokens(tokens, d, text, req.Schema, req.RuleSet, reviewRules(req.RuleSet, d))
+				advisePolicy(req.Source, review)
+				rec.Level, rec.Status, rec.Error = review.Level, review.Status, review.Error
+			}
 		}
 		recs = append(recs, rec)
 	}
@@ -104,7 +109,7 @@ func queryPostgreSQL(ctx context.Context, r *api.QueryRequest) *api.QueryReply {
 			}
 			tokens, _ := sqltext.Scan(text, sqltext.Options{Dialect: sqltext.Postgres})
 			rec := &api.Record{Sql: text}
-			for _, f := range postgrescheck.Review(tokens, postgresConfigRules(r.RuleSet), true).Findings {
+			for _, f := range postgrescheck.Review(tokens, postgresReviewRules(r.Source, r.RuleSet), true).Findings {
 				addPostgresFinding(rec, f)
 			}
 			if rec.Level == 1 {

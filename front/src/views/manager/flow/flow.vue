@@ -1,5 +1,5 @@
 <template>
-  <PageHeader :title="$t('menu.manage.flow')"></PageHeader>
+  <PageHeader title="流程管理"></PageHeader>
   <a-card>
     <FlowTable></FlowTable>
   </a-card>

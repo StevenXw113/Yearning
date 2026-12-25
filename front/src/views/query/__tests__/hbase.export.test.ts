@@ -9,7 +9,7 @@ import Results from '../table.vue';
 const { socket, save } = vi.hoisted(() => ({
   socket: {
     send: vi.fn(),
-    ws: { readyState: 1, onmessage: async (_e: { data: Blob }) => {} },
+    ws: Object.assign(new EventTarget(), { readyState: 1 }),
   },
   save: vi.fn(),
 }));
@@ -49,7 +49,9 @@ describe('HBase 查询结果导出', () => {
         error: '',
         results: [{ field, data: [cell] }],
       });
-      await socket.ws.onmessage({ data: new Blob([Uint8Array.from(msg)]) });
+      socket.ws.dispatchEvent(
+        new MessageEvent('message', { data: new Blob([Uint8Array.from(msg)]) }),
+      );
       await flushPromises();
     };
     await receive(false);
