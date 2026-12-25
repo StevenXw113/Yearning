@@ -82,10 +82,7 @@
               ></div
             ><small
               >{{ row.login_name }}
-              <span v-if="row.username === 'local_admin'" class="origin"
-                >本地账号 · 常驻管理员</span
-              >
-              <span v-else class="origin"
+              <span v-if="row.username !== 'local_admin'" class="origin"
                 >SSO · {{ row.sso_user_id }}</span
               ></small
             ></div
@@ -101,7 +98,7 @@
         <div class="rights">
           <div class="chips">
             <span
-              v-for="role in row.roles"
+              v-for="role in visibleRoles(row)"
               :key="role"
               :class="{ 'admin-role': role === 'system_admin' }"
               >{{ roleName(role) }}</span
@@ -182,6 +179,12 @@
     failed = ref(false);
   let generation = 0,
     timer: ReturnType<typeof setTimeout>;
+  function visibleRoles(row: UserTableData) {
+    if (row.username === 'local_admin' && row.roles.includes('system_admin')) {
+      return row.roles.filter((role) => role !== 'tester');
+    }
+    return row.roles;
+  }
   async function refresh() {
     clearTimeout(timer);
     const id = ++generation;

@@ -140,6 +140,7 @@ func recordLocalState(tx *gorm.DB, m *model.CoreMember, beforeRoles, afterRoles 
 }
 
 func syncLocalAdmin(db *gorm.DB) error {
+	const localAdminName = "本地管理员"
 	const variable = "YEARNING_LOCAL_ADMIN_INITIAL_PASSWORD"
 	initial := os.Getenv(variable)
 	os.Unsetenv(variable)
@@ -163,7 +164,7 @@ func syncLocalAdmin(db *gorm.DB) error {
 			if err != nil {
 				return err
 			}
-			m := model.CoreMember{Username: model.LocalAdminUsername, Subject: model.LocalAdminSubject, LoginName: model.LocalAdminUsername, RealName: "常驻系统管理员"}
+			m := model.CoreMember{Username: model.LocalAdminUsername, Subject: model.LocalAdminSubject, LoginName: model.LocalAdminUsername, RealName: localAdminName}
 			if err := tx.Create(&m).Error; err != nil {
 				return err
 			}
@@ -190,6 +191,11 @@ func syncLocalAdmin(db *gorm.DB) error {
 			}
 			if _, err := bcrypt.Cost([]byte(cred.PasswordHash)); err != nil {
 				return errors.New("本地管理员凭据无效")
+			}
+		}
+		if m.RealName == "常驻系统管理员" {
+			if err := tx.Model(m).UpdateColumn("real_name", localAdminName).Error; err != nil {
+				return err
 			}
 		}
 		if m.Disabled != enabled {

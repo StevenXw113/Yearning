@@ -209,12 +209,40 @@ describe('user directory', () => {
       },
     },
   };
+  it('hides only the implicit tester badge for the local administrator', async () => {
+    const member = {
+      ...directory.data.payload.data[0],
+      username: 'local_admin',
+      login_name: 'local_admin',
+      real_name: '本地管理员',
+      roles: ['tester', 'system_admin'],
+    };
+    vi.mocked(request.put).mockResolvedValue({
+      data: {
+        code: 1200,
+        payload: { ...directory.data.payload, data: [member] },
+      },
+    });
+    const w = mount(UserTable, { global });
+    try {
+      await flushPromises();
+      expect(w.get('.name strong').text()).toBe('本地管理员');
+      expect(w.get('.avatar').text()).toBe('本');
+      expect(w.get('.identity small').text()).toBe('local_admin');
+      expect(w.get('.chips').text()).toBe('系统管理员');
+      expect(w.get('.actions').text()).not.toContain('设置角色');
+      expect(member.roles).toEqual(['tester', 'system_admin']);
+    } finally {
+      w.unmount();
+    }
+  });
   it('keeps the current account out of grant actions and exposes all roles without hover', async () => {
     vi.mocked(request.put).mockResolvedValue(directory);
     const w = mount(UserTable, { global });
     try {
       await flushPromises();
       expect(w.get('.identity').text()).toContain('当前账号');
+      expect(w.get('.chips').text()).toContain('测试');
       expect(w.get('.rights').text()).toContain('系统管理员');
       expect(w.get('.rights').text()).toContain('平台全部权限');
       expect(w.get('.actions').text()).not.toContain('设置角色');

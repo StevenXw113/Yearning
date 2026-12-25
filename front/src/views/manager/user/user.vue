@@ -2,9 +2,6 @@
   <PageHeader title="成员与授权" />
   <a-tabs v-model:activeKey="active" @change="changeTab">
     <a-tab-pane key="members" tab="成员列表">
-      <p class="hint"
-        >企业成员首次统一登录后自动建档，系统管理员可设置角色与平台状态。常驻本地管理员的角色固定，密码可在个人资料中修改。</p
-      >
       <UserTable @history="showHistory" />
     </a-tab-pane>
     <a-tab-pane key="events" tab="授权记录">
@@ -121,16 +118,12 @@
   }
 </script>
 <style scoped>
-  .hint,
   .toolbar,
   .previous {
     color: var(--ui-text-muted);
   }
-  .hint,
   .toolbar {
     margin-bottom: 16px;
-  }
-  .toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
