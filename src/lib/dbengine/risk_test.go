@@ -11,24 +11,23 @@ import (
 )
 
 func TestRiskFromReviewEvidence(t *testing.T) {
-	old := model.GloOther.Swap(&model.Other{RiskPolicy: model.RiskPolicy{High: 10, Critical: 20, DBAFrom: 3}})
+	old := model.GloOther.Swap(&model.Other{RiskPolicy: model.RiskPolicy{High: 10, Critical: 20}})
 	defer model.GloOther.Store(old)
 	for _, tc := range []struct {
 		name    string
 		records []*api.Record
 		level   int
 		impact  string
-		dba     bool
 	}{
-		{"known zero", []*api.Record{{AffectedKnown: true}}, 1, `"0"`, false},
-		{"legacy zero unknown", []*api.Record{{}}, 2, "null", false},
-		{"unknown despite potential count", []*api.Record{{Affected: 5, AffectUnit: "row"}}, 2, "null", false},
-		{"warning", []*api.Record{{AffectRows: 5, Level: 2}}, 2, `"5"`, false},
-		{"cumulative", []*api.Record{{AffectRows: 3}, {AffectedKnown: true, Affected: 7, AffectUnit: "row"}}, 3, `"10"`, true},
-		{"partial cannot lower severity", []*api.Record{{AffectRows: 20}, {}}, 4, "null", true},
-		{"different units", []*api.Record{{AffectRows: 3}, {AffectedKnown: true, Affected: 7, AffectUnit: "key"}}, 2, "null", false},
-		{"overflow", []*api.Record{{AffectedKnown: true, Affected: math.MaxUint64}, {AffectRows: 1}}, 4, "null", true},
-		{"independent marker", []*api.Record{{AffectRows: 1}, {Level: 1, RequiresDBAApproval: true}}, 3, `"1"`, true},
+		{"known zero", []*api.Record{{AffectedKnown: true}}, 1, `"0"`},
+		{"legacy zero unknown", []*api.Record{{}}, 2, "null"},
+		{"unknown despite potential count", []*api.Record{{Affected: 5, AffectUnit: "row"}}, 2, "null"},
+		{"warning", []*api.Record{{AffectRows: 5, Level: 2}}, 2, `"5"`},
+		{"cumulative", []*api.Record{{AffectRows: 3}, {AffectedKnown: true, Affected: 7, AffectUnit: "row"}}, 3, `"10"`},
+		{"partial cannot lower severity", []*api.Record{{AffectRows: 20}, {}}, 4, "null"},
+		{"different units", []*api.Record{{AffectRows: 3}, {AffectedKnown: true, Affected: 7, AffectUnit: "key"}}, 2, "null"},
+		{"overflow", []*api.Record{{AffectedKnown: true, Affected: math.MaxUint64}, {AffectRows: 1}}, 4, "null"},
+		{"blocked", []*api.Record{{AffectRows: 1, Level: 1}}, 3, `"1"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &model.CoreDataSource{RuleId: 2}
@@ -43,7 +42,7 @@ func TestRiskFromReviewEvidence(t *testing.T) {
 			if err := json.Unmarshal(order.RiskSnapshot, &summary); err != nil {
 				t.Fatal(err)
 			}
-			if order.RiskLevel != tc.level || order.RequiresDBAApproval != tc.dba || !strings.Contains(string(order.RiskSnapshot), `"impact":`+tc.impact) || !slices.Equal(summary.Objects, []string{"app.orders"}) || len(summary.RulesDigest) != 64 || len(order.ReviewRules) == 0 {
+			if order.RiskLevel != tc.level || !strings.Contains(string(order.RiskSnapshot), `"impact":`+tc.impact) || !slices.Equal(summary.Objects, []string{"app.orders"}) || len(summary.RulesDigest) != 64 || len(order.ReviewRules) == 0 {
 				t.Fatalf("level=%d snapshot=%s", order.RiskLevel, order.RiskSnapshot)
 			}
 		})
@@ -51,10 +50,10 @@ func TestRiskFromReviewEvidence(t *testing.T) {
 }
 
 func TestReviewDoesNotTrustClientOrExposeEvidence(t *testing.T) {
-	old := model.GloOther.Swap(&model.Other{RiskPolicy: model.RiskPolicy{DBAFrom: 2}})
+	old := model.GloOther.Swap(&model.Other{RiskPolicy: model.RiskPolicy{}})
 	defer model.GloOther.Store(old)
 	src := &model.CoreDataSource{DBType: model.DBTypeRedis, EnvironmentTag: "test", Password: "sensitive-password"}
-	order := &model.CoreSqlOrder{SQL: "SET secret-key private-value EX 60", Type: 1, RequiresDBAApproval: true}
+	order := &model.CoreSqlOrder{SQL: "SET secret-key private-value EX 60", Type: 1}
 	if err := BindChange(order, src); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +66,7 @@ func TestReviewDoesNotTrustClientOrExposeEvidence(t *testing.T) {
 		}
 	}
 	assess()
-	if !order.TestExempt || order.RequiresDBAApproval || order.RiskLevel != 2 {
+	if !order.TestExempt || order.RiskLevel != 2 {
 		t.Fatal(string(order.RiskSnapshot))
 	}
 	public, err := json.Marshal(order.ChangeReview)
@@ -84,18 +83,12 @@ func TestReviewDoesNotTrustClientOrExposeEvidence(t *testing.T) {
 	}
 	src.IsProduction = true
 	assess()
-	if order.TestExempt || !order.RequiresDBAApproval {
+	if order.TestExempt {
 		t.Fatal("production flag must override test tag")
-	}
-	src.IsProduction = false
-	record.RequiresDBAApproval = true
-	assess()
-	if !order.RequiresDBAApproval || order.RiskLevel < 3 {
-		t.Fatal("mandatory engine approval lost")
 	}
 }
 
-func TestRiskObjectsAndBaseline(t *testing.T) {
+func TestDestructiveChangeRisk(t *testing.T) {
 	for _, tc := range []struct {
 		kind        int
 		sql, object string
@@ -111,7 +104,7 @@ func TestRiskObjectsAndBaseline(t *testing.T) {
 		if err := AssessChange(o, src, &api.AuditRole{}, nil, []*api.Record{{}}, nil); err != nil {
 			t.Fatal(err)
 		}
-		if !o.TestExempt || !o.RequiresDBAApproval || o.RiskLevel != 4 || !strings.Contains(string(o.RiskSnapshot), tc.object) {
+		if !o.TestExempt || o.RiskLevel != 4 || !strings.Contains(string(o.RiskSnapshot), tc.object) {
 			t.Fatal(string(o.RiskSnapshot))
 		}
 	}

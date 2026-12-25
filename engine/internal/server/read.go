@@ -83,11 +83,6 @@ func (e *Engine) Read(ctx context.Context, req *api.ReadRequest) (*api.ReadReply
 		if r == nil {
 			return fail(errors.New("无效的查询预检记录"))
 		}
-		for _, finding := range r.Findings {
-			if finding.Action == "REQUIRE_APPROVAL" {
-				return fail(errors.New("查询需专项审批，请从受控任务入口提交"))
-			}
-		}
 		if r.Error != "" && r.Level <= 1 {
 			return fail(errors.New(r.Error))
 		}

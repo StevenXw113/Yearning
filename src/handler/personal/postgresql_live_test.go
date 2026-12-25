@@ -306,7 +306,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 			return true
 		}
 		for _, record := range records {
-			if record.Error != "" && record.Level <= 1 && !record.RequiresDBAApproval {
+			if record.Error != "" && record.Level <= 1 {
 				return true
 			}
 		}
@@ -369,8 +369,6 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	check("failed transaction rolls back earlier statement", ok(execute(id)) && order(id).Status == 4 && value() == 1)
 	id = batch("CREATE TABLE audit.created_by_order(id int PRIMARY KEY)", 0)
 	check("pending DBA blocks final approval", !ok(act(dbaToken, id, "agree")))
-	check("DDL requires separate DBA approval", order(id).RequiresDBAApproval && order(id).DBAApprovalStatus == "pending" && ok(execute(id)) && order(id).Status == 2)
-	check("DDL DBA approval", ok(call(dbaToken, "POST", "/api/v2/audit/order/dba", map[string]string{"work_id": order(id).WorkId, "action": "approve", "reason": "isolated functional table creation"})))
 	ddlApproval := act(dbaToken, id, "agree")
 	ddlExecution := execute(id)
 	check("DDL approved and executed", ok(ddlApproval) && ok(ddlExecution) && order(id).Status == 1)

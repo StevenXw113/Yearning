@@ -144,7 +144,4 @@ type ChangeValidator interface {
 	classifyChange(src *model.CoreDataSource, command string) (Change, error)
 	// ValidateChange 校验命令及 DDL/DML 权限边界；完整规则审核由公共提单流程调用引擎。
 	ValidateChange(src *model.CoreDataSource, command string, orderType int) error
-
-	// RequiresDBAApproval 该命令是否需要 DBA 特批。
-	RequiresDBAApproval(command string) (bool, error)
 }

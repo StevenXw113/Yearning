@@ -151,15 +151,6 @@ export function markOrderFinished(
   });
 }
 
-export function reviewDBAApproval(args: {
-  work_id: string;
-  action: 'approve' | 'reject';
-  reason: string;
-  sql_revision?: number;
-}) {
-  return request.post(`${COMMON_URI}/audit/order/dba`, args);
-}
-
 export function changeOrderStateUndo(args: SQLAuditOrder) {
   return request.post(`${COMMON_URI}/audit/order/state`, args);
 }

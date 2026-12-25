@@ -9,7 +9,6 @@
 // 一条规则一个文件、在 init() 里注册。新增规则见 README。
 //
 // 分类、解析与查询安全底线复用公开 engine/mongodb；写审核保留规则开关。
-// DBA 审批是不可被规则开关关闭的硬底线，审核与执行共用同一套判定。
 package mongocheck
 
 import (
@@ -52,12 +51,8 @@ func Check(cmdJSON string, cfg Config) (int, []Finding, error) {
 
 	// 写审核保留规则开关与级别；提交/执行仍必须经过 mongodb.Validate。
 	var out []Finding
-	dbaRuleID, dbaMessage, dbaRequired := DBAApprovalRequirement(cmd)
 	for _, r := range All() {
 		if !applies(r, cfg.mode()) {
-			continue
-		}
-		if dbaRequired && dbaBaselineRuleSuppressed(cmd, r.Name()) {
 			continue
 		}
 		findings := r.Check(cfg, cmd)
@@ -66,27 +61,10 @@ func Check(cmdJSON string, cfg Config) (int, []Finding, error) {
 		}
 		out = append(out, findings...)
 	}
-	if dbaRequired {
-		out = append(out, Finding{
-			Rule:                dbaLegacyRule(cmd.Name),
-			RuleID:              dbaRuleID,
-			Level:               LevelError,
-			Message:             dbaMessage,
-			RequiresDBAApproval: true,
-		})
-	}
 	for i := range out {
 		if out[i].RuleID == "" {
 			out[i].RuleID = RuleID(out[i].Rule)
 		}
 	}
 	return cmd.Kind, out, nil
-}
-
-// dbaLegacyRule 返回硬底线对应的规则名，供前端按 Rule 字段分组展示。
-func dbaLegacyRule(command string) string {
-	if _, ok := adminCommands[command]; ok {
-		return RuleAdminCommand
-	}
-	return RuleDropCollection
 }

@@ -386,7 +386,7 @@
   import { useNow, useIntervalFn } from '@vueuse/core';
   import { useRoute, onBeforeRouteLeave } from 'vue-router';
   import { SQLTesting } from '@/types';
-  import { isBlockingAuditRecord } from '@/lib/dba';
+  import { isBlockingAuditRecord } from '@/lib/audit';
   import FetchMixins from '@/mixins/fetch';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import { querySchemaList, queryTimeline } from '@/apis/source';

@@ -166,23 +166,13 @@ func prepareChange(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context, projec
 		return 0, err
 	}
 	if order.NeedsDBAInput {
-		if err := markDBAApproval(order, flowId.DBType); err != nil {
-			return 0, err
-		}
 		if err := dbengine.BindChange(order, &flowId); err != nil {
 			return 0, err
 		}
 	} else {
-		resetDBAApproval(order)
 		if err := audit.CheckChange(y.Request().Context(), order, &flowId); err != nil {
 			return 0, err
 		}
-	}
-	if production && order.RequiresDBAApproval {
-		return 0, errors.New("此操作仍受引擎强制保护，当前生产流程不支持该操作")
-	}
-	if order.RequiresDBAApproval {
-		order.DBAApprovalStatus = "pending"
 	}
 	if order.DDLMethod == "" {
 		order.DDLMethod = model.DDLMethodNative
@@ -273,26 +263,4 @@ func insertOrderRelevants(tx *gorm.DB, workId string, relevant model.JSON) error
 		return nil
 	}
 	return tx.Create(&rows).Error
-}
-
-// Submission never accepts approval evidence supplied by the client.
-func resetDBAApproval(order *model.CoreSqlOrder) {
-	order.RequiresDBAApproval = false
-	order.DBAApprovalStatus, order.DBAApprover, order.DBAApprovalReason, order.DBAApprovalTime = "", "", "", ""
-}
-
-func markDBAApproval(order *model.CoreSqlOrder, dbType int) error {
-	if order == nil {
-		return nil
-	}
-	resetDBAApproval(order)
-	required, err := dbengine.For(dbType).RequiresDBAApproval(order.SQL)
-	if err != nil {
-		return fmt.Errorf("DBA 特批预检失败: %w", err)
-	}
-	if required {
-		order.RequiresDBAApproval = true
-		order.DBAApprovalStatus = "pending"
-	}
-	return nil
 }

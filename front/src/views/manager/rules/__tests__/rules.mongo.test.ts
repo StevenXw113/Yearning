@@ -5,7 +5,7 @@ import i18n from '@/lang';
 import Rules from '../rules.vue';
 import { RULE_ENGINES } from '../rules';
 
-describe('规则名称与 DBA 提示', () => {
+describe('规则名称与级别', () => {
   it.each(RULE_ENGINES)('$label 名称列展示中文名称及规则编号', ({ key }) => {
     const wrapper = mount(Rules, {
       props: { desc: '测试', engine: key },
@@ -28,7 +28,7 @@ describe('规则名称与 DBA 提示', () => {
     { engine: 'redis' as const, name: 'RedisForbidDangerous' },
     { engine: 'doris' as const, name: 'DDLForbidTruncate' },
   ])(
-    '$engine 高危规则固定特批，普通规则继续选择级别',
+    '$engine 高危规则可以开启并选择拦截级别',
     async ({ engine, name }) => {
       const wrapper = mount(Rules, {
         props: { desc: '测试', engine },
@@ -41,20 +41,17 @@ describe('规则名称与 DBA 提示', () => {
       const row = wrapper
         .findAll('tbody tr')
         .find((r) => r.text().includes(name))!;
-      const cells = row.findAll('td');
-      const levelIndex = wrapper.findAll('thead th').findIndex((cell) => cell.text() === i18n.global.t('ruleLevelTitle'));
-      expect(cells[levelIndex].text()).toBe('DBA 特批');
       const control = row.findComponent({ name: 'ASwitch' });
+      expect(control.props('disabled')).toBeFalsy();
+      await control.vm.$emit('update:checked', true);
       expect(control.props('checked')).toBe(true);
-      expect(control.props('disabled')).toBe(true);
-      expect(row.findComponent({ name: 'ASelect' }).exists()).toBe(false);
-      const ordinary = wrapper
-        .findAll('tbody tr.ant-table-row')
-        .find((r) => r.findComponent({ name: 'ASelect' }).exists());
-      expect(ordinary).toBeTruthy();
-      expect(
-        ordinary!.findComponent({ name: 'ASelect' }).props('options'),
-      ).toHaveLength(4);
+      const level = row.findComponent({ name: 'ASelect' });
+      expect(level.props('options')).toContainEqual({
+        value: 'error',
+        label: '拦截(错误)',
+      });
+      await level.vm.$emit('change', 'error');
+      expect(level.props('value')).toBe('error');
       wrapper.unmount();
     },
   );

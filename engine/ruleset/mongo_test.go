@@ -31,8 +31,8 @@ func TestMongoManifestUsesStableNamespaceIDs(t *testing.T) {
 	for _, id := range []string{
 		"mongo.collection.drop", "mongo.collection.rename", "mongo.account.privilege",
 	} {
-		if !seen[id].RequiresDBAApproval {
-			t.Fatalf("%s must require DBA approval", id)
+		if seen[id].DefaultLevel != LevelError {
+			t.Fatalf("%s should default to error", id)
 		}
 	}
 	if got := seen["mongo.large_in_list"].ParamType; got != ParamTypeInt {

@@ -187,8 +187,8 @@ func reviewPostgresSession(ctx context.Context, req *api.CheckRequest, conn *sql
 						f := postgrescheck.Finding("PostgresWriteEstimate", "write", "PASS", "ALLOW", "", "已采集修改输入估算；提交前仍核对实际 command tag 行数")
 						if plan.MaxNodeRows > float64(limit) {
 							f.Status = "HIT"
-							f.Action = "REQUIRE_APPROVAL"
-							f.Message = "修改输入估算超过预算，需要数据/业务负责人审批；估算不是修改硬上限"
+							f.Action = "WARN"
+							f.Message = "修改输入估算超过预算，请核对变更范围；估算不是修改硬上限"
 						}
 						actual, threshold := plan.MaxNodeRows, float64(limit)
 						f.Actual = &actual
@@ -248,11 +248,7 @@ func addPostgresFinding(rec *api.Record, f api.Finding) {
 		rec.Error += "；"
 	}
 	rec.Error += "[" + f.RuleID + " " + f.Status + "] " + f.Message
-	if f.Action == "REQUIRE_APPROVAL" {
-		if rec.Level != 1 {
-			rec.Level, rec.Status = 2, "需要审批"
-		}
-	} else if f.Action == "DENY" {
+	if f.Action == "DENY" {
 		rec.Level, rec.Status = 1, "审核不通过"
 	} else if rec.Level != 1 {
 		if f.Action == "OBSERVE" && rec.Level != 2 {

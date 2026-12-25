@@ -32,9 +32,7 @@ func (hbaseEngine) ValidateChange(s *model.CoreDataSource, _ string) error {
 	}
 	return nil
 }
-func (hbaseEngine) RequiresDBAApproval(string) (bool, error) {
-	return true, nil
-}
+
 func (hbaseEngine) ValidateConnection(s *model.CoreDataSource) error {
 	if s == nil {
 		return errors.New("HBase 数据源为空")

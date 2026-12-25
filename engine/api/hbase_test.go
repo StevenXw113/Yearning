@@ -40,7 +40,7 @@ func TestHBaseConnectionProfile(t *testing.T) {
 
 func TestHBaseRulesContract(t *testing.T) {
 	var role AuditRole
-	for _, text := range []string{`{"HBaseForbidScan":true}`, `{"HBASE":{}}`, `{"hbase":null}`, `{"hbase":{},"hbase":{}}`, `{"hbase":{"HBaseMaxColumns":null}}`, `{"hbase":{"HBaseForbidScan":true,"HBaseForbidScan":false}}`, `{"hbase":{"RuleLevel":{}}}`, `{"hbase":{"HBaseMaxScanRows":101}}`, `{"hbase":{"HBaseMinPrefixBytes":4097}}`, `{"hbase":{"HBaseMaxColumns":17}}`, `{"hbase":{"HBaseMaxColumns":-1}}`, `{"hbase":{"HBaseAllowedTables":"events,*"}}`, `{"hbase":{"HBaseAllowedTables":"demo:events"}}`, `{"hbase":{"HBaseAllowedFamilies":"cf,cf"}}`, `{"hbase":{"HBaseAllowedFamilies":"cf,"}}`} {
+	for _, text := range []string{`{"HBaseForbidScan":true}`, `{"HBASE":{}}`, `{"hbase":null}`, `{"hbase":{},"hbase":{}}`, `{"hbase":{"HBaseMaxColumns":null}}`, `{"hbase":{"HBaseForbidScan":true,"HBaseForbidScan":false}}`, `{"hbase":{"RuleLevel":null}}`, `{"hbase":{"HBaseMaxScanRows":101}}`, `{"hbase":{"HBaseMinPrefixBytes":4097}}`, `{"hbase":{"HBaseMaxColumns":17}}`, `{"hbase":{"HBaseMaxColumns":-1}}`, `{"hbase":{"HBaseAllowedTables":"events,*"}}`, `{"hbase":{"HBaseAllowedTables":"demo:events"}}`, `{"hbase":{"HBaseAllowedFamilies":"cf,cf"}}`, `{"hbase":{"HBaseAllowedFamilies":"cf,"}}`} {
 		if err := json.Unmarshal([]byte(text), &role); err == nil {
 			t.Errorf("accepted %s", text)
 		}
@@ -51,6 +51,29 @@ func TestHBaseRulesContract(t *testing.T) {
 	role.MaxColumns = 17
 	if ValidateRules("hbase", &role) == nil {
 		t.Fatal("accepted invalid in-process config")
+	}
+}
+
+func TestHBaseQueryRuleLevels(t *testing.T) {
+	var role AuditRole
+	for _, levels := range []string{`{}`, `{"HBaseForbidScan":"warn","HBaseRequireLimit":"observe","HBaseMaxScanRows":"error","HBaseMaxColumns":"observe","HBaseMinPrefixBytes":"warn"}`} {
+		if err := json.Unmarshal([]byte(`{"hbase":{"RuleLevel":`+levels+`}}`), &role); err != nil || role.HBaseRules.HasPolicy() {
+			t.Fatalf("severity alone is valid but not an active policy: %v", err)
+		}
+	}
+	for _, levels := range []string{
+		`{"HBaseForbidScan":"off"}`, `{"HBaseForbidScan":null}`, `{"ForbidScan":"warn"}`,
+		`{"HBaseMaxColumns":"warn","HBaseMaxColumns":"observe"}`,
+		`{"HBaseAllowedTables":"warn"}`, `{"HBaseAllowedFamilies":"observe"}`,
+		`{"HBaseForceMask":"observe"}`, `{"HBaseAllowPut":"warn"}`, `{"HBaseAllowDropTable":"warn"}`,
+	} {
+		if err := json.Unmarshal([]byte(`{"hbase":{"RuleLevel":`+levels+`}}`), &role); err == nil {
+			t.Errorf("accepted invalid levels %s", levels)
+		}
+	}
+	role.HBaseRules.RuleLevels = map[string]string{"HBaseAllowedTables": "observe"}
+	if ValidateRules("hbase", &role) == nil {
+		t.Fatal("runtime policy allowed a downgraded allowlist")
 	}
 }
 

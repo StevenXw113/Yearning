@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"engine/api"
-	"engine/dba"
 	"engine/governance"
 	"engine/internal/customrules"
 	"engine/internal/sqlcheck"
@@ -31,34 +30,7 @@ func (e *Engine) Check(ctx context.Context, req *api.CheckRequest) (*api.CheckRe
 	defer release()
 	started := time.Now()
 	defer func() { governance.Default.ObserveExecution(governance.Review, time.Since(started)) }()
-	if !hasDBAPolicy(h.kind) || req.GetMode() == "query" {
-		return h.check(ctx, req)
-	}
-	requirement, err := dba.Check(h.kind, req.Sql)
-	if err != nil {
-		return &api.CheckReply{Error: "高危操作识别失败: " + err.Error()}, nil
-	}
-	copy := *req
-	if requirement.Required && req.GetMode() != "query" {
-		copy.RuleSet = dbaAuditRules(h.kind, req.RuleSet)
-	}
-	reply, err := h.check(ctx, &copy)
-	if req.GetMode() != "query" {
-		appendDBARecords(reply, h.kind, req.Sql, req.Schema)
-	}
-	return reply, err
-}
-
-// customStatus 把自研规则的级别渲染成审核状态文案。
-func customStatus(l customrules.Level) string {
-	switch l {
-	case customrules.LevelWarning:
-		return "警告"
-	case customrules.LevelInfo:
-		return "观察"
-	default:
-		return "审核不通过"
-	}
+	return h.check(ctx, req)
 }
 
 // firstKeyword 返回语句跳过前导空白与注释（-- 行注释 / # 行注释 / /* */ 块注释）
@@ -140,16 +112,15 @@ func auditSQLStatement(_ context.Context, dialect sqltext.Dialect, text, schema 
 
 func auditTokens(tokens []sqltext.Token, dialect sqltext.Dialect, text, schema string, role *api.AuditRole, plan reviewPlan) *api.Record {
 	rec := &api.Record{Sql: text, Schema: schema, Status: "审核通过"}
-	if f, ok := runCustomRules(role, text, schema, tokens); ok {
-		rec.Error = fmt.Sprintf("[%s] %s", f.Title, f.Content)
-		rec.Status, rec.Level = customStatus(f.Level), uint32(f.Level)
-		return rec
-	}
+	applyCustomRules(rec, role, tokens, false)
 	for _, g := range []struct {
 		rules  []*sqlcheck.Rule
 		status string
 		level  uint32
 	}{{plan.error, "审核不通过", 1}, {plan.warning, "警告", 2}, {plan.observe, "观察", 3}} {
+		if rec.Level != 0 && rec.Level <= g.level {
+			break
+		}
 		for _, rule := range g.rules {
 			if f := sqlcheck.Check(rule, tokens, dialect); f != nil {
 				rec.Error = fmt.Sprintf("[%s] %s", f.Title, f.Content)
@@ -180,29 +151,20 @@ func findingsRecord(sql, schema, msgs string, severity int, blocked bool) *api.R
 	return rec
 }
 
-func runCustomRules(role *api.AuditRole, sql, schema string, tokens []sqltext.Token) (customrules.Finding, bool) {
+func applyCustomRules(rec *api.Record, role *api.AuditRole, tokens []sqltext.Token, doris bool) {
 	if role == nil {
-		return customrules.Finding{}, false
+		return
 	}
 	cfg := customrules.Config{
 		AllowDropDatabase: role.GetDdlEnableDropDatabase(),
 		AllowDropTable:    role.GetDdlEnableDropTable(),
 		ForbidTruncate:    role.GetDdlForbidTruncate(),
 	}
-	ctx := customrules.Context{SQL: sql, Schema: schema, Tokens: tokens}
+	ctx := customrules.Context{SQL: rec.Sql, Schema: rec.Schema, Tokens: tokens}
 
-	var hit []customrules.Finding
 	for _, r := range customrules.All() {
-		hit = append(hit, r.Check(cfg, ctx)...)
-	}
-	if len(hit) == 0 {
-		return customrules.Finding{}, false
-	}
-	best := hit[0]
-	for _, f := range hit[1:] {
-		if f.Level < best.Level { // 数值越小越严重
-			best = f
+		for _, f := range r.Check(cfg, ctx) {
+			addSQLPolicyFinding(rec, role, f.Title, f.Content, doris)
 		}
 	}
-	return best, true
 }

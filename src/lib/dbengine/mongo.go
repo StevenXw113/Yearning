@@ -6,7 +6,6 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
-	"engine/dba"
 	"engine/mongodb"
 	"engine/ruleset"
 )
@@ -86,10 +85,4 @@ func (mongoEngine) classifyChange(_ *model.CoreDataSource, text string) (Change,
 
 func (e mongoEngine) ValidateChange(src *model.CoreDataSource, text string, orderType int) error {
 	return validateChangeType(e, src, text, orderType)
-}
-
-// RequiresDBAApproval MongoDB 的高危命令需要 DBA 特批。
-func (mongoEngine) RequiresDBAApproval(command string) (bool, error) {
-	requirement, err := dba.Check("mongodb", command)
-	return requirement.Required, err
 }

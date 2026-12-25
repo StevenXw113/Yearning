@@ -48,16 +48,15 @@ type PostgresRules struct {
 var PostgresRuleCatalogJSON []byte
 
 type PostgresRuleDefinition struct {
-	ID                  string `json:"id"`
-	Reference           string `json:"reference"`
-	Category            string `json:"category"`
-	Name                string `json:"name"`
-	Description         string `json:"description"`
-	Condition           string `json:"condition"`
-	Action              string `json:"action"`
-	Evidence            string `json:"evidence"`
-	DefaultLevel        string `json:"default_level"`
-	RequiresDBAApproval bool   `json:"requires_dba_approval"`
+	ID           string `json:"id"`
+	Reference    string `json:"reference"`
+	Category     string `json:"category"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Condition    string `json:"condition"`
+	Action       string `json:"action"`
+	Evidence     string `json:"evidence"`
+	DefaultLevel string `json:"default_level"`
 }
 
 func PostgresCatalog() []PostgresRuleDefinition {

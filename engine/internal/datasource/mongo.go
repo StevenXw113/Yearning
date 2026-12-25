@@ -11,7 +11,6 @@ import (
 	model "engine/internal/sourceconn"
 
 	"engine/api"
-	"engine/dba"
 	"engine/mongodb"
 	"engine/ruleset"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -268,12 +267,6 @@ func (mongoEngine) ValidateChange(_ *model.CoreDataSource, sql string) error {
 	}
 	_, err = mongodb.Validate(cmd)
 	return err
-}
-
-// RequiresDBAApproval MongoDB 的高危命令需要 DBA 特批。
-func (mongoEngine) RequiresDBAApproval(command string) (bool, error) {
-	requirement, err := dba.Check("mongodb", command)
-	return requirement.Required, err
 }
 
 // SchemaSwitchSQL MongoDB 的「库」是命令参数，不存在切库语句。

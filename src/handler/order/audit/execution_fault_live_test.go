@@ -103,7 +103,7 @@ func TestExecutionPersistenceFaultsLive(t *testing.T) {
 			name := fmt.Sprintf("faultw_%d", time.Now().UnixNano())
 			request := func(t *testing.T, text string, kind int32) *api.ExecRequest {
 				order := &api.Order{WorkId: name, SourceId: source.SourceId, DataBase: target.Database, Sql: text, Type: kind, Username: "fault_requester"}
-				req := &api.ExecRequest{Source: wire, Order: order, RuleSet: rules, DBAApproval: &api.DBAApproval{Approved: true, Approver: "fault_dba", Reason: "isolated fault fixture"}}
+				req := &api.ExecRequest{Source: wire, Order: order, RuleSet: rules}
 				if source.DBType == model.DBTypePostgreSQL {
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()

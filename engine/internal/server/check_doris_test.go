@@ -43,7 +43,7 @@ func TestDorisRuleLevels(t *testing.T) {
 }
 
 func TestDorisObservationPreservesHigherSeverity(t *testing.T) {
-	for _, action := range []string{"DENY", "WARN", "REQUIRE_APPROVAL"} {
+	for _, action := range []string{"DENY", "WARN"} {
 		var record api.Record
 		addDorisFinding(&record, dorisHit("first", "HIGH", action, "first"))
 		level, status := record.Level, record.Status
@@ -80,8 +80,8 @@ func TestCheckDorisMixedOrderRoutesPerStatement(t *testing.T) {
 	if !rep.Ok {
 		t.Fatalf("混合工单应整体通过: %+v", rep)
 	}
-	if len(rep.Records) != 3 || !rep.Records[2].RequiresDBAApproval || rep.Records[2].Level != 1 || rep.Records[2].RuleID != "doris.write.model" {
-		t.Fatalf("DML + DDL 应有两条语句记录及一条 DBA 特批记录: %+v", rep)
+	if len(rep.Records) != 2 {
+		t.Fatalf("DML + DDL 应有两条语句记录: %+v", rep)
 	}
 	if strings.Contains(rep.Records[0].Error, "语法错误") {
 		t.Fatalf("DML 部分不应报语法错误: %+v", rep.Records[0])

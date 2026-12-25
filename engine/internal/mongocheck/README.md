@@ -2,13 +2,13 @@
 
 MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 MongoDB 驱动。
 
-[用户指南](../../../docs/USER_GUIDE.md) · [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)
+[用户指南](../../../docs/USER_GUIDE.md)
 
 ## 设计目标
 
 让 MongoDB 成为与 MySQL 对等的「数据引擎」：同一份规则集（`core_rules.audit_role`）、
 同一套级别（error / warn / observe）、同一个规则页，规则可注册、可分级、可配参。
-审核输入按引擎分别处理：MySQL / PostgreSQL 使用词法规则与真实数据库原生校验，MongoDB 使用 Extended JSON 命令。高危操作的 DBA 特批独立于普通级别。
+审核输入按引擎分别处理：MySQL / PostgreSQL 使用词法规则与真实数据库原生校验，MongoDB 使用 Extended JSON 命令。集合删除、重命名及账号权限变更按对应规则的开关和级别审核。
 
 ## 审核分层
 
@@ -143,7 +143,7 @@ cfg.Level(rule)                  // 级别：RuleLevels[Name] 优先，非法/�
 
 ## 执行期复检
 
-MongoDB 工单连接目标库前先完成静态规则与 DBA 特批校验；连接后重新采集运行时事实、元数据与计划，再按当前规则集以 `write` 模式复检。命中 `error` 则返回 `not_started`，保留证据；提示随执行明细记录。
+MongoDB 工单连接目标库前先完成静态规则校验；连接后重新采集运行时事实、元数据与计划，再按当前规则集以 `write` 模式复检。命中 `error` 则返回 `not_started`，保留证据；提示随执行明细记录。
 `MongoMaxAffectRows` 统计执行前读到的文档。并发写入可以改变后续命中范围，静态规则与前镜像计数都无法给出事务级写入上限。
 
 ## 护栏（internal/archguard）

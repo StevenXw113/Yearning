@@ -9,7 +9,7 @@
 | 领域 | 覆盖内容 | 主要依据 |
 | --- | --- | --- |
 | 查询 | 申请、导出、过期、脱敏、隐藏结果 | front/src/views/apply、src/handler/personal、src/lib/dbengine |
-| 工单 | 提交、批量、示例 SQL、DBA 修订、审批、失败、未知结果、恢复候选、高危特批、审计 | src/handler/personal、src/handler/order、engine/dba |
+| 工单 | 提交、批量、示例 SQL、DBA 修订、审批、失败、未知结果、恢复候选、审核级别、审计 | src/handler/personal、src/handler/order、engine/dba |
 | 迁移 | Go 内嵌 gh-ost 的 MySQL 单表 ALTER、进度及重试限制 | engine/internal/third_party/gh-ost、engine/internal/osc、src/lib |
 | 管理 | 用户、角色、流程、五类常规数据源及使用独立网关的 HBase（不接入助手）、规则、自动任务、公告、通知、品牌 | front/src/views/manager、src/handler/manage |
 | 个人 | 资料、密码、主题 | front/src/views/home |
@@ -36,7 +36,7 @@ PostgreSQL 使用 `github.com/wasilibs/go-pgquery` 的原生解析/反解析能�
 
 只读数据源未绑定审批流程时仍可生成查询草稿；变更草稿需要有效审批流程。
 
-编辑与提交草稿时按实际引擎再次校验操作权限、语法、元数据摘要及流程摘要；引擎变化使草稿失效。读操作不能创建变更工单。提交继续使用现有人工审批、特批与人工执行流程，没有独立 AI 预审。
+编辑与提交草稿时按实际引擎再次校验操作权限、语法、元数据摘要及流程摘要；引擎变化使草稿失效。读操作不能创建变更工单。提交继续使用现有人工审批与人工执行流程，没有独立 AI 预审。
 
 ## 维护
 

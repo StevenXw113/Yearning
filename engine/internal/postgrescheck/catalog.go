@@ -20,26 +20,17 @@ func ApplyPolicy(findings []api.Finding, cfg api.PostgresRules) []api.Finding {
 		if !ok {
 			continue
 		}
-		if def.RequiresDBAApproval {
-			f.Level = "error"
-			if f.Status == "HIT" || f.Status == "UNKNOWN" {
-				f.Action = "REQUIRE_APPROVAL"
-			}
+		level := def.DefaultLevel
+		if !cfg.RuleEnabled[f.RuleID] {
+			f.Status = "NOT_APPLICABLE"
+			f.Action = "ALLOW"
+			f.Reason = "RULE_DISABLED"
+			f.Level = level
+			f.Risk = "LOW"
 			continue
 		}
-		level := def.DefaultLevel
-		if !def.RequiresDBAApproval {
-			if !cfg.RuleEnabled[f.RuleID] {
-				f.Status = "NOT_APPLICABLE"
-				f.Action = "ALLOW"
-				f.Reason = "RULE_DISABLED"
-				f.Level = level
-				f.Risk = "LOW"
-				continue
-			}
-			if v := cfg.RuleLevel[f.RuleID]; v != "" {
-				level = v
-			}
+		if v := cfg.RuleLevel[f.RuleID]; v != "" {
+			level = v
 		}
 		f.Level = level
 		if f.Status != "HIT" && f.Status != "UNKNOWN" {

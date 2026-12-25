@@ -182,9 +182,6 @@ func (r *liveRun) order(target liveTarget, sql string, kind int, method string) 
 		r.t.Fatal(err)
 	}
 	r.evidence.Orders = append(r.evidence.Orders, order.WorkId)
-	if order.RequiresDBAApproval {
-		r.call(r.admin, "/api/v2/audit/order/dba", map[string]any{"work_id": order.WorkId, "action": "approve", "reason": "Remove only the dedicated engine acceptance fixture"})
-	}
 	for n := 0; n < 8 && order.Status == model.OrderStatusAuditing; n++ {
 		r.call(r.admin, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": order.WorkId, "flag": order.CurrentStep})
 		if err := model.DB().Where("work_id = ?", order.WorkId).First(&order).Error; err != nil {

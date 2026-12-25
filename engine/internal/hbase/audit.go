@@ -15,7 +15,7 @@ func (d *denial) Error() string { return d.id + "：" + d.reason }
 
 // Evaluate the declared range, not the platform-clamped row count. Neither
 // finding messages nor audit errors include keys, qualifiers or cell values.
-func (c command) audit(r api.HBaseRules) error {
+func (c *command) audit(r api.HBaseRules) error {
 	if r.AllowedTables != "" && !slices.Contains(strings.Split(r.AllowedTables, ","), c.table) {
 		return &denial{"HBaseAllowedTables", "表不在查询白名单中"}
 	}
@@ -27,21 +27,29 @@ func (c command) audit(r api.HBaseRules) error {
 			}
 		}
 	}
-	if r.MaxColumns > 0 && len(c.columns) > r.MaxColumns {
-		return &denial{"HBaseMaxColumns", "投影列数超出规则上限"}
-	}
-	if c.row != nil {
-		return nil
-	}
-	switch {
-	case r.ForbidScan:
-		return &denial{"HBaseForbidScan", "仅允许单行 Get"}
-	case r.RequireLimit && !c.explicitLimit:
-		return &denial{"HBaseRequireLimit", "Scan 必须显式指定 limit"}
-	case r.MaxScanRows > 0 && int(c.limit) > r.MaxScanRows:
-		return &denial{"HBaseMaxScanRows", "Scan 申请行数超出规则上限，请缩小 limit"}
-	case r.MinPrefixBytes > 0 && (!c.prefix || len(c.start) < r.MinPrefixBytes):
-		return &denial{"HBaseMinPrefixBytes", "必须使用满足最短字节数的前缀扫描"}
+	// A warning or observation must not hide a later blocking check.
+	scan := c.row == nil
+	for _, check := range []struct {
+		hit        bool
+		id, reason string
+	}{
+		{r.MaxColumns > 0 && len(c.columns) > r.MaxColumns, "HBaseMaxColumns", "投影列数超出规则上限"},
+		{scan && r.ForbidScan, "HBaseForbidScan", "仅允许单行 Get"},
+		{scan && r.RequireLimit && !c.explicitLimit, "HBaseRequireLimit", "Scan 必须显式指定 limit"},
+		{scan && r.MaxScanRows > 0 && int(c.limit) > r.MaxScanRows, "HBaseMaxScanRows", "Scan 申请行数超出规则上限，请缩小 limit"},
+		{scan && r.MinPrefixBytes > 0 && (!c.prefix || len(c.start) < r.MinPrefixBytes), "HBaseMinPrefixBytes", "必须使用满足最短字节数的前缀扫描"},
+	} {
+		if !check.hit {
+			continue
+		}
+		level := r.RuleLevels[check.id]
+		if level != "warn" && level != "observe" {
+			return &denial{check.id, check.reason}
+		}
+		c.findings = append(c.findings, api.Finding{
+			RuleID: check.id, Version: "1", Category: "read", Level: level,
+			Status: "FAIL", Action: strings.ToUpper(level), Message: check.reason,
+		})
 	}
 	return nil
 }
@@ -57,11 +65,22 @@ func Preflight(ctx context.Context, r *api.CheckRequest) *api.CheckReply {
 	if r.Mode != "query" {
 		return &api.CheckReply{Error: api.HBaseReadOnly}
 	}
-	_, err := prepare(r.Source, r.Schema, r.Sql, r.RuleSet, 0)
-	if err == nil {
-		return &api.CheckReply{Ok: true, Records: []*api.Record{{Sql: r.Sql}}}
+	c, err := prepare(r.Source, r.Schema, r.Sql, r.RuleSet, 0)
+	if err != nil {
+		return blocked(err, "read")
 	}
-	return blocked(err, "read")
+	rec := &api.Record{Sql: r.Sql, Findings: c.findings}
+	var notes []string
+	for _, f := range c.findings {
+		if f.Level == "warn" {
+			rec.Level, rec.Status = 2, "警告"
+		} else if rec.Level == 0 {
+			rec.Level, rec.Status = 3, "观察"
+		}
+		notes = append(notes, "["+f.RuleID+" "+f.Action+"] "+f.Message)
+	}
+	rec.Error = strings.Join(notes, "；")
+	return &api.CheckReply{Ok: true, Records: []*api.Record{rec}}
 }
 func blocked(err error, category string) *api.CheckReply {
 	reply := &api.CheckReply{Error: err.Error()}

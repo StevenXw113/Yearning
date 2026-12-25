@@ -26,7 +26,6 @@ type ManifestRule struct {
 	DefaultLevel          Level           `json:"default_level"`
 	SafetyBaseline        bool            `json:"safety_baseline"`
 	ProductionRecommended bool            `json:"production_recommended"`
-	RequiresDBAApproval   bool            `json:"requires_dba_approval"`
 }
 
 // Manifest is the rule catalog used by rule-set import, export and UI rendering.
@@ -66,16 +65,14 @@ func MongoManifest() Manifest {
 				ParamType: ParamTypeNone, DefaultLevel: LevelError, SafetyBaseline: true, ProductionRecommended: true,
 			},
 			{
-				ID: "mongo.collection.drop", AuditRoleField: "MongoForbidDropCollection", Name: "集合删除特批",
-				Desc: "删除或重命名集合必须经 DBA 特批，并核实源集合、目标集合和恢复方案。", Category: "security", Modes: []string{"write"},
+				ID: "mongo.collection.drop", AuditRoleField: "MongoForbidDropCollection", Name: "集合删除",
+				Desc: "检查删除或重命名集合的操作。", Category: "security", Modes: []string{"write"},
 				ParamType: ParamTypeNone, DefaultLevel: LevelError, SafetyBaseline: true, ProductionRecommended: true,
-				RequiresDBAApproval: true,
 			},
 			{
-				ID: "mongo.collection.rename", AuditRoleField: "MongoForbidDropCollection", Name: "集合重命名特批",
-				Desc: "删除或重命名集合必须经 DBA 特批，并核实源集合、目标集合和恢复方案。", Category: "security", Modes: []string{"write"},
+				ID: "mongo.collection.rename", AuditRoleField: "MongoForbidDropCollection", Name: "集合重命名",
+				Desc: "检查删除或重命名集合的操作。", Category: "security", Modes: []string{"write"},
 				ParamType: ParamTypeNone, DefaultLevel: LevelError, SafetyBaseline: true, ProductionRecommended: true,
-				RequiresDBAApproval: true,
 			},
 			{
 				ID: "mongo.system_collection", AuditRoleField: "MongoForbidSystemCollection", Name: "系统集合保护",
@@ -83,10 +80,9 @@ func MongoManifest() Manifest {
 				ParamType: ParamTypeNone, DefaultLevel: LevelError, SafetyBaseline: true, ProductionRecommended: true,
 			},
 			{
-				ID: "mongo.account.privilege", AuditRoleField: "MongoForbidAdminCommand", Name: "账号与权限变更特批",
-				Desc: "账号创建、删除及权限变更必须经 DBA 特批；未适配命令仍不可执行。", Category: "security", Modes: []string{"write"},
+				ID: "mongo.account.privilege", AuditRoleField: "MongoForbidAdminCommand", Name: "账号与权限变更",
+				Desc: "检查账号创建、删除及权限变更；未适配命令仍不可执行。", Category: "security", Modes: []string{"write"},
 				ParamType: ParamTypeNone, DefaultLevel: LevelError, SafetyBaseline: true, ProductionRecommended: true,
-				RequiresDBAApproval: true,
 			},
 			{
 				ID: "mongo.immutable_id", AuditRoleField: "MongoForbidImmutableId", Name: "文档标识保护",

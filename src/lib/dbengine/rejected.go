@@ -77,7 +77,3 @@ func (rejected) classifyChange(*model.CoreDataSource, string) (Change, error) {
 func (rejected) ValidateChange(*model.CoreDataSource, string, int) error {
 	return errors.New("dbengine: 未注册的数据源类型")
 }
-
-func (rejected) RequiresDBAApproval(string) (bool, error) {
-	return false, errors.New("dbengine: 未注册的数据源类型")
-}

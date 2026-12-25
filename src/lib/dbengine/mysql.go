@@ -81,8 +81,3 @@ func (e sqlEngine) classifyChange(_ *model.CoreDataSource, text string) (Change,
 func (e sqlEngine) ValidateChange(_ *model.CoreDataSource, text string, orderType int) error {
 	return dba.ValidateSQLOrderType(e.Kind(), text, orderType)
 }
-
-func (e sqlEngine) RequiresDBAApproval(command string) (bool, error) {
-	requirement, err := dba.Check(e.Kind(), command)
-	return requirement.Required, err
-}

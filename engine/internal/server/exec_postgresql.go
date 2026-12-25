@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"engine/dba"
 	"engine/internal/postgrescheck"
 	"engine/postgresconn"
 	"engine/queryguard"
@@ -40,10 +39,6 @@ func connectPostgreSQL(ctx context.Context, s *api.DataSource, schema string) (*
 func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
 	if err := api.ValidateAuthorization(req.Order, req.Source, req.RuleSet, req.Authorization, time.Now()); err != nil {
 		return postgresNotStarted(req.Order.Sql, err.Error()), nil
-	}
-	requirement, err := dba.Check("postgres", req.Order.Sql)
-	if err != nil || requirement.Required && !dba.Valid(req.DBAApproval) {
-		return postgresNotStarted(req.Order.Sql, "PostgresApprovalIntegrity：SQL 分类失败或 DBA 特批未完成"), nil
 	}
 	session, err := openNativeSQL(ctx, req.Source, req.Order.DataBase, sqltext.Postgres)
 	if err != nil {

@@ -282,10 +282,6 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 			desc, _ := api.EngineByDBType(target.DBType)
 			o.ChangeEngine = desc.Name
 			if target.DBType == model.DBTypePostgreSQL {
-				o.RequiresDBAApproval = true
-				o.DBAApprovalStatus = "approved"
-				o.DBAApprover = "reviewer"
-				o.DBAApprovalReason = "fixture review"
 				wire, err := wireapi.DataSourceToAPI(target)
 				if err != nil {
 					t.Fatal(err)

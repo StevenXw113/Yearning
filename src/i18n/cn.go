@@ -44,7 +44,6 @@ var zh_CN = map[int]string{
 	ER_MISSING_DATA_SOURCE:         "数据源没有添加流程!无法提交工单",
 	BOARD_MESSAGE_SAVE:             "公告已保存",
 	ORDER_POST_QUEUED:              "工单已提交，已进入执行队列。",
-	ORDER_POST_WAIT_DBA:            "工单已提交，等待 DBA 特批。",
 	ORDER_POST_SUCCESS:             "工单已提交,请等待审核人审核！",
 	ORDER_AGREE_MESSAGE:            "审核通过,并已转交至 %s",
 	ORDER_REJECT_MESSAGE:           "已驳回",

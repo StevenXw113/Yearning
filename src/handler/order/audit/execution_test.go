@@ -216,21 +216,6 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 			if status, ok := values["status"].(int); ok {
 				s.order.Status = uint(status)
 			}
-			if required, ok := values["requires_dba_approval"].(bool); ok {
-				s.order.RequiresDBAApproval = required
-			}
-			if status, ok := values["dba_approval_status"].(string); ok {
-				s.order.DBAApprovalStatus = status
-			}
-			if value, ok := values["dba_approver"].(string); ok {
-				s.order.DBAApprover = value
-			}
-			if value, ok := values["dba_approval_reason"].(string); ok {
-				s.order.DBAApprovalReason = value
-			}
-			if value, ok := values["dba_approval_time"].(string); ok {
-				s.order.DBAApprovalTime = value
-			}
 			tx.RowsAffected = 1
 			return
 		}

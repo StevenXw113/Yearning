@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"Yearning-go/src/model"
 	"testing"
 )
 
@@ -26,30 +25,6 @@ func TestIsAuditor(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := isAuditor(c.auditors, c.user); got != c.want {
 				t.Fatalf("isAuditor(%v, %q) = %v, want %v", c.auditors, c.user, got, c.want)
-			}
-		})
-	}
-}
-
-func TestDBAApprovalSatisfied(t *testing.T) {
-	cases := []struct {
-		name  string
-		order model.CoreSqlOrder
-		want  bool
-	}{
-		{"plain", model.CoreSqlOrder{}, true},
-		{"dba not required", model.CoreSqlOrder{RequiresDBAApproval: false, DBAApprovalStatus: "pending"}, true},
-		{"dba pending", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "pending"}, false},
-		{"dba rejected", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "rejected"}, false},
-		{"dba incomplete", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved"}, false},
-		{"dba blank approver", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: " ", DBAApprovalReason: "reason"}, false},
-		{"dba blank reason", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: "dba", DBAApprovalReason: " "}, false},
-		{"dba approved", model.CoreSqlOrder{RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: "dba", DBAApprovalReason: "reason"}, true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := dbaApprovalSatisfied(&c.order); got != c.want {
-				t.Fatalf("dbaApprovalSatisfied() = %v, want %v", got, c.want)
 			}
 		})
 	}

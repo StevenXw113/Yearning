@@ -47,13 +47,9 @@ export default {
   'order.risk.highVolume': 'High volume threshold reached',
   'order.risk.baseline': 'Engine approval required',
   'order.risk.policy': 'Risk policy triggered',
-  'order.risk.dba': 'Independent DBA approval required',
   'order.risk.snapshot': 'Review snapshot',
   'order.risk.hits': 'Triggered rules',
   'order.risk.thresholds': 'Impact thresholds',
-  'order.risk.dbaFrom': 'Require additional DBA approval from',
-  'order.risk.configHelp':
-    'Applies to new submissions and revisions. Mandatory engine approvals remain.',
   'order.exec.submit': 'Submit and execute',
   'order.evidence.title': 'Audit evidence and metadata snapshot',
   'order.evidence.notice':
@@ -83,7 +79,7 @@ export default {
     'Describe the example values replaced and the basis for the change',
   'order.revision.save': 'Check and resubmit for approval',
   'order.revision.tips':
-    'Saving invalidates previous execution and DBA approvals and restarts review. The preparer cannot approve their own final revision.',
+    'Saving invalidates previous execution approvals and restarts review. The preparer cannot approve their own final revision.',
   'order.revision.empty': 'No SQL revisions',
   'order.revision.required': 'Enter the final SQL and a reason for revision',
   'order.revision.unchanged': 'Replace the example data before submitting',
@@ -396,24 +392,9 @@ export default {
   'order.query.audit.tips':
     '1. You must fill in the description <br>2. Estimate the query time based on the query conditions <br>3. All submitted query statements are audited. <br>4. Only query statements are supported, not non-query statements <br>5. The maximum limit has been set. If the limit you enter is greater than the maximum limit configured for the platform, the limit configured for the platform prevails',
   'order.apply.hbase.tips':
-    'One JSON object per order. DBA approval required. DML: put / delete_version. DDL: create_table / add_family. Admin: drop, truncate, family, ACL, namespace and cluster switches require an exact confirm target.',
+    'One JSON object per order. DML: put / delete_version. DDL: create_table / add_family. Admin: drop, truncate, family, ACL, namespace and cluster switches require an exact confirm target.',
   'order.apply.mongo.tips':
     'MongoDB change: put the command JSON (db.runCommand arguments) in the editor, e.g. update / delete / insert / createIndexes',
   'order.apply.redis.tips':
     'Enter one Redis command, e.g. SET k v EX 60 or DEL k.',
-  'order.dba.title': 'DBA approval for high-risk operations',
-  'order.dba.status': 'DBA approval',
-  'order.dba.approver': 'Approver',
-  'order.dba.reason': 'Reason',
-  'order.dba.time': 'Approval time',
-  'order.dba.none': 'Pending approval',
-  'order.dba.pending': 'Pending approval',
-  'order.dba.approved': 'Approved',
-  'order.dba.rejected': 'Rejected',
-  'order.dba.review': 'DBA approval',
-  'order.dba.approve': 'Approve',
-  'order.dba.reject': 'Reject',
-  'order.dba.reason.required': 'Enter the DBA approval reason',
-  'order.dba.tips':
-    'This order contains high-risk operations and requires DBA approval with a reason before execution. Normal order approvals, review rules and command support checks still apply.',
 };

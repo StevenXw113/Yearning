@@ -364,12 +364,12 @@ func TestDirectChangeIntent(t *testing.T) {
 	model.C.General.SecretKey = "offline-direct-test"
 	t.Cleanup(func() { model.C.General = old })
 	for _, tc := range []struct {
-		name                              string
-		kind, typ                         int
-		approval, production, failHistory bool
+		name                    string
+		kind, typ               int
+		production, failHistory bool
 	}{
 		{name: "ddl"}, {name: "dml", typ: 1}, {name: "redis", kind: model.DBTypeRedis, typ: 1},
-		{name: "pending approval", approval: true}, {name: "reclassified", production: true},
+		{name: "reclassified", production: true},
 		{name: "audit rollback", failHistory: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -380,7 +380,6 @@ func TestDirectChangeIntent(t *testing.T) {
 			s.order.ChangeEngine, s.order.TestExempt = desc.Name, true
 			s.order.Status, s.order.Delay, s.order.Type = model.OrderStatusWaiting, "none", tc.typ
 			s.order.Username = "applicant"
-			s.order.RequiresDBAApproval = tc.approval
 			if tc.failHistory {
 				if err := model.DB().Callback().Create().Replace("gorm:create", func(tx *gorm.DB) { tx.AddError(errors.New("history unavailable")) }); err != nil {
 					t.Fatal(err)
@@ -390,10 +389,10 @@ func TestDirectChangeIntent(t *testing.T) {
 				return model.DB().Transaction(func(tx *gorm.DB) error { return queueAutoTask(tx, &s.order, 0) })
 			}
 			err := submit()
-			if (err != nil) != (tc.production || tc.failHistory || tc.approval) {
+			if (err != nil) != (tc.production || tc.failHistory) {
 				t.Fatalf("submission error: %v", err)
 			}
-			if tc.approval || err != nil {
+			if err != nil {
 				if s.order.QueueState != "" || len(s.history) != 0 {
 					t.Fatal("unexpected queue intent")
 				}

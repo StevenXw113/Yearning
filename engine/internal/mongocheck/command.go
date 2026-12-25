@@ -15,16 +15,6 @@ const (
 	KindDML   = mongodb.KindDML
 )
 
-// adminCommands 账号与权限管理命令（小写），DBA 审批硬底线用。
-// 与公开 engine/mongodb 的管理命令表保持一致；审核层以小写名字匹配。
-var adminCommands = map[string]struct{}{
-	"createuser": {}, "updateuser": {}, "dropuser": {}, "dropallusersfromdatabase": {},
-	"createrole": {}, "updaterole": {}, "droprole": {}, "dropallrolesfromdatabase": {},
-	"grantrolestouser": {}, "revokerolesfromuser": {},
-	"grantprivilegestorole": {}, "revokeprivilegesfromrole": {},
-	"invalidateusercache": {},
-}
-
 // Command 一条解析后的 MongoDB 命令
 type Command struct {
 	bson bson.D

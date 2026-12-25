@@ -9,7 +9,6 @@
 | 单机部署（Docker Compose） | [部署指南](DEPLOY_DOCKER.md) · [三服务清单](../deploy/compose.yaml) · [配置模板](../deploy/.env.example) |
 | 部署 Linux 二进制与 systemd | [Linux 部署](DEPLOY_LINUX.md) |
 | 集群部署（Kubernetes） | [部署指南](DEPLOY_K8S.md) · [K8s 清单](../deploy/k8s) · [内网 NodePort](../deploy/k8s/nodeport.yaml) |
-| 配置和处理高危操作审批 | [DBA 特批策略](engine-refactor/dba-approval.md) |
 | 本地开发、构建与隔离测试 | [开发指南](DEVELOPMENT.md) / [故障重验](DEVELOPMENT.md#故障重验) |
 | 接入企业 SSO | [标准 OIDC](SSO_OIDC.md) · [SDK / HTTP SSO](SSO_HTTP.md) |
 | 通过统一平台接入企业微信 | [统一 SSO 与成员授权（方案 B）](SSO_MEMBERS.md) |

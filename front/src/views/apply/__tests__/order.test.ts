@@ -191,21 +191,20 @@ it.each([true, false])('always leaves production execution to operations (legacy
   );
 });
 
-it('shows test risk without requiring DBA approval', async () => {
+it('shows test source risk', async () => {
   const r = reply(1);
   Object.assign(r.data.payload.change, {
     test_exempt: true,
     risk_level: 3,
     risk_snapshot: {
       version: 1,
-      policy: { high: 1000, critical: 10000, dba_from: 4 },
+      policy: { high: 1000, critical: 10000 },
       rule_id: 1,
       rules_digest: 'abcdef1234567890',
       unit: 'row',
       impact: null,
       objects: ['orders'],
       reasons: ['unknown'],
-      requires_dba: false,
     },
   });
   vi.mocked(reviewChange).mockResolvedValue(r);
@@ -215,7 +214,6 @@ it('shows test risk without requiring DBA approval', async () => {
   expect(w.text()).toContain('高风险');
   expect(w.text()).toContain('影响范围未知');
   expect(w.text()).toContain('无需审批');
-  expect(w.text()).not.toContain('须独立 DBA 特批');
   await submit.trigger('click');
   await flushPromises();
   expect(userPostOrder).toHaveBeenCalledWith(

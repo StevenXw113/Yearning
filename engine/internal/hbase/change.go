@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"engine/api"
-	"engine/dba"
 	mutation "engine/internal/hbasechange"
 	wire "engine/internal/hbasethrift"
 	"github.com/apache/thrift/lib/go/thrift"
@@ -197,11 +196,14 @@ func Execute(ctx context.Context, r *api.ExecRequest) *api.ExecReply {
 	if err := r.Source.ValidateHBase(); err != nil {
 		return fail(err)
 	}
+	if r.Source.Connection.HBase.Access == "" {
+		return fail(errors.New(api.HBaseReadOnly))
+	}
 	if err := api.ValidateAuthorization(order, r.Source, r.RuleSet, r.Authorization, time.Now()); err != nil {
 		return fail(err)
 	}
 	if order.WorkId == "" || order.SourceId == "" || order.SourceId != r.Source.SourceID ||
-		strings.TrimSpace(order.Username) == "" || !dba.Valid(r.DBAApproval) || strings.TrimSpace(r.DBAApproval.Approver) == strings.TrimSpace(order.Username) ||
+		strings.TrimSpace(order.Username) == "" ||
 		order.Backup != 0 || !r.Source.Connection.HBase.Accepts(order.Type) {
 		return fail(errors.New("HBase 变更类型、授权或工单信息不匹配"))
 	}

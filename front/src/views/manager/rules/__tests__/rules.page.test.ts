@@ -68,15 +68,34 @@ describe('rules.vue 分类页签', () => {
 });
 
 describe('rules.vue engine namespaces', () => {
-  it('HBase 单独保存策略且没有降级选项', async () => {
+  it('HBase 查询级别单独保存，授权、白名单和脱敏显示固定策略', async () => {
     const wrapper = mount(rules, {
       props: { desc: 'read', engine: 'hbase', isAdd: true },
       global: { plugins: [Antd, i18n] },
     });
     const rows = wrapper.findAll('tbody tr.ant-table-row');
     expect(rows).toHaveLength(26);
-    expect(wrapper.findComponent({ name: 'ASelect' }).exists()).toBe(false);
-    const mask = rows.find((row) => row.text().includes('HBaseForceMask'))!;
+    const rowFor = (id: string) =>
+      rows.find((row) => row.find('code').text() === id)!;
+    expect(wrapper.findAllComponents({ name: 'ASelect' })).toHaveLength(5);
+    for (const id of ['HBaseAllowDropTable', 'HBaseAllowedTables']) {
+      expect(rowFor(id).text()).toContain('拦截(错误)');
+      expect(rowFor(id).findComponent({ name: 'ASelect' }).exists()).toBe(false);
+    }
+    const scan = rowFor('HBaseRequireLimit');
+    const level = scan.findComponent({ name: 'ASelect' });
+    expect(level.props('value')).toBe('');
+    expect(level.props('options')).toEqual([
+      { value: '', label: '默认(拦截)' },
+      { value: 'error', label: '拦截(错误)' },
+      { value: 'warn', label: '提示(警告)' },
+      { value: 'observe', label: '观察(不拦)' },
+    ]);
+    await scan.findComponent({ name: 'ASwitch' }).vm.$emit('update:checked', true);
+    await level.vm.$emit('change', 'warn');
+    expect(level.props('value')).toBe('warn');
+    const mask = rowFor('HBaseForceMask');
+    expect(mask.text()).toContain('强制脱敏');
     await mask
       .findComponent({ name: 'ASwitch' })
       .vm.$emit('update:checked', true);
@@ -87,7 +106,13 @@ describe('rules.vue engine namespaces', () => {
       desc: 'read',
       dialect: 'hbase',
       scope: 'data_source',
-      audit_role: { hbase: { HBaseForceMask: true } },
+      audit_role: {
+        hbase: {
+          HBaseForceMask: true,
+          HBaseRequireLimit: true,
+          RuleLevel: { HBaseRequireLimit: 'warn' },
+        },
+      },
     });
     wrapper.unmount();
   });
@@ -125,16 +150,16 @@ describe('rules.vue engine namespaces', () => {
         RuleLevel: { PostgresSelectStar: 'observe' },
       },
     });
-    await search.vm.$emit('search', '破坏性结构变更特批');
+    await search.vm.$emit('search', '破坏性结构变更');
     row = wrapper.find('tbody tr.ant-table-row');
-    expect(row.text()).toContain('DBA 特批');
-    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBe(true);
+    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBeFalsy();
+    const level = row.findComponent({ name: 'ASelect' });
+    await level.vm.$emit('change', 'error');
+    expect(level.props('value')).toBe('error');
     await search.vm.$emit('search', '语句语法与边界检查');
     row = wrapper.find('tbody tr.ant-table-row');
     expect(row.findComponent({ name: 'ASelect' }).exists()).toBe(true);
-    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBe(
-      false,
-    );
+    expect(row.findComponent({ name: 'ASwitch' }).props('disabled')).toBeFalsy();
     wrapper.unmount();
   });
   it.each([
@@ -145,9 +170,9 @@ describe('rules.vue engine namespaces', () => {
       engine: 'redis' as const,
       audit: { redis: { RedisForbidDangerous: false } },
     },
-  ])('$engine 展示强制特批时不改写旧开关配置', async ({ engine, audit }) => {
+  ])('$engine 保留原有规则开关配置', async ({ engine, audit }) => {
     const wrapper = mount(rules, {
-      props: { desc: 'fixed approval', engine },
+      props: { desc: 'rule settings', engine },
       global: { plugins: [Antd, i18n] },
     });
     const expected = JSON.parse(JSON.stringify(audit));
@@ -168,6 +193,26 @@ describe('rules.vue engine namespaces', () => {
     expect(vi.mocked(updateRules).mock.lastCall?.[0].audit_role).toEqual(
       expected,
     );
+    wrapper.unmount();
+  });
+
+  it('开启删表拦截时保存原有允许开关的反向值和错误级别', async () => {
+    const wrapper = mount(rules, {
+      props: { desc: 'DDL', engine: 'mysql' },
+      global: { plugins: [Antd, i18n] },
+    });
+    wrapper.vm.onRules({ DDLEnableDropTable: true }, 9);
+    await wrapper.findComponent({ name: 'AInputSearch' }).vm.$emit('search', 'DDLEnableDropTable');
+    const row = wrapper.find('tbody tr.ant-table-row');
+    const toggle = row.findComponent({ name: 'ASwitch' });
+    expect(toggle.props('checked')).toBe(false);
+    await toggle.vm.$emit('update:checked', true);
+    await row.findComponent({ name: 'ASelect' }).vm.$emit('change', 'error');
+    await wrapper.find('button.ant-btn-primary:not(.ant-input-search-button)').trigger('click');
+    expect(vi.mocked(updateRules).mock.lastCall?.[0].audit_role).toEqual({
+      DDLEnableDropTable: false,
+      RuleLevel: { DDLEnableDropTable: 'error' },
+    });
     wrapper.unmount();
   });
 

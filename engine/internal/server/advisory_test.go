@@ -15,7 +15,7 @@ func TestAdvisoriesLeaveHardChecksIntact(t *testing.T) {
 			t.Fatal("policy changed outside test or evidence lost")
 		}
 	}
-	for _, rec := range []*api.Record{{Level: 1, RequiresDBAApproval: true}, {Level: 1, RuleIDs: []string{"SQLPolicySyntax"}}, {Level: 1, DorisFindings: []api.DorisFinding{{Status: "UNKNOWN", Action: "DENY"}}}} {
+	for _, rec := range []*api.Record{{Level: 1, RuleIDs: []string{"SQLPolicySyntax"}}, {Level: 1, DorisFindings: []api.DorisFinding{{Status: "UNKNOWN", Action: "DENY"}}}} {
 		advisePolicy(test, rec)
 		if rec.Level != 1 {
 			t.Fatal("hard check downgraded")
@@ -49,7 +49,7 @@ func TestPostgresAdvisoryRulesAreRequestLocal(t *testing.T) {
 		}
 		if got.RuleLevel[r.ID] == "warn" {
 			warnings++
-			if r.RequiresDBAApproval || r.Category == "security" {
+			if r.Category == "security" {
 				t.Fatal("mandatory policy downgraded")
 			}
 		}

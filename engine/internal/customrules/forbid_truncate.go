@@ -33,8 +33,8 @@ func (forbidTruncate) Check(cfg Config, c Context) []Finding {
 	tokens := statementTokens(c)
 	if len(tokens) > 0 && tokens[0].Is("TRUNCATE") {
 		return []Finding{{
-			Title:   "forbid-truncate",
-			Content: "禁止执行 TRUNCATE 操作（不可回滚，如需清空数据请改用 DELETE 并走审批）",
+			Title:   "DDLForbidTruncate",
+			Content: "检测到 TRUNCATE 操作（不可回滚，如需清空数据请改用 DELETE 并走审批）",
 			Level:   LevelError,
 		}}
 	}

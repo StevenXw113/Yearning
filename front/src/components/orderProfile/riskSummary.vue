@@ -8,7 +8,6 @@
   >
     <a-space wrap>
       <a-tag :color="color">{{ label }}</a-tag>
-      <strong v-if="risk.requires_dba">{{ $t('order.risk.dba') }}</strong>
       <span
         >{{ $t('order.risk.impact') }}：{{
           risk.impact == null
@@ -35,9 +34,7 @@
       <div
         >{{ $t('order.risk.thresholds') }}：{{ $t('order.risk.3') }} ≥
         {{ risk.policy.high }} · {{ $t('order.risk.4') }} ≥
-        {{ risk.policy.critical }} · {{ $t('order.risk.dbaFrom') }}：{{
-          $t(`order.risk.${risk.policy.dba_from}`)
-        }}</div
+        {{ risk.policy.critical }}</div
       >
       <div v-if="risk.hits?.length"
         >{{ $t('order.risk.hits') }}：{{ risk.hits.join(', ') }}</div

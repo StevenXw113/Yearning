@@ -61,7 +61,6 @@ export interface RuleManifestRule {
   default_level: RuleSetLevel;
   safety_baseline: boolean;
   production_recommended: boolean;
-  requires_dba_approval: boolean;
 }
 
 export interface RuleManifest {
@@ -167,12 +166,6 @@ const MONGO_RULE_FIELD_MAP: Record<string, string[]> = {
   MongoQueryForbidLookup: ['mongo.query.no_lookup'],
   MongoQueryForbidNoLimit: ['mongo.query.no_limit'],
 };
-
-export const MONGO_DBA_APPROVAL_IDS = [
-  'mongo.collection.drop',
-  'mongo.collection.rename',
-  'mongo.account.privilege',
-] as const;
 
 interface MongoRuleMeta {
   id: string;
@@ -306,19 +299,12 @@ const mongoLevels = (audit: Rules): Record<string, string> => {
   return value || {};
 };
 
-// 将 AuditRole 字段展示为稳定 mongo.* 契约键。DBA 硬底线是安全边界，可显式要求始终展示。
-export function mongoRuleIdsFromAuditRole(
-  audit: Rules,
-  includeDBABaseline = false,
-): string[] {
+export function mongoRuleIdsFromAuditRole(audit: Rules): string[] {
   const out = new Set<string>();
   for (const [auditRoleField, ids] of Object.entries(MONGO_RULE_FIELD_MAP)) {
     if (isConfiguredValue((audit as Record<string, unknown>)[auditRoleField])) {
       ids.forEach((id) => out.add(id));
     }
-  }
-  if (includeDBABaseline) {
-    MONGO_DBA_APPROVAL_IDS.forEach((id) => out.add(id));
   }
   return [...out];
 }
@@ -329,11 +315,7 @@ export function buildMongoRuleSetDefinition(audit: Rules): RuleSetDefinition {
   const rules: RuleSetRule[] = [];
   for (const meta of MONGO_RULE_META) {
     const raw = (audit as Record<string, unknown>)[meta.auditRoleField];
-    const isDBABaseline = (
-      MONGO_DBA_APPROVAL_IDS as readonly string[]
-    ).includes(meta.id);
-    // dropCollection / renameCollection / 账号权限不受普通开关影响，必须进入 DBA 特批流。
-    const enabled = isDBABaseline || isConfiguredValue(raw);
+    const enabled = isConfiguredValue(raw);
     if (!enabled) continue;
 
     const rule: RuleSetRule = {
@@ -390,10 +372,7 @@ export function updateMongoRuleSetDefinition(
 
   for (const meta of MONGO_RULE_META) {
     const raw = (audit as Record<string, unknown>)[meta.auditRoleField];
-    const isDBABaseline = (
-      MONGO_DBA_APPROVAL_IDS as readonly string[]
-    ).includes(meta.id);
-    const enabled = isDBABaseline || isConfiguredValue(raw);
+    const enabled = isConfiguredValue(raw);
     const existingIndex = base.rules.findIndex((item) => item.id === meta.id);
     const existing = existingIndex >= 0 ? base.rules[existingIndex] : null;
     const params = { ...(existing?.params || {}) };
@@ -506,7 +485,7 @@ export function ruleSetStableIds(ruleSet: CustomRule): string[] {
     return ruleSet.definition.rules.filter((r) => r.enabled).map((r) => r.id);
   }
   if (ruleSet.dialect === 'mongodb') {
-    return mongoRuleIdsFromAuditRole(ruleSet.audit_role, true);
+    return mongoRuleIdsFromAuditRole(ruleSet.audit_role);
   }
   return [];
 }

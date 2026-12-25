@@ -36,7 +36,7 @@ func canPrepareSQL(db *gorm.DB, order *model.CoreSqlOrder, user string) bool {
 	if model.ProtectedSource(&src) {
 		return false
 	} // legacy examples require a new, complete production submission
-	return service.CanApproveDBA(user) && service.Equal(&permission.Control{
+	return service.CanPrepareSQL(user) && service.Equal(&permission.Control{
 		User: user, Kind: order.Type, SourceId: order.SourceId,
 	})
 }
@@ -146,7 +146,7 @@ func SaveSQLRevision(c yee.Context) error {
 }
 
 func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRequest, user string, revised *model.CoreSqlOrder) error {
-	summary, required := revised.ChangeSummary, revised.RequiresDBAApproval
+	summary := revised.ChangeSummary
 	return db.Transaction(func(tx *gorm.DB) error {
 		var order model.CoreSqlOrder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("work_id = ?", req.WorkId).First(&order).Error; err != nil {
@@ -190,10 +190,6 @@ func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRe
 		if err != nil {
 			return err
 		}
-		status := "none"
-		if required {
-			status = "pending"
-		}
 		version := order.SQLRevision + 1
 		result := tx.Model(&model.CoreSqlOrder{}).
 			Where("work_id = ? AND status = ? AND sql_revision = ? AND `sql` = ?", order.WorkId, order.Status, req.BaseRevision, order.SQL).
@@ -204,8 +200,6 @@ func saveSQLRevision(db *gorm.DB, before *model.CoreSqlOrder, req *sqlRevisionRe
 				"status": model.OrderStatusAuditing, "current_step": 1, "assigned": strings.Join(steps[1].Auditor, ","),
 				"relevant": relevant,
 				"delay":    "manual", "execution_authorization": nil,
-				"requires_dba_approval": required, "dba_approval_status": status,
-				"dba_approver": "", "dba_approval_reason": "", "dba_approval_time": "",
 			})
 		if result.Error != nil {
 			return result.Error

@@ -41,7 +41,7 @@ func TestExemptionRequiresUnambiguousTestSource(t *testing.T) {
 	if !IsTestEnvironment(&CoreDataSource{EnvironmentTag: " Test "}) || TestChangeExempt(&CoreDataSource{EnvironmentTag: "test"}) {
 		t.Fatal("production enforcement ignored")
 	}
-	if !(RiskPolicy{}).Defaults().Valid() || (RiskPolicy{High: 50, Critical: 50, DBAFrom: 2}).Valid() || (RiskPolicy{High: 1, Critical: 2, DBAFrom: 5}).Valid() {
+	if !(RiskPolicy{}).Defaults().Valid() || (RiskPolicy{High: 50, Critical: 50}).Valid() || (RiskPolicy{High: 1, Critical: 1_000_000_001}).Valid() {
 		t.Fatal("invalid risk policy validation")
 	}
 }

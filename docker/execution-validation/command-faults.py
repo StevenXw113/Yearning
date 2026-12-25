@@ -357,21 +357,6 @@ try:
                     review_token,
                 )
             )
-            if (
-                scalar("SELECT requires_dba_approval FROM " + META + ".core_sql_orders WHERE work_id='" + work + "'")
-                == "1"
-            ):
-                require(
-                    api(
-                        "/api/v2/audit/order/dba",
-                        {
-                            "work_id": work,
-                            "action": "approve",
-                            "reason": "isolated one-row fault test",
-                        },
-                        review_token,
-                    )
-                )
             before = state(work)
             if before["status"] != 5 or before["records"] != 0:
                 raise RuntimeError("extra order not ready")

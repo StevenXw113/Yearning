@@ -42,34 +42,3 @@ func TestRuleIDsUseMongoNamespace(t *testing.T) {
 		t.Fatalf("unknown rule should return nil, got %v", got)
 	}
 }
-
-func TestDBAApprovalRequirement(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		ruleID string
-	}{
-		{name: "drop", ruleID: "mongo.collection.drop"},
-		{name: "renameCollection", ruleID: "mongo.collection.rename"},
-		{name: "createUser", ruleID: "mongo.account.privilege"},
-		{name: "grantRolesToUser", ruleID: "mongo.account.privilege"},
-	} {
-		ruleID, message, required := DBAApprovalRequirement(&Command{Name: tc.name})
-		if !required || ruleID != tc.ruleID || message == "" {
-			t.Fatalf("%s: DBAApprovalRequirement() = %q, %q, %v; want %q and required", tc.name, ruleID, message, required, tc.ruleID)
-		}
-	}
-	ruleID, message, required := DBAApprovalRequirement(&Command{Name: "update"})
-	if required || ruleID != "" || message != "" {
-		t.Fatalf("update should not require DBA approval, got %q, %q, %v", ruleID, message, required)
-	}
-}
-
-func TestDBAApprovalIsSafetyBaseline(t *testing.T) {
-	_, findings, err := Check(`{"drop":"orders"}`, Config{Mode: ModeWrite})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(findings) != 1 || !findings[0].RequiresDBAApproval || findings[0].RuleID != "mongo.collection.drop" {
-		t.Fatalf("drop must produce one DBA-approval finding, got %+v", findings)
-	}
-}

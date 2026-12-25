@@ -102,11 +102,8 @@ func validateQueueRequest(order *model.CoreSqlOrder, actor, after string) error 
 	if err := checkPreparedSQL(order); err != nil {
 		return err
 	}
-	if err := ensureOrderDBARequirement(order); err != nil {
+	if err := checkExecutionSource(order); err != nil {
 		return err
-	}
-	if !dbaApprovalSatisfied(order) {
-		return errors.New("高危操作尚未完成 DBA 特批")
 	}
 	if after != "" && order.ProductionApprover == "" {
 		if _, err := time.ParseInLocation(queueMinute, after, time.Local); err != nil {

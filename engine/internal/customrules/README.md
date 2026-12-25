@@ -2,7 +2,7 @@
 
 本目录维护删除表、删除库和 TRUNCATE 策略，与 `internal/sqlcheck` 的方言策略共同生成审核结果。语法检查由目标 MySQL / PostgreSQL 服务负责。
 
-服务入口对命中高危分类的请求归一化这些历史开关，追加独立 DBA 特批记录；特批后继续复检普通规则。高危范围与执行闸门见 [DBA 特批策略](../../../docs/engine-refactor/dba-approval.md)。
+删除表和库的存量字段 `DDLEnableDropTable`、`DDLEnableDropDatabase` 为允许开关，值为 false 时检查；`DDLForbidTruncate` 为 true 时检查。管理页面统一以开启检查展示。命中时按对应字段的 `RuleLevel` 确定级别。
 
 新增规则实现 `Rule` 的 `Name`、`Switches`、`Description`、`Check`，并在 `init` 中 `Register`。规则只读取 `Config` 与 `Context`，不连接数据库、不执行 SQL。
 

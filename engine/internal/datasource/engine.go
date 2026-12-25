@@ -154,9 +154,6 @@ type QueryTreeReader interface {
 type ChangeValidator interface {
 	// ValidateChange 提交时的硬保底：不读规则集、不依赖引擎在线。
 	ValidateChange(src *model.CoreDataSource, sql string) error
-
-	// RequiresDBAApproval 该命令是否需要 DBA 特批。
-	RequiresDBAApproval(command string) (bool, error)
 }
 
 type SQLSession interface {

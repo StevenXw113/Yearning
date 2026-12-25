@@ -127,10 +127,6 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 			}
 			addDorisFinding(rec, dorisUnknown("DORIS.QRY.001", "SCAN_ESTIMATE_UNAVAILABLE", "已获取只规划的执行计划；扫描字节、内存和耗时仍未知，结果 LIMIT 不代表上游计算受限", "WARN"))
 		case "DROP", "TRUNCATE":
-			if cmd == "TRUNCATE" && req.RuleSet != nil && req.RuleSet.GetDdlForbidTruncate() {
-				addDorisFinding(rec, dorisHit("DDLForbidTruncate", "HIGH", "DENY", "规则集禁止 TRUNCATE，DBA 特批不能豁免"))
-				continue
-			}
 			if err := dorisDestructiveSyntax(tokens); err != nil {
 				addDorisFinding(rec, dorisUnknown("DORIS.COM.001", "PARSER_UNSUPPORTED", err.Error(), "DENY"))
 				continue
@@ -139,7 +135,7 @@ func checkDorisConnection(ctx context.Context, req *api.CheckRequest, conn *sql.
 				addDorisFinding(rec, dorisUnknown("DORIS.COM.002", "METADATA_UNAVAILABLE", "目标表无法核实或属于非原生对象", "DENY"))
 				continue
 			}
-			addDorisFinding(rec, dorisHit("DORIS.DDL.001", "HIGH", "REQUIRE_APPROVAL", "删除或清空数据需要专项 DBA 审批及明确恢复方案；平台不生成通用反向 SQL"))
+			addDorisFinding(rec, dorisHit("DORIS.DDL.001", "HIGH", "WARN", "删除或清空数据需要明确恢复方案；平台不生成通用反向 SQL"))
 		}
 	}
 	before := len(records)

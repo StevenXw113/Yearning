@@ -104,8 +104,8 @@ func TestNativeAudit(t *testing.T) {
 				{"ddl-prepare", "CREATE TABLE native_never_created(id INT PRIMARY KEY)", &api.AuditRole{}, false},
 				{"ddl-alter", "ALTER TABLE native_probe ADD COLUMN never_added INT", &api.AuditRole{DdlAllowColumnType: true, DdlAllowChangeColumnPosition: true}, false},
 				{"ddl-drop", "DROP TABLE native_probe", &api.AuditRole{DdlEnableDropTable: true}, false},
-				{"drop-comments", "/* review */ DROP/**/TABLE native_probe", &api.AuditRole{}, false},
-				{"truncate-comments", "/* review */ TRUNCATE TABLE native_probe", &api.AuditRole{DdlForbidTruncate: true}, false},
+				{"drop-comments", "/* review */ DROP/**/TABLE native_probe", &api.AuditRole{}, kind == "mysql"},
+				{"truncate-comments", "/* review */ TRUNCATE TABLE native_probe", &api.AuditRole{DdlForbidTruncate: true}, kind == "mysql"},
 				{"keywords", "CREATE TABLE native_keyword_probe(id INT)", &api.AuditRole{CheckIdentifier: true}, false},
 				{"reserved-name", "CREATE TABLE native_keyword_probe(\"select\" INT)", &api.AuditRole{CheckIdentifier: true}, true},
 			} {
@@ -114,16 +114,8 @@ func TestNativeAudit(t *testing.T) {
 						c.sql = "CREATE TABLE native_keyword_probe(`select` INT)"
 					}
 					rep, err := NewEngine().Check(t.Context(), &api.CheckRequest{Source: src, Schema: "native_audit", Sql: c.sql, RuleSet: c.role})
-					needsDBA := c.name == "ddl-drop" || c.name == "drop-comments" || c.name == "truncate-comments"
-					wantRecords := 1
-					if needsDBA {
-						wantRecords++
-					}
-					if err != nil || !rep.Ok || len(rep.Records) != wantRecords {
+					if err != nil || !rep.Ok || len(rep.Records) != 1 {
 						t.Fatalf("native check failed: err=%v reply=%+v", err, rep)
-					}
-					if needsDBA && (!rep.Records[1].RequiresDBAApproval || rep.Records[1].Level != 1 || rep.Records[1].RuleID == "") {
-						t.Fatal("destructive operation lost mandatory DBA approval")
 					}
 					rec := rep.Records[0]
 					if c.name == "reserved-name" && !strings.Contains(rec.Error, "NAMING_IDENTIFIER_NO_KEYWORD") {

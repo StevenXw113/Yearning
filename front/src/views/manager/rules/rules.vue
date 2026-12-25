@@ -40,10 +40,7 @@
         <code class="rule-id">{{ record.name }}</code>
       </template>
       <template v-if="column.dataIndex === 'level'">
-        <span v-if="record.fixedLevel" :aria-label="record.fixedLevel">—</span>
-        <span v-else-if="isDBAApprovalRule(record)">{{
-          $t('ruleDBAApprovalLevel')
-        }}</span>
+        <span v-if="record.fixedLevel">{{ record.fixedLevel }}</span>
         <a-select
           v-else
           size="small"
@@ -63,7 +60,6 @@
           <a-switch
             :aria-label="record.displayName"
             :checked="isRuleEnabled(record)"
-            :disabled="isDBAApprovalRule(record)"
             @update:checked="(v: boolean) => setEngineValue(record, v)"
           ></a-switch>
         </a-space>
@@ -106,7 +102,6 @@
     :width="680"
   >
     <p>{{ $t('ruleHelpIntro') }}</p>
-    <p>{{ $t('ruleDBAApprovalPolicyDesc') }}</p>
     <ul style="padding-left: 18px">
       <li>{{ $t('ruleHelpAdd') }}</li>
       <li>{{ $t('ruleHelpEnable') }}</li>
@@ -250,17 +245,14 @@
     { value: 'observe', label: t('ruleLevelObserve') },
   ];
 
-  // 开关仍按引擎命名空间存放；DBA 策略由后端强制，页面只展示固定状态。
   const ruleValues = ref<Rules>({});
   const currentDefinition = ref<RuleSetDefinition | null>(null);
 
   const isMongoRuleSet = computed(() => props.engine === 'mongo');
 
-  const isDBAApprovalRule = (r: Rule) => Boolean(r.dbaApproval);
-
   const isRuleEnabled = (r: Rule) => {
-    if (isDBAApprovalRule(r)) return true;
     const config = ruleConfig(ruleValues.value, r.name, false);
+    if (r.inverted) return !config[r.name];
     return r.catalogRule
       ? config.RuleEnabled?.[r.name] === true
       : Boolean(config[r.name]);
@@ -268,13 +260,12 @@
 
   const setEngineValue = (r: Rule, v: boolean | string | number | null) => {
     if (v === null) v = 0;
-    if (isDBAApprovalRule(r)) return;
     if (r.catalogRule) {
       (ruleConfig(ruleValues.value, r.name).RuleEnabled ??= {})[r.name] =
         v === true;
       return;
     }
-    ruleConfig(ruleValues.value, r.name)[r.name] = v;
+    ruleConfig(ruleValues.value, r.name)[r.name] = r.inverted ? !v : v;
   };
 
   // 列表 = 分类页签 × 搜索关键字 的交集;rule 是静态名单,过滤全部走计算属性
@@ -324,32 +315,17 @@
     keyword.value = vl;
   };
 
-  const applyRules = (r: Rules) => {
-    ruleValues.value = r;
-    if (isMongoRuleSet.value) {
-      // DBA 硬底线规则在 UI 与 Definition 中都不可关闭。
-      for (const name of [
-        'MongoForbidDropCollection',
-        'MongoForbidAdminCommand',
-      ]) {
-        ruleConfig(ruleValues.value, name)[name] = true;
-      }
-    }
-  };
-
   // 全局规则自己拉数据（类型页签切换会重建组件，父级注入会丢）；规则集仍由父级 onRules 注入
   onMounted(async () => {
     if (!props.global) return;
     const { data } = await getRulesList();
-    applyRules(data.payload as unknown as Rules);
+    ruleValues.value = data.payload as unknown as Rules;
   });
 
   // 级别下拉：未配置就是「默认」——引擎按规则自带的默认级别处理
   // （安全类 error、结构与性能类 warn）。这里必须把键删掉而不是写空串，
   // 否则页面会把「没人配过」显示成「配了某个值」。
   const setLevel = (name: string, v: string) => {
-    const target = rule.find((item) => item.name === name);
-    if (target?.dbaApproval) return;
     const levels = (ruleConfig(ruleValues.value, name).RuleLevel ??= {});
     if (v === '') {
       delete levels[name];
@@ -363,7 +339,7 @@
     ids: number,
     definition?: RuleSetDefinition | null,
   ) => {
-    applyRules(r);
+    ruleValues.value = r;
     id.value = ids;
     // Definition 是引擎事实来源；编辑时带着它保存，避免丢掉 UI 未映射的规则。
     currentDefinition.value = definition ?? null;
@@ -459,7 +435,7 @@
     const { data } = await rollbackRule(hid);
     if (data.code !== 1200) return;
     currentDefinition.value = data.payload.definition || null;
-    applyRules(data.payload.audit_role);
+    ruleValues.value = data.payload.audit_role;
     message.success(t('ruleRollbackDone'));
     historyOpen.value = false;
   };

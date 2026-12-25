@@ -41,9 +41,9 @@ func (forbidDrop) Check(cfg Config, c Context) []Finding {
 	}
 	switch {
 	case !cfg.AllowDropDatabase && (tokens[i].Is("DATABASE") || tokens[i].Is("SCHEMA")):
-		return []Finding{{Title: "forbid-drop", Content: "禁止执行 DROP DATABASE 操作", Level: LevelError}}
+		return []Finding{{Title: "DDLEnableDropDatabase", Content: "检测到 DROP DATABASE / SCHEMA 操作", Level: LevelError}}
 	case !cfg.AllowDropTable && tokens[i].Is("TABLE"):
-		return []Finding{{Title: "forbid-drop", Content: "禁止执行 DROP TABLE 操作", Level: LevelError}}
+		return []Finding{{Title: "DDLEnableDropTable", Content: "检测到 DROP TABLE 操作", Level: LevelError}}
 	}
 	return nil
 }

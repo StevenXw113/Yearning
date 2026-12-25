@@ -83,12 +83,11 @@ func claimExecution(ctx context.Context, order *model.CoreSqlOrder, from ...int)
 	if checkPreparedSQL(order) != nil {
 		return false
 	}
-	if err := ensureOrderDBARequirement(order); err != nil || !dbaApprovalSatisfied(order) {
+	if err := checkExecutionSource(order); err != nil {
 		return false
 	}
-	// DBA 特批条件同时写进 UPDATE 谓词，避免内存快照过期导致审批与执行竞态。
 	query := workOrderDB().WithContext(ctx).Model(&model.CoreSqlOrder{}).
-		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", order.WorkId, from).
+		Where("work_id =? AND `status` IN ?", order.WorkId, from).
 		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", order.SQLRevision)
 	updates := map[string]interface{}{
 		"status":       model.OrderStatusExecuting,
@@ -105,22 +104,6 @@ func claimExecution(ctx context.Context, order *model.CoreSqlOrder, from ...int)
 	}
 	res := query.Updates(updates)
 	return res.Error == nil && res.RowsAffected == 1
-}
-
-// dbaApprovalSatisfied keeps the DBA approval invariant in one place. A required approval
-// is only satisfied by an approved status with the approver and reason recorded.
-func dbaApprovalSatisfied(order *model.CoreSqlOrder) bool {
-	if order == nil || !order.RequiresDBAApproval {
-		return true
-	}
-	if order.RiskLevel > 0 && strings.TrimSpace(order.Username) == strings.TrimSpace(order.DBAApprover) {
-		return false
-	}
-	return dba.Valid(&api.DBAApproval{
-		Approved: order.DBAApprovalStatus == "approved",
-		Approver: order.DBAApprover,
-		Reason:   order.DBAApprovalReason,
-	})
 }
 
 // FinalizeExecution 执行收尾：已抢占（status=3）的工单按结果置 1（完成）或 4（失败）。
@@ -162,11 +145,8 @@ func executeAdmittedOrder(ctx context.Context, order *model.CoreSqlOrder, actor 
 	if err := checkPreparedSQL(order); err != nil {
 		return false, err
 	}
-	if err := ensureOrderDBARequirement(order); err != nil {
+	if err := checkExecutionSource(order); err != nil {
 		return false, err
-	}
-	if order != nil && !dbaApprovalSatisfied(order) {
-		return false, errors.New("高危操作尚未完成 DBA 特批")
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -329,11 +309,8 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 		}
 	}
 	// Recheck the actual content before gh-ost, engine connections or dispatch.
-	if err := syncDBARequirement(order, &source); err != nil {
+	if err := validateExecutionSource(order, &source); err != nil {
 		return false, err
-	}
-	if !dbaApprovalSatisfied(order) {
-		return false, errors.New("高危操作尚未完成 DBA 特批")
 	}
 	// 所有数据源统一走引擎 Exec：MongoDB / Redis 由引擎的 execCommand 分支执行
 	// （硬保底 → 连接 → 前镜像 → 命令执行），SQL 由引擎的拆分执行路径处理；
@@ -355,8 +332,8 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 
 	if source.DBType == model.DBTypeHBase {
 		p := permission.NewPermissionService(workOrderDB())
-		if !p.Equal(&permission.Control{User: order.Username, Kind: order.Type, SourceId: order.SourceId}) || !p.CanApproveDBA(order.DBAApprover) {
-			return false, errors.New("HBase 申请人或特批人授权已失效")
+		if !p.Equal(&permission.Control{User: order.Username, Kind: order.Type, SourceId: order.SourceId}) {
+			return false, errors.New("HBase 申请人授权已失效")
 		}
 		// Exec re-parses the command and checks live evidence on the mutation connection.
 		if err := dbengine.For(source.DBType).ValidateChange(&source, order.SQL, order.Type); err != nil {
@@ -398,14 +375,6 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	}
 	ctx, cancel := execContext(parent)
 	defer cancel()
-	var dbaApproval *api.DBAApproval
-	if order.RequiresDBAApproval {
-		dbaApproval = &api.DBAApproval{
-			Approved: true,
-			Approver: order.DBAApprover,
-			Reason:   order.DBAApprovalReason,
-		}
-	}
 	slog.Info("order_execution_started", "order_id", order.WorkId, "source_id", order.SourceId, "accepted", order.Status == model.OrderStatusExecuting)
 	rep, err := client.Exec(ctx, &api.ExecRequest{
 		Actor:         actor,
@@ -414,7 +383,6 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 		RuleSet:       wireRules,
 		MaxAffectRows: maxAffectRows,
 		Source:        wireSource,
-		DBAApproval:   dbaApproval,
 	})
 
 	execErr := calls.CombineReplyErr(rep, err)
@@ -618,11 +586,8 @@ func SkipAndContinue(u *Confirm, user string) common.Resp {
 	if order.Status != model.OrderStatusFailed {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RETRYABLE))
 	}
-	if err := ensureOrderDBARequirement(&order); err != nil {
+	if err := checkExecutionSource(&order); err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
-	}
-	if !dbaApprovalSatisfied(&order) {
-		return common.ERR_COMMON_TEXT_MESSAGE("高危操作尚未完成 DBA 特批")
 	}
 	remain, err := retryExecutionSQL(workOrderDB(), &order, true)
 	if err != nil {
@@ -658,11 +623,8 @@ func RetryOrder(u *Confirm, user string) common.Resp {
 	if order.Status != model.OrderStatusFailed {
 		return common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_ORDER_NOT_RETRYABLE))
 	}
-	if err := ensureOrderDBARequirement(&order); err != nil {
+	if err := checkExecutionSource(&order); err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
-	}
-	if !dbaApprovalSatisfied(&order) {
-		return common.ERR_COMMON_TEXT_MESSAGE("高危操作尚未完成 DBA 特批")
 	}
 	remain, err := retryExecutionSQL(workOrderDB(), &order, false)
 	if err != nil {
@@ -709,11 +671,8 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 	if err := checkPreparedSQL(&od); err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
 	}
-	if err := ensureOrderDBARequirement(&od); err != nil {
+	if err := checkExecutionSource(&od); err != nil {
 		return common.ERR_COMMON_MESSAGE(err)
-	}
-	if !dbaApprovalSatisfied(&od) {
-		return common.ERR_COMMON_TEXT_MESSAGE("高危操作尚未完成 DBA 特批")
 	}
 	var target model.CoreDataSource
 	if workOrderDB().Where("source_id = ?", od.SourceId).Take(&target).Error != nil || model.ProtectedSource(&target) || od.TestExempt || od.ProductionApprover != "" {
@@ -729,7 +688,7 @@ func MarkOrderFinished(u *Confirm, user string) common.Resp {
 	}
 	// 状态迁移带原状态守卫，与撤销/执行等并发操作互斥
 	query := model.DB().Model(model.CoreSqlOrder{}).
-		Where("work_id =? AND `status` IN ? AND (requires_dba_approval = false OR (dba_approval_status = 'approved' AND TRIM(dba_approver) <> '' AND TRIM(dba_approval_reason) <> ''))", u.WorkId, []int{model.OrderStatusAuditing, model.OrderStatusFailed, model.OrderStatusWaiting}).
+		Where("work_id =? AND `status` IN ?", u.WorkId, []int{model.OrderStatusAuditing, model.OrderStatusFailed, model.OrderStatusWaiting}).
 		Where("needs_dba_input = false OR (sql_ready = true AND sql_revision > 0 AND sql_approved_revision = sql_revision AND sql_revision = ?)", od.SQLRevision).
 		Where("queue_state NOT IN ?", []string{"queued", "sequenced", "claimed", "running", "unknown", "cancelling"})
 	if od.BatchId != "" {
@@ -802,9 +761,6 @@ func MultiAuditOrder(req *Confirm, user string) common.Resp {
 			}
 			if od.NeedsDBAInput && od.SQLPreparedBy == user {
 				return common.ERR_COMMON_TEXT_MESSAGE("SQL 修订人不能进行最终审批，请由审批链中的其他审批人确认")
-			}
-			if od.RiskLevel > 0 && !dbaApprovalSatisfied(&od) {
-				return common.ERR_COMMON_TEXT_MESSAGE("请先完成当前变更的 DBA 特批")
 			}
 			if err := bindOrderApproval(&od, user, req.Flag); err != nil {
 				return common.ERR_COMMON_MESSAGE(err)

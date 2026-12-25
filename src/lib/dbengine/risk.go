@@ -16,8 +16,6 @@ import (
 	"engine/mongodb"
 )
 
-var ErrTestApprovalOnly = errors.New("此操作受引擎强制保护，测试数据源不支持直接执行，未发起审批")
-
 const (
 	riskLow = 1 + iota
 	riskMedium
@@ -38,7 +36,6 @@ type riskSnapshot struct {
 	Impact      *uint64          `json:"impact,string"`
 	Unit        string           `json:"unit"`
 	Production  bool             `json:"production"`
-	RequiresDBA bool             `json:"requires_dba"`
 }
 
 func addHint(list *[]string, value string, limit int) {
@@ -72,12 +69,8 @@ func AssessChange(order *model.CoreSqlOrder, src *model.CoreDataSource, rules *a
 		return errors.New("缺少有效的风险策略、审核规则或审核结果")
 	}
 	engine := For(src.DBType)
-	required, err := engine.RequiresDBAApproval(order.SQL)
-	if err != nil {
-		return err
-	}
 	exempt := model.TestChangeExempt(src) && !order.NeedsDBAInput
-	s := riskSnapshot{Version: 1, Policy: p, RuleID: src.RuleId, Production: model.ProtectedSource(src), RequiresDBA: required, Unit: "row"}
+	s := riskSnapshot{Version: 1, Policy: p, RuleID: src.RuleId, Production: model.ProtectedSource(src), Unit: "row"}
 	level := riskLow
 	raise := func(l int, reason string) { level = max(level, l); addHint(&s.Reasons, reason, 16) }
 	if s.Production {
@@ -115,7 +108,7 @@ func AssessChange(order *model.CoreSqlOrder, src *model.CoreDataSource, rules *a
 	}
 	var total uint64
 	known, hasEstimate := true, false
-	finding := func(id, status, risk, action string) {
+	finding := func(id, status, risk string) {
 		if status == "PASS" || status == "NOT_APPLICABLE" {
 			return
 		}
@@ -128,10 +121,6 @@ func AssessChange(order *model.CoreSqlOrder, src *model.CoreDataSource, rules *a
 		}
 		if status == "UNKNOWN" {
 			raise(riskMedium, "uncertain")
-		}
-		if action == "REQUIRE_APPROVAL" {
-			raise(riskHigh, "finding")
-			s.RequiresDBA = true
 		}
 	}
 	for _, r := range records {
@@ -146,21 +135,15 @@ func AssessChange(order *model.CoreSqlOrder, src *model.CoreDataSource, rules *a
 			addHint(&s.Hits, id, 24)
 		}
 		for _, f := range r.Findings {
-			finding(f.RuleID, f.Status, f.Risk, f.Action)
+			finding(f.RuleID, f.Status, f.Risk)
 		}
 		for _, f := range r.DorisFindings {
-			finding(f.RuleID, f.Status, f.Risk, f.Action)
+			finding(f.RuleID, f.Status, f.Risk)
 		}
 		if r.Level == 2 {
 			raise(riskMedium, "warning")
 		}
-		if r.RequiresDBAApproval {
-			s.RequiresDBA = true
-			if !r.AffectedKnown && r.AffectRows == 0 && len(r.Findings) == 0 {
-				continue
-			}
-		}
-		if r.Level == 1 && !r.RequiresDBAApproval || r.Level == 0 && r.Error != "" {
+		if r.Level == 1 || r.Level == 0 && r.Error != "" {
 			raise(riskHigh, "blocked")
 		}
 		n, ok := estimate(r)
@@ -190,13 +173,6 @@ func AssessChange(order *model.CoreSqlOrder, src *model.CoreDataSource, rules *a
 	} else if total >= p.High {
 		raise(riskHigh, "highVolume")
 	}
-	if s.RequiresDBA {
-		raise(riskHigh, "baseline")
-	}
-	if !exempt && (!model.ProtectedSource(src) || model.ConflictingTestSource(src)) && level >= p.DBAFrom {
-		s.RequiresDBA = true
-		raise(level, "policy")
-	}
 	// Keep the effective engine rules private. Store identifiers, severity and
 	// fingerprints rather than duplicating admin-provided regexes in each order.
 	type customRule struct {
@@ -220,6 +196,5 @@ func AssessChange(order *model.CoreSqlOrder, src *model.CoreDataSource, rules *a
 		return err
 	}
 	order.ChangeReview = model.ChangeReview{RiskLevel: level, RiskSnapshot: snapshot, ReviewRules: evidence, TestExempt: exempt}
-	order.RequiresDBAApproval = s.RequiresDBA
 	return nil
 }

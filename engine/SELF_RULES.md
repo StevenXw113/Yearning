@@ -12,8 +12,7 @@ Windows 更新命令及维护要求见[文档维护规范](../docs/DOCUMENTATION
 - `internal/customrules`：SQL 通用策略。
 - `internal/mongocheck`、`internal/redischeck`、`internal/dorischeck`：各引擎注册规则。
 
-高危操作由 `dba` 包独立分类并要求特批；下方历史开关与描述不代表可以关闭特批。
-普通规则继续按审核级别处理，特批不豁免普通 error。范围见[DBA 特批策略](../docs/engine-refactor/dba-approval.md)。
+启用的审核规则按配置级别处理，错误级别阻止提交。
 
 每条规则的开关都必须在 `api.AuditRole` 里存在：否则规则页配不出来、
 `rule_levels` 里的级别也取不到（引擎按字段名查 map）。这条由

@@ -21,7 +21,6 @@ export enum QueryState {
 export interface RiskPolicy {
   high: number;
   critical: number;
-  dba_from: number;
 }
 export interface ChangeReview {
   production_approver?: string;
@@ -36,7 +35,6 @@ export interface ChangeReview {
     production?: boolean;
     impact: string | null;
     unit: string;
-    requires_dba: boolean;
     objects?: string[];
     reasons?: string[];
     hits?: string[];
@@ -81,12 +79,6 @@ export interface OrderTableData extends ChangeSummary {
   sql_revision?: number;
   sql_prepared_by?: string;
   sql_approved_revision?: number;
-  // 各引擎高危操作的 DBA 特批记录。
-  requires_dba_approval?: boolean;
-  dba_approval_status?: 'none' | 'pending' | 'approved' | 'rejected';
-  dba_approver?: string;
-  dba_approval_reason?: string;
-  dba_approval_time?: string;
   sql?: string;
   file?: string;
   tables?: string[];
@@ -115,12 +107,6 @@ export interface OrderItem {
   sql_revision?: number;
   sql_prepared_by?: string;
   sql_approved_revision?: number;
-  // 各引擎高危操作的 DBA 特批记录。
-  requires_dba_approval?: boolean;
-  dba_approval_status?: 'none' | 'pending' | 'approved' | 'rejected';
-  dba_approver?: string;
-  dba_approval_reason?: string;
-  dba_approval_time?: string;
   sql?: string;
   // 上传 SQL 文件时记录的文件名，随工单保存便于追溯
   file?: string;
@@ -132,7 +118,7 @@ export interface AuditFinding {
   version: string;
   category: string;
   status: 'PASS' | 'HIT' | 'UNKNOWN' | 'NOT_APPLICABLE';
-  action: 'DENY' | 'REQUIRE_APPROVAL' | 'WARN' | 'OBSERVE' | 'ALLOW';
+  action: 'DENY' | 'WARN' | 'OBSERVE' | 'ALLOW';
   reason?: string;
   message: string;
   source?: string;
@@ -152,10 +138,9 @@ export interface SQLTesting {
     status: 'PASS' | 'HIT' | 'UNKNOWN' | 'NOT_APPLICABLE';
     reason?: string;
     risk?: string;
-    action?: 'DENY' | 'REQUIRE_APPROVAL' | 'WARN' | 'ALLOW';
+    action?: 'DENY' | 'WARN' | 'OBSERVE' | 'ALLOW';
     message: string;
   }[];
-  requires_dba_approval?: boolean;
   status: number;
   level: number;
   error: string;

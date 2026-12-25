@@ -196,6 +196,14 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 		return &api.CheckReply{Error: "连接原生审核数据源失败: " + err.Error()}
 	}
 	defer s.Close()
+	stmts, err := sqltext.Split(req.Sql, s.options)
+	if err != nil {
+		return &api.CheckReply{Error: "SQL 拆分失败: " + err.Error()}
+	}
+	return reviewNativeStatements(ctx, s, req, d, stmts)
+}
+
+func reviewNativeStatements(ctx context.Context, s *nativeSQLSession, req *api.CheckRequest, d sqltext.Dialect, stmts []string) *api.CheckReply {
 	// Even EXPLAIN may evaluate immutable functions. PostgreSQL uses an isolated
 	// read-only transaction; MySQL forbids even PREPARE DML in read-only mode.
 	var txOptions *sql.TxOptions
@@ -213,10 +221,6 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 		if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO pg_catalog, pg_temp"); err != nil {
 			return &api.CheckReply{Error: "无法隔离原生审核命名空间"}
 		}
-	}
-	stmts, err := sqltext.Split(req.Sql, s.options)
-	if err != nil {
-		return &api.CheckReply{Error: "SQL 拆分失败: " + err.Error()}
 	}
 	plan := reviewRules(req.RuleSet, d)
 	if err := prepareNativePolicies(ctx, s, stmts, req.Schema, plan); err != nil {

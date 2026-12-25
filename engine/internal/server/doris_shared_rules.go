@@ -44,6 +44,7 @@ func dorisSharedSQLRules(role *api.AuditRole) reviewPlan {
 }
 
 func checkDorisSharedPolicies(rec *api.Record, role *api.AuditRole, tokens []sqltext.Token, plan reviewPlan) {
+	applyCustomRules(rec, role, tokens, true)
 	for _, rule := range plan.all() {
 		if finding := sqlcheck.Check(rule, tokens, sqltext.MySQL); finding != nil {
 			addSQLPolicyFinding(rec, role, rule.Key, finding.Content, true)

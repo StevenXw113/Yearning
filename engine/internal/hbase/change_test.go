@@ -77,7 +77,7 @@ func TestHBaseChangeApprovalAndGateway(t *testing.T) {
 	source := &api.DataSource{Kind: "hbase", SourceID: "test", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: cfg}}
 	order := &api.Order{WorkId: "1", SourceId: "test", Type: 1, Username: "author", Sql: validPut, DataBase: "demo"}
 	rules := &api.AuditRole{HBaseRules: api.HBaseRules{AllowPut: true, AllowedTables: "events", AllowedFamilies: "cf"}}
-	req := &api.ExecRequest{Order: order, Source: source, RuleSet: rules, DBAApproval: &api.DBAApproval{Approved: true, Approver: "dba", Reason: "approved"}}
+	req := &api.ExecRequest{Order: order, Source: source, RuleSet: rules}
 	deny := func(reason string) {
 		t.Helper()
 		reply := Execute(t.Context(), req)
@@ -100,9 +100,9 @@ func TestHBaseChangeApprovalAndGateway(t *testing.T) {
 	order.Sql += " "
 	deny("HBaseApprovalIntegrity")
 	order.Sql = validPut
-	req.DBAApproval.Approver = "author"
-	deny("不匹配")
-	req.DBAApproval.Approver = "dba"
+	req.Authorization.ApprovedBy = order.Username
+	deny("HBaseApprovalIntegrity")
+	req.Authorization.ApprovedBy = "reviewer"
 	order.Type = 0
 	req.Authorization.Digest = api.ApprovalDigest(order, source, rules)
 	deny("不匹配")

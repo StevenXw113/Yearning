@@ -13,7 +13,7 @@ import (
 
 // normalizeMongoRuleSet 校验并规范化 MongoDB 规则集。
 //
-// Definition 是唯一权威数据：强制 DBA 审批硬底线规则并校验后回写；
+// Definition 是唯一权威数据：校验后回写；
 // 再转换成 AuditRole，供「按数据源绑定规则集」的调用方使用。
 func normalizeMongoRuleSet(rule *model.CoreRules) error {
 	if rule == nil {
@@ -38,7 +38,6 @@ func normalizeMongoRuleSet(rule *model.CoreRules) error {
 	if err != nil {
 		return fmt.Errorf("解析 MongoDB 规则集失败: %w", err)
 	}
-	ruleset.EnforceMongoDBAApprovalRules(&def)
 	if err := ruleset.ValidateMongoDefinition(def); err != nil {
 		return fmt.Errorf("MongoDB 规则集非法: %w", err)
 	}

@@ -9,7 +9,6 @@ import (
 type RiskPolicy struct {
 	High     uint64 `json:"high"`
 	Critical uint64 `json:"critical"`
-	DBAFrom  int    `json:"dba_from"`
 }
 
 func (p RiskPolicy) Defaults() RiskPolicy {
@@ -19,18 +18,15 @@ func (p RiskPolicy) Defaults() RiskPolicy {
 	if p.Critical == 0 {
 		p.Critical = 10000
 	}
-	if p.DBAFrom == 0 {
-		p.DBAFrom = 4
-	}
 	return p
 }
 func (p RiskPolicy) Valid() bool {
-	return p.High > 0 && p.High < p.Critical && p.Critical <= 1_000_000_000 && p.DBAFrom >= 2 && p.DBAFrom <= 4
+	return p.High > 0 && p.High < p.Critical && p.Critical <= 1_000_000_000
 }
 
 // ReviewRules is internal audit evidence, never returned by an order/list API.
 type ChangeReview struct {
-	// PostgreSQL review evidence awaiting allocation of the final work ID.
+	// Review evidence awaiting allocation of the final work ID.
 	PendingBinding *api.ExecutionAuthorization `gorm:"-" json:"-"`
 	RiskLevel      int                         `gorm:"type:tinyint;not null;default:0" json:"risk_level"`
 	RiskSnapshot   JSON                        `gorm:"type:json" json:"risk_snapshot"`

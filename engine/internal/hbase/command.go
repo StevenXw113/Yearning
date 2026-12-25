@@ -72,6 +72,7 @@ type input struct {
 }
 
 type command struct {
+	findings              []api.Finding
 	table                 string
 	row, start, stop      []byte
 	columns               []*wire.TColumn

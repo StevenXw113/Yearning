@@ -1,25 +1,19 @@
 package audit
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"net"
-	"net/http/httptest"
 	"os"
 	"strconv"
 	"testing"
 	"time"
 
-	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
-	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
 	"Yearning-go/src/scheduler"
 	"engine/api"
-	"github.com/cookieY/yee"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -109,29 +103,9 @@ func TestHBaseChangesLive(t *testing.T) {
 	must(db.Create(&ac).Error)
 	bind := func() { must(db.Create(&model.CoreMemberRole{MemberID: ac.ID, Role: permission.Developer}).Error) }
 	bind()
-	app := yee.New()
-	app.Use(factory.JwtMiddleware(model.JwtSigningKey()))
-	app.POST("/dba", DBAApprovalOrder)
-	approve := func(o *model.CoreSqlOrder, user string) bool {
-		token, err := factory.JwtAuth(factory.Token{Username: user})
-		must(err)
-		body, err := json.Marshal(DBAApprovalRequest{WorkId: o.WorkId, Action: "approve", Reason: "isolated acceptance"})
-		must(err)
-		r := httptest.NewRequest("POST", "/dba", bytes.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer "+token)
-		w := httptest.NewRecorder()
-		app.ServeHTTP(w, r)
-		var result common.Resp
-		must(json.Unmarshal(w.Body.Bytes(), &result))
-		if result.Code != 1200 {
-			t.Log(result.Text)
-		}
-		return result.Code == 1200
-	}
 	run := func(id string, s *model.CoreDataSource, command string) {
 		t.Helper()
-		o := model.CoreSqlOrder{Username: "applicant", WorkId: id, SourceId: s.SourceId, DataBase: ns, SQL: command, Status: model.OrderStatusAuditing, CurrentStep: 1, Delay: "manual", RequiresDBAApproval: true, DBAApprovalStatus: "pending"}
+		o := model.CoreSqlOrder{Username: "applicant", WorkId: id, SourceId: s.SourceId, DataBase: ns, SQL: command, Status: model.OrderStatusAuditing, CurrentStep: 1, Delay: "manual"}
 		actor := "admin"
 		if s == dml {
 			o.Type = 1
@@ -142,21 +116,8 @@ func TestHBaseChangesLive(t *testing.T) {
 		}
 		must(CheckChange(t.Context(), &o, s))
 		must(db.Create(&o).Error)
-		if id == "create" && (approve(&o, "applicant") || bindOrderApproval(&o, "reviewer", 1) == nil) {
-			t.Fatal("missing DBA approved")
-		}
-		if !approve(&o, "admin") {
-			t.Fatal("DBA failed")
-		}
-		must(db.First(&o, o.ID).Error)
-		if id == "create" {
-			original := policy.AuditRole
-			changed := bytes.Replace(original, []byte(`"HBaseAllowPut":true`), []byte(`"HBaseAllowPut":false`), 1)
-			must(db.Model(&policy).Update("audit_role", model.JSON(changed)).Error)
-			if bindOrderApproval(&o, "reviewer", 1) == nil {
-				t.Fatal("DBA snapshot survived a rule change")
-			}
-			must(db.Model(&policy).Update("audit_role", original).Error)
+		if id == "create" && bindOrderApproval(&o, o.Username, 1) == nil {
+			t.Fatal("self approval allowed")
 		}
 		must(bindOrderApproval(&o, "reviewer", 1))
 		if !moveToWaiting(id) {

@@ -76,7 +76,7 @@ func requirePGReview(t *testing.T, text, mode string, src *api.DataSource, rules
 		t.Fatalf("review unavailable: %+v %v", rep, err)
 	}
 	for _, r := range rep.Records {
-		if r.Level == 1 && !r.RequiresDBAApproval {
+		if r.Level == 1 {
 			t.Fatalf("unexpected denial: %s", r.Error)
 		}
 	}
@@ -86,7 +86,7 @@ func pgRequest(t *testing.T, text string, kind int32, src *api.DataSource, rules
 	t.Helper()
 	rep := requirePGReview(t, text, "write", src, rules)
 	now := time.Now().UTC()
-	req := &api.ExecRequest{Order: &api.Order{WorkId: fmt.Sprintf("pg-%d", now.UnixNano()), Sql: text, DataBase: "app", Username: "requester", Type: kind}, Source: src, RuleSet: rules, DBAApproval: &api.DBAApproval{Approved: true, Approver: "independent_dba", Reason: "isolated validation"}}
+	req := &api.ExecRequest{Order: &api.Order{WorkId: fmt.Sprintf("pg-%d", now.UnixNano()), Sql: text, DataBase: "app", Username: "requester", Type: kind}, Source: src, RuleSet: rules}
 	req.Authorization = &api.ExecutionAuthorization{Digest: api.ApprovalDigest(req.Order, src, rules), ApprovedBy: "independent_reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: api.PostgresReviewHash(rep.Records)}
 	return req
 }

@@ -93,7 +93,7 @@ func SuperSaveSetting(c yee.Context) (err error) {
 	}
 	u.Other.RiskPolicy = u.Other.RiskPolicy.Defaults()
 	if !u.Other.RiskPolicy.Valid() {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("风险策略无效：高风险阈值应小于极高风险阈值，特批起点应为中、高或极高"))
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("风险策略无效：高风险阈值应小于极高风险阈值"))
 	}
 	other, _ := json.Marshal(u.Other)
 	message, _ := json.Marshal(u.Message)

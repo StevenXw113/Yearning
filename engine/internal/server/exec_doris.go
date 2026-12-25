@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"engine/api"
-	"engine/dba"
 	"engine/internal/sqltext"
 	mysql "github.com/go-sql-driver/mysql"
 )
@@ -90,19 +89,6 @@ func (e *Engine) execDoris(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	statements, err = sqltext.Split(req.Order.Sql, options)
 	if err != nil {
 		return dorisNotStarted(req.Order.Sql, "SQL 与目标会话词法设置不兼容"), nil
-	}
-	if err := validateNativeDBA(statements, options, req.DBAApproval); err != nil {
-		return dorisNotStarted(req.Order.Sql, err.Error()), nil
-	}
-	for _, text := range statements {
-		tokens, err := sqltext.Scan(text, options)
-		if err != nil {
-			return dorisNotStarted(req.Order.Sql, "无法核实目标会话下的写入审批"), nil
-		}
-		cmd := sqltext.Command(tokens)
-		if (cmd == "INSERT" || cmd == "UPDATE" || cmd == "DELETE") && !dba.Valid(req.DBAApproval) {
-			return dorisNotStarted(req.Order.Sql, "Doris 写入必须完成 DBA 特批"), nil
-		}
 	}
 	check := checkDorisConnection(ctx, &api.CheckRequest{Sql: req.Order.Sql, Schema: req.Order.DataBase, Source: req.Source, RuleSet: req.RuleSet}, conn, options)
 	for _, rec := range check.Records {

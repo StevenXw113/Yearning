@@ -43,9 +43,6 @@ func TestHBaseChangeProfiles(t *testing.T) {
 		if e.ValidateChange(&s, "", 1-kind) == nil {
 			t.Fatal("wrong order type")
 		}
-		if required, err := e.RequiresDBAApproval(""); !required || err != nil {
-			t.Fatal("missing mandatory DBA")
-		}
 		s.FlowID = 0
 		if _, err := calls.DataSourceToAPI(&s); err != nil {
 			t.Fatalf("test must not require a template: %v", err)

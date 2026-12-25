@@ -62,7 +62,6 @@ func TestMongoRuntimeDeployedLive(t *testing.T) {
 	}
 	role := &api.AuditRole{MongoRules: api.MongoRules{MongoRequireWritable: true, MongoRequireCollection: true, MongoRequireValidator: true, MongoForbidCappedCollection: true, MongoIndexCountLimit: 4, MongoForbidCollectionScan: true, MongoForbidBlockingSort: true, RuleLevels: map[string]string{"MongoForbidCollectionScan": "error", "MongoRequireCollection": "error", "MongoRequireValidator": "error"}}}
 	def := ruleset.MongoDefinitionFromAPI(role)
-	ruleset.EnforceMongoDBAApprovalRules(&def)
 	encoded, _ := json.Marshal(def)
 	rule := model.CoreRules{Desc: actor, Dialect: "mongodb", Scope: string(ruleset.ScopeDataSource), Definition: encoded}
 	if err := model.DB().Create(&rule).Error; err != nil {

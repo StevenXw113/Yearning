@@ -28,6 +28,8 @@ export type RuleCategory =
 interface Rule {
   displayName: string;
   catalogRule?: boolean;
+  // 历史允许开关反向展示为审核规则开关。
+  inverted?: boolean;
   minValue?: number;
   maxValue?: number;
   fixedLevel?: string;
@@ -40,25 +42,9 @@ interface Rule {
   // level 规则自带的默认级别（引擎缺少配置时用的那一档），只用于把级别下拉显示成
   // 「默认(拦截/提示/观察)」。必须与引擎的 DefaultLevel 一致，由 archguard 护栏核对。
   level?: 'error' | 'warn' | 'observe';
-  // 高危操作必须走 DBA 特批，不受普通规则开关与级别影响。
-  dbaApproval?: boolean;
 }
 
 const { t } = i18n.global;
-
-const REDIS_DBA_APPROVAL_RULES = [
-  'RedisForbidDangerous',
-  'RedisForbidAdmin',
-  'RedisForbidAclChange',
-  'RedisForbidModuleChange',
-  'RedisForbidReplica',
-  'RedisForbidClusterChange',
-  'RedisForbidMigration',
-  'RedisForbidRename',
-  'RedisCopyOverwrite',
-  'RedisForbidScript',
-  'RedisForbidScriptManagement',
-];
 
 // Redis 规则条目较多，用工厂函数声明，避免几十份重复的对象字面量
 const redisRule = (
@@ -74,7 +60,6 @@ const redisRule = (
   type: 'Redis',
   tp,
   level,
-  dbaApproval: REDIS_DBA_APPROVAL_RULES.includes(name),
 });
 
 function hbaseRule(
@@ -89,7 +74,13 @@ function hbaseRule(
     tp,
     maxValue,
     type: 'HBase',
-    fixedLevel: 'error',
+    level: 'error',
+    fixedLevel:
+      category === 'query'
+        ? undefined
+        : name === 'HBaseForceMask'
+          ? t('hbaseMaskLevel')
+          : t('ruleLevelError'),
     displayName: t(`${name}.name`),
     desc: t(`${name}.desc`),
   };
@@ -269,7 +260,7 @@ const rule: Rule[] = [
   {
     name: 'DDLEnableDropTable',
     displayName: t('DDLEnableDropTable.name'),
-    dbaApproval: true,
+    inverted: true,
     category: 'table',
 
     desc: t('DDLEnableDropTable.desc'),
@@ -279,7 +270,7 @@ const rule: Rule[] = [
   {
     name: 'DDLEnableDropDatabase',
     displayName: t('DDLEnableDropDatabase.name'),
-    dbaApproval: true,
+    inverted: true,
     category: 'table',
 
     desc: t('DDLEnableDropDatabase.desc'),
@@ -289,7 +280,6 @@ const rule: Rule[] = [
   {
     name: 'DDLForbidTruncate',
     displayName: t('DDLForbidTruncate.name'),
-    dbaApproval: true,
     category: 'table',
 
     desc: t('DDLForbidTruncate.desc'),
@@ -574,7 +564,6 @@ const rule: Rule[] = [
   {
     name: 'MongoForbidDropCollection',
     displayName: t('MongoForbidDropCollection.name'),
-    dbaApproval: true,
     category: 'table',
 
     desc: t('MongoForbidDropCollection.desc'),
@@ -595,7 +584,6 @@ const rule: Rule[] = [
   {
     name: 'MongoForbidAdminCommand',
     displayName: t('MongoForbidAdminCommand.name'),
-    dbaApproval: true,
     category: 'statement',
 
     desc: t('MongoForbidAdminCommand.desc'),
@@ -964,7 +952,6 @@ const rule: Rule[] = [
     type: 'PostgreSQL',
     tp: 0,
     level: entry.default_level as 'error' | 'warn' | 'observe',
-    dbaApproval: entry.requires_dba_approval,
   })),
   ...[
     ['PostgresMaxResultRows', 'query', 1],

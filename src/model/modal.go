@@ -164,12 +164,6 @@ type CoreSqlOrder struct {
 	SQLRevision         uint   `gorm:"not null;default 0" json:"sql_revision"`
 	SQLPreparedBy       string `gorm:"type:varchar(50);not null;default ''" json:"sql_prepared_by"`
 	SQLApprovedRevision uint   `gorm:"not null;default 0" json:"sql_approved_revision"`
-	// 各引擎高危操作的 DBA 特批闭环。
-	RequiresDBAApproval bool   `gorm:"type:tinyint(2);not null;default 0" json:"requires_dba_approval"`
-	DBAApprovalStatus   string `gorm:"type:varchar(20);not null;default 'none'" json:"dba_approval_status"`
-	DBAApprover         string `gorm:"type:varchar(50);not null;default ''" json:"dba_approver"`
-	DBAApprovalReason   string `gorm:"type:longtext" json:"dba_approval_reason"`
-	DBAApprovalTime     string `gorm:"type:varchar(30);not null;default ''" json:"dba_approval_time"`
 }
 
 const (

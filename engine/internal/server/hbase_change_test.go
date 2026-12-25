@@ -74,8 +74,8 @@ func TestHBaseLostReceiptAndTargetDrift(t *testing.T) {
 	const command = `{"op":"put","table":"events","family":"cf","row":{"encoding":"utf8","value":"r"},"qualifier":{"encoding":"utf8","value":"q"},"timestamp":123,"value":{"encoding":"utf8","value":"synthetic"}}`
 	rules := &api.AuditRole{HBaseRules: api.HBaseRules{AllowPut: true, AllowedTables: "events", AllowedFamilies: "cf"}}
 	review, err := e.Check(t.Context(), &api.CheckRequest{Source: src, Sql: command, Schema: "demo", RuleSet: rules, Mode: "write"})
-	if err != nil || !review.Ok || len(review.Records) != 2 || !review.Records[1].RequiresDBAApproval {
-		t.Fatalf("missing approval requirement: %v %v", review, err)
+	if err != nil || !review.Ok || len(review.Records) != 1 || review.Records[0].Level == 1 {
+		t.Fatalf("unexpected review: %v %v", review, err)
 	}
 	order := &api.Order{Sql: command, WorkId: "test", SourceId: "test", DataBase: "demo", Type: 1, Username: "writer"}
 	req := &api.ExecRequest{Source: src, Order: order, RuleSet: rules, Authorization: &api.ExecutionAuthorization{Digest: api.ApprovalDigest(order, src, rules), ObjectsHash: api.HBaseReviewHash(review.Records), ApprovedBy: "reviewer", ApprovedAt: time.Now().Add(-time.Minute), ExpiresAt: time.Now().Add(time.Hour)}}
@@ -86,8 +86,6 @@ func TestHBaseLostReceiptAndTargetDrift(t *testing.T) {
 			t.Fatalf("unexpected execution %v %v writes=%d", reply, err, writes.Load())
 		}
 	}
-	check("not_started", 0)
-	req.DBAApproval = &api.DBAApproval{Approved: true, Approver: "dba", Reason: "test"}
 	cluster.Store(1)
 	check("not_started", 0)
 	cluster.Store(0)

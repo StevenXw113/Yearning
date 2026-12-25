@@ -143,12 +143,6 @@
               :title="record.assigned"
               >{{ record.production_approver ? '执行管理员' : t('order.profile.auditor') }}: {{ record.assigned }}</span
             >
-            <a-tag
-              v-if="shouldShowDBAStatus(record)"
-              :color="dbaStatusMeta(record.dba_approval_status).color"
-            >
-              {{ $t(dbaStatusMeta(record.dba_approval_status).textKey) }}
-            </a-tag>
           </template>
           <template v-if="compact || column.dataIndex === 'action'">
             <a-space v-if="!record.isProject">
@@ -213,7 +207,6 @@
   import type { TableColumnsType } from 'ant-design-vue';
   import { useElementSize, useWebSocket } from '@vueuse/core';
   import { checkSchema } from '@/lib';
-  import { dbaStatusMeta, shouldShowDBAStatus } from '@/lib/dba';
   import Profile from '@/components/orderProfile/index.vue';
   import Delay from './delay.vue';
   import { getEngines } from '@/apis/engines';
@@ -341,8 +334,6 @@
           test_exempt: true,
           date: r.date,
           status: r.status,
-          requires_dba_approval: r.requires_dba_approval,
-          dba_approval_status: r.dba_approval_status,
           assigned: '',
           delay: '',
           children: [],
@@ -359,12 +350,6 @@
       if (p.change_operation !== r.change_operation) p.change_operation = '';
       // 只要还有子工单待审，项目行整体显示为「审核中」
       if (r.status === OrderState.AUDIT) p.status = OrderState.AUDIT;
-      // 项目行只要包含一条 DBA 特批工单，就保留特批状态，避免折叠后丢失硬底线提示
-      if (r.requires_dba_approval) {
-        if (!p.requires_dba_approval || r.dba_approval_status === 'pending')
-          p.dba_approval_status = r.dba_approval_status;
-        p.requires_dba_approval = true;
-      }
       p.children.push({ ...r, key: r.work_id });
     }
     return out;

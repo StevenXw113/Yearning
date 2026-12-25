@@ -114,8 +114,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 	var staleApproval *api.ExecutionAuthorization
 	request := func(t *testing.T, source *api.DataSource, command string, orderType int32, id string) *api.ExecRequest {
 		req := &api.ExecRequest{Source: source, RuleSet: rules,
-			Order:       &api.Order{WorkId: id, SourceId: "topology", DataBase: target.Database, Sql: command, Type: orderType, Username: "topology_requester"},
-			DBAApproval: &api.DBAApproval{Approved: true, Approver: "topology_dba", Reason: "disposable real failover verification"}}
+			Order: &api.Order{WorkId: id, SourceId: "topology", DataBase: target.Database, Sql: command, Type: orderType, Username: "topology_requester"}}
 		if target.Kind == "postgres" {
 			if staleApproval != nil && id == name+"_3" {
 				req.Authorization = staleApproval

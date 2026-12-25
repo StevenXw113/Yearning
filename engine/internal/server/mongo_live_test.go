@@ -86,23 +86,18 @@ func TestMongoLiveIntegration(t *testing.T) {
 	rules := func(limit int32) *api.AuditRole {
 		return &api.AuditRole{MongoRules: api.MongoRules{MongoMaxAffectRows: limit}}
 	}
-	executeWithApproval := func(t *testing.T, command bson.D, policy *api.AuditRole, approval *api.DBAApproval) *api.ExecReply {
+	execute := func(t *testing.T, command bson.D, policy *api.AuditRole) *api.ExecReply {
 		t.Helper()
 		encoded, err := bson.MarshalExtJSON(command, true, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, DBAApproval: approval, Order: &api.Order{Sql: string(encoded), DataBase: database, SourceId: source.SourceID, WorkId: "mongo-live-test"}})
+		reply, err := e.Exec(ctx, &api.ExecRequest{Source: source, RuleSet: policy, Order: &api.Order{Sql: string(encoded), DataBase: database, SourceId: source.SourceID, WorkId: "mongo-live-test"}})
 		if err != nil || reply == nil {
 			t.Fatalf("engine transport error: %v", err)
 		}
 		return reply
 	}
-	execute := func(t *testing.T, command bson.D, policy *api.AuditRole) *api.ExecReply {
-		t.Helper()
-		return executeWithApproval(t, command, policy, nil)
-	}
-	fixtureApproval := &api.DBAApproval{Approved: true, Approver: "integration-test", Reason: "isolated disposable fixture only"}
 	confirmed := func(t *testing.T, reply *api.ExecReply, affected uint64) {
 		t.Helper()
 		if !reply.Ok || reply.ExecutionState != "succeeded" || !reply.AffectedKnown || reply.Affected != affected || reply.AffectUnit != "document" {
@@ -359,19 +354,14 @@ func TestMongoLiveIntegration(t *testing.T) {
 		policy := rules(0)
 		policy.MongoForbidDropCollection = true
 		reply := execute(t, bson.D{{Key: "drop", Value: "ddl"}}, policy)
-		if reply.Ok || !strings.Contains(reply.Error, "DBA") {
+		if reply.Ok || !strings.Contains(reply.Error, "drop") {
 			t.Fatal("drop rule did not stop execution")
 		}
 		names, err := db.ListCollectionNames(ctx, bson.D{{Key: "name", Value: "ddl"}})
 		if err != nil || len(names) != 1 {
 			t.Fatalf("blocked DDL changed collection: %v", err)
 		}
-		reply = executeWithApproval(t, bson.D{{Key: "drop", Value: "ddl"}}, rules(0), &api.DBAApproval{Approved: true})
-		if reply.Ok {
-			t.Fatal("incomplete DBA approval allowed drop")
-		}
-		count(t, "ddl", bson.D{}, 0)
-		reply = executeWithApproval(t, bson.D{{Key: "drop", Value: "ddl"}}, rules(0), fixtureApproval)
+		reply = execute(t, bson.D{{Key: "drop", Value: "ddl"}}, rules(0))
 		if !reply.Ok {
 			t.Fatalf("isolated drop failed: %s", reply.Error)
 		}
@@ -399,7 +389,7 @@ func TestMongoLiveIntegration(t *testing.T) {
 			{{Key: "revokeRolesFromUser", Value: username}, {Key: "roles", Value: bson.A{bson.D{{Key: "role", Value: "readWrite"}, {Key: "db", Value: database}}}}},
 			{{Key: "dropUser", Value: username}},
 		} {
-			reply := executeWithApproval(t, command, rules(0), fixtureApproval)
+			reply := execute(t, command, rules(0))
 			if !reply.Ok || reply.RecoveryPlan != "" {
 				t.Fatalf("database-local %s failed: %s", command[0].Key, strings.ReplaceAll(reply.Error, password, "[redacted]"))
 			}

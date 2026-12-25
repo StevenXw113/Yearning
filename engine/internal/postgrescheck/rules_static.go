@@ -51,13 +51,13 @@ func StaticRules(t []sqltext.Token, s Statement, cfg api.PostgresRules) []api.Fi
 	denyIf("PostgresTransactionBoundary", "engine", has("BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT") || command == "START", "事务边界由执行器管理")
 	if s.Kind == "ddl" {
 		if command == "DROP" || command == "TRUNCATE" {
-			add("PostgresDestructiveDDL", "table", "REQUIRE_APPROVAL", "破坏性操作必须绑定恢复来源、负责人、窗口和 DBA 特批")
+			add("PostgresDestructiveDDL", "table", "DENY", "破坏性操作必须绑定恢复来源、负责人和窗口")
 		} else {
 			pass("PostgresDestructiveDDL", "table")
 		}
 		denyIf("PostgresCascadeDDL", "table", has("CASCADE"), "CASCADE 依赖闭包未批准，普通入口拒绝")
 		if command == "ALTER" {
-			add("PostgresTableRewrite", "table", "REQUIRE_APPROVAL", "按子命令评估锁和重写；必须确认窗口与恢复方案")
+			add("PostgresTableRewrite", "table", "DENY", "按子命令评估锁和重写；必须确认窗口与恢复方案")
 		} else {
 			pass("PostgresTableRewrite", "table")
 		}
@@ -76,7 +76,7 @@ func StaticRules(t []sqltext.Token, s Statement, cfg api.PostgresRules) []api.Fi
 			{"PostgresIndexChange", has("INDEX", "INCLUDE"), "索引变更需核实约束依赖、宽度、重复定义与工作负载；低使用计数不能证明可删除"},
 		} {
 			if rule.yes {
-				action := "REQUIRE_APPROVAL"
+				action := "DENY"
 				if rule.id == "PostgresDefaultValueChange" {
 					action = "WARN"
 				}

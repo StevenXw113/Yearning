@@ -143,7 +143,6 @@ func TestChangeSubmissionLive(t *testing.T) {
 			rule := model.CoreRules{Desc: nonce + "_" + kind, Dialect: kind, Scope: "data_source", AuditRole: factory.JsonStringify(role)}
 			if kind == "mongodb" {
 				def := ruleset.MongoDefinitionFromAPI(engine.AuditRoleToAPI(&role))
-				ruleset.EnforceMongoDBAApprovalRules(&def)
 				rule.Definition, rule.AuditRole = factory.JsonStringify(def), nil
 			}
 			if err := meta.Create(&rule).Error; err != nil {
@@ -186,7 +185,7 @@ func TestChangeSubmissionLive(t *testing.T) {
 							tp = 1 - tp
 						}
 						path := "/api/v2/common/post"
-						body := map[string]any{"source_id": source.SourceId, "data_base": target.Database, "sql": tc.command, "type": tp, "delay": "manual", "text": label, "requires_dba_approval": true, "dba_approval_status": "approved", "dba_approver": "forged-client"}
+						body := map[string]any{"source_id": source.SourceId, "data_base": target.Database, "sql": tc.command, "type": tp, "delay": "manual", "text": label}
 						wantOrders := 1
 						if batch {
 							path, wantOrders = "/api/v2/common/batch", 2
@@ -224,7 +223,7 @@ func TestChangeSubmissionLive(t *testing.T) {
 							if err := meta.Model(&model.CoreWorkflowDetail{}).Where("work_id = ?", order.WorkId).Count(&workflows).Error; err != nil {
 								t.Fatal(err)
 							}
-							if order.TestExempt || order.Status != model.OrderStatusAuditing || order.Delay != "manual" || order.QueueState != "" || order.RiskLevel == 0 || len(order.ReviewRules) == 0 || records != 0 || workflows != 1 || order.DBAApprover != "" || order.RequiresDBAApproval && order.DBAApprovalStatus != "pending" {
+							if order.TestExempt || order.Status != model.OrderStatusAuditing || order.Delay != "manual" || order.QueueState != "" || order.RiskLevel == 0 || len(order.ReviewRules) == 0 || records != 0 || workflows != 1 {
 								t.Fatal("submission persisted inconsistent approval or execution evidence")
 							}
 						}

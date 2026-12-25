@@ -54,15 +54,13 @@ describe('MongoDB 规则集', () => {
     expect(ids).toContain('mongo.account.privilege');
   });
 
-  it('DBA 硬底线不受普通开关影响', () => {
+  it('关闭的集合和权限规则不强制写入定义', () => {
     const def = buildMongoRuleSetDefinition({
       MongoForbidDropCollection: false,
       MongoForbidAdminCommand: false,
     });
     const ids = def.rules.filter((r) => r.enabled).map((r) => r.id);
-    expect(ids).toContain('mongo.collection.drop');
-    expect(ids).toContain('mongo.collection.rename');
-    expect(ids).toContain('mongo.account.privilege');
+    expect(ids).toEqual([]);
     expect(def.dialect).toBe('mongodb');
     expect(def.scope).toBe('data_source');
     expect(def).not.toHaveProperty('schema_version');
@@ -137,9 +135,9 @@ describe('MongoDB 规则集', () => {
     expect(updated.settings.max_affect_rows).toBe(100);
     expect(updated.rules.some((rule) => rule.id === 'mongo.future_rule')).toBe(true);
     expect(updated.rules.find((rule) => rule.id === 'mongo.multi_write')?.enabled).toBe(false);
-    expect(updated.rules.find((rule) => rule.id === 'mongo.collection.drop')?.enabled).toBe(true);
-    expect(updated.rules.find((rule) => rule.id === 'mongo.collection.rename')?.enabled).toBe(true);
-    expect(updated.rules.find((rule) => rule.id === 'mongo.account.privilege')?.enabled).toBe(true);
+    expect(updated.rules.find((rule) => rule.id === 'mongo.collection.drop')?.enabled).toBeFalsy();
+    expect(updated.rules.find((rule) => rule.id === 'mongo.collection.rename')?.enabled).toBeFalsy();
+    expect(updated.rules.find((rule) => rule.id === 'mongo.account.privilege')?.enabled).toBeFalsy();
     expect(updated.rules.find((rule) => rule.id === 'mongo.large_in_list')?.params).toEqual({
       future_param: 'keep',
     });

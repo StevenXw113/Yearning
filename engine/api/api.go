@@ -273,9 +273,8 @@ type Record struct {
 	// Rollback 该语句的回滚语句(执行前抓取前镜像生成,可能为空)。
 	Rollback string `json:"rollback"`
 	// RuleID / RuleIDs 稳定规则 ID。RuleID 为单命中主 ID，RuleIDs 汇总全部命中。
-	RuleID              string   `json:"rule_id,omitempty"`
-	RuleIDs             []string `json:"rule_ids,omitempty"`
-	RequiresDBAApproval bool     `json:"requires_dba_approval,omitempty"`
+	RuleID  string   `json:"rule_id,omitempty"`
+	RuleIDs []string `json:"rule_ids,omitempty"`
 }
 
 // DorisFinding preserves unavailable evidence instead of treating it as PASS.
@@ -316,14 +315,6 @@ type CheckRequest struct {
 	Mode string `json:"mode"`
 }
 
-// DBAApproval 各引擎高危操作特批凭据。Approved、Approver、Reason 缺一不可；
-// 引擎在连接数据源前校验，失败即阻断。
-type DBAApproval struct {
-	Approved bool   `json:"approved"`
-	Approver string `json:"approver"`
-	Reason   string `json:"reason"`
-}
-
 type CheckReply struct {
 	Ok      bool      `json:"ok"`
 	Error   string    `json:"error"`
@@ -348,8 +339,6 @@ type ExecRequest struct {
 	RuleSet       *AuditRole  `json:"rule_set,omitempty"`
 	Source        *DataSource `json:"source"`
 	MaxAffectRows uint32      `json:"max_affect_rows"`
-	// DBAApproval 高危操作特批。缺失或不完整时在连接前阻断。
-	DBAApproval *DBAApproval `json:"dba_approval,omitempty"`
 }
 
 type ExecReply struct {

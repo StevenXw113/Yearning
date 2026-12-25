@@ -21,10 +21,15 @@ func (r forbidDropCollection) Check(cfg Config, cmd *Command) []Finding {
 	}
 	switch cmd.Name {
 	case "drop", "renamecollection":
+		id := "mongo.collection.drop"
+		if cmd.Name == "renamecollection" {
+			id = "mongo.collection.rename"
+		}
 		return []Finding{{
 			Rule:    RuleDropCollection,
+			RuleID:  id,
 			Level:   cfg.Level(r),
-			Message: "规则集禁止 drop / renameCollection 集合",
+			Message: "检测到 drop / renameCollection 集合操作",
 		}}
 	}
 	return nil

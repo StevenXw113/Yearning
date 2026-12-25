@@ -28,7 +28,7 @@ func IsSuperUser(user string) bool {
 	return NewPermissionService(model.DB()).HasRole(user, SystemAdmin)
 }
 func (p *PermissionService) CanViewRecords(user string) bool { return p.HasRole(user, SystemAdmin) }
-func (p *PermissionService) CanApproveDBA(user string) bool  { return p.HasRole(user, SystemAdmin) }
+func (p *PermissionService) CanPrepareSQL(user string) bool  { return p.HasRole(user, SystemAdmin) }
 
 // Equal 检查用户对资源的权限
 func (service *PermissionService) Equal(control *Control) bool {

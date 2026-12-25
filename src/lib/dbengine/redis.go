@@ -7,7 +7,6 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
-	"engine/dba"
 	"engine/rediscommand"
 	"engine/ruleset"
 )
@@ -71,9 +70,4 @@ func (redisEngine) classifyChange(_ *model.CoreDataSource, text string) (Change,
 
 func (e redisEngine) ValidateChange(src *model.CoreDataSource, text string, orderType int) error {
 	return validateChangeType(e, src, text, orderType)
-}
-
-func (redisEngine) RequiresDBAApproval(command string) (bool, error) {
-	requirement, err := dba.Check("redis", command)
-	return requirement.Required, err
 }

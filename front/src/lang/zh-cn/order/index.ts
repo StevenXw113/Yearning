@@ -46,13 +46,10 @@ export default {
   'order.risk.criticalVolume': '达到极高风险数量阈值',
   'order.risk.highVolume': '达到高风险数量阈值',
   'order.risk.baseline': '引擎要求审批',
-  'order.risk.policy': '达到风险特批等级',
-  'order.risk.dba': '须独立 DBA 特批',
+  'order.risk.policy': '达到风险策略阈值',
   'order.risk.snapshot': '审核快照',
   'order.risk.hits': '命中规则',
   'order.risk.thresholds': '预计影响阈值',
-  'order.risk.dbaFrom': '追加 DBA 特批起点',
-  'order.risk.configHelp': '对新提交和修订生效，不取消引擎强制特批。',
   'order.exec.submit': '提交并执行',
   'order.evidence.title': '审核证据与元数据快照',
   'order.evidence.notice':
@@ -77,7 +74,7 @@ export default {
   'order.revision.reason.placeholder': '说明替换了哪些示例数据，以及修改依据',
   'order.revision.save': '检测并重新提交审批',
   'order.revision.tips':
-    '保存后原执行审批和 DBA 特批失效，工单重新进入审批。修订人不能批准自己修订的最终版本。',
+    '保存后原执行审批失效，工单重新进入审批。修订人不能批准自己修订的最终版本。',
   'order.revision.empty': '暂无修订记录',
   'order.revision.required': '请填写真实 SQL 和修订原因',
   'order.revision.unchanged': '请修改示例数据后再提交',
@@ -379,24 +376,9 @@ export default {
   'order.query.audit.tips':
     '1.必须填写查询说明<br>2.根据查询条件预估所需的查询时间<br>3.所有提交的查询语句均会进行审计记录<br>4.仅支持查询语句,不可使用非查询语句<br>5.已限制最大limit数，如自己输入的limit数大于平台配置的最大limit数则以平台配置的Limit数为准',
   'order.apply.hbase.tips':
-    'HBase 每单一个 JSON，须 DBA 特批。DML：put / delete_version；DDL：create_table / add_family；管理源：删除、截断、列族配置、ACL、命名空间与集群开关，必须填写 confirm 确认完整目标。',
+    'HBase 每单一个 JSON。DML：put / delete_version；DDL：create_table / add_family；管理源：删除、截断、列族配置、ACL、命名空间与集群开关，必须填写 confirm 确认完整目标。',
   'order.apply.mongo.tips':
     'MongoDB 变更：请在编辑器里填写命令 JSON（db.runCommand 的参数），例如 update / delete / insert / createIndexes',
   'order.apply.redis.tips':
     '请填写一条 Redis 变更命令，例如 SET k v EX 60 或 DEL k。',
-  'order.dba.title': '高危操作 DBA 特批',
-  'order.dba.status': 'DBA 特批',
-  'order.dba.approver': '特批人',
-  'order.dba.reason': '特批理由',
-  'order.dba.time': '特批时间',
-  'order.dba.none': '待特批',
-  'order.dba.pending': '待特批',
-  'order.dba.approved': '已通过',
-  'order.dba.rejected': '已驳回',
-  'order.dba.review': 'DBA 特批',
-  'order.dba.approve': '通过',
-  'order.dba.reject': '驳回',
-  'order.dba.reason.required': '请填写 DBA 特批理由',
-  'order.dba.tips':
-    '该工单包含高危操作，执行前必须完成 DBA 特批并填写理由；特批通过仍需满足普通工单审批、审核规则及命令支持要求。',
 };

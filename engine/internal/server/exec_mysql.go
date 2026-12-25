@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"engine/governance"
 	"engine/sqlpool"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -77,14 +78,11 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 	if err != nil {
 		return &api.ExecReply{Error: "连接原生数据源失败: " + err.Error()}, nil
 	}
-	stmts, err := sqltext.Split(req.Order.Sql, scanSession.options)
 	scanOptions := scanSession.options
+	stmts, warnings, err := reviewMySQLExecution(ctx, scanSession, req)
 	scanSession.Close()
-	if err != nil || len(stmts) == 0 {
-		return &api.ExecReply{Ok: false, Error: "SQL 拆分失败"}, nil
-	}
-	if err := validateNativeDBA(stmts, scanOptions, req.DBAApproval); err != nil {
-		return rejectedDBAExecution(err.Error()), nil
+	if err != nil {
+		return &api.ExecReply{Error: err.Error(), ExecutionState: "not_started", AffectedKnown: true}, nil
 	}
 
 	// 配置摘要区分证书轮换，不把 TLS 对象序列化回 DSN。
@@ -130,7 +128,50 @@ func (e *Engine) execSQL(ctx context.Context, req *api.ExecRequest) (*api.ExecRe
 		}
 	}
 
-	return execSQLStatements(ctx, db.DB, stmts, req, sqltext.MySQL, buildRollback, capture)
+	reply, err := execSQLStatements(ctx, db.DB, stmts, req, sqltext.MySQL, buildRollback, capture)
+	if reply != nil {
+		for _, warning := range warnings {
+			attachRollbackWarning(reply.Records, warning)
+		}
+	}
+	return reply, err
+}
+
+// 用目标会话的词法设置拆分工单，DDL 在执行前按当前规则复检整单。
+func reviewMySQLExecution(ctx context.Context, session *nativeSQLSession, req *api.ExecRequest) ([]string, []string, error) {
+	stmts, err := sqltext.Split(req.Order.Sql, session.options)
+	if err != nil || len(stmts) == 0 {
+		return nil, nil, errors.New("SQL 拆分失败")
+	}
+	for _, text := range stmts {
+		tokens, err := sqltext.Scan(text, session.options)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch sqltext.Command(tokens) {
+		case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+			continue
+		}
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		check := reviewNativeStatements(ctx, session, &api.CheckRequest{
+			Sql: req.Order.Sql, Schema: req.Order.DataBase, Source: req.Source, RuleSet: req.RuleSet, Mode: "write",
+		}, sqltext.MySQL, stmts)
+		if !check.Ok {
+			return nil, nil, fmt.Errorf("执行前审核失败: %s", check.Error)
+		}
+		var warnings []string
+		for _, rec := range check.Records {
+			if rec.Level == 1 {
+				return nil, nil, fmt.Errorf("执行前审核未通过: %s", rec.Error)
+			}
+			if rec.Error != "" {
+				warnings = append(warnings, rec.Error)
+			}
+		}
+		return stmts, warnings, nil
+	}
+	return stmts, nil, nil
 }
 
 // captureRollback 执行完成（含提交）后读取 binlog 位点并抓取整单回滚语句。

@@ -234,10 +234,6 @@
         <template v-if="column.dataIndex === 'id'">
           <code>{{ record.id }}</code>
         </template>
-        <template v-if="column.dataIndex === 'requires_dba_approval'">
-          <a-tag v-if="record.requires_dba_approval" color="red">DBA</a-tag>
-          <span v-else>—</span>
-        </template>
         <template v-if="column.dataIndex === 'param_type'">
           {{
             record.param_type === 'none'
@@ -474,11 +470,6 @@
     },
     { title: t('ruleLevelTitle'), dataIndex: 'default_level', width: 100 },
     { title: t('ruleParam'), dataIndex: 'param_type', width: 150 },
-    {
-      title: 'DBA',
-      dataIndex: 'requires_dba_approval',
-      width: 90,
-    },
   ];
 
   const openManifest = async () => {

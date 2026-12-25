@@ -109,10 +109,10 @@ func checkAlter(order *model.CoreSqlOrder, source *model.CoreDataSource, rule *e
 	if err != nil || rep == nil || !rep.Ok {
 		return false, fmt.Sprintf("引擎审核失败: %v", calls.CombineReplyErr(rep, err))
 	}
-	return checkAlterRecords(order, rep.Records)
+	return checkAlterRecords(rep.Records)
 }
 
-func checkAlterRecords(order *model.CoreSqlOrder, records []*api.Record) (bool, string) {
+func checkAlterRecords(records []*api.Record) (bool, string) {
 	for _, r := range records {
 		if r == nil {
 			continue
@@ -120,9 +120,6 @@ func checkAlterRecords(order *model.CoreSqlOrder, records []*api.Record) (bool, 
 		// 注意：0 表示审核通过（见 engine/internal/server/check.go），仅 1=error 为阻断级，
 		// 2=warning / 3=observe 不拦（proto 里 "critical=0 error=1" 的注释与实际实现不符）
 		if r.Level == 1 {
-			if r.RequiresDBAApproval && order != nil && order.RequiresDBAApproval && dbaApprovalSatisfied(order) {
-				continue
-			}
 			return false, fmt.Sprintf("引擎审核存在阻断级问题: %s", r.Error)
 		}
 	}

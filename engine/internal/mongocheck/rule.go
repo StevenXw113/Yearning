@@ -50,15 +50,14 @@ const (
 
 // Finding 一条命中的规则
 type Finding struct {
-	Category            Category
-	Status              string
-	Reason              string
-	Evidence            json.RawMessage
-	Rule                string // 规则名，供前端与 RuleLevels 使用
-	RuleID              string // 稳定规则 ID（mongo.*）
-	Level               Level  // 拦截 / 提示 / 观察
-	Message             string
-	RequiresDBAApproval bool // 命中硬安全底线，必须走 DBA 特批
+	Category Category
+	Status   string
+	Reason   string
+	Evidence json.RawMessage
+	Rule     string // 规则名，供前端与 RuleLevels 使用
+	RuleID   string // 稳定规则 ID（mongo.*）
+	Level    Level  // 拦截 / 提示 / 观察
+	Message  string
 }
 
 // Rule 一条静态审核规则。

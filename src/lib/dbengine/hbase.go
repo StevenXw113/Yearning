@@ -73,6 +73,3 @@ func (hbaseEngine) ValidateChange(s *model.CoreDataSource, _ string, kind int) e
 	}
 	return nil
 }
-func (hbaseEngine) RequiresDBAApproval(string) (bool, error) {
-	return true, nil
-}

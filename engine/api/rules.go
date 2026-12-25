@@ -148,6 +148,13 @@ func ruleNamespaceSchema(typ reflect.Type) (map[string]bool, map[string]bool, st
 			levelKey = key
 			continue
 		}
+		if typ == reflect.TypeOf(HBaseRules{}) {
+			switch key {
+			case "HBaseForbidScan", "HBaseRequireLimit", "HBaseMaxScanRows", "HBaseMinPrefixBytes", "HBaseMaxColumns":
+				ruleNames[key] = true
+			}
+			continue
+		}
 		if f.Name == "MongoMaxAffectRows" {
 			continue
 		}

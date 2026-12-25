@@ -7,7 +7,6 @@ import (
 	model "engine/internal/sourceconn"
 
 	"engine/api"
-	"engine/dba"
 	"engine/rediscommand"
 	"engine/ruleset"
 )
@@ -145,11 +144,6 @@ func (redisEngine) ValidateChange(_ *model.CoreDataSource, sql string) error {
 		return errors.New("不是变更命令")
 	}
 	return nil
-}
-
-func (redisEngine) RequiresDBAApproval(command string) (bool, error) {
-	requirement, err := dba.Check("redis", command)
-	return requirement.Required, err
 }
 
 // SchemaSwitchSQL Redis 通过 SELECT 切换逻辑库，不存在切库语句。

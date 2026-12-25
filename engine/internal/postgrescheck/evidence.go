@@ -146,7 +146,7 @@ func EvidenceRules(t []sqltext.Token, s Statement, cfg api.PostgresRules, inst *
 				pass("PostgresObjectGovernance", "table", "对象治理及恢复来源已登记", g)
 			}
 			if rel.Bytes > int64(cfg.PostgresMaxRelationBytes) && cfg.PostgresMaxRelationBytes > 0 && s.Command == "CREATE" && has("INDEX") && !s.Autocommit {
-				add("PostgresBlockingIndex", "index", "HIT", "REQUIRE_APPROVAL", "", "对象规模超过实例门槛，普通建索引可能阻塞写入；评审并发方案", rel)
+				add("PostgresBlockingIndex", "index", "HIT", "DENY", "", "对象规模超过实例门槛，普通建索引可能阻塞写入；评审并发方案", rel)
 			} else {
 				pass("PostgresBlockingIndex", "index", "按目标关系规模和并发模式评估，不一律强制并发索引", rel)
 			}
@@ -185,7 +185,7 @@ func EvidenceRules(t []sqltext.Token, s Statement, cfg api.PostgresRules, inst *
 				}
 			}
 			if keyChange {
-				add("PostgresKeyColumnChange", "write", "HIT", "REQUIRE_APPROVAL", "", "修改主键、引用键或路由关键列，必须补充完整性证明", rel.KeyColumns)
+				add("PostgresKeyColumnChange", "write", "HIT", "DENY", "", "修改主键、引用键或路由关键列，必须补充完整性证明", rel.KeyColumns)
 			} else {
 				pass("PostgresKeyColumnChange", "write", "未检测到目录关键列修改", rel.KeyColumns)
 			}
@@ -232,7 +232,7 @@ func EvidenceRules(t []sqltext.Token, s Statement, cfg api.PostgresRules, inst *
 		pass("PostgresLockWait", "engine", "目录采样未发现阻塞队列；执行时仍受 lock_timeout 约束", inst)
 	}
 	if s.Autocommit && inst.OldestTransactionMS > 2000 {
-		add("PostgresConcurrentIndexConflict", "index", "HIT", "REQUIRE_APPROVAL", "", "并发索引可能等待长事务，须评估冲突及窗口", inst)
+		add("PostgresConcurrentIndexConflict", "index", "HIT", "DENY", "", "并发索引可能等待长事务，须评估冲突及窗口", inst)
 	} else {
 		pass("PostgresConcurrentIndexConflict", "index", "已采集长事务及活动会话，运行期间仍需监控", inst)
 	}

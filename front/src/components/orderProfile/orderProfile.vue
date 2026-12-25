@@ -5,16 +5,6 @@
       :ghost="false"
     >
       <template #extra>
-        <a-button
-          v-if="canReviewDBA"
-          key="dba"
-          type="primary"
-          danger
-          ghost
-          @click="turnDBA"
-        >
-          {{ $t('order.dba.review') }}
-        </a-button>
         <template
           v-if="
             route.params.tp === 'audit' && isCurrent > -1 && order.status === 2
@@ -202,32 +192,6 @@
               >
               </a-typography-paragraph>
             </a-descriptions-item>
-            <a-descriptions-item
-              v-if="order.requires_dba_approval"
-              :label="$t('order.dba.status')"
-            >
-              <a-tag :color="dbaStatusMeta(order.dba_approval_status).color">
-                {{ $t(dbaStatusMeta(order.dba_approval_status).textKey) }}
-              </a-tag>
-            </a-descriptions-item>
-            <a-descriptions-item
-              v-if="order.requires_dba_approval && order.dba_approver"
-              :label="$t('order.dba.approver')"
-            >
-              {{ order.dba_approver }}
-            </a-descriptions-item>
-            <a-descriptions-item
-              v-if="order.requires_dba_approval && order.dba_approval_time"
-              :label="$t('order.dba.time')"
-            >
-              {{ order.dba_approval_time }}
-            </a-descriptions-item>
-            <a-descriptions-item
-              v-if="order.requires_dba_approval && order.dba_approval_reason"
-              :label="$t('order.dba.reason')"
-            >
-              {{ order.dba_approval_reason }}
-            </a-descriptions-item>
           </a-descriptions>
         </a-col>
         <a-col :span="8">
@@ -362,14 +326,6 @@
     @close="() => emit('close')"
   ></RetryModal>
 
-  <DBAModal
-    ref="dba"
-    :work-id="order.work_id"
-    :sql-revision="
-      order.needs_dba_input ? (order.sql_revision ?? 0) : undefined
-    "
-    @close="() => emit('close')"
-  ></DBAModal>
 </template>
 
 <script lang="ts" setup>
@@ -379,7 +335,6 @@
   import RejectModal from './rejectModal.vue';
   import MarkModal from './markModal.vue';
   import RetryModal from './retryModal.vue';
-  import DBAModal from './dbaModal.vue';
   import Comment from './comment.vue';
   import Results from './results.vue';
   import Step from '@/components/steps/steps.vue';
@@ -391,12 +346,7 @@
   import { computed, reactive, ref, onMounted } from 'vue';
   import { tableRef } from '@/components/table';
   import FetchMixins from '@/mixins/fetch';
-  import {
-    canReviewDBAApproval,
-    isBlockingAuditRecord,
-    dbaStatusMeta,
-    type DBAApprovalStatus,
-  } from '@/lib/dba';
+  import { isBlockingAuditRecord } from '@/lib/audit';
   import { checkSchema, StateUsage } from '@/lib';
   import {
     changeOrderStateUndo,
@@ -455,24 +405,7 @@
 
   const order = computed(() => orderStore.order);
 
-  const canApproveDBA = ref(false);
   const canOperateOrder = ref(false);
-  const canReviewDBA = computed(
-    () =>
-      (!order.value.needs_dba_input || order.value.sql_ready) &&
-      (!order.value.risk_level ||
-        order.value.username !== userStore.account.user) &&
-      canReviewDBAApproval(
-        String(route.params.tp || ''),
-        {
-          ...order.value,
-          dba_approval_status: order.value
-            .dba_approval_status as DBAApprovalStatus,
-        },
-        canApproveDBA.value,
-      ),
-  );
-
   const { fetchProfileSQL, orderProfileArch } = FetchMixins();
 
   const isCurrent = ref(-1);
@@ -511,8 +444,6 @@
   });
   const preparedForExecution = computed(
     () =>
-      (!order.value.requires_dba_approval ||
-        order.value.dba_approval_status === 'approved') &&
       (!order.value.needs_dba_input ||
         (order.value.sql_ready &&
           (order.value.sql_revision || 0) > 0 &&
@@ -520,13 +451,6 @@
   );
   const approvalDisabled = computed(() => {
     if (order.value.needs_dba_input && !order.value.sql_ready) return false;
-    if (
-      order.value.risk_level &&
-      order.value.requires_dba_approval &&
-      order.value.dba_approval_status !== 'approved' &&
-      order.value.current_step === orderProfileArch.timeline.length - 1
-    )
-      return true;
     if (
       order.value.needs_dba_input &&
       order.value.sql_prepared_by === userStore.account.user &&
@@ -656,13 +580,6 @@
     m.value?.turnState();
   };
 
-  // DBA 特批弹窗（动作 + 必填理由），提交逻辑在 dbaModal 内
-  const dba = ref();
-
-  const turnDBA = () => {
-    dba.value?.turnState();
-  };
-
   const fetchState = async () => {
     useWebSocket(
       `${checkSchema()}${COMMON_URI}/fetch/order_state?work_id=${
@@ -692,7 +609,6 @@
     const sql = await fetchProfileSQL(order.value.work_id);
     if (version !== profileVersion || sql.data.code !== 1200) return;
     if (sql.data.payload.order) orderStore.ORDER_STORE(sql.data.payload.order);
-    canApproveDBA.value = sql.data.payload.can_approve_dba === true;
     canOperateOrder.value = sql.data.payload.can_operate_order === true;
     orderEditor.value?.ChangeEditorText(sql.data.payload.sqls);
     sqls.value = sql.data.payload.sqls;

@@ -41,13 +41,13 @@ func TestExecMongoRechecksMultiWrite(t *testing.T) {
 	}
 }
 
-func TestExecMongoDBAApprovalDoesNotMaskNormalError(t *testing.T) {
+func TestExecMongoDropWarningDoesNotMaskPrefixError(t *testing.T) {
 	def := ruleset.Definition{
 		Dialect:  ruleset.DialectMongoDB,
 		Dialects: []string{string(ruleset.DialectMongoDB)},
 		Scope:    ruleset.ScopeDataSource,
 		Rules: []ruleset.Rule{
-			{ID: "mongo.collection.drop", Enabled: true, Level: ruleset.LevelError},
+			{ID: "mongo.collection.drop", Enabled: true, Level: ruleset.LevelWarn},
 			{
 				ID:      "mongo.collection_prefix",
 				Enabled: true,
@@ -58,26 +58,20 @@ func TestExecMongoDBAApprovalDoesNotMaskNormalError(t *testing.T) {
 	}
 	req := &api.ExecRequest{
 		Order: &api.Order{Sql: `{"drop":"legacy"}`},
-		DBAApproval: &api.DBAApproval{
-			Approved: true,
-			Approver: "dba",
-			Reason:   "approved after impact review",
-		},
 	}
 	_, err := recheckMongoRules(req, def)
-	if err == nil || !strings.Contains(err.Error(), "legacy") || strings.Contains(err.Error(), "DBA 特批未完成") {
+	if err == nil || !strings.Contains(err.Error(), "legacy") {
 		t.Fatalf("expected normal prefix rejection, got %v", err)
 	}
 
-	req.DBAApproval = nil
-	decision, err := mongoe.New(nil).AuditDefinitionWithApproval(nil, mongoe.Input{
+	decision, err := mongoe.New(nil).AuditDefinition(nil, mongoe.Input{
 		Command: req.Order.Sql,
 		Mode:    mongoe.ModeWrite,
-	}, def, req.DBAApproval)
+	}, def)
 	if err != nil || decision.Error != nil {
 		t.Fatalf("audit failed: decision=%+v error=%v", decision, err)
 	}
-	if !decision.RequiresDBAApproval {
-		t.Fatalf("expected DBA approval requirement, got %+v", decision)
+	if decision.Allowed || len(decision.Findings) < 2 {
+		t.Fatalf("expected both findings, got %+v", decision)
 	}
 }

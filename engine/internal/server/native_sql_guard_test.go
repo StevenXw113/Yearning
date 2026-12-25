@@ -80,10 +80,8 @@ func TestNativeAuditPlannerHasNoSideEffectsLive(t *testing.T) {
 				denied, statementRecords := false, 0
 				if rep != nil {
 					for _, record := range rep.Records {
-						if !record.RequiresDBAApproval {
-							statementRecords++
-							denied = denied || record.Level == 1
-						}
+						statementRecords++
+						denied = denied || record.Level == 1
 					}
 				}
 				if err != nil || rep == nil || !rep.Ok || statementRecords != 1 || denied != blocked {

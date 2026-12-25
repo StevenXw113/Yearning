@@ -176,7 +176,7 @@ func TestExecutionAcknowledgementFaultsLive(t *testing.T) {
 				t.Fatal("fault test requires isolated plaintext endpoint")
 			}
 			name := fmt.Sprintf("fault_%d", time.Now().UnixNano())
-			req := &api.ExecRequest{Source: target.Source, RuleSet: &api.AuditRole{}, DBAApproval: &api.DBAApproval{Approved: true, Approver: "fault_test_dba", Reason: "isolated fault verification"}, Order: &api.Order{WorkId: name, SourceId: target.Source.SourceID, DataBase: target.Database, Type: 1}}
+			req := &api.ExecRequest{Source: target.Source, RuleSet: &api.AuditRole{}, Order: &api.Order{WorkId: name, SourceId: target.Source.SourceID, DataBase: target.Database, Type: 1}}
 			var backend string
 			var read func() int
 			switch target.Source.Kind {

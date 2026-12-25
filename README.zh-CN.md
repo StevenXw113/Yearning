@@ -7,7 +7,7 @@ Yearning 是可自托管的数据库变更审批与查询审计平台。开发�
 ## 一次变更如何执行
 
 1. **前端**根据数据源能力展示可用的查询、对象和变更入口。MySQL、PostgreSQL、MongoDB、Redis、Doris 的语法、拓扑与恢复能力不同，详见[用户指南](docs/USER_GUIDE.md)。[HBase](docs/engine-refactor/hbase-datasource-design.md) 按查询、DML、增量 DDL 和管理隔离网关，默认关闭。生产模式强制 mTLS、Kerberos 和分布式集群。
-2. **Yearning 主程序**校验权限和审批流程，把工单、执行队列及审计证据写入平台 MySQL。需要 DBA 特批的操作还须通过普通规则与流程审批。
+2. **Yearning 主程序**校验权限和审批流程，把工单、执行队列及审计证据写入平台 MySQL。
 3. **独立引擎**连接业务数据源，读取元数据、审核语句、执行查询和变更。主程序在派发前复核工单；执行结果不确定时不自动重放，须先核对目标库。恢复候选不等于已经回滚。
 
 [AI 助手](docs/assistant-implementation.md)使用本地知识库回答平台问题。配置模型服务后可生成受控草稿或提供优化建议。助手不自动执行语句；确认变更草稿后仍须人工审批和执行。

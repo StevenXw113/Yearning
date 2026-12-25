@@ -532,27 +532,15 @@ func TestSQLRevisionLive(t *testing.T) {
 	agree(first, 1)
 	r = call(tokens[users[1]], "POST", "/api/v2/audit/order/batch", map[string]string{"batch_id": batchID})
 	check("prepared batch executes in order with ordinary item", ok(r) && state(first).Status == 1 && state(second).Status == 1 && value(my, 2) == 6 && value(my, 3) == 7, r.Text, string(r.Payload))
-	// DDL and mandatory DBA approval use the same version invalidation.
 	ddl := post(sources[0], 0, "CREATE TABLE example_only(id int PRIMARY KEY)", "mysql DDL revision", true)
 	agree(ddl, 0)
 	r = revise(users[5], ddl, "ALTER TABLE probe ADD checked_column int", 0)
 	check("DML-only DBA cannot revise DDL order", !ok(r))
 	r = revise(users[1], ddl, "TRUNCATE TABLE probe", 0)
-	check("high risk real SQL saved pending special approval", ok(r) && state(ddl).RequiresDBAApproval && state(ddl).DBAApprovalStatus == "pending", r.Text)
-	special := func(rev uint) response {
-		return call(tokens[users[1]], "POST", "/api/v2/audit/order/dba", map[string]any{"work_id": ddl, "sql_revision": rev, "action": "approve", "reason": "仅清理本轮隔离验收表"})
-	}
-	r = special(1)
-	check("high risk approval bound to first real version", ok(r), r.Text)
+	check("DDL enters normal review", ok(r) && state(ddl).Status == model.OrderStatusAuditing, r.Text)
 	r = revise(users[1], ddl, "TRUNCATE TABLE probe;", 1)
-	check("new revision clears prior special approval", ok(r) && state(ddl).SQLRevision == 2 && state(ddl).DBAApprovalStatus == "pending" && state(ddl).DBAApprover == "", r.Text)
-	r = special(1)
-	check("stale high risk approval denied", !ok(r))
+	check("new revision restarts review", ok(r) && state(ddl).SQLRevision == 2 && state(ddl).SQLApprovedRevision == 0, r.Text)
 	agree(ddl, 2)
-	r = action(users[1], ddl, "execute", 2, 0)
-	check("ordinary final approval cannot replace mandatory special approval", !ok(r), r.Text)
-	r = special(2)
-	check("current high risk approval accepted", ok(r), r.Text)
 	r = action(users[1], ddl, "execute", 2, 0)
 	var remaining int
 	if err := my.QueryRowContext(ctx, "SELECT COUNT(*) FROM probe").Scan(&remaining); err != nil {

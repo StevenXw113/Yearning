@@ -68,7 +68,7 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 		if rec == nil {
 			return errors.New("变更审核记录不完整，禁止提交")
 		}
-		if (rec.Level == 1 || rec.Level == 0 && rec.Error != "") && !rec.RequiresDBAApproval {
+		if rec.Level == 1 || rec.Level == 0 && rec.Error != "" {
 			return fmt.Errorf("变更审核未通过：%s", rec.Error)
 		}
 	}
@@ -88,15 +88,12 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 	if err := dbengine.AssessChange(order, source, rules, custom, reply.Records, hits); err != nil {
 		return err
 	}
-	if order.TestExempt && order.RequiresDBAApproval {
-		return dbengine.ErrTestApprovalOnly
-	}
-	if order.TestExempt && source.DBType == model.DBTypePostgreSQL {
+	if order.TestExempt && dbengine.For(source.DBType).Policy().ApprovalBinding {
 		// Bind the checked objects now, before the insert. No second engine round
 		// trip while holding database locks, even on a multi-source batch.
-		hash := api.PostgresReviewHash(reply.Records)
+		hash := reviewObjectsHash(source.DBType, reply.Records)
 		if hash == "" {
-			return errors.New("缺少 PostgreSQL 对象审核摘要")
+			return errors.New("缺少对象审核摘要")
 		}
 		reviewed := calls.OrderToAPI(order)
 		reviewed.WorkId, reviewed.Delay = "", "none"

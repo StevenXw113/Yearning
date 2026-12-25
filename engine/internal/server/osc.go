@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"engine/api"
-	"engine/dba"
 	"engine/governance"
 	"engine/internal/datasource"
 	"engine/internal/osc"
@@ -46,17 +45,7 @@ func (e *Engine) OSC(ctx context.Context, req *api.OSCRequest) *api.OSCReply {
 		if req.Operation == "start" {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			requirement, err := dba.Check("mysql", execution.Order.Sql)
-			if err != nil {
-				return fail("OSC 高危操作识别失败")
-			}
 			rules := execution.RuleSet
-			if requirement.Required {
-				if !dba.Valid(execution.DBAApproval) {
-					return fail("OSC 缺少 DBA 特批")
-				}
-				rules = dbaAuditRules("mysql", rules)
-			}
 			h, err := e.handler("mysql")
 			if err != nil {
 				return fail(err.Error())

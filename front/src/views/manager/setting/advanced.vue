@@ -44,18 +44,6 @@
               />
             </a-space>
           </a-form-item>
-          <a-form-item
-            :label="$t('order.risk.dbaFrom')"
-            :extra="$t('order.risk.configHelp')"
-          >
-            <a-select
-              v-model:value="config.other.risk_policy.dba_from"
-              style="width: 150px"
-              ><a-select-option v-for="n in [2, 3, 4]" :key="n" :value="n">{{
-                $t(`order.risk.${n}`)
-              }}</a-select-option></a-select
-            >
-          </a-form-item>
         </template>
         <a-form-item :label="$t('setting.adv.production.tags')">
           <template

@@ -2,11 +2,15 @@ package api
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 )
 
 // Change operations require an explicit grant, scoped allowlists and a dedicated gateway.
 type HBaseRules struct {
+	// Only query checks support severity overrides. Grants, allowlists and masking are mandatory.
+	RuleLevels map[string]string `json:"RuleLevel,omitempty"`
+
 	AllowDropTable       bool   `json:"HBaseAllowDropTable,omitempty"`
 	AllowTruncateTable   bool   `json:"HBaseAllowTruncateTable,omitempty"`
 	AllowDropFamily      bool   `json:"HBaseAllowDropFamily,omitempty"`
@@ -41,7 +45,18 @@ const (
 	HBaseMaxKeyBytes = 4096
 )
 
+// HasPolicy excludes severity overrides, which do not enable a check on their own.
+func (r HBaseRules) HasPolicy() bool {
+	r.RuleLevels = nil
+	return !reflect.ValueOf(r).IsZero()
+}
+
 func (r HBaseRules) Validate() error {
+	if len(r.RuleLevels) > 0 {
+		if err := validateRuleNamespaceValue(reflect.ValueOf(r)); err != nil {
+			return err
+		}
+	}
 	if (r.AllowPut || r.AllowDeleteVersion || r.AllowCreateTable || r.AllowAddFamily || r.AllowDropTable || r.AllowTruncateTable || r.AllowDropFamily || r.AllowModifyFamily || r.AllowGrant || r.AllowRevoke) && (r.AllowedTables == "" || r.AllowedFamilies == "") {
 		return fmt.Errorf("HBase 变更必须同时配置表和列族白名单")
 	}

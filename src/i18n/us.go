@@ -44,7 +44,6 @@ var en_US = map[int]string{
 	ER_MISSING_DATA_SOURCE:         "No data source added for workflow! Unable to submit order",
 	BOARD_MESSAGE_SAVE:             "Announcement saved",
 	ORDER_POST_QUEUED:              "Order submitted and queued for execution.",
-	ORDER_POST_WAIT_DBA:            "Order submitted and awaiting DBA approval.",
 	ORDER_POST_SUCCESS:             "Order submitted, please wait for the auditor to review it!",
 	ORDER_AGREE_MESSAGE:            "Approved and transferred to %s",
 	ORDER_REJECT_MESSAGE:           "Rejected",

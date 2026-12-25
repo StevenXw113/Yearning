@@ -89,7 +89,7 @@ go run ./tools/ftest \
 
 ### 变更提单审核边界
 
-在仓库根目录运行 `TestChangeSubmissionAudit` 可离线验证五种数据源的单笔、批量，以及 SQL 助手入口的审核阻断、规则读取失败、warning、DBA 特批和工单类型边界；另覆盖批量后项失败时整批不落库，以及不可执行示例 SQL。该套件使用 HTTP 引擎替身验证主程序边界，不代替各数据源的真实规则和执行验收。
+在仓库根目录运行 `TestChangeSubmissionAudit` 可离线验证五种数据源的单笔、批量，以及 SQL 助手入口的审核阻断、规则读取失败、warning、observe 和工单类型边界；另覆盖批量后项失败时整批不落库，以及不可执行示例 SQL。该套件使用 HTTP 引擎替身验证主程序边界，不代替各数据源的真实规则和执行验收。
 
 `TestMySQLSubmissionLive` 连接专用 MySQL 测试实例，切换并恢复全局 `explicit_defaults_for_timestamp`，验证 ON/OFF、普通/临时建表和单笔/批量直接提单。测试会创建随机测试库、临时规则及数据源，结束时删除；有效提单通过接口撤销，平台工单和审计保留。仅用于可修改全局参数、没有其他写入任务的专用实例。
 

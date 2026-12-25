@@ -13,13 +13,18 @@ import {
 // 规则分类契约:七类页签的数据面。分类是纯前端展示维度(不进存储、不影响引擎),
 // 这里锁死:每条规则都归了类、没有空类、计数自洽、过滤正确。
 describe('规则分类契约', () => {
-  it('HBase 策略不允许降级，单独存入 hbase', () => {
+  it('HBase 仅查询检查支持调整级别，安全策略保持固定，单独存入 hbase', () => {
     const policies = rules.filter((r) => r.type === 'HBase');
     expect(policies).toHaveLength(26);
     const audit = {};
     for (const r of policies) {
       expect(ruleEngines(r)).toEqual(['hbase']);
-      expect(r.fixedLevel).toBe('error');
+      if (r.category === 'query') {
+        expect(r.fixedLevel).toBeUndefined();
+        expect(r.level).toBe('error');
+      } else {
+        expect(r.fixedLevel).toBeTruthy();
+      }
       const config = ruleConfig(audit, r.name);
       config[r.name] = r.tp === 0 ? true : r.tp === 1 ? r.maxValue : 'events';
     }
@@ -76,12 +81,8 @@ describe('规则分类契约', () => {
     }
   });
 
-  it('各引擎高危规则固定特批，普通命名注释索引规范保留审核级别', () => {
-    expect(
-      rules
-        .filter((r) => r.dbaApproval && r.type !== 'PostgreSQL')
-        .map((r) => r.name),
-    ).toEqual([
+  it('各引擎审核规则支持级别配置', () => {
+    for (const name of [
       'DDLEnableDropTable',
       'DDLEnableDropDatabase',
       'DDLForbidTruncate',
@@ -98,15 +99,15 @@ describe('规则分类契约', () => {
       'RedisCopyOverwrite',
       'RedisForbidScript',
       'RedisForbidScriptManagement',
-    ]);
-    for (const name of [
       'DDLCheckTableComment',
       'DDLIndexNameSpec',
       'MongoCollectionPrefix',
       'RedisKeyPrefix',
       'DorisKeyModel',
     ]) {
-      expect(rules.find((r) => r.name === name)?.dbaApproval, name).toBeFalsy();
+      const rule = rules.find((r) => r.name === name);
+      expect(rule, name).toBeDefined();
+      expect(rule?.fixedLevel, name).toBeFalsy();
     }
   });
 

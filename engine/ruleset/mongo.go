@@ -92,57 +92,6 @@ func ValidateMongoDefinition(def Definition) error {
 			return err
 		}
 	}
-	return validateMongoDBAApprovalRules(def)
-}
-
-// EnforceMongoDBAApprovalRules enables the MongoDB rules that require DBA approval.
-// dropCollection, renameCollection, and account/privilege commands are hard security
-// boundaries and cannot be disabled by a rule-set payload.
-func EnforceMongoDBAApprovalRules(def *Definition) {
-	if def == nil {
-		return
-	}
-	required := mongoDBAApprovalRuleIDs()
-	for _, id := range required {
-		found := false
-		for i := range def.Rules {
-			if def.Rules[i].ID != id {
-				continue
-			}
-			def.Rules[i].Enabled = true
-			found = true
-			break
-		}
-		if found {
-			continue
-		}
-		var level Level
-		for _, meta := range MongoManifest().Rules {
-			if meta.ID == id {
-				level = meta.DefaultLevel
-				break
-			}
-		}
-		def.Rules = append(def.Rules, Rule{ID: id, Enabled: true, Level: level})
-	}
-}
-
-func mongoDBAApprovalRuleIDs() []string {
-	var out []string
-	for _, meta := range MongoManifest().Rules {
-		if meta.RequiresDBAApproval {
-			out = append(out, meta.ID)
-		}
-	}
-	return out
-}
-
-func validateMongoDBAApprovalRules(def Definition) error {
-	for _, id := range mongoDBAApprovalRuleIDs() {
-		if !def.Enabled(id) {
-			return fmt.Errorf("rule %q must be enabled because it requires DBA approval", id)
-		}
-	}
 	return nil
 }
 

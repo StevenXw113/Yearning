@@ -39,7 +39,7 @@ func (r *CoreRules) HBaseRole() (*engine.AuditRole, error) {
 	if err := json.Unmarshal(r.AuditRole, &role); err != nil {
 		return nil, err
 	}
-	if role.HBaseRules == (api.HBaseRules{}) {
+	if !role.HBaseRules.HasPolicy() {
 		return nil, errors.New("HBase 专用规则集至少需要一条生效规则")
 	}
 	return &role, nil

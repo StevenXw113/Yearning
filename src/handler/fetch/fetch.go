@@ -515,9 +515,6 @@ func FetchSQLTest(c yee.Context) (err error) {
 		if err := dbengine.AssessChange(&preview, &s, rules, custom, records, hits); err != nil {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 		}
-		if preview.TestExempt && preview.RequiresDBAApproval {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(dbengine.ErrTestApprovalOnly))
-		}
 		return c.JSON(http.StatusOK, common.SuccessPayload(map[string]any{"change": struct {
 			dbengine.Change
 			model.ChangeReview
@@ -588,7 +585,6 @@ func FetchSQLInfo(c yee.Context) (err error) {
 	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]interface{}{
 		"sqls":              sql.SQL,
 		"order":             sql,
-		"can_approve_dba":   permission.NewPermissionService(model.DB()).CanApproveDBA(user),
 		"can_operate_order": audit.CanOperateOrder(&sql, user),
 	}))
 }

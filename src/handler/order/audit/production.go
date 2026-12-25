@@ -82,7 +82,7 @@ func verifyProductionSessions(parent context.Context, o *model.CoreSqlOrder, act
 
 func approveProduction(o *model.CoreSqlOrder, s *model.CoreDataSource, user string, step int) common.Resp {
 	p := permission.NewPermissionService(workOrderDB())
-	if step != 1 || !CanReviewProduction(o, s, user) || o.TestExempt || o.NeedsDBAInput || o.RequiresDBAApproval || !p.CanSubmitProduction(o.Username, s) {
+	if step != 1 || !CanReviewProduction(o, s, user) || o.TestExempt || o.NeedsDBAInput || !p.CanSubmitProduction(o.Username, s) {
 		return common.ERR_COMMON_TEXT_MESSAGE("当前版本、生产提单或审批资格无效，请重新提单")
 	}
 	executors, err := p.Candidates(permission.SystemAdmin)

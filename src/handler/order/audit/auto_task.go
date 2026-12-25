@@ -13,7 +13,7 @@ import (
 // approval path at submission, and a rejected automatic intent at dispatch.
 func MatchAutoTask(db *gorm.DB, order *model.CoreSqlOrder) (*model.CoreAutoTask, error) {
 	if order == nil || order.Type != vars.DML || order.TestExempt || order.AssistantOrigin ||
-		order.NeedsDBAInput || order.RequiresDBAApproval || order.SourceId == "" || order.DataBase == "" || order.Table == "" {
+		order.NeedsDBAInput || order.SourceId == "" || order.DataBase == "" || order.Table == "" {
 		return nil, nil
 	}
 	var source model.CoreDataSource
@@ -39,10 +39,6 @@ func MatchAutoTask(db *gorm.DB, order *model.CoreSqlOrder) (*model.CoreAutoTask,
 	if task.Status != 1 || task.Tp != tp || task.SourceId != order.SourceId ||
 		task.DataBase != order.DataBase || task.Table != order.Table {
 		return nil, nil
-	}
-	required, err := dbengine.For(source.DBType).RequiresDBAApproval(order.SQL)
-	if err != nil || required {
-		return nil, err
 	}
 	return &task, nil
 }

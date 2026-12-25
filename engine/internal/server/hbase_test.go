@@ -160,6 +160,14 @@ func TestHBaseThrift2(t *testing.T) {
 			t.Fatal(row)
 		}
 	}
+	// The mock gateway sees the platform limit of 3, but audit checks the requested 100.
+	q.RuleSet.HBaseRules = api.HBaseRules{RequireLimit: true, MaxScanRows: 5, RuleLevels: map[string]string{
+		"HBaseRequireLimit": "observe", "HBaseMaxScanRows": "warn",
+	}}
+	if r, err := e.Read(ctx, q); err != nil || !r.Ok || !strings.Contains(r.Audit, "HBaseRequireLimit OBSERVE") || !strings.Contains(r.Audit, "HBaseMaxScanRows WARN") {
+		t.Fatalf("missing non-blocking read audit: %+v %v", r, err)
+	}
+	q.RuleSet.HBaseRules = api.HBaseRules{}
 	before := governance.Sockets.Render()
 	oversized.Store(true)
 	if r, _ := e.Read(ctx, q); r.Ok || !strings.Contains(r.Error, "预算") || len(r.Results) != 0 || governance.Sockets.Render() != before {
@@ -423,6 +431,39 @@ func TestHBasePolicyParity(t *testing.T) {
 				t.Fatalf("read: %+v %v", r, err)
 			}
 		})
+	}
+}
+
+func TestHBaseQuerySeverity(t *testing.T) {
+	e := NewEngine()
+	scan := strings.NewReplacer(`"get"`, `"scan"`, `"row"`, `"prefix"`).Replace(demoGet)
+	rules := api.HBaseRules{ForbidScan: true, RequireLimit: true, MinPrefixBytes: 4, RuleLevels: map[string]string{
+		"HBaseForbidScan": "observe", "HBaseRequireLimit": "warn", "HBaseMinPrefixBytes": "observe",
+	}}
+	check := func() *api.CheckReply {
+		t.Helper()
+		r, err := e.Check(t.Context(), &api.CheckRequest{Source: demoSource("127.0.0.1", 9090), Schema: "demo", Mode: "query", Sql: scan, RuleSet: &api.AuditRole{HBaseRules: rules}})
+		if err != nil || len(r.Records) != 1 {
+			t.Fatalf("check: %+v %v", r, err)
+		}
+		return r
+	}
+	if r := check(); !r.Ok || r.Records[0].Level != 2 || len(r.Records[0].Findings) != 3 || strings.Contains(r.Records[0].Error, "abc") {
+		t.Fatalf("warning should outrank observations without exposing keys: %+v", r.Records[0])
+	}
+	rules.RuleLevels["HBaseRequireLimit"] = "observe"
+	if r := check(); !r.Ok || r.Records[0].Level != 3 || r.Records[0].Findings[0].Action != "OBSERVE" {
+		t.Fatalf("observe: %+v", r.Records[0])
+	}
+	for _, level := range []string{"error", ""} {
+		if level == "" {
+			delete(rules.RuleLevels, "HBaseMinPrefixBytes")
+		} else {
+			rules.RuleLevels["HBaseMinPrefixBytes"] = level
+		}
+		if r := check(); r.Ok || !strings.HasPrefix(r.Error, "HBaseMinPrefixBytes") || r.Records[0].Level != 1 {
+			t.Fatalf("earlier observation hid a blocking rule: %+v", r)
+		}
 	}
 }
 

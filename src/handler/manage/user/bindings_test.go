@@ -288,7 +288,7 @@ func checkLocalProductionFlow(t *testing.T, db *gorm.DB, prod, dev model.CoreDat
 	}))
 	var result model.CoreSqlOrder
 	must(db.First(&result, direct.ID).Error)
-	if result.QueueActor != o.Username || result.QueueState != "queued" || result.ProductionApprover != "" || result.RequiresDBAApproval {
+	if result.QueueActor != o.Username || result.QueueState != "queued" || result.ProductionApprover != "" {
 		t.Fatal("test order was not queued directly")
 	}
 }

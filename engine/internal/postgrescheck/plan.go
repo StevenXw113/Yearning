@@ -139,7 +139,7 @@ func (p Plan) StructuralFindings(cfg api.PostgresRules) []api.Finding {
 				largest := max(val(left, "Plan Rows"), val(right, "Plan Rows"))
 				ratio := cfg.PostgresMaxJoinExpansion
 				if ratio > 0 && largest > 0 && rows > largest*float64(ratio) {
-					emit("PostgresJoinExpansion", "HIT", "REQUIRE_APPROVAL", "", "JOIN 估算输出相对输入显著膨胀，请转批量评审", rows, largest*float64(ratio), "estimated_output_rows")
+					emit("PostgresJoinExpansion", "HIT", "DENY", "", "JOIN 估算输出相对输入显著膨胀，请转批量评审", rows, largest*float64(ratio), "estimated_output_rows")
 					seen["PostgresJoinExpansion"] = true
 				}
 			}

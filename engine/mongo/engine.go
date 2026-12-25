@@ -46,13 +46,8 @@ type Order struct {
 type Decision struct {
 	Evidence *mongocheck.Evidence
 	Allowed  bool
-	// RequiresDBAApproval means the command hit a hard safety baseline. Such a
-	// command can only execute after a complete DBA approval is supplied.
-	RequiresDBAApproval bool
-	DBAApprovalRuleID   string
-	DBAApprovalMessage  string
-	Findings            []Finding
-	Error               error
+	Findings []Finding
+	Error    error
 }
 
 type Result struct {
@@ -74,44 +69,33 @@ func New(client *driver.Client) *Engine {
 
 // Audit audits with the AuditRole rule contract.
 func (e *Engine) Audit(ctx context.Context, input Input, rules *api.AuditRole) (Decision, error) {
-	return e.auditAPI(ctx, input, rules, nil)
+	return e.auditAPI(ctx, input, rules)
 }
 
 // AuditDefinition audits a MongoDB data-source rule set. Invalid definitions
 // fail closed before command execution.
 func (e *Engine) AuditDefinition(ctx context.Context, input Input, def ruleset.Definition) (Decision, error) {
-	return e.AuditDefinitionWithApproval(ctx, input, def, nil)
-}
-
-// AuditDefinitionWithApproval accepts a DBA approval only for commands on the hard
-// safety baseline. Normal rule findings are still enforced.
-func (e *Engine) AuditDefinitionWithApproval(ctx context.Context, input Input, def ruleset.Definition, approval *api.DBAApproval) (Decision, error) {
-	ruleset.EnforceMongoDBAApprovalRules(&def)
 	if err := ruleset.ValidateMongoDefinition(def); err != nil {
 		return Decision{Allowed: false, Error: err}, err
 	}
-	return e.auditAPI(ctx, input, ruleset.MongoDefinitionToAPI(def), approval)
+	return e.auditAPI(ctx, input, ruleset.MongoDefinitionToAPI(def))
 }
 
-// Execute executes with the AuditRole rule contract. High-risk commands are blocked
-// because this entry has no DBA approval.
 func (e *Engine) Execute(ctx context.Context, order Order, rules *api.AuditRole) (Result, error) {
 	def := ruleset.MongoDefinitionFromAPI(rules)
-	return e.ExecuteDefinition(ctx, order, def, nil)
+	return e.ExecuteDefinition(ctx, order, def)
 }
 
 // ExecuteDefinition validates the rule set, re-audits the command, and then executes.
-// A missing or incomplete DBA approval blocks before mongodb.Execute is reached.
-func (e *Engine) ExecuteDefinition(ctx context.Context, order Order, def ruleset.Definition, approval *api.DBAApproval) (Result, error) {
-	ruleset.EnforceMongoDBAApprovalRules(&def)
+func (e *Engine) ExecuteDefinition(ctx context.Context, order Order, def ruleset.Definition) (Result, error) {
 	if err := ruleset.ValidateMongoDefinition(def); err != nil {
 		return Result{Status: "blocked", Error: err}, nil
 	}
-	decision, err := e.AuditDefinitionWithApproval(ctx, Input{
+	decision, err := e.AuditDefinition(ctx, Input{
 		Command:  order.Command,
 		Database: order.Database,
 		Mode:     ModeWrite,
-	}, def, approval)
+	}, def)
 	if err != nil {
 		return Result{Status: "failed", Error: err}, nil
 	}
@@ -122,12 +106,6 @@ func (e *Engine) ExecuteDefinition(ctx context.Context, order Order, def ruleset
 		var msgs []string
 		for _, finding := range decision.Findings {
 			msgs = append(msgs, finding.Message)
-		}
-		if decision.RequiresDBAApproval && !approvalValid(approval) {
-			return Result{
-				Status: "blocked",
-				Error:  errors.New(decision.DBAApprovalMessage + "；DBA 特批信息不完整或未批准"),
-			}, nil
 		}
 		return Result{Status: "blocked", Error: errors.New(strings.Join(nonEmptyStrings(msgs), "；"))}, nil
 	}
@@ -161,7 +139,7 @@ func (e *Engine) Query(ctx context.Context, input Input) (bson.M, error) {
 	return raw, nil
 }
 
-func (e *Engine) auditAPI(ctx context.Context, input Input, rules *api.AuditRole, approval *api.DBAApproval) (Decision, error) {
+func (e *Engine) auditAPI(ctx context.Context, input Input, rules *api.AuditRole) (Decision, error) {
 	mode := ModeWrite
 	if strings.EqualFold(strings.TrimSpace(string(input.Mode)), string(ModeQuery)) {
 		mode = ModeQuery
@@ -184,66 +162,13 @@ func (e *Engine) auditAPI(ctx context.Context, input Input, rules *api.AuditRole
 	if err != nil {
 		return Decision{Error: err}, nil
 	}
-	decision := dbaDecision(findings)
+	decision := Decision{Findings: findings}
 	decision.Evidence = cfg.Runtime
-	if decision.RequiresDBAApproval && approvalValid(approval) {
-		findings = withoutDBAFindings(findings)
-		// 特批只豁免 DBA 硬底线；回传的 Findings 必须同步过滤，
-		// 否则调用方仍会被已获批准的硬底线判定为阻断。
-		decision.Findings = findings
-		decision.Allowed = mongocheck.Blocked(findings) == nil
-		return decision, nil
-	}
 	decision.Allowed = mongocheck.Blocked(findings) == nil
 	return decision, nil
 }
 
 func mustDocument(text string) bson.D { d, _ := mongoguard.Parse(text); return d }
-
-// RequiresDBAApproval is the public pre-flight check used by the main application.
-// It never imports engine/internal from the root module and returns the stable
-// stable rule ID for the special-approval workflow.
-func RequiresDBAApproval(command string) (bool, string, string, error) {
-	_, findings, err := mongocheck.Check(command, mongocheck.Config{Mode: ModeWrite})
-	if err != nil {
-		return false, "", "", err
-	}
-	for _, finding := range findings {
-		if finding.RequiresDBAApproval {
-			return true, finding.RuleID, finding.Message, nil
-		}
-	}
-	return false, "", "", nil
-}
-
-func dbaDecision(findings []Finding) Decision {
-	out := Decision{Findings: findings}
-	for _, finding := range findings {
-		if finding.RequiresDBAApproval {
-			out.RequiresDBAApproval = true
-			out.DBAApprovalRuleID = finding.RuleID
-			out.DBAApprovalMessage = finding.Message
-			break
-		}
-	}
-	return out
-}
-
-func withoutDBAFindings(in []Finding) []Finding {
-	out := make([]Finding, 0, len(in))
-	for _, finding := range in {
-		if !finding.RequiresDBAApproval {
-			out = append(out, finding)
-		}
-	}
-	return out
-}
-
-func approvalValid(approval *api.DBAApproval) bool {
-	return approval != nil && approval.Approved &&
-		strings.TrimSpace(approval.Approver) != "" &&
-		strings.TrimSpace(approval.Reason) != ""
-}
 
 func nonEmptyStrings(in []string) []string {
 	out := make([]string, 0, len(in))

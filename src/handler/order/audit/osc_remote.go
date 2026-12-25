@@ -55,9 +55,6 @@ func newRemoteOSCJob(order *model.CoreSqlOrder, source *model.CoreDataSource, ru
 		return nil, err
 	}
 	req := &api.OSCRequest{Version: api.DataSourceContractVersion, JobID: order.WorkId, Revision: order.SQLRevision, Actor: actor, Options: model.C.General.GhOstArgs, Execution: &api.ExecRequest{Order: calls.OrderToAPI(order), Source: wire, RuleSet: engine.AuditRoleToAPI(rule)}}
-	if order.RequiresDBAApproval {
-		req.Execution.DBAApproval = &api.DBAApproval{Approved: true, Approver: order.DBAApprover, Reason: order.DBAApprovalReason}
-	}
 	job := &remoteOSCJob{client: client, request: req}
 	if _, err = job.call("validate"); err != nil {
 		return nil, err

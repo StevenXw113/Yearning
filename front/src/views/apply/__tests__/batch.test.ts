@@ -162,13 +162,13 @@ afterEach(() => vi.restoreAllMocks());
 describe('batch work orders', () => {
   it.each([
     {
-      name: '特批记录',
-      records: [{ level: 1, requires_dba_approval: true }],
+      name: '提示记录',
+      records: [{ level: 2 }],
       blocked: false,
     },
     {
       name: '混合普通错误',
-      records: [{ level: 1, requires_dba_approval: true }, { level: 1 }],
+      records: [{ level: 2 }, { level: 1 }],
       blocked: true,
     },
   ])('$name 不改变普通错误的提交限制', async ({ records, blocked }) => {

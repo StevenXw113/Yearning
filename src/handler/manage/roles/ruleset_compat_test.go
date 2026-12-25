@@ -118,7 +118,7 @@ func TestDecodeRuleSetHistorySnapshotRejectsCreationBeforeState(t *testing.T) {
 	}
 }
 
-func TestNormalizeMongoRuleSetEnforcesDBAApprovalRules(t *testing.T) {
+func TestNormalizeMongoRuleSetPreservesDisabledRules(t *testing.T) {
 	def := ruleset.Definition{
 		Dialect:  ruleset.DialectMongoDB,
 		Dialects: []string{string(ruleset.DialectMongoDB)},
@@ -141,14 +141,14 @@ func TestNormalizeMongoRuleSetEnforcesDBAApprovalRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"mongo.collection.drop", "mongo.collection.rename", "mongo.account.privilege"} {
-		if !out.Enabled(id) {
-			t.Fatalf("DBA approval rule %s was not enabled: %#v", id, out.Rules)
+		if out.Enabled(id) {
+			t.Fatalf("disabled rule %s was enabled: %#v", id, out.Rules)
 		}
 	}
 }
 
 func TestHBasePolicyHistoryAndExport(t *testing.T) {
-	rule := &model.CoreRules{Dialect: "hbase", Scope: "data_source", AuditRole: model.JSON(`{"hbase":{"HBaseForceMask":true}}`)}
+	rule := &model.CoreRules{Dialect: "hbase", Scope: "data_source", AuditRole: model.JSON(`{"hbase":{"HBaseForceMask":true,"HBaseRequireLimit":true,"RuleLevel":{"HBaseRequireLimit":"warn"}}}`)}
 	data, err := json.Marshal(rule)
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +160,9 @@ func TestHBasePolicyHistoryAndExport(t *testing.T) {
 	exported, err := ruleSetExportFromRule(restored)
 	if err != nil || exported.Dialect != "hbase" || !bytes.Equal(exported.AuditRole, rule.AuditRole) || validateImportDialect(exported.Dialect) != nil {
 		t.Fatalf("policy lost: %+v %v", exported, err)
+	}
+	if _, err := restoreRuleSetFromHistory([]byte(`{"dialect":"hbase","audit_role":{"hbase":{"RuleLevel":{"HBaseRequireLimit":"warn"}}}}`)); err == nil {
+		t.Fatal("level alone must not replace an active policy")
 	}
 	if _, err := restoreRuleSetFromHistory([]byte(`{"dialect":"hbase","audit_role":{"hbase":{"HBaseMaxScanRows":101}}}`)); err == nil {
 		t.Fatal("invalid history restored")

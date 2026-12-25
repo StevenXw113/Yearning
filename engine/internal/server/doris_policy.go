@@ -445,10 +445,10 @@ func dorisDMLModel(rec *api.Record, t []sqltext.Token, dml sqltext.DML, model *d
 			return
 		}
 		if model.KeyModel == "unique" {
-			addDorisFinding(rec, dorisHit("DORIS.DML.007", "HIGH", "REQUIRE_APPROVAL", "Unique Key 写入具有 UPSERT 覆盖语义，需确认目标主键与恢复方案"))
+			addDorisFinding(rec, dorisHit("DORIS.DML.007", "HIGH", "WARN", "Unique Key 写入具有 UPSERT 覆盖语义，需确认目标主键与恢复方案"))
 		}
 		if model.KeyModel == "aggregate" {
-			addDorisFinding(rec, dorisHit("DORIS.DML.012", "HIGH", "REQUIRE_APPROVAL", "Aggregate Key 写入可能重复累加，需确认幂等、去重或补偿方案"))
+			addDorisFinding(rec, dorisHit("DORIS.DML.012", "HIGH", "WARN", "Aggregate Key 写入可能重复累加，需确认幂等、去重或补偿方案"))
 		}
 		if model.KeyModel == "duplicate" {
 			addDorisFinding(rec, dorisHit("DORIS.DML.013", "MEDIUM", "WARN", "Duplicate Key 重复提交可产生重复业务记录，请确认幂等要求"))

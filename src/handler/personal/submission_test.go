@@ -110,7 +110,7 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			{name: "missing records", wantError: "审核", reply: &api.CheckReply{Ok: true}},
 			{name: "nil record", wantError: "审核", reply: &api.CheckReply{Ok: true, Records: []*api.Record{nil}}},
 			{name: "critical finding", wantError: "critical marker", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 0, Error: "critical marker"}}}},
-			{name: "ordinary error with DBA requirement", command: "DROP TABLE fixture", wantError: "ordinary marker", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, Error: "DBA marker", RequiresDBAApproval: true}, {Level: 1, Error: "ordinary marker"}}}},
+			{name: "drop error after warning", command: "DROP TABLE fixture", wantError: "ordinary marker", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 2, Error: "warning marker"}, {Level: 1, Error: "ordinary marker"}}}},
 			{name: "custom error", wantError: "custom blocker", custom: []model.CoreCustomRule{{Name: "custom blocker", Pattern: "fixture|_test_ts", Level: "error", Enabled: 1}}, reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
 			{name: "custom rules read failure", customErr: true, wantError: "custom rules unavailable", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
 			{name: "missing source rule", ruleErr: true, wantError: "规则集"},
@@ -121,18 +121,17 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			{name: "test source after production item", laterItem: true, mixedEnv: true, wantError: "第 2 条明细: 该数据源仅支持单库工单"},
 			{name: "later batch item rejected atomically", laterItem: true, wantError: "later blocker", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, Error: "later blocker"}}}},
 			{name: "test requests immediate execution", testSource: true, reply: &api.CheckReply{Ok: true, Records: []*api.Record{{AffectRows: 10000}}}},
-			{name: "test refuses approval-only operation", wantError: "测试数据源不支持直接执行", testSource: true, command: "DROP TABLE fixture", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, RequiresDBAApproval: true}}}},
 			{name: "test retains engine blockers", testSource: true, wantError: "blocked", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 1, Error: "blocked"}}}},
 			{name: "valid SQL", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
 			{name: "warning", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 2, Error: "warning marker"}}}},
 			{name: "observation", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 3, Error: "observe marker"}}}},
 			{name: "custom warning", custom: []model.CoreCustomRule{{Name: "custom warning", Pattern: "fixture|_test_ts", Level: "warning", Enabled: 1}}, reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
-			{name: "DBA approval remains available", command: "DROP TABLE fixture", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}, {Level: 1, Error: "DBA marker", RequiresDBAApproval: true}}}},
+			{name: "drop with warning follows normal workflow", command: "DROP TABLE fixture", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}, {Level: 2, Error: "warning marker"}}}},
 			{name: "sample remains unexecutable", sample: true},
 		} {
 			isSQL := sourceCase.kind != "mongodb" && sourceCase.kind != "redis"
 			if tc.testSource && tc.wantError == "" && sourceCase.kind == "postgres" {
-				tc.wantError = "测试数据源不支持直接执行"
+				tc.wantError = "缺少对象审核摘要"
 			}
 			if tc.sample && !isSQL {
 				tc.wantError = "仅 SQL 数据源"
@@ -234,7 +233,7 @@ func TestChangeSubmissionAudit(t *testing.T) {
 					if tc.command != "" && sourceCase.kind == "mongodb" {
 						orderType = 0
 					}
-					order := model.CoreSqlOrder{SourceId: source.SourceId, DataBase: sourceCase.database, SQL: command, Type: orderType, TxMode: 1, NeedsDBAInput: tc.sample, SQLReady: true, SQLRevision: 7, RequiresDBAApproval: true, DBAApprovalStatus: "approved", DBAApprover: "forged-client"}
+					order := model.CoreSqlOrder{SourceId: source.SourceId, DataBase: sourceCase.database, SQL: command, Type: orderType, TxMode: 1, NeedsDBAInput: tc.sample, SQLReady: true, SQLRevision: 7}
 					order.ChangeReview = model.ChangeReview{TestExempt: !tc.testSource, RiskLevel: 1, RiskSnapshot: model.JSON(`{"forged":true}`)}
 					if tc.queryType {
 						order.Type = 2
@@ -343,10 +342,6 @@ func TestChangeSubmissionAudit(t *testing.T) {
 						}
 						if !tc.testSource && (order.Status != model.OrderStatusAuditing || order.Assigned != "reviewer") {
 							t.Fatal("workflow lost")
-						}
-						wantDBA := tc.command != "" || sourceCase.kind == "postgres"
-						if order.RequiresDBAApproval != wantDBA || wantDBA && order.DBAApprovalStatus != "pending" || order.DBAApprover != "" {
-							t.Error("submission did not derive DBA requirements from the stored source and command")
 						}
 					}
 				})

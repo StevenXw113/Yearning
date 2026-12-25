@@ -37,7 +37,7 @@ func (e *Engine) Exec(ctx context.Context, req *api.ExecRequest) (*api.ExecReply
 	if ruleErr := api.ValidateRules(h.kind, req.RuleSet); ruleErr != nil {
 		rep = &api.ExecReply{Error: ruleErr.Error(), ExecutionState: "not_started", AffectedKnown: true}
 	} else {
-		rep, err = e.execWithDBA(ctx, h, req)
+		rep, err = h.exec(e, ctx, req)
 	}
 	if rep != nil && (h.kind == "mongodb" || h.kind == "redis") && len(rep.Records) == 0 && (rep.ExecutionState == "" || rep.ExecutionState == "not_started") {
 		rep.ExecutionState = "not_started"

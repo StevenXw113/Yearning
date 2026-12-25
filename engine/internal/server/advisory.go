@@ -14,7 +14,7 @@ func advisory(s *api.DataSource) bool {
 	return s != nil && s.TestAdvisory && !s.Production && s.SourceID != ""
 }
 func advisePolicy(s *api.DataSource, r *api.Record) {
-	if !advisory(s) || r == nil || r.Level != 1 || r.RequiresDBAApproval || slices.Contains(r.RuleIDs, "SQLPolicySyntax") {
+	if !advisory(s) || r == nil || r.Level != 1 || slices.Contains(r.RuleIDs, "SQLPolicySyntax") {
 		return
 	}
 	for _, f := range r.DorisFindings {
@@ -58,7 +58,6 @@ func mongoPolicy(s *api.DataSource, role *api.AuditRole) ruleset.Definition {
 			}
 		}
 	}
-	ruleset.EnforceMongoDBAApprovalRules(&def)
 	return def
 }
 func postgresReviewRules(s *api.DataSource, role *api.AuditRole) api.PostgresRules {
@@ -72,7 +71,7 @@ func postgresReviewRules(s *api.DataSource, role *api.AuditRole) api.PostgresRul
 	}
 	for _, r := range api.PostgresCatalog() {
 		// Read-only, syntax and evidence checks are not configurable style warnings.
-		if r.RequiresDBAApproval || r.Category == "security" || r.ID == "PostgresSyntaxValidation" || r.ID == "PostgresAuditEvidence" || r.ID == "PostgresConcurrentIndexTransaction" {
+		if r.Category == "security" || r.ID == "PostgresSyntaxValidation" || r.ID == "PostgresAuditEvidence" || r.ID == "PostgresConcurrentIndexTransaction" {
 			continue
 		}
 		level := cfg.RuleLevel[r.ID]

@@ -45,9 +45,9 @@ go test ./tools/contracts ./src/archguard
 | [src/router.ts](src/router.ts) | 页面路由 |
 | [src/views/](src/views/) | 页面与功能入口 |
 | [src/components/](src/components/) | 共享组件 |
-| [src/lib/dba.ts](src/lib/dba.ts) | DBA 特批状态与普通阻断记录判定 |
+| [src/lib/audit.ts](src/lib/audit.ts) | 审核阻断记录判定 |
 | [src/lang/](src/lang/) | 中英文文案 |
 | [数据库图标来源与授权](src/assets/database/README.md) | 图标来源及随附许可证 |
 | [src/types/](src/types/) | 前端类型及工单状态 |
 
-高危项展示 DBA 特批；命名、注释、索引等普通规则保留审核级别。普通 error 不能因工单已特批而隐藏，具体策略见[DBA 特批说明](../docs/engine-refactor/dba-approval.md)。
+删除表、清空表等规则支持配置审核级别。命中错误级别时阻止提交，提示和观察不阻断。

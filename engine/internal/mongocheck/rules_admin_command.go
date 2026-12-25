@@ -30,6 +30,6 @@ func (r forbidAdminCommand) Check(cfg Config, cmd *Command) []Finding {
 	return []Finding{{
 		Rule:    RuleAdminCommand,
 		Level:   cfg.Level(r),
-		Message: "禁止通过工单执行账号/权限管理命令，请由 DBA 在数据库侧操作",
+		Message: "检测到账号或权限管理命令",
 	}}
 }

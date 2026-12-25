@@ -28,9 +28,6 @@ func FinalizeTestSubmission(tx *gorm.DB, order *model.CoreSqlOrder) error {
 		order.Status != model.OrderStatusWaiting || order.Delay != "none" {
 		return errors.New("数据源或执行条件已变化，请重新提单")
 	}
-	if order.RequiresDBAApproval {
-		return dbengine.ErrTestApprovalOnly
-	}
 	if dbengine.For(source.DBType).Policy().ApprovalBinding {
 		if err := bindTestReview(tx, order, &source); err != nil {
 			return err
@@ -86,21 +83,12 @@ func bindOrderApproval(order *model.CoreSqlOrder, approver string, step int) err
 	if err != nil {
 		return err
 	}
-	if source.DBType == model.DBTypeHBase {
-		var previous api.ExecutionAuthorization
-		if !order.RequiresDBAApproval || !dbaApprovalSatisfied(order) ||
-			json.Unmarshal(order.ExecutionAuthorization, &previous) != nil ||
-			previous.Digest != auth.Digest || previous.ObjectsHash != auth.ObjectsHash || !previous.ExpiresAt.After(time.Now()) {
-			return errors.New("HBase 请先完成当前内容、目标和规则的 DBA 特批；已变化或过期需重新提单")
-		}
-		auth.ExpiresAt = previous.ExpiresAt
-	}
 	b, err := json.Marshal(auth)
 	if err != nil {
 		return err
 	}
 	// Persist production evidence only with the winning approval transition.
-	if model.ProtectedSource(&source) && !order.RequiresDBAApproval {
+	if model.ProtectedSource(&source) {
 		order.ExecutionAuthorization = b
 		return nil
 	}
@@ -117,7 +105,13 @@ func bindOrderApproval(order *model.CoreSqlOrder, approver string, step int) err
 	return nil
 }
 
-// The initial DBA snapshot deliberately has no final approver and cannot authorize execution.
+func reviewObjectsHash(dbType int, records []*api.Record) string {
+	if dbType == model.DBTypeHBase {
+		return api.HBaseReviewHash(records)
+	}
+	return api.PostgresReviewHash(records)
+}
+
 func reviewApproval(order *model.CoreSqlOrder, source *model.CoreDataSource, approver string) (*api.ExecutionAuthorization, error) {
 	_, role, err := factory.CheckDataSourceRuleSet(source)
 	if err != nil {
@@ -139,14 +133,11 @@ func reviewApproval(order *model.CoreSqlOrder, source *model.CoreDataSource, app
 		return nil, errors.New("审批前审核证据不可用")
 	}
 	for _, rec := range reply.Records {
-		if rec == nil || (rec.Level == 1 || rec.Level == 0 && rec.Error != "") && !rec.RequiresDBAApproval || rec.RequiresDBAApproval && !order.RequiresDBAApproval {
+		if rec == nil || rec.Level == 1 || rec.Level == 0 && rec.Error != "" {
 			return nil, errors.New("存在阻断规则，审批不能覆盖")
 		}
 	}
-	hash := api.PostgresReviewHash(reply.Records)
-	if source.DBType == model.DBTypeHBase {
-		hash = api.HBaseReviewHash(reply.Records)
-	}
+	hash := reviewObjectsHash(source.DBType, reply.Records)
 	if hash == "" {
 		return nil, errors.New("缺少对象摘要")
 	}
@@ -157,8 +148,7 @@ func reviewApproval(order *model.CoreSqlOrder, source *model.CoreDataSource, app
 // Compare the locked row with the approved work sent to the worker. MySQL
 // normalizes JSON whitespace and key order, so compare decoded evidence.
 func sameHBaseApproval(a, b *model.CoreSqlOrder) bool {
-	if a.Status != model.OrderStatusExecuting || !a.RequiresDBAApproval || !dbaApprovalSatisfied(a) ||
-		a.DBAApprover != b.DBAApprover || a.DBAApprovalReason != b.DBAApprovalReason ||
+	if a.Status != model.OrderStatusExecuting ||
 		a.SQL != b.SQL || a.SourceId != b.SourceId || a.Type != b.Type || a.Username != b.Username ||
 		a.DataBase != b.DataBase || a.Table != b.Table || a.Text != b.Text || a.Delay != b.Delay ||
 		a.Backup != 0 || b.Backup != 0 || a.TxMode != 0 || b.TxMode != 0 {

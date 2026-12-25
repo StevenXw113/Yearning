@@ -25,13 +25,12 @@ flowchart LR
 | --- | --- |
 | [职责划分与新数据源接入](engine-ownership-implementation.md) | 主程序编排流程，引擎独占业务数据源操作，各数据源共用契约 |
 | [公共契约](../../src/lib/dbengine/design.md) | Source、Read、Check、Exec、OSC 的职责和错误语义 |
-| [DBA 特批](dba-approval.md) | 高危操作的审批及执行门禁 |
 | [DDL 与执行进度](engine-ownership-implementation.md#在线-ddl-的运行条件) | 原生变更、远程 gh-ost、进度及防重放 |
 | [SQL 示例修订](sql-example-revision.md) | DBA 修订及重新审批规则 |
 | [对象工作区](object-workspace.md) | 对象浏览与受限预览 |
 | [规则和 PostgreSQL 参数](rule-completion-and-postgres-parameters.md) | 规则目录及资源预算参数 |
 
-[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)默认关闭，生产模式要求 mTLS、Kerberos 和分布式集群。Get 和有界 Scan 使用全局或数据源专用的 HBase 查询规则。单元格变更、增量 DDL 和管理工单要求独立网关、专用规则集和 DBA 特批。
+[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)默认关闭，生产模式要求 mTLS、Kerberos 和分布式集群。Get 和有界 Scan 使用全局或数据源专用的 HBase 查询规则。单元格变更、增量 DDL 和管理工单要求独立网关、专用规则集和授权绑定。
 
 ## 主程序职责与运行约束
 

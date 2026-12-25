@@ -69,8 +69,3 @@ func (e postgresqlEngine) classifyChange(_ *model.CoreDataSource, text string) (
 func (e postgresqlEngine) ValidateChange(src *model.CoreDataSource, text string, orderType int) error {
 	return validateChangeType(e, src, text, orderType)
 }
-
-func (postgresqlEngine) RequiresDBAApproval(command string) (bool, error) {
-	requirement, err := dba.Check("postgres", command)
-	return requirement.Required, err
-}
