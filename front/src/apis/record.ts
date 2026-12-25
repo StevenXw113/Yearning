@@ -4,7 +4,10 @@ import type { ChangeSummary } from '@/types';
 import type { SQLRevision } from './orderPostApis';
 
 export function getRecordAxis() {
-  return request.get(`${COMMON_URI}/record/axis`);
+  return request.get<{
+    code: number;
+    payload: { time: string; type: string; count: number }[] | null;
+  }>(`${COMMON_URI}/record/axis`);
 }
 
 // ---- 归档查询（后端 ArchiveDays 归档 cron 迁入 *_archive 表的数据）----
