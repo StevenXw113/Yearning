@@ -6,8 +6,6 @@ export default {
   'common.workspace.subtitle': 'Database changes & audit',
   'common.boardLoadFailed': 'Could not load the announcement.',
   'common.skip': 'Skip to content',
-  'common.findPage': 'Find a page',
-  'common.noPage': 'No matching pages',
   'common.loadFailed': 'Could not load this list. Please try again.',
   'common.retryLoad': 'Reload',
   'common.aiSettings': 'AI settings',

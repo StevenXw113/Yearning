@@ -1,7 +1,5 @@
 <template>
   <div class="sso-login">
-    <p v-if="local">本地系统管理员登录，无需企业统一认证。</p>
-    <p v-else-if="provider">使用公司统一身份平台验证企业微信身份</p>
     <a-alert v-if="loginError" type="error" :message="loginError" show-icon />
     <form v-if="local" class="sso-login" @submit.prevent="localSignIn">
       <div class="field">
@@ -21,7 +19,6 @@
           v-model:value="password"
           size="large"
           autocomplete="current-password"
-          placeholder="请输入管理员密码"
           :disabled="submitting"
         />
       </div>
@@ -32,8 +29,9 @@
         block
         :disabled="!username.trim() || !password"
         :loading="submitting"
-        >以本地管理员身份登录 <ArrowRightOutlined
-      /></a-button>
+      >
+        {{ t('common.signin') }}
+      </a-button>
     </form>
     <a-button
       v-else-if="provider || loading"
@@ -43,7 +41,7 @@
       :loading="submitting || loading"
       @click="signIn"
     >
-      {{ provider?.displayName || '企业统一登录' }} <ArrowRightOutlined />
+      {{ provider?.displayName || '企业统一登录' }}
     </a-button>
     <a-button v-else block @click="loadProvider">重新检查登录服务</a-button>
     <a-button
@@ -67,7 +65,6 @@
   import router from '@/router';
   import { useUserStore, useMenuStore } from '@/store';
   import { useRoute } from 'vue-router';
-  import { ArrowRightOutlined } from '@ant-design/icons-vue';
   const { t } = useI18n(),
     route = useRoute(),
     userStore = useUserStore(),
@@ -190,17 +187,22 @@
 <style scoped>
   .sso-login {
     display: grid;
-    gap: 18px;
+    gap: 20px;
   }
   .field {
     display: grid;
-    gap: 6px;
+    gap: 8px;
     color: var(--ui-text);
   }
-  .sso-login p {
-    margin: 0;
-    color: var(--ui-text-muted);
-    font-size: 14px;
-    line-height: 1.6;
+  .field label {
+    font-weight: 500;
+    line-height: 20px;
+  }
+  .sso-login :deep(.ant-btn-primary) {
+    min-height: 44px;
+    font-weight: 500;
+  }
+  form.sso-login :deep(.ant-btn-primary) {
+    margin-top: 4px;
   }
 </style>

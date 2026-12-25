@@ -1,22 +1,4 @@
 <template>
-  <div v-if="!collapsed" class="page-finder">
-    <a-auto-complete
-      v-model:value="term"
-      :options="matches"
-      :dropdown-match-select-width="260"
-      :not-found-content="term.trim() ? t('common.noPage') : null"
-      :default-active-first-option="true"
-      @select="jump"
-      @keydown.esc="term = ''"
-    >
-      <a-input
-        allow-clear
-        :placeholder="t('common.findPage')"
-        :aria-label="t('common.findPage')"
-        ><template #prefix><SearchOutlined aria-hidden="true" /></template
-      ></a-input>
-    </a-auto-complete>
-  </div>
   <a-menu
     v-model:openKeys="openKeys"
     :selected-keys="selectedKey"
@@ -44,7 +26,6 @@
 </template>
 <script lang="ts" setup>
   import {
-    SearchOutlined,
     AreaChartOutlined,
     DotChartOutlined,
     HomeOutlined,
@@ -221,34 +202,6 @@
       });
     return list;
   });
-  const term = ref('');
-  const destinations = computed(() => [
-    ...items.value.flatMap(
-      (item) =>
-        item.children?.map((child) => ({
-          value: child.key,
-          label: item.title + ' / ' + child.title,
-        })) ?? [{ value: item.key, label: item.title }],
-    ),
-    { value: '/home/profile', label: t('common.profile.title') },
-  ]);
-  const matches = computed(() => {
-    const q = term.value.trim().toLowerCase();
-    return q
-      ? destinations.value.filter(
-          ({ label, value }) =>
-            label.toLowerCase().includes(q) || value.toLowerCase().includes(q),
-        )
-      : [];
-  });
-  const jump = (key: string) => {
-    if (!destinations.value.some((item) => item.value === key)) return;
-    term.value = '';
-    const parent = items.value.find((item) =>
-      item.children?.some((child) => child.key === key),
-    );
-    changeMenu({ key, keyPath: parent ? [key, parent.key] : [key] });
-  };
   const openKeys = ref<string[]>([]);
   const selectedKey = computed(() => {
     if (route.path.includes('/order/common/'))
@@ -264,7 +217,6 @@
   watch(
     [() => route.path, () => props.collapsed],
     () => {
-      term.value = '';
       if (props.collapsed) openKeys.value = [];
       else if (route.path.startsWith('/admin/review-engine'))
         openKeys.value = ['assistant-admin'];
@@ -285,19 +237,6 @@
 </script>
 
 <style scoped>
-  .page-finder {
-    padding: 0 6px 12px;
-  }
-  .page-finder :deep(.ant-select) {
-    width: 100%;
-  }
-  .page-finder :deep(input::-webkit-search-cancel-button) {
-    appearance: none;
-  }
-  .page-finder :deep(.ant-input-prefix) {
-    color: var(--ui-text-muted);
-    margin-inline-end: 8px;
-  }
   .workspace-menu.ant-menu {
     background: transparent;
     border-inline-end: 0;

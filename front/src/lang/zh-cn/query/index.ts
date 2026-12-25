@@ -1,5 +1,4 @@
 export default {
-  'query.test.direct': '测试数据源 · 直接查询',
   'query.sheet': '未命名 {number}',
   'query.shortcut': '执行选中内容或全部语句',
   'query.input.empty': '请输入查询内容',
@@ -35,7 +34,6 @@ export default {
   'query.tree.open': '打开数据库列表',
   'query.result.empty': '未返回数据',
   'query.truncated': '仅显示部分结果，请缩小查询范围。',
-  'query.session.start': '开启查询会话',
   'query.favorites': '我的收藏',
   'query.favorites.selection': '收藏选中内容，未选中时收藏全部',
   'query.favorites.add': '收藏',

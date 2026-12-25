@@ -75,6 +75,7 @@ it('redeems the SSO callback once and returns to the requested internal route', 
   try {
     await flushPromises();
     expect(w.text()).toContain('企业统一登录');
+    expect(w.find('p').exists()).toBe(false);
     expect(getLoginSession).toHaveBeenCalledOnce();
     expect(mocks.store).toHaveBeenCalledWith({
       token: 'sso.fixture',
@@ -102,13 +103,19 @@ it('supports a dedicated local login without an enterprise provider and clears t
   const w = mount(LoginForm, { global });
   try {
     await flushPromises();
-    expect(w.text()).toContain('本地系统管理员');
+    expect(w.find('p').exists()).toBe(false);
+    expect(w.get('label[for=local-user]').text()).toBe('管理员账号');
+    expect(w.get('label[for=local-password]').text()).toBe('密码');
+    const submit = w.get('button[type=submit]');
+    expect(submit.text()).toBe('common.signin');
+    expect(submit.attributes('disabled')).toBeDefined();
     expect(w.get('input#local-user').element).toHaveProperty(
       'value',
       'local_admin',
     );
     const input = w.get('input[type=password]');
     await input.setValue('fixture');
+    expect(submit.attributes('disabled')).toBeUndefined();
     await w.get('form').trigger('submit');
     await flushPromises();
     expect(w.text()).toContain('一分钟后重试');

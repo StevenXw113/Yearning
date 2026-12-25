@@ -5,8 +5,6 @@ export default {
   'common.workspace.subtitle': '数据库变更与审计',
   'common.boardLoadFailed': '公告加载失败，请重试',
   'common.skip': '跳到主要内容',
-  'common.findPage': '查找页面',
-  'common.noPage': '没有匹配的页面',
   'common.loadFailed': '列表加载失败，请重试',
   'common.retryLoad': '重新加载',
   'common.aiSettings': 'AI 配置',

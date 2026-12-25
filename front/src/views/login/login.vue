@@ -6,15 +6,17 @@
       }}</a-button>
     </div>
     <section class="login-card" aria-labelledby="login-heading">
-      <div class="login-brand"
-        ><img :src="branding.logo || defaultBrandIcon" alt="" /><span>{{
-          branding.product_name
-        }}</span></div
+      <h1
+        id="login-heading"
+        class="login-brand"
+        :aria-label="`${branding.product_name} ${$t('common.signin')}`"
       >
+        <img :src="branding.logo || defaultBrandIcon" alt="" />
+        <span>{{ branding.product_name }}</span>
+      </h1>
       <p v-if="branding.login_description" class="login-description">{{
         branding.login_description
       }}</p>
-      <h1 id="login-heading">{{ $t('common.signin') }}</h1>
       <LoginForm />
     </section>
     <footer class="login-version">{{ Version }}</footer>
@@ -56,14 +58,15 @@
     color: var(--ui-text);
     font-size: 24px;
     font-weight: 650;
-    margin-bottom: 32px;
+    margin: 0 0 28px;
+    line-height: 1.3;
   }
   .login-brand span {
     min-width: 0;
     overflow-wrap: anywhere;
   }
   .login-description {
-    margin: -16px 0 28px;
+    margin: -12px 0 24px;
     color: var(--ui-text-muted);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -74,12 +77,6 @@
     object-fit: contain;
     width: 36px;
     height: 36px;
-  }
-  .login-card h1 {
-    margin: 0 0 28px;
-    color: var(--ui-text);
-    font-size: 22px;
-    font-weight: 600;
   }
   .login-version {
     position: fixed;

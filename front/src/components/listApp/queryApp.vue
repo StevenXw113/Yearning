@@ -1,20 +1,19 @@
 <template>
   <a-skeleton
-    v-if="active === undefined"
+    v-if="loading"
     :title="false"
     :paragraph="{ rows: 3 }"
   />
   <ListApp v-else-if="active" :id="110" type="query" />
   <template v-else>
     <section
-      v-show="directCount !== 0 || (!loading && !failed && !options.length)"
+      v-show="directCount !== 0 || (!failed && !options.length)"
       class="direct-query"
     >
-      <h3 v-if="directCount">{{ $t('query.test.direct') }}</h3>
       <ListApp
         :id="110"
         type="query"
-        direct-only
+        :direct-only="failed || policy?.status"
         @loaded="directCount = $event"
       />
     </section>
@@ -30,25 +29,17 @@
         }}</a-button></template
       >
     </a-alert>
-    <template v-else-if="!loading && options.length">
-      <QueryOrder
-        v-if="policy?.status"
-        :options="options"
-        :is-export="policy.export"
-      />
-      <a-button
-        v-else
-        type="primary"
-        :loading="starting"
-        @click="startSession"
-        >{{ $t('query.session.start') }}</a-button
-      >
-    </template>
+    <QueryOrder
+      v-else-if="policy?.status && options.length"
+      :options="options"
+      :is-export="policy.export"
+    />
   </template>
 </template>
 
 <script lang="ts" setup>
   import { onMounted, ref } from 'vue';
+  import { onBeforeRouteLeave } from 'vue-router';
   import {
     checkIsQuery,
     type IQueryStatus,
@@ -62,7 +53,7 @@
   const directCount = ref<number>();
   const options = ref<ISource[]>([]);
   const policy = ref<IQueryStatus>();
-  const active = ref<boolean>();
+  const active = ref(false);
   const loading = ref(true);
   const failed = ref(false);
   const starting = ref(false);
@@ -99,9 +90,17 @@
     }
   }
 
-  // 未开启审核时，会话也只能由用户主动创建，切换标签不产生工单。
-  async function startSession() {
-    if (starting.value || !policy.value || policy.value.status) return;
+  // 仅在用户选择免审核的非测试源时创建会话，浏览列表不产生工单。
+  onBeforeRouteLeave(async (to) => {
+    if (
+      to.name !== 'apply/query' ||
+      active.value ||
+      failed.value ||
+      policy.value?.status !== false ||
+      !options.value.some((source) => source.source_id === to.query.source_id)
+    )
+      return;
+    if (starting.value) return false;
     starting.value = true;
     try {
       const { data } = await queryPostOrder({
@@ -109,13 +108,15 @@
         text: '',
         export: policy.value.export ? 1 : 0,
       });
-      if (data.code === 1200) active.value = true;
+      if (data.code !== 1200) return false;
+      active.value = true;
     } catch {
       failed.value = true;
+      return false;
     } finally {
       starting.value = false;
     }
-  }
+  });
   onMounted(load);
 </script>
 

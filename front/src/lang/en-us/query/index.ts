@@ -1,5 +1,4 @@
 export default {
-  'query.test.direct': 'Test sources · Direct query',
   'query.sheet': 'Untitled {number}',
   'query.shortcut': 'Run selection or all',
   'query.input.empty': 'Enter a query first',
@@ -37,7 +36,6 @@ export default {
   'query.tree.open': 'Show databases',
   'query.result.empty': 'No rows returned',
   'query.truncated': 'Only part of the result is shown. Narrow your query.',
-  'query.session.start': 'Start query session',
   'query.favorites': 'Favorites',
   'query.favorites.selection': 'Save the selection or the entire query',
   'query.favorites.add': 'Save',
