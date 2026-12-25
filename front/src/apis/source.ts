@@ -70,16 +70,11 @@ export function queryTableList(
   });
 }
 
-export function queryTimeline(
-  source_id: string,
-  work_id: string,
-  needs_dba_input = false,
-) {
+export function queryTimeline(source_id: string, work_id: string) {
   return request.get<Res<Timeline[]>>(`${COMMON_URI}/fetch/timeline`, {
     params: {
       source_id: source_id,
       work_id: work_id,
-      needs_dba_input,
     },
   });
 }

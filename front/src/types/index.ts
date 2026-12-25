@@ -102,11 +102,6 @@ export interface OrderItem {
   // 工单级事务模式（1=开启）：仅对 SQL 类数据源的 DML 生效，执行时强制走事务
   tx_mode?: number;
   ddl_method?: 'native' | 'gh-ost';
-  needs_dba_input?: boolean;
-  sql_ready?: boolean;
-  sql_revision?: number;
-  sql_prepared_by?: string;
-  sql_approved_revision?: number;
   sql?: string;
   // 上传 SQL 文件时记录的文件名，随工单保存便于追溯
   file?: string;

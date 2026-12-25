@@ -99,14 +99,6 @@
               allow-clear
             />
           </a-form-item>
-          <div v-if="currentEngine?.language === 'sql' && !testExempt && !production && !loadingTimeline" class="example">
-            <a-checkbox v-model:checked="needsDBAInput">{{
-              t('order.example.label')
-            }}</a-checkbox>
-            <p v-if="needsDBAInput" class="muted">{{
-              t('order.example.tips')
-            }}</p>
-          </div>
           <div class="execution">
             <div v-if="timelineError" role="alert" class="feedback">
               {{ t('order.form.flowError')
@@ -129,12 +121,12 @@
               >
                 <a-radio
                   value="now"
-                  :disabled="needsDBAInput || loadingTimeline || loadingPostBtn"
+                  :disabled="loadingTimeline || loadingPostBtn"
                   >{{ t('order.exec.now') }}</a-radio
                 >
                 <a-radio
                   value="schedule"
-                  :disabled="needsDBAInput || loadingTimeline || loadingPostBtn"
+                  :disabled="loadingTimeline || loadingPostBtn"
                   >{{ t('order.exec.schedule') }}</a-radio
                 >
                 <a-tooltip :title="t('order.exec.manual.tips')"
@@ -260,13 +252,7 @@
               :review-secondary="!!detected && !blocked"
               :json-query="currentEngine?.language === 'json'"
               :redis-command="currentEngine?.language === 'redis'"
-              :review-label="
-                t(
-                  needsDBAInput
-                    ? 'order.change.classify'
-                    : 'order.change.review',
-                )
-              "
+              :review-label="t('order.change.review')"
               @get-values="!loadingPostBtn && testResults()"
               @change-content="invalidateReview"
             >
@@ -290,13 +276,7 @@
             @confirm="confirmSplit"
           />
           <RiskSummary v-if="detected?.risk_level" :review="detected" />
-          <a-alert
-            v-if="needsDBAInput && detected"
-            type="info"
-            show-icon
-            :message="t('order.change.example')"
-          />
-          <AuditResults v-else :records="records" />
+          <AuditResults :records="records" />
         </a-spin>
         <ExecutionPlan
           ref="planRef"
@@ -489,11 +469,7 @@
   const txMode = ref(0);
   const ddlMethod = ref<'native' | 'gh-ost'>('native');
   const supportsGhost = ref(false);
-  const needsDBAInput = ref(false);
-  const direct = computed(
-    () =>
-      !needsDBAInput.value && (detected.value?.test_exempt ?? testExempt.value),
-  );
+  const direct = computed(() => detected.value?.test_exempt ?? testExempt.value);
   const split = ref<SplitPart[]>([]);
   const scheduling = computed(
     () => !direct.value && execMode.value === 'schedule',
@@ -549,9 +525,8 @@
     if (!detected.value) {
       if (direct.value) return 'order.form.direct';
       if (outdated.value) return 'order.form.recheck';
-      return needsDBAInput.value ? 'order.form.classify' : 'order.form.review';
+      return 'order.form.review';
     }
-    if (needsDBAInput.value) return 'order.change.example';
     return 'order.form.ready';
   });
   const statusText = computed(() =>
@@ -562,13 +537,7 @@
   );
   let transferring = false;
   const confirmSplit = async () => {
-    if (
-      !split.value.length ||
-      transferring ||
-      direct.value ||
-      needsDBAInput.value
-    )
-      return;
+    if (!split.value.length || transferring || direct.value) return;
     transferring = true;
     setSplitDraft({
       source: orderItems.source_id,
@@ -602,12 +571,6 @@
     records.value = [];
     planRef.value?.clear();
   };
-  watch(needsDBAInput, (value) => {
-    if (value) execMode.value = 'manual';
-    void fetchTimeline();
-    invalidateReview();
-  });
-
   watch(execMode, () => {
     scheduledAt.value = '';
   });
@@ -646,7 +609,6 @@
         source_id: source,
         data_base: database,
         sql: content,
-        needs_dba_input: needsDBAInput.value,
       });
       if (
         version !== auditVersion.value ||
@@ -655,23 +617,17 @@
         content !== editor.value.GetValue()
       )
         return;
-      if (
-        data.code === 1200 &&
-        data.payload?.split?.length &&
-        !direct.value &&
-        !needsDBAInput.value
-      ) {
+      if (data.code === 1200 && data.payload?.split?.length && !direct.value) {
         split.value = data.payload.split;
         return;
       }
       if (data.code !== 1200 || !data.payload?.change) return;
       const { change, records: rows } = data.payload;
       if (change.type !== 0 && change.type !== 1) return;
-      if (!Array.isArray(rows) || (!needsDBAInput.value && !rows.length))
-        return;
+      if (!Array.isArray(rows) || !rows.length) return;
       orderItems.type = change.type;
       detected.value = change;
-      if (!needsDBAInput.value) testExempt.value = !!change.test_exempt;
+      testExempt.value = !!change.test_exempt;
       records.value = rows;
       return version;
     } catch {
@@ -724,13 +680,10 @@
             : 'none';
         wrapper.sql = editor.value.GetValue();
         if (!wrapper.sql?.trim()) {
-          message.error(t('order.example.sql.required'));
+          message.error(t('order.change.empty'));
           return;
         }
-        wrapper.needs_dba_input =
-          currentEngine.value?.language === 'sql' && needsDBAInput.value;
-        if (wrapper.needs_dba_input) wrapper.delay = 'manual';
-        else if (immediate) wrapper.delay = 'none';
+        if (immediate) wrapper.delay = 'none';
         wrapper.tx_mode =
           wrapper.type === 1 && (dbType.value === 0 || dbType.value === 1)
             ? txMode.value
@@ -827,9 +780,8 @@
     timelineError.value = false;
     production.value = false;
     orderProfileArch.timeline = [];
-    const example = needsDBAInput.value;
     try {
-      const { data } = await queryTimeline(orderItems.source_id, '', example);
+      const { data } = await queryTimeline(orderItems.source_id, '');
       if (version !== flowVersion) return;
       if (data.code === 5555) {
         message.error(data.text);
@@ -841,12 +793,8 @@
       }
       orderProfileArch.timeline = data.payload;
       production.value = data.payload[0]?.production === true;
-      if (production.value) {
-        needsDBAInput.value = false;
-        execMode.value = 'manual';
-      }
+      if (production.value) execMode.value = 'manual';
       testExempt.value = !data.payload.length;
-      if (testExempt.value) needsDBAInput.value = false;
       if (testExempt.value) execMode.value = 'now';
     } catch {
       if (version === flowVersion) timelineError.value = true;
@@ -976,7 +924,6 @@
     line-height: 1.6;
     color: var(--ui-text-muted);
   }
-  .example p,
   .execution p {
     margin: 6px 0 0;
   }

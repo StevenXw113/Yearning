@@ -366,6 +366,9 @@ func FetchSQLTest(c yee.Context) (err error) {
 		c.Logger().Error(err.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
+	if u.LegacyExample {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(common.ExampleSubmissionDisabled))
+	}
 	user := new(factory.Token).JwtParse(c).Username
 	var s model.CoreDataSource
 	var stored model.CoreSqlOrder
@@ -400,7 +403,7 @@ func FetchSQLTest(c yee.Context) (err error) {
 			return deny(c, u.SourceId)
 		}
 		change, err = dbengine.ClassifyChange(&s, u.SQL)
-		if errors.Is(err, dba.ErrMixedChange) && !u.NeedsDBAInput && !model.IsTestEnvironment(&s) {
+		if errors.Is(err, dba.ErrMixedChange) && !model.IsTestEnvironment(&s) {
 			if !common.HasSourcePermission(user, s.SourceId, 0) || !common.HasSourcePermission(user, s.SourceId, 1) {
 				return deny(c, u.SourceId)
 			}
@@ -427,17 +430,6 @@ func FetchSQLTest(c yee.Context) (err error) {
 		}
 		if !common.HasSourcePermission(user, s.SourceId, change.Type) {
 			return deny(c, u.SourceId)
-		}
-		if u.NeedsDBAInput {
-			if model.TestChangeExempt(&s) {
-				return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("测试数据源请填写完整 SQL 后提交并执行"))
-			}
-			desc, _ := api.EngineByDBType(s.DBType)
-			if desc.Language != "sql" {
-				return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("仅 SQL 数据源支持示例工单"))
-			}
-			// A template is classified, not approved for execution. Its revision must pass full review.
-			return c.JSON(http.StatusOK, common.SuccessPayload(map[string]any{"change": change, "records": []engine.Record{}}))
 		}
 	} else if s.DBType == model.DBTypeHBase && s.Connection != nil && s.Connection.HBase != nil {
 		access := s.Connection.HBase.Access

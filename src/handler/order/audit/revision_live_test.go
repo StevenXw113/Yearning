@@ -311,18 +311,34 @@ func TestSQLRevisionLive(t *testing.T) {
 		}
 		return order
 	}
-	post := func(source model.CoreDataSource, kind int, text, label string, example bool) string {
+	// Seed pre-upgrade metadata for the historical revision workflow. New
+	// submissions must go through the ordinary review and never create a revision.
+	seedLegacy := func(wid string) {
+		t.Helper()
+		order := state(wid)
+		if err := meta.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&order).Updates(map[string]any{"needs_dba_input": true, "delay": "manual"}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.CoreSqlRevision{WorkId: wid, SQL: order.SQL, Username: order.Username, Time: order.Date, Reason: "legacy fixture"}).Error
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyOrder := func(source model.CoreDataSource, kind int, text, label string) string {
 		t.Helper()
 		schema := business
 		if source.DBType == 1 {
 			schema = "public"
 		}
-		r := call(tokens[users[0]], "POST", "/api/v2/common/post", map[string]any{"source_id": source.SourceId, "data_base": schema, "type": kind, "sql": text, "text": label, "delay": "none", "needs_dba_input": example, "tx_mode": 1, "sql_ready": true, "sql_revision": 77, "sql_approved_revision": 77, "sql_prepared_by": users[0]})
+		r := call(tokens[users[0]], "POST", "/api/v2/common/post", map[string]any{"source_id": source.SourceId, "data_base": schema, "type": kind, "sql": text, "text": label, "delay": "manual", "tx_mode": 1, "sql_ready": true, "sql_revision": 77, "sql_approved_revision": 77, "sql_prepared_by": users[0]})
 		check(label+" submitted", ok(r), r.Text)
 		var order model.CoreSqlOrder
 		if err := meta.Where("text = ?", label).Order("id desc").First(&order).Error; err != nil {
 			t.Fatal(err)
 		}
+		check(label+" ignores client revision fields", !order.NeedsDBAInput && !order.SQLReady && order.SQLRevision == 0 && order.SQLApprovedRevision == 0 && order.SQLPreparedBy == "")
+		seedLegacy(order.WorkId)
 		report.Orders = append(report.Orders, order.WorkId)
 		return order.WorkId
 	}
@@ -353,9 +369,9 @@ func TestSQLRevisionLive(t *testing.T) {
 			dialect, db = "postgres", pg
 		}
 		example := "UPDATE probe SET v=999 WHERE id=999"
-		wid := post(source, 1, example, dialect+" full revision", true)
+		wid := legacyOrder(source, 1, example, dialect+" full revision")
 		order := state(wid)
-		check(dialect+" submission normalizes forged readiness and forces manual", order.NeedsDBAInput && !order.SQLReady && order.SQLRevision == 0 && order.SQLApprovedRevision == 0 && order.SQLPreparedBy == "" && order.Delay == "manual")
+		check(dialect+" legacy order awaits manual revision", order.NeedsDBAInput && !order.SQLReady && order.SQLRevision == 0 && order.SQLApprovedRevision == 0 && order.SQLPreparedBy == "" && order.Delay == "manual")
 		r := revise(users[1], wid, "UPDATE probe SET v=10 WHERE id=1", 0)
 		check(dialect+" preparation before initial approval denied", !ok(r), r.Text)
 		agree(wid, 0)
@@ -467,7 +483,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		}
 		check(dialect+" archived history is read only", ok(r) && !revisionProfile.CanRevise && len(revisionProfile.Revisions) == 3)
 
-		failed := post(source, 1, example, dialect+" execution failure", true)
+		failed := legacyOrder(source, 1, example, dialect+" execution failure")
 		agree(failed, 0)
 		r = revise(users[1], failed, "UPDATE probe SET id=2 WHERE id=1", 0)
 		check(dialect+" constraint failure SQL passes preflight without writes", ok(r) && value(db, 1) == 20, r.Text)
@@ -482,7 +498,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		r = revise(users[1], failed, "UPDATE probe SET v=100 WHERE id=1", 1)
 		check(dialect+" failed execution cannot rewrite approved SQL", !ok(r))
 
-		concurrent := post(source, 1, example, dialect+" concurrent preparation", true)
+		concurrent := legacyOrder(source, 1, example, dialect+" concurrent preparation")
 		agree(concurrent, 0)
 		var saveWG sync.WaitGroup
 		saves := make(chan response, 2)
@@ -513,7 +529,7 @@ func TestSQLRevisionLive(t *testing.T) {
 	}
 	// A real mixed batch must stop at its first unprepared example.
 	batch := call(tokens[users[0]], "POST", "/api/v2/common/batch", map[string]any{"type": 1, "delay": "none", "text": "SQL revision mixed batch", "items": []map[string]any{
-		{"source_id": sources[0].SourceId, "data_base": business, "sql": "UPDATE probe SET v=999 WHERE id=999", "needs_dba_input": true},
+		{"source_id": sources[0].SourceId, "data_base": business, "sql": "UPDATE probe SET v=999 WHERE id=999"},
 		{"source_id": sources[0].SourceId, "data_base": business, "sql": "UPDATE probe SET v=7 WHERE id=3"},
 	}})
 	var batchID string
@@ -522,6 +538,7 @@ func TestSQLRevisionLive(t *testing.T) {
 	}
 	check("mixed batch submitted atomically", ok(batch) && batchID != "", batch.Text)
 	first, second := batchID+"-1", batchID+"-2"
+	seedLegacy(first)
 	report.Orders = append(report.Orders, first, second)
 	agree(first, 0)
 	agree(second, 0)
@@ -532,7 +549,7 @@ func TestSQLRevisionLive(t *testing.T) {
 	agree(first, 1)
 	r = call(tokens[users[1]], "POST", "/api/v2/audit/order/batch", map[string]string{"batch_id": batchID})
 	check("prepared batch executes in order with ordinary item", ok(r) && state(first).Status == 1 && state(second).Status == 1 && value(my, 2) == 6 && value(my, 3) == 7, r.Text, string(r.Payload))
-	ddl := post(sources[0], 0, "CREATE TABLE example_only(id int PRIMARY KEY)", "mysql DDL revision", true)
+	ddl := legacyOrder(sources[0], 0, "CREATE TABLE example_only(id int PRIMARY KEY)", "mysql DDL revision")
 	agree(ddl, 0)
 	r = revise(users[5], ddl, "ALTER TABLE probe ADD checked_column int", 0)
 	check("DML-only DBA cannot revise DDL order", !ok(r))

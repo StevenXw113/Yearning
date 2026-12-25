@@ -127,14 +127,11 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			{name: "observation", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{Level: 3, Error: "observe marker"}}}},
 			{name: "custom warning", custom: []model.CoreCustomRule{{Name: "custom warning", Pattern: "fixture|_test_ts", Level: "warning", Enabled: 1}}, reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
 			{name: "drop with warning follows normal workflow", command: "DROP TABLE fixture", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}, {Level: 2, Error: "warning marker"}}}},
-			{name: "sample remains unexecutable", sample: true},
+			{name: "legacy example submission rejected", sample: true, wantError: common.ExampleSubmissionDisabled},
 		} {
 			isSQL := sourceCase.kind != "mongodb" && sourceCase.kind != "redis"
 			if tc.testSource && tc.wantError == "" && sourceCase.kind == "postgres" {
 				tc.wantError = "缺少对象审核摘要"
-			}
-			if tc.sample && !isSQL {
-				tc.wantError = "仅 SQL 数据源"
 			}
 			entries := []string{"prepare"}
 			if tc.wantError != "" {
@@ -143,7 +140,7 @@ func TestChangeSubmissionAudit(t *testing.T) {
 					entries = append(entries, "assistant")
 				}
 			}
-			if tc.queryType || tc.wrongType {
+			if tc.queryType || tc.wrongType || tc.sample {
 				entries = []string{"single", "batch", "prepare"}
 			}
 			if tc.testSource && tc.wantError == "" {
@@ -233,7 +230,7 @@ func TestChangeSubmissionAudit(t *testing.T) {
 					if tc.command != "" && sourceCase.kind == "mongodb" {
 						orderType = 0
 					}
-					order := model.CoreSqlOrder{SourceId: source.SourceId, DataBase: sourceCase.database, SQL: command, Type: orderType, TxMode: 1, NeedsDBAInput: tc.sample, SQLReady: true, SQLRevision: 7}
+					order := model.CoreSqlOrder{SourceId: source.SourceId, DataBase: sourceCase.database, SQL: command, Type: orderType, TxMode: 1, NeedsDBAInput: tc.sample, SQLReady: true, SQLRevision: 7, SQLApprovedRevision: 7, SQLPreparedBy: "client"}
 					order.ChangeReview = model.ChangeReview{TestExempt: !tc.testSource, RiskLevel: 1, RiskSnapshot: model.JSON(`{"forged":true}`)}
 					if tc.queryType {
 						order.Type = 2
@@ -247,7 +244,7 @@ func TestChangeSubmissionAudit(t *testing.T) {
 						app.POST("/post", sqlOrderPost)
 					case "batch":
 						app.POST("/post", BatchOrderPost)
-						items := []batchItem{{SourceId: source.SourceId, DataBase: order.DataBase, SQL: command, NeedsDBAInput: tc.sample}}
+						items := []batchItem{{SourceId: source.SourceId, DataBase: order.DataBase, SQL: command, LegacyExample: tc.sample}}
 						if tc.laterItem {
 							items = append(items, items[0])
 							if tc.mixedEnv {
@@ -330,11 +327,11 @@ func TestChangeSubmissionAudit(t *testing.T) {
 					} else if len(exchange.requests) != 0 {
 						t.Error("unexpected engine audit")
 					}
-					if tc.sample && tc.wantError == "" && (order.SQLReady || order.SQLRevision != 0 || order.Delay != "manual") {
-						t.Error("sample accepted client readiness or became executable")
-					}
 					if tc.wantError == "" && entry == "prepare" {
-						if order.TestExempt != tc.testSource || strings.Contains(string(order.RiskSnapshot), "forged") || (tc.sample && order.RiskLevel != 0) || (!tc.sample && (order.RiskLevel < 2 || len(order.ReviewRules) == 0)) {
+						if order.SQLReady || order.SQLRevision != 0 || order.SQLApprovedRevision != 0 || order.SQLPreparedBy != "" {
+							t.Error("submission accepted client revision evidence")
+						}
+						if order.TestExempt != tc.testSource || strings.Contains(string(order.RiskSnapshot), "forged") || order.RiskLevel < 2 || len(order.ReviewRules) == 0 {
 							t.Fatalf("untrusted review: %s", order.RiskSnapshot)
 						}
 						if tc.testSource && (order.Status != model.OrderStatusWaiting || order.Delay != "none" || order.Assigned != "admin" || order.QueueState != "" || order.QueueStep != 0) {

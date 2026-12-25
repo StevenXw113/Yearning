@@ -133,14 +133,27 @@ it('reviews the entire document, ignores the old route type and submits the reso
     source_id: 'source',
     data_base: 'test',
     sql,
-    needs_dba_input: false,
   });
   expect(w.text()).toContain('数据变更');
+  expect(w.text()).not.toContain('含示例数据');
   await submit.trigger('click');
   await flushPromises();
   expect(userPostOrder).toHaveBeenCalledWith(
     expect.objectContaining({ type: 1, sql, ddl_method: 'native' }),
   );
+  expect(queryTimeline).toHaveBeenCalledWith('source', '');
+  expect(vi.mocked(userPostOrder).mock.calls[0][0]).not.toHaveProperty('needs_dba_input');
+});
+
+it('requires actual review records even if classification succeeded', async () => {
+  const result = reply(1);
+  result.data.payload.records = [];
+  vi.mocked(reviewChange).mockResolvedValue(result);
+  const { command, submit } = await render();
+  await command.setValue('UPDATE t SET x=2 WHERE id=1');
+  await flushPromises();
+  expect(submit.attributes('disabled')).toBeDefined();
+  expect(userPostOrder).not.toHaveBeenCalled();
 });
 
 it('discards stale checks and invalidates a successful review when switching database', async () => {
@@ -183,11 +196,10 @@ it.each([true, false])('always leaves production execution to operations (legacy
   await flushPromises();
   expect(w.text()).toContain('由系统管理员在工单上选择立即执行或定时执行');
   expect(w.find('#exec-options').exists()).toBe(false);
-  expect(w.find('.example input').exists()).toBe(false);
   await submit.trigger('click');
   await flushPromises();
   expect(userPostOrder).toHaveBeenCalledWith(
-    expect.objectContaining({ delay: 'manual', needs_dba_input: false }),
+    expect.objectContaining({ delay: 'manual' }),
   );
 });
 

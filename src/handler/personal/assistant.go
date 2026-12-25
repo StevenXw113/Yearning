@@ -25,14 +25,13 @@ var (
 
 // AssistantOrderRequest contains only values verified against the saved draft.
 type AssistantOrderRequest struct {
-	SourceID      string
-	Database      string
-	Table         string
-	SQL           string
-	Title         string
-	FlowID        uint
-	FlowHMAC      string
-	NeedsDBAInput bool
+	SourceID string
+	Database string
+	Table    string
+	SQL      string
+	Title    string
+	FlowID   uint
+	FlowHMAC string
 }
 
 // CreateAssistantOrder participates in the caller's draft/idempotency transaction.
@@ -94,7 +93,6 @@ func CreateAssistantOrder(c yee.Context, tx *gorm.DB, req AssistantOrderRequest)
 		SourceId:        req.SourceID, Source: source.Source, IDC: source.IDC,
 		DataBase: req.Database, Table: req.Table, SQL: req.SQL, Text: title,
 		Type: orderType, Delay: "manual", TxMode: 1,
-		NeedsDBAInput: req.NeedsDBAInput,
 	}
 	if _, err := prepareSQLOrder(tx, order, c); err != nil {
 		return nil, fmt.Errorf("工单准备失败：%w", err)

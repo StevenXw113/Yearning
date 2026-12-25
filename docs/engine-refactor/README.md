@@ -26,7 +26,7 @@ flowchart LR
 | [职责划分与新数据源接入](engine-ownership-implementation.md) | 主程序编排流程，引擎独占业务数据源操作，各数据源共用契约 |
 | [公共契约](../../src/lib/dbengine/design.md) | Source、Read、Check、Exec、OSC 的职责和错误语义 |
 | [DDL 与执行进度](engine-ownership-implementation.md#在线-ddl-的运行条件) | 原生变更、远程 gh-ost、进度及防重放 |
-| [SQL 示例修订](sql-example-revision.md) | DBA 修订及重新审批规则 |
+| [历史示例工单修订](sql-example-revision.md) | DBA 修订及重新审批规则 |
 | [对象工作区](object-workspace.md) | 对象浏览与受限预览 |
 | [规则和 PostgreSQL 参数](rule-completion-and-postgres-parameters.md) | 规则目录及资源预算参数 |
 

@@ -18,7 +18,6 @@ import (
 	"Yearning-go/src/handler/manage/flow"
 	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/lib/pusher"
@@ -93,9 +92,6 @@ func persistSQLOrder(tx *gorm.DB, order *model.CoreSqlOrder, user string) error 
 	}).Error; err != nil {
 		return err
 	}
-	if err := insertExampleSQLRevision(tx, order); err != nil {
-		return err
-	}
 	if err := tx.Create(&model.CoreWorkflowDetail{
 		WorkId: order.WorkId, Username: user,
 		Action: i18n.DefaultLang.Load(i18n.INFO_SUBMITTED),
@@ -114,6 +110,11 @@ func prepareSQLOrder(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context) (int
 }
 
 func prepareChange(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context, project bool) (length int, err error) {
+	if order.NeedsDBAInput {
+		return 0, errors.New(common.ExampleSubmissionDisabled)
+	}
+	// Client-provided revision evidence never belongs to a new order.
+	order.SQLReady, order.SQLRevision, order.SQLApprovedRevision, order.SQLPreparedBy = false, 0, 0, ""
 	order.QueueState, order.QueueReason, order.QueueActor, order.QueueOwner, order.QueueHash, order.QueueAfter = "", "", "", "", "", ""
 	order.QueueAt, order.QueueLimit, order.QueueStep = 0, 0, 0
 	if order.Type != vars.DDL && order.Type != vars.DML {
@@ -136,9 +137,6 @@ func prepareChange(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context, projec
 		if !permission.NewPermissionService(db).CanSubmitProduction(order.Username, &flowId) {
 			return 0, errors.New("当前账号或数据源不支持生产提单")
 		}
-		if order.NeedsDBAInput {
-			return 0, errors.New("生产变更须由开发提交完整可执行内容")
-		}
 		order.Delay = "manual"
 	}
 	order.SourceRevision = model.SourceRevision(&flowId)
@@ -156,23 +154,11 @@ func prepareChange(db *gorm.DB, order *model.CoreSqlOrder, y yee.Context, projec
 	if project && model.IsTestEnvironment(&flowId) {
 		return 0, errors.New("该数据源仅支持单库工单")
 	}
-	if model.TestChangeExempt(&flowId) && order.NeedsDBAInput {
-		return 0, errors.New("测试数据源不接受待补充工单，请填写完整 SQL 后提交并执行")
-	}
-	if err := initializeSQLPreparation(order, &flowId); err != nil {
-		return 0, err
-	}
 	if err := audit.ValidateDDLMethod(order, &flowId); err != nil {
 		return 0, err
 	}
-	if order.NeedsDBAInput {
-		if err := dbengine.BindChange(order, &flowId); err != nil {
-			return 0, err
-		}
-	} else {
-		if err := audit.CheckChange(y.Request().Context(), order, &flowId); err != nil {
-			return 0, err
-		}
+	if err := audit.CheckChange(y.Request().Context(), order, &flowId); err != nil {
+		return 0, err
 	}
 	if order.DDLMethod == "" {
 		order.DDLMethod = model.DDLMethodNative

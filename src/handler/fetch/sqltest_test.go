@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"Yearning-go/src/engine"
+	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
@@ -337,7 +338,10 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 			if tc.allowed && (response.Payload.Change.Type != 1 || response.Payload.Change.Operation != "UPDATE") {
 				t.Fatalf("missing classification: %s", rec.Body.String())
 			}
-			if tc.allowed && !tc.example {
+			if tc.example && !strings.Contains(rec.Body.String(), common.ExampleSubmissionDisabled) {
+				t.Fatal("legacy requests must not return a classification-only result")
+			}
+			if tc.allowed {
 				change := response.Payload.Change
 				if !change.TestExempt || change.RiskLevel != 2 || !strings.Contains(string(change.RiskSnapshot), `"impact":"7"`) || strings.Contains(rec.Body.String(), `"review_rules"`) {
 					t.Fatal(rec.Body.String())

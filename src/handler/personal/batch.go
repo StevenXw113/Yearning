@@ -19,7 +19,7 @@ import (
 
 type batchItem struct {
 	Type          *int   `json:"type"`
-	NeedsDBAInput bool   `json:"needs_dba_input"`
+	LegacyExample bool   `json:"needs_dba_input"`
 	DDLMethod     string `json:"ddl_method"`
 	SourceId      string `json:"source_id"`
 	DataBase      string `json:"data_base"`
@@ -60,6 +60,9 @@ func BatchOrderPost(c yee.Context) (err error) {
 	orders := make([]*model.CoreSqlOrder, 0, len(req.Items))
 	perItem := req.Items[0].Type != nil
 	for i, item := range req.Items {
+		if item.LegacyExample {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(common.ExampleSubmissionDisabled))
+		}
 		if item.SourceId == "" || item.DataBase == "" || item.SQL == "" {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf("第 %d 条明细缺少数据源 / 目标库 / SQL", i+1)))
 		}
@@ -77,18 +80,17 @@ func BatchOrderPost(c yee.Context) (err error) {
 			return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(fmt.Errorf(i18n.DefaultLang.Load(i18n.ER_USER_NO_PERMISSION), user, item.SourceId)))
 		}
 		order := &model.CoreSqlOrder{
-			NeedsDBAInput: item.NeedsDBAInput,
-			DDLMethod:     item.DDLMethod,
-			Type:          typ,
-			Backup:        req.Backup,
-			TxMode:        req.TxMode,
-			Delay:         "manual",
-			Text:          req.Text,
-			SourceId:      item.SourceId,
-			DataBase:      item.DataBase,
-			Table:         item.Table,
-			File:          item.File,
-			SQL:           item.SQL,
+			DDLMethod: item.DDLMethod,
+			Type:      typ,
+			Backup:    req.Backup,
+			TxMode:    req.TxMode,
+			Delay:     "manual",
+			Text:      req.Text,
+			SourceId:  item.SourceId,
+			DataBase:  item.DataBase,
+			Table:     item.Table,
+			File:      item.File,
+			SQL:       item.SQL,
 		}
 
 		_, werr := prepareChange(model.DB(), order, c, true)
@@ -152,9 +154,6 @@ func BatchOrderPost(c yee.Context) (err error) {
 				Action:   i18n.DefaultLang.Load(i18n.INFO_SUBMITTED),
 				Time:     time.Now().Format("2006-01-02 15:04"),
 			}).Error; err != nil {
-				return err
-			}
-			if err := insertExampleSQLRevision(tx, order); err != nil {
 				return err
 			}
 			if err := insertOrderRelevants(tx, order.WorkId, order.Relevant); err != nil {

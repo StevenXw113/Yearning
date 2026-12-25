@@ -57,10 +57,6 @@ export default {
   'order.queue.unknown': 'Outcome unconfirmed',
   'order.queue.blocked': 'Execution blocked',
   'order.queue.waiting': 'Queued',
-  'order.example.label':
-    'Contains example data; DBA must prepare the final SQL',
-  'order.example.tips':
-    'Example SQL will not execute. After approval, a DBA supplies real data, then the final SQL is checked, approved again and executed manually.',
   'order.example.waiting': 'Waiting for DBA to prepare real SQL',
   'order.example.review':
     'Example SQL is under review. After approval, a DBA must supply real data.',
@@ -90,7 +86,6 @@ export default {
     'Final SQL saved. Complete approval again before execution.',
   'order.revision.reload': 'Reload',
   'order.revision.history': 'Revision history',
-  'order.example.sql.required': 'SQL must not be empty',
 
   'order.objects.tab.catalog': 'Definition (from catalog)',
   'order.objects.tab.create': 'Create statement',
@@ -229,10 +224,7 @@ export default {
   'order.change.operation': 'Operation',
   'order.change.pending': 'Detected on review',
   'order.change.review': 'Review all',
-  'order.change.classify': 'Classify example',
   'order.change.content': 'Change command',
-  'order.change.example':
-    'Example classified. The final SQL must be reviewed and approved again.',
   'order.change.database': 'Select the target database first',
   'order.change.empty': 'Enter a change command',
   'order.apply.title': 'Apply',
@@ -291,7 +283,6 @@ export default {
   'order.form.blocked':
     'Resolve the blocking issues in the check results before submitting.',
   'order.form.recheck': 'The change or database has changed. Check again.',
-  'order.form.classify': 'Identify the example type first.',
   'order.form.review': 'Check all changes before submitting.',
   'order.form.ready': 'Checked. Verify the target database: {database}',
   'order.form.template': 'Fill in the template parameters first.',

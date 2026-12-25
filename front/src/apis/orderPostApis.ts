@@ -67,9 +67,7 @@ export interface SplitPart extends DetectedChange {
   sql: string;
 }
 
-export function reviewChange(
-  params: Omit<SQLTestParams, 'kind'> & { needs_dba_input: boolean },
-) {
+export function reviewChange(params: Omit<SQLTestParams, 'kind'>) {
   return request.put<
     Res<{
       change?: DetectedChange;
@@ -162,7 +160,6 @@ export function userPostOrder(args: OrderItem) {
 // 项目级工单（批量提交）：一次提交多条明细，每条明细一个子工单，共享批次号
 export interface BatchOrderItem {
   type: 0 | 1;
-  needs_dba_input?: boolean;
   ddl_method?: 'native' | 'gh-ost';
   source_id: string;
   data_base: string;

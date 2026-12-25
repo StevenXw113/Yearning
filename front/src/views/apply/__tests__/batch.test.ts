@@ -161,6 +161,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('batch work orders', () => {
   it.each([
+    { name: '没有审核结果', records: [], blocked: true },
     {
       name: '提示记录',
       records: [{ level: 2 }],
@@ -214,8 +215,11 @@ describe('batch work orders', () => {
     const w = render();
     await flushPromises();
     await fill(w);
+    expect(w.text()).not.toContain('含示例数据');
     await button(w, '提交项目工单').trigger('click');
     await flushPromises();
+    expect(vi.mocked(reviewChange).mock.calls[0][0]).not.toHaveProperty('needs_dba_input');
+    expect(vi.mocked(userPostBatchOrder).mock.calls[0][0].items[0]).not.toHaveProperty('needs_dba_input');
     expect(userPostBatchOrder).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 1,

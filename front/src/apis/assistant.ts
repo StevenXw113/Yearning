@@ -167,7 +167,6 @@ export const submitDraft = (
   draft: Draft,
   title: string,
   key: string,
-  needs_dba_input: boolean,
 ) =>
   payload(
     request.post<
@@ -179,7 +178,6 @@ export const submitDraft = (
         sql_hmac: draft.sql_hmac,
         title,
         flow_id: draft.flow_id,
-        needs_dba_input,
       },
       { ...local, headers: { 'Idempotency-Key': key } },
     ),

@@ -134,19 +134,6 @@
                     <a-select-option value="gh-ost">gh-ost</a-select-option>
                   </a-select>
                 </a-form-item>
-                <a-form-item v-if="blockEngine(b)?.language === 'sql'">
-                  <a-checkbox
-                    v-model:checked="b.needs_dba_input"
-                    @change="() => recheckBlock(b)"
-                    >{{ $t('order.example.label') }}</a-checkbox
-                  >
-                  <a-typography-paragraph
-                    v-if="b.needs_dba_input"
-                    type="secondary"
-                  >
-                    {{ $t('order.example.tips') }}
-                  </a-typography-paragraph>
-                </a-form-item>
               </a-form>
               <a-space wrap class="block-upload">
                 <span
@@ -187,13 +174,7 @@
                 :container-id="`batch-editor-${b.uid}`"
                 :json-query="blockEngine(b)?.language === 'json'"
                 :redis-command="blockEngine(b)?.language === 'redis'"
-                :review-label="
-                  $t(
-                    b.needs_dba_input
-                      ? 'order.change.classify'
-                      : 'order.change.review',
-                  )
-                "
+                :review-label="$t('order.change.review')"
                 @get-values="
                   checkBlock(b.uid, editorRefs[b.uid]?.GetValue() || '')
                 "
@@ -224,7 +205,7 @@
                 :engine="blockEngine(b)"
               />
               <a-alert
-                v-if="b.errCount > 0 && !b.needs_dba_input"
+                v-if="b.errCount > 0"
                 type="error"
                 :message="`存在 ${b.errCount} 条错误级规则未通过，请修正后再提交`"
                 style="margin-top: 8px"
@@ -391,7 +372,6 @@
     change?: DetectedChange;
     auditRecords: import('@/types').SQLTesting[];
     auditVersion: number;
-    needs_dba_input: boolean;
     // 列表和 Monaco 共用稳定 ID，删除明细时避免复用其他行的编辑器。
     uid: number;
     ddl_method: 'native' | 'gh-ost';
@@ -409,7 +389,6 @@
     uid: blockSeq++,
     auditRecords: [],
     auditVersion: 0,
-    needs_dba_input: false,
     ddl_method: 'native',
     source_id: '',
     data_base: '',
@@ -584,7 +563,6 @@
 
   const onSourceChange = async (b: Block) => {
     invalidateBlock(b);
-    b.needs_dba_input = false;
     b.data_base = '';
     b.table = '';
     b.dbList = [];
@@ -637,7 +615,6 @@
       const { data } = await reviewChange({
         source_id: source,
         data_base: database,
-        needs_dba_input: b.needs_dba_input,
         sql,
       });
       if (
@@ -647,11 +624,7 @@
         content !== editorRefs.value[uid]?.GetValue()
       )
         return;
-      if (
-        data.code === 1200 &&
-        data.payload?.split?.length &&
-        !b.needs_dba_input
-      ) {
+      if (data.code === 1200 && data.payload?.split?.length) {
         b.split = data.payload.split;
         b.errCount = 0;
         return;
@@ -660,7 +633,7 @@
         data.code !== 1200 ||
         !data.payload?.change ||
         !Array.isArray(data.payload.records) ||
-        (!b.needs_dba_input && !data.payload.records.length)
+        !data.payload.records.length
       ) {
         b.errCount = 1;
         return;
@@ -725,8 +698,7 @@
       if (
         live &&
         live.source_id === b.source_id &&
-        live.data_base === b.data_base &&
-        !live.needs_dba_input
+        live.data_base === b.data_base
       )
         await checkBlock(row.uid, parts[i].sql);
     }
@@ -762,8 +734,6 @@
       return {
         type: b.change?.type,
         source_id: b.source_id,
-        needs_dba_input:
-          blockEngine(b)?.language === 'sql' && b.needs_dba_input,
         ddl_method: supportsGhost(b) ? b.ddl_method : 'native',
         data_base: b.data_base,
         file: b.file,

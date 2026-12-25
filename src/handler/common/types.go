@@ -35,9 +35,12 @@ type Search struct {
 	IsQuery      int      `json:"is_query"`
 }
 
+// Old clients must not silently submit placeholder SQL as an executable change.
+const ExampleSubmissionDisabled = "已取消示例工单，请填写完整变更内容后重新检测并提交"
+
 type SQLTest struct {
 	AutoDetect    bool   `json:"auto_detect"`
-	NeedsDBAInput bool   `json:"needs_dba_input"`
+	LegacyExample bool   `json:"needs_dba_input"`
 	SourceId      string `json:"source_id"`
 	SQL           string `json:"sql"`
 	Database      string `json:"data_base"`

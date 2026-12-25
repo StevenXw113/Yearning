@@ -567,8 +567,6 @@
             v-model:value="orderTitle"
             :maxlength="200"
             placeholder="说明业务目的与变更范围" /></label
-        ><a-checkbox v-if="submitTarget.flow_id !== 0" v-model:checked="needsDBAInput"
-          >此 SQL 是示例，需 DBA 补充真实 SQL 并重新审批</a-checkbox
         ><pre class="draft-sql submit-sql">{{ submitTarget.sql }}</pre
         ><a-alert
           v-if="submitError"
@@ -743,7 +741,6 @@
     submitting = ref(false),
     submitTarget = ref<Draft>(),
     orderTitle = ref(''),
-    needsDBAInput = ref(false),
     submitError = ref('');
   let controller: AbortController | undefined,
     detailVersion = 0,
@@ -1290,7 +1287,6 @@
   function prepareSubmit(draft: Draft) {
     submitTarget.value = draft;
     orderTitle.value = '';
-    needsDBAInput.value = false;
     submitError.value = '';
     submitOpen.value = true;
   }
@@ -1308,7 +1304,6 @@
       target.revision,
       target.sql_hmac,
       orderTitle.value.trim(),
-      needsDBAInput.value,
     ]);
     try {
       let key = submitKeys.get(signature);
@@ -1321,7 +1316,6 @@
         target,
         orderTitle.value.trim(),
         key,
-        needsDBAInput.value,
       );
       submitOpen.value = false;
       await loadSession(activeAssistantSession.value);

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"Yearning-go/src/handler/common"
 	"Yearning-go/src/handler/personal"
 	"Yearning-go/src/lib/assistantcrypto"
 	"Yearning-go/src/lib/dbengine"
@@ -260,13 +261,16 @@ type submitRequest struct {
 	SQLHMAC       string `json:"sql_hmac"`
 	Title         string `json:"title"`
 	FlowID        int    `json:"flow_id"`
-	NeedsDBAInput bool   `json:"needs_dba_input"`
+	LegacyExample bool   `json:"needs_dba_input"`
 }
 
 func SubmitDraft(c yee.Context) error {
 	var req submitRequest
 	if err := bind(c, &req); err != nil {
 		return respond(c, nil, err)
+	}
+	if req.LegacyExample {
+		return respond(c, nil, &assistantError{code: 6004, text: common.ExampleSubmissionDisabled})
 	}
 	key := c.Request().Header.Get("Idempotency-Key")
 	parsed, err := uuid.Parse(key)
@@ -334,7 +338,7 @@ func SubmitDraft(c yee.Context) error {
 		if fresh.MetadataHMAC != v.MetadataHMAC || fresh.FlowHMAC != v.FlowHMAC {
 			return fail(6005)
 		}
-		order, err := personal.CreateAssistantOrder(c, tx, personal.AssistantOrderRequest{SourceID: v.SourceID, Database: v.Database, Table: v.Table, SQL: v.SQL, Title: strings.TrimSpace(req.Title), FlowID: uint(v.FlowID), FlowHMAC: v.FlowHMAC, NeedsDBAInput: req.NeedsDBAInput})
+		order, err := personal.CreateAssistantOrder(c, tx, personal.AssistantOrderRequest{SourceID: v.SourceID, Database: v.Database, Table: v.Table, SQL: v.SQL, Title: strings.TrimSpace(req.Title), FlowID: uint(v.FlowID), FlowHMAC: v.FlowHMAC})
 		if errors.Is(err, personal.ErrAssistantOrderForbidden) {
 			return fail(6002)
 		}
