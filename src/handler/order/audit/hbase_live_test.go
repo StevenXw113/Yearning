@@ -1,6 +1,8 @@
 package audit
 
 import (
+	"encoding/json"
+	"engine/ruleset"
 	"fmt"
 	"net"
 	"os"
@@ -10,6 +12,7 @@ import (
 
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
 	"Yearning-go/src/scheduler"
@@ -67,14 +70,35 @@ func TestHBaseChangesLive(t *testing.T) {
 	i18n.MakeBuild(i18n.CN)
 	table := fmt.Sprintf("ft_%d", time.Now().UnixNano())
 	t.Log("fixture:", table)
-	policy := model.CoreRules{Dialect: "hbase", Scope: "data_source", AuditRole: model.JSON(fmt.Sprintf(`{"hbase":{"HBaseAllowedTables":"%s","HBaseAllowedFamilies":"cf,extra","HBaseAllowPut":true,"HBaseAllowDeleteVersion":true,"HBaseAllowCreateTable":true,"HBaseAllowAddFamily":true}}`, table))}
 	cluster := os.Getenv("YEARNING_HBASE_DISPOSABLE_CLUSTER")
-	if cluster != "" {
-		if !api.ValidHBaseTable(cluster) {
-			t.Fatal("invalid disposable cluster")
-		}
-		policy.AuditRole = model.JSON(fmt.Sprintf(`{"hbase":{"HBaseAllowedTables":"%s","HBaseAllowedFamilies":"cf,extra","HBaseAllowPut":true,"HBaseAllowDeleteVersion":true,"HBaseAllowCreateTable":true,"HBaseAllowAddFamily":true,"HBaseAllowModifyFamily":true,"HBaseAllowDropFamily":true,"HBaseAllowDropTable":true,"HBaseAllowTruncateTable":true,"HBaseAllowGrant":true,"HBaseAllowRevoke":true,"HBaseAllowedPrincipals":"ftreader","HBaseAllowedNamespaces":"pv010change","HBaseAllowedClusters":"%s","HBaseAllowCreateNamespace":true,"HBaseAllowModifyNamespace":true,"HBaseAllowDropNamespace":true,"HBaseAllowSetBalancer":true,"HBaseAllowSetNormalizer":true}}`, table, cluster))
+	if cluster != "" && !api.ValidHBaseTable(cluster) {
+		t.Fatal("invalid disposable cluster")
 	}
+	def := ruleset.Definition{Dialect: ruleset.DialectHBase, Scope: ruleset.ScopeDataSource}
+	lists := map[string]string{"tables": table, "families": "cf,extra", "principals": "ftreader", "namespaces": ns, "clusters": cluster}
+	manifest, err := ruleset.ManifestFor(def.Dialect)
+	must(err)
+	for _, meta := range manifest.Rules {
+		if meta.Effect != "permission" && meta.Effect != "allowlist" {
+			continue
+		}
+		if cluster == "" {
+			switch meta.ID {
+			case "HBaseAllowedTables", "HBaseAllowedFamilies", "HBaseAllowPut", "HBaseAllowDeleteVersion", "HBaseAllowCreateTable", "HBaseAllowAddFamily":
+			default:
+				continue
+			}
+		}
+		rule := ruleset.Rule{ID: meta.ID, Enabled: true, Level: ruleset.LevelError}
+		if meta.Effect == "allowlist" {
+			rule.Params, err = json.Marshal(map[string]string{meta.ParamKey: lists[meta.ParamKey]})
+			must(err)
+		}
+		def.Rules = append(def.Rules, rule)
+	}
+	definition, err := json.Marshal(def)
+	must(err)
+	policy := model.CoreRules{Dialect: "hbase", Scope: "data_source", Definition: definition}
 	must(db.Create(&policy).Error)
 	source := func(access, addr string) *model.CoreDataSource {
 		s := &model.CoreDataSource{SourceId: access, Source: access, FlowID: 1, DBType: model.DBTypeHBase, RuleId: int(policy.ID), EnvironmentTag: "test", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: &api.HBaseConnectionConfig{Access: access, Address: "127.0.0.1", Port: port(addr), Namespace: ns, ProbeTable: "probe", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}}}
@@ -171,6 +195,9 @@ func TestHBaseChangesLive(t *testing.T) {
 	if admin == nil {
 		return
 	}
+	readPolicy := executionPolicy(t, "hbase", &api.AuditRole{HBaseRules: api.HBaseRules{MaxScanRows: 100}})
+	_, readRules, err := dbengine.ResolveDefinition(model.DBTypeHBase, &readPolicy)
+	must(err)
 	checkRows := func(n int) {
 		t.Helper()
 		cfg := *ddl.Connection.HBase
@@ -179,7 +206,7 @@ func TestHBaseChangesLive(t *testing.T) {
 		cfg.ProbeTable = table
 		client, err := calls.Client()
 		must(err)
-		res, err := client.Read(t.Context(), &api.ReadRequest{Version: api.DataSourceContractVersion, Actor: "tester", Schema: ns, Source: &api.DataSource{Kind: "hbase", Production: ddl.IsProduction, SourceID: "read", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: &cfg}}, RuleSet: &api.AuditRole{}, Limit: 1, SQL: fmt.Sprintf(`{"op":"get","table":"%s","row":{"encoding":"utf8","value":"row"},"columns":[{"family":"cf","qualifier":{"encoding":"utf8","value":"q"}}]}`, table)})
+		res, err := client.Read(t.Context(), &api.ReadRequest{Version: api.DataSourceContractVersion, Actor: "tester", Schema: ns, Source: &api.DataSource{Kind: "hbase", Production: ddl.IsProduction, SourceID: "read", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: &cfg}}, RuleSet: readRules, Limit: 1, SQL: fmt.Sprintf(`{"op":"get","table":"%s","row":{"encoding":"utf8","value":"row"},"columns":[{"family":"cf","qualifier":{"encoding":"utf8","value":"q"}}]}`, table)})
 		must(err)
 		if !res.Ok || len(res.Results) != 1 || len(res.Results[0].Data) != n {
 			t.Fatal("unexpected rows", res.Error)

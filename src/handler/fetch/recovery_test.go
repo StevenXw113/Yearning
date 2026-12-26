@@ -99,7 +99,7 @@ func TestFetchOrderDetailRollSQLReturnsSQLAndRecoveryPlans(t *testing.T) {
 			}
 			app := yee.New()
 			router.MountBusinessAPI(app, handlertest.Claims)
-			req := httptest.NewRequest(http.MethodGet, "/api/v2/fetch/roll?work_id="+workID, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/fetch/roll?work_id="+workID, nil)
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()
 			app.ServeHTTP(rec, req)

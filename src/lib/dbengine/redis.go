@@ -6,9 +6,7 @@ import (
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
 
-	"engine/api"
 	"engine/rediscommand"
-	"engine/ruleset"
 )
 
 func init() { register(model.DBTypeRedis, redisEngine{}) }
@@ -35,23 +33,6 @@ func (redisEngine) ValidateConnection(src *model.CoreDataSource) error {
 		return errors.New("数据源为空")
 	}
 	return src.Connection.Validate("redis")
-}
-
-func (redisEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectRedis }
-
-// SupportsRuleDefinition Redis 的规则集没有 Definition 形态。
-func (redisEngine) SupportsRuleDefinition() bool { return false }
-
-func (redisEngine) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("该数据源类型不支持规则集定义")
-}
-
-func (redisEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
-}
-
-func (redisEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
 func (redisEngine) classifyChange(_ *model.CoreDataSource, text string) (Change, error) {

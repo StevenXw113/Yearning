@@ -24,7 +24,7 @@ func TestHTTPInternalErrorsAndPanicsDoNotExposeContent(t *testing.T) {
 				reply(w, nil, errors.New("password=SENTINEL SELECT private"))
 			})
 			w := httptest.NewRecorder()
-			h(w, httptest.NewRequest(http.MethodPost, "/v1/exec", nil))
+			h(w, httptest.NewRequest(http.MethodPost, "/exec", nil))
 			if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "SENTINEL") {
 				t.Fatalf("unsafe internal error response: %d %s", w.Code, w.Body.String())
 			}

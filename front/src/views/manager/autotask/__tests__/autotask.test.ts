@@ -7,7 +7,7 @@ import TaskList from '../autotaskTable.vue';
 import Editor from '../autotaskModal.vue';
 
 vi.mock('@/config/request', () => ({
-  COMMON_URI: '/api/v2',
+  COMMON_URI: '/api',
   request: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }));
 vi.mock('@/config/antdApp', () => ({

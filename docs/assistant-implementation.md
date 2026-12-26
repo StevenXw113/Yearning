@@ -39,11 +39,11 @@
 - 预算按配置时区每日核算，币种支持 CNY/USD，使用整数微货币单位和配置汇率。已发生用量后不能切换结算币种或预算时区以重置限额。
 - 调用前原子预留，按 Provider 用量结算；超时、停止或用量缺失时保留待核算预留，管理员可以经影响确认并填写原因后对账。
 - 默认预算 100 CNY/日，80% 告警，强制阻断默认关闭；开启需要确认影响范围。达到强制上限后新模型调用返回 `2010 AI_DAILY_BUDGET_EXHAUSTED`，已有工单继续正常审批。
-- 兼容边界：旧 `/api/v2/chat`、advisor、text2sql 入口不提供模型调用；旧配置不自动启用为 Provider，旧设置接口不接受新 API Key。
+- 安全边界：仅通过下述助手接口调用模型；旧配置不自动启用为 Provider，旧设置接口不接受新 API Key。
 
 ## 接口与部署
 
-统一前缀 `/api/v4/ai-assistant`，使用当前登录会话。
+统一前缀 `/api/ai-assistant`，使用当前登录会话。
 
 - `GET /sources`、`GET /metadata`
 - `GET/POST /sessions`、`GET/DELETE /sessions/{session_id}`

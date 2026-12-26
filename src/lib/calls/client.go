@@ -113,19 +113,19 @@ func rpcTLSConfig() (*tls.Config, error) {
 }
 
 func (c *EngineClient) Check(ctx context.Context, req *engineapi.CheckRequest) (*engineapi.CheckReply, error) {
-	return call[*engineapi.CheckReply](ctx, c, true, "Check", "/v1/check", req)
+	return call[*engineapi.CheckReply](ctx, c, true, "Check", "/check", req)
 }
 
 func (c *EngineClient) MergeAlterTables(ctx context.Context, req *engineapi.MergeAlterTablesRequest) (*engineapi.MergeAlterTablesReply, error) {
-	return call[*engineapi.MergeAlterTablesReply](ctx, c, true, "MergeAlterTables", "/v1/merge-alter-tables", req)
+	return call[*engineapi.MergeAlterTablesReply](ctx, c, true, "MergeAlterTables", "/merge-alter-tables", req)
 }
 
 func (c *EngineClient) Exec(ctx context.Context, req *engineapi.ExecRequest) (*engineapi.ExecReply, error) {
-	return call[*engineapi.ExecReply](ctx, c, false, "Exec", "/v1/exec", req)
+	return call[*engineapi.ExecReply](ctx, c, false, "Exec", "/exec", req)
 }
 
 func (c *EngineClient) Query(ctx context.Context, req *engineapi.QueryRequest) (*engineapi.QueryReply, error) {
-	return call[*engineapi.QueryReply](ctx, c, true, "Query", "/v1/query", req)
+	return call[*engineapi.QueryReply](ctx, c, true, "Query", "/query", req)
 }
 
 // call 统一计时/埋点/健康归因。业务错误(引擎返回 Ok=false / Error 非空)
@@ -251,15 +251,15 @@ func isRetryable(err error) bool {
 
 // Source performs one bounded datasource operation without replay after transport loss.
 func (c *EngineClient) Source(ctx context.Context, req *engineapi.SourceRequest) (*engineapi.SourceReply, error) {
-	return call[*engineapi.SourceReply](ctx, c, false, "Source", "/v1/source", req)
+	return call[*engineapi.SourceReply](ctx, c, false, "Source", "/source", req)
 }
 
 // Read performs actual retrieval; never replay it automatically after a lost response.
 func (c *EngineClient) Read(ctx context.Context, req *engineapi.ReadRequest) (*engineapi.ReadReply, error) {
-	return call[*engineapi.ReadReply](ctx, c, false, "Read", "/v1/read", req)
+	return call[*engineapi.ReadReply](ctx, c, false, "Read", "/read", req)
 }
 
 // OSC job creation is never retried. Status is safe to repeat; cancellation is explicit.
 func (c *EngineClient) OSC(ctx context.Context, req *engineapi.OSCRequest) (*engineapi.OSCReply, error) {
-	return call[*engineapi.OSCReply](ctx, c, false, "OSC", "/v1/osc", req)
+	return call[*engineapi.OSCReply](ctx, c, false, "OSC", "/osc", req)
 }

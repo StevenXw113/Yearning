@@ -128,7 +128,7 @@ func checkAlterRecords(records []*api.Record) (bool, string) {
 
 // RunOSC 异步执行明确选择的 gh-ost 工单。handled=true 表示后台负责收尾；
 // 启动前失败返回 false,error，由调用方收尾，禁止改用原生执行。
-func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, actor string, rule *engine.AuditRole) (handled bool, err error) {
+func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, actor string, rule *engine.AuditRole, binding *model.CoreRules) (handled bool, err error) {
 	_, _, reason, ok := oscPlan(order, source)
 	if !ok {
 		return false, fmt.Errorf("gh-ost 无法执行：%s", reason)
@@ -168,7 +168,7 @@ func RunOSC(order *model.CoreSqlOrder, source *model.CoreDataSource, actor strin
 			FinalizeExecution(o.WorkId, execErr)
 		}()
 		slog.Info("osc_execution_started", "order_id", o.WorkId, "source_id", src.SourceId)
-		execErr = runRemoteOSC(&o, actor, migration)
+		execErr = runRemoteOSC(&o, actor, migration, binding)
 	})
 	return true, nil
 }

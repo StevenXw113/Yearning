@@ -66,7 +66,7 @@ func TestEngineCatalogUsesExistingJWTFetchRoute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/api/v2/fetch/engines", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/fetch/engines", nil)
 			if tc.auth != "" {
 				req.Header.Set("Authorization", tc.auth)
 			}

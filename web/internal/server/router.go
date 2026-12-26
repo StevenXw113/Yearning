@@ -95,7 +95,7 @@ func proxy(cfg Config) echo.HandlerFunc {
 		// Do not opt change requests into transport-level replay on a stale connection.
 		r.Header.Del("Idempotency-Key")
 		r.Header.Del("X-Idempotency-Key")
-		if strings.HasPrefix(r.URL.Path, "/api/v4/ai-assistant/") || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		if strings.HasPrefix(r.URL.Path, "/api/ai-assistant/") || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			r.Header.Del("Accept-Encoding")
 		}
 		return forward(c)

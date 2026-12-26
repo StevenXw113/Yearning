@@ -117,10 +117,11 @@ type MongoRules struct {
 	MongoForbidBlockingSort     bool  `json:"mongo_forbid_blocking_sort"`
 	// ------- MongoDB 审核规则(internal/mongocheck,自研)-------
 	// 语义与 SQL 侧一致:开关可关,级别走 RuleLevels(key=字段名)。
-	MongoForbidEmptyFilter    bool `json:"mongo_forbid_empty_filter"`
-	MongoForbidDangerous      bool `json:"mongo_forbid_dangerous"`
-	MongoForbidWhere          bool `json:"mongo_forbid_where"`
-	MongoForbidDropCollection bool `json:"mongo_forbid_drop_collection"`
+	MongoForbidEmptyFilter      bool `json:"mongo_forbid_empty_filter"`
+	MongoForbidDangerous        bool `json:"mongo_forbid_dangerous"`
+	MongoForbidWhere            bool `json:"mongo_forbid_where"`
+	MongoForbidDropCollection   bool `json:"mongo_forbid_drop_collection"`
+	MongoForbidRenameCollection bool `json:"mongo_forbid_rename_collection"`
 	// MongoMaxAffectRows 单次 update/delete 允许命中的文档数上限,0 = 不限制。
 	// 注意:这是**执行期**限制(静态审核拿不到命中数),引擎侧只透传配置,
 	// 真正的判定在主程序抓取前镜像时进行。

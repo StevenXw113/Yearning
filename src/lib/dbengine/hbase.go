@@ -6,8 +6,6 @@ import (
 
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
-	"engine/api"
-	"engine/ruleset"
 )
 
 func init() { register(model.DBTypeHBase, hbaseEngine{}) }
@@ -18,17 +16,6 @@ func (hbaseEngine) Kind() string { return "hbase" }
 func (hbaseEngine) DBType() int  { return model.DBTypeHBase }
 func (hbaseEngine) Policy() Policy {
 	return Policy{Query: FlavorHBase, Retry: RetryByEvidence, ApprovalBinding: true, SupportsDDL: true}
-}
-func (hbaseEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectHBase }
-func (hbaseEngine) SupportsRuleDefinition() bool { return false }
-func (hbaseEngine) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("HBase 不支持 Definition 规则")
-}
-func (hbaseEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("HBase 不支持 Definition 规则")
-}
-func (hbaseEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("HBase 不支持 Definition 规则")
 }
 func (hbaseEngine) ValidateConnection(s *model.CoreDataSource) error {
 	return s.ValidateHBase()

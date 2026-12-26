@@ -43,7 +43,7 @@ func TestRemoteOSCCommitsEvidenceBeforeDispatchAndBlocksReplay(t *testing.T) {
 	store := executionHarness(t, 0, nil)
 	calls := 0
 	job := &remoteOSCJob{
-		request: &api.OSCRequest{Version: api.DataSourceContractVersion, JobID: store.order.WorkId},
+		request: &api.OSCRequest{Version: api.DataSourceContractVersion, JobID: store.order.WorkId, Execution: &api.ExecRequest{RuleSet: &api.AuditRole{}}},
 		client: oscRPC(func(ctx context.Context, req *api.OSCRequest) (*api.OSCReply, error) {
 			if req.Operation == "start" {
 				calls++
@@ -57,10 +57,10 @@ func TestRemoteOSCCommitsEvidenceBeforeDispatchAndBlocksReplay(t *testing.T) {
 			return nil, errors.New("transport lost after dispatch")
 		}),
 	}
-	if err := runRemoteOSC(&store.order, "tester", job); err == nil {
+	if err := runRemoteOSC(&store.order, "tester", job, &store.rule); err == nil {
 		t.Fatal("uncertain dispatch reported success")
 	}
-	if err := runRemoteOSC(&store.order, "tester", job); err == nil || calls != 1 {
+	if err := runRemoteOSC(&store.order, "tester", job, &store.rule); err == nil || calls != 1 {
 		t.Fatal("uncertain OSC was replayed")
 	}
 }
@@ -92,14 +92,14 @@ func TestRemoteOSCShutdownPreservesEvidenceWithoutRemoteCancel(t *testing.T) {
 	previous := orders
 	orders = newRuntime(ctx, governance.Defaults())
 	t.Cleanup(func() { orders = previous })
-	job := &remoteOSCJob{request: &api.OSCRequest{JobID: store.order.WorkId}, client: oscRPC(func(ctx context.Context, r *api.OSCRequest) (*api.OSCReply, error) {
+	job := &remoteOSCJob{request: &api.OSCRequest{JobID: store.order.WorkId, Execution: &api.ExecRequest{RuleSet: &api.AuditRole{}}}, client: oscRPC(func(ctx context.Context, r *api.OSCRequest) (*api.OSCReply, error) {
 		if r.Operation != "start" {
 			t.Fatalf("unexpected operation %s", r.Operation)
 		}
 		stop()
 		return &api.OSCReply{Ok: true, State: "running"}, nil
 	})}
-	err := runRemoteOSC(&store.order, "tester", job)
+	err := runRemoteOSC(&store.order, "tester", job, &store.rule)
 	if !errors.Is(err, context.Canceled) || len(store.records) != 1 || store.records[0].AttemptState != "unknown" {
 		t.Fatalf("lost evidence on shutdown: %v", err)
 	}

@@ -11,10 +11,9 @@ import (
 	"context"
 	"encoding/json"
 	"engine/api"
-	"engine/ruleset"
 	"errors"
-	"fmt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"strings"
 )
 
@@ -72,9 +71,6 @@ func ConnTest(u *model.CoreDataSource) error {
 func SuperEditSource(source *model.CoreDataSource, fields tlsFields, saved *model.CoreDataSource) common.Resp {
 	if err := validateConnection(source); err != nil {
 		return common.ERR_COMMON_TEXT_MESSAGE(err.Error())
-	}
-	if err := validateDataSourceRuleBinding(source); err != nil {
-		return common.ERR_COMMON_MESSAGE(err)
 	}
 	source.EnvironmentTag = strings.TrimSpace(source.EnvironmentTag)
 	if model.TestChangeExempt(source) || source.IsQuery == 1 {
@@ -135,7 +131,7 @@ func SuperEditSource(source *model.CoreDataSource, fields tlsFields, saved *mode
 		return common.ERR_COMMON_TEXT_MESSAGE("生产源不能原地降级，请使用独立的测试连接")
 	}
 	err := model.DB().Transaction(func(tx *gorm.DB) error {
-		if err := validateEnvironment(tx, source); err != nil {
+		if err := validateSourceBindings(tx, source); err != nil {
 			return err
 		}
 		result := tx.Model(&model.CoreDataSource{}).Where("id = ? AND source_id = ? AND db_type = ? AND is_production = ? AND COALESCE(environment_tag,'') = ?", saved.ID, source.SourceId, source.DBType, saved.IsProduction, saved.EnvironmentTag).Updates(updates)
@@ -158,9 +154,6 @@ func SuperCreateSource(source *model.CoreDataSource) common.Resp {
 	if err := validateConnection(source); err != nil {
 		return common.ERR_COMMON_TEXT_MESSAGE(err.Error())
 	}
-	if err := validateDataSourceRuleBinding(source); err != nil {
-		return common.ERR_COMMON_MESSAGE(err)
-	}
 	source.EnvironmentTag = strings.TrimSpace(source.EnvironmentTag)
 	if model.TestChangeExempt(source) || source.IsQuery == 1 {
 		source.FlowID = 0
@@ -179,7 +172,7 @@ func SuperCreateSource(source *model.CoreDataSource) common.Resp {
 	source.ID = 0
 	source.SourceId = factory.NextSourceId()
 	if err := model.DB().Transaction(func(tx *gorm.DB) error {
-		if err := validateEnvironment(tx, source); err != nil {
+		if err := validateSourceBindings(tx, source); err != nil {
 			return err
 		}
 		return tx.Create(source).Error
@@ -190,52 +183,11 @@ func SuperCreateSource(source *model.CoreDataSource) common.Resp {
 	return common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.DB_SAVE_SUCCESS))
 }
 
-// dataSourceDialect 返回数据源类型对应的规则集方言。
-func dataSourceDialect(dbType int) ruleset.Dialect {
-	return dbengine.For(dbType).RuleDialect()
-}
-
-// validateDataSourceRuleBinding 校验数据源只能绑定本方言规则集。
-// MongoDB 规则集必须声明 mongodb，并携带合法的 Definition。
-func validateDataSourceRuleBinding(source *model.CoreDataSource) error {
-	if source == nil || source.RuleId == 0 {
-		return nil
-	}
-	var rule model.CoreRules
-	err := model.DB().Model(model.CoreRules{}).Where("id = ?", source.RuleId).First(&rule).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return fmt.Errorf("规则集 #%d 不存在", source.RuleId)
-	}
-	if err != nil {
-		return fmt.Errorf("读取规则集 #%d 失败: %w", source.RuleId, err)
-	}
-	return validateRuleSetBinding(source, &rule)
-}
-
-func validateRuleSetBinding(source *model.CoreDataSource, rule *model.CoreRules) error {
-	if source == nil || rule == nil || source.RuleId == 0 {
-		return nil
-	}
-	if source.DBType == model.DBTypeHBase {
-		_, err := rule.HBaseRole()
+// Keep the selected rule row stable until the source binding has been saved.
+func validateSourceBindings(tx *gorm.DB, source *model.CoreDataSource) error {
+	if err := validateEnvironment(tx, source); err != nil {
 		return err
 	}
-	expected := dataSourceDialect(source.DBType)
-	if rule.Dialect != "" && rule.Dialect != string(expected) {
-		return fmt.Errorf("%s 数据源不能绑定 %s 规则集", expected, rule.Dialect)
-	}
-	if len(rule.Definition) > 0 {
-		adapter := dbengine.For(source.DBType)
-		if !adapter.SupportsRuleDefinition() {
-			return errors.New("仅 MongoDB 支持规则集定义")
-		}
-		def, err := ruleset.Decode(rule.Definition)
-		if err != nil {
-			return fmt.Errorf("MongoDB 规则集 Definition 非法: %w", err)
-		}
-		if err := adapter.ValidateRuleDefinition(def); err != nil {
-			return fmt.Errorf("MongoDB 规则集非法: %w", err)
-		}
-	}
-	return nil
+	_, _, err := factory.LoadDataSourceRuleSet(tx.Clauses(clause.Locking{Strength: "SHARE"}), source)
+	return err
 }

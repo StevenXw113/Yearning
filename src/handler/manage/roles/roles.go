@@ -1,64 +1,40 @@
 package roles
 
 import (
-	"Yearning-go/src/engine"
-	"Yearning-go/src/handler/common"
-	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/factory"
-	"Yearning-go/src/lib/permission"
-	"Yearning-go/src/model"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
 
+	"Yearning-go/src/handler/common"
+	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/model"
+	"engine/api"
+	"engine/ruleset"
 	"github.com/cookieY/yee"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
-
-func SuperSaveRoles(c yee.Context) (err error) {
-
-	u := new(engine.AuditRole)
-
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
-	}
-	before, _ := loadRuleSet(0)
-	if shouldRejectEmptyRuleSet(&before, u, c.QueryParam("confirm") == "true") {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_SET_EMPTY)))
-	}
-	audit, _ := json.Marshal(u)
-	applyRuleSet(0, audit)
-	writeRuleHistory(0, before, *u, operatorName(c), "更新全局规则")
-	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_DATA_IS_EDIT)))
-}
-
-func SuperFetchRoles(c yee.Context) (err error) {
-	var k model.CoreGlobalConfiguration
-	model.DB().Select("audit_role").First(&k)
-	return c.JSON(http.StatusOK, common.SuccessPayload(k.AuditRole))
-}
 
 func SuperRolesList(c yee.Context) (err error) {
 	var rules []model.CoreRules
-	if !permission.IsSuperUser(new(factory.Token).JwtParse(c).Username) {
-		if err := model.DB().Select("id,`desc`,dialect,scope").Find(&rules).Error; err != nil {
-			return c.JSON(200, common.ERR_COMMON_MESSAGE(err))
-		}
-		return c.JSON(200, common.SuccessPayload(rules))
+	if err := model.DB().Order("id").Find(&rules).Error; err != nil {
+		return ruleError(c, err)
 	}
-	model.DB().Model(model.CoreRules{}).Find(&rules)
 	var rows []ruleSetRefRow
-	model.DB().Model(model.CoreDataSource{}).Where("rule_id <> 0").Select("rule_id, source").Scan(&rows)
+	if err := model.DB().Model(model.CoreDataSource{}).Select("rule_id, source, db_type").Order("source").Scan(&rows).Error; err != nil {
+		return ruleError(c, err)
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(mergeRuleSetRefs(rules, rows)))
 }
 
 // ruleSetRefRow 是 core_data_sources 里一条「数据源 → 规则集」引用的扫描载体。
 type ruleSetRefRow struct {
+	DBType int
 	RuleID uint
 	Source string
 }
@@ -74,8 +50,24 @@ type ruleSetWithRefs struct {
 // 规则集)忽略,无引用的 RefSources 输出空数组而非 null(与前端契约一致)。
 func mergeRuleSetRefs(rules []model.CoreRules, rows []ruleSetRefRow) []ruleSetWithRefs {
 	refs := make(map[uint][]string, len(rules))
+	defaults := make(map[string]uint)
+	for _, r := range rules {
+		if r.DefaultKey != nil {
+			defaults[*r.DefaultKey] = r.ID
+		}
+	}
 	for _, r := range rows {
-		refs[r.RuleID] = append(refs[r.RuleID], r.Source)
+		id := r.RuleID
+		if id == 0 {
+			e, ok := api.EngineByDBType(r.DBType)
+			if !ok {
+				continue
+			}
+			id = defaults[e.Kind]
+		}
+		if id > 0 {
+			refs[id] = append(refs[id], r.Source)
+		}
 	}
 	out := make([]ruleSetWithRefs, 0, len(rules))
 	for _, r := range rules {
@@ -89,286 +81,278 @@ func mergeRuleSetRefs(rules []model.CoreRules, rows []ruleSetRefRow) []ruleSetWi
 	return out
 }
 
-func SuperRolesAdd(c yee.Context) (err error) {
-	u := new(model.CoreRules)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
-	}
-	var after engine.AuditRole
-	if err = u.AuditRole.UnmarshalToJSON(&after); err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
-	}
-	if err := normalizeDataSourceRuleSet(u); err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
-	if err := model.DB().Create(u).Error; err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
-	}
-	writeRuleSetHistory(u.ID, nil, u, operatorName(c), "新增规则集")
-	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_RULE_IS_ADD)))
+func ruleError(c yee.Context, err error) error {
+	return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(err.Error()))
 }
 
-func SuperRoleDelete(c yee.Context) (err error) {
-	u := new(model.CoreRules)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+func readStrict(c yee.Context, dst any) error {
+	raw, err := readRuleJSON(c)
+	if err != nil {
+		return err
 	}
-	// 被数据源引用的规则集不能删：删掉之后这些数据源检测时读不到规则集，会直接报错。
-	var used []string
-	model.DB().Model(model.CoreDataSource{}).Where("rule_id =?", u.ID).Pluck("source", &used)
-	if len(used) > 0 {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(
-			fmt.Sprintf(i18n.DefaultLang.Load(i18n.ERR_RULE_SET_IN_USE), strings.Join(used, "、"))))
+	return jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true))
+}
+
+// Decode the original document before trusting any client-supplied metadata.
+func readRuleSet(c yee.Context) (*model.CoreRules, error) {
+	// A write DTO intentionally omits the managed ownership key and references.
+	var input struct {
+		ID         uint       `json:"id"`
+		Version    uint       `json:"version"`
+		Desc       string     `json:"desc"`
+		Dialect    string     `json:"dialect"`
+		Scope      string     `json:"scope"`
+		Definition model.JSON `json:"definition"`
 	}
-	// 删除是破坏性操作：记一条历史（回滚可恢复），便于审计与反悔。
-	before, _ := loadRuleSetRecord(u.ID)
-	model.DB().Model(model.CoreRules{}).Where("id =?", u.ID).Delete(&model.CoreRules{})
-	writeRuleSetHistory(u.ID, before, nil, operatorName(c), "删除规则集")
+	if err := readStrict(c, &input); err != nil {
+		return nil, err
+	}
+	row := model.CoreRules{ID: input.ID, Version: input.Version, Desc: input.Desc, Dialect: input.Dialect, Scope: input.Scope, Definition: input.Definition}
+	if err := normalizeDataSourceRuleSet(&row); err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func createCustomPolicy(c yee.Context, row *model.CoreRules, note string) error {
+	row.Desc = strings.TrimSpace(row.Desc)
+	if row.ID != 0 || row.DefaultKey != nil || row.Version != 0 || row.Desc == "" {
+		return ruleError(c, errors.New("新建规则集需要名称，且不能指定 ID、版本或默认标识"))
+	}
+	row.Version = 1
+	err := model.DB().Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(row).Error; err != nil {
+			return err
+		}
+		return writeRuleSetHistory(tx, row.ID, nil, row, operatorName(c), note)
+	})
+	if err != nil {
+		return ruleError(c, err)
+	}
+	return c.JSON(http.StatusOK, common.SuccessPayload(row))
+}
+
+func SuperRolesAdd(c yee.Context) error {
+	row, err := readRuleSet(c)
+	if err != nil {
+		return ruleError(c, err)
+	}
+	return createCustomPolicy(c, row, "新增规则集")
+}
+
+var errVersion = errors.New("规则集已变更，请刷新后重试")
+
+func SuperRoleDelete(c yee.Context) error {
+	var input struct {
+		ID      uint `json:"id"`
+		Version uint `json:"version"`
+	}
+	if err := readStrict(c, &input); err != nil || input.ID == 0 || input.Version == 0 {
+		return ruleError(c, errors.New("缺少有效的规则集 ID 或版本"))
+	}
+	err := model.DB().Transaction(func(tx *gorm.DB) error {
+		var before model.CoreRules
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&before, input.ID).Error; err != nil {
+			return err
+		}
+		if before.DefaultKey != nil {
+			return errors.New("系统默认规则集不可删除")
+		}
+		if before.Version != input.Version {
+			return errVersion
+		}
+		var used []string
+		if err := tx.Model(model.CoreDataSource{}).Where("rule_id = ?", input.ID).Pluck("source", &used).Error; err != nil {
+			return err
+		}
+		if len(used) > 0 {
+			return fmt.Errorf(i18n.DefaultLang.Load(i18n.ERR_RULE_SET_IN_USE), strings.Join(used, "、"))
+		}
+		result := tx.Where("id = ? AND version = ? AND default_key IS NULL", before.ID, before.Version).Delete(&model.CoreRules{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errVersion
+		}
+		return writeRuleSetHistory(tx, input.ID, &before, nil, operatorName(c), "删除规则集")
+	})
+	if err != nil {
+		return ruleError(c, err)
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_RULE_SET_DELETE)))
 }
 
-func SuperRoleUpdate(c yee.Context) (err error) {
-	u := new(model.CoreRules)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+// Trust only the stored row for ownership. Version checks are repeated in SQL
+// to avoid losing an intervening update between this read and the write.
+func prepareRuleUpdate(before, next *model.CoreRules) error {
+	if before.ID != next.ID || before.Dialect != next.Dialect || before.Scope != next.Scope || next.DefaultKey != nil {
+		return errors.New("不能修改规则集所属类型或作用域")
 	}
-	var after engine.AuditRole
-	if err = u.AuditRole.UnmarshalToJSON(&after); err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+	if before.Version != next.Version || before.Version == 0 {
+		return errVersion
 	}
-	if err := normalizeDataSourceRuleSet(u); err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	next.Desc = strings.TrimSpace(next.Desc)
+	if next.Desc == "" || before.DefaultKey != nil && next.Desc != before.Desc {
+		return errors.New("规则集名称不能为空，系统默认规则集不可改名")
 	}
-	before, _ := loadRuleSetRecord(u.ID)
-	if before != nil && (before.Dialect == "hbase") != (u.Dialect == "hbase") {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("不能修改 HBase 规则集方言"))
+	next.DefaultKey = before.DefaultKey
+	next.Version++
+	return nil
+}
+
+func SuperRoleUpdate(c yee.Context) error {
+	next, err := readRuleSet(c)
+	if err != nil {
+		return ruleError(c, err)
 	}
-	beforeAudit, _ := loadRuleSet(u.ID)
-	if shouldRejectEmptyRuleSet(&beforeAudit, &after, c.QueryParam("confirm") == "true") {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_SET_EMPTY)))
+	before, err := loadRuleSetRecord(next.ID)
+	if err != nil {
+		return ruleError(c, err)
 	}
-	if err := model.DB().Model(model.CoreRules{}).Where("id =?", u.ID).Updates(&model.CoreRules{
-		AuditRole: u.AuditRole, Desc: u.Desc, Definition: u.Definition, Dialect: u.Dialect, Scope: u.Scope,
-	}).Error; err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
+	if err := prepareRuleUpdate(before, next); err != nil {
+		return ruleError(c, err)
 	}
-	writeRuleSetHistory(u.ID, before, u, operatorName(c), "更新规则集")
+	def, err := ruleSetExportFromRule(next)
+	if err != nil {
+		return ruleError(c, err)
+	}
+	// An empty editor state must not erase a populated policy. Explicitly
+	// disabled rules are valid, as is rolling back to an empty initial policy.
+	if len(def.Rules) == 0 {
+		old, err := ruleset.DecodeStrict(before.Definition)
+		if err != nil || len(old.Rules) > 0 {
+			return ruleError(c, errors.New("不能用空列表覆盖已有规则，请逐项停用"))
+		}
+	}
+	if err := replacePolicy(before, next, operatorName(c), "更新规则集"); err != nil {
+		return ruleError(c, err)
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_RULE_IS_UPDATED)))
 }
 
-func SuperRoleProfile(c yee.Context) (err error) {
-	u := new(model.CoreRules)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+func SuperRoleHistory(c yee.Context) error {
+	id, err := requestedRuleID(c)
+	if err != nil {
+		return ruleError(c, err)
 	}
-	var rule model.CoreRules
-	model.DB().Model(model.CoreRules{}).Where("id =?", u.ID).Find(&rule)
-	return c.JSON(http.StatusOK, common.SuccessPayload(rule))
-}
-
-// SuperRoleHistory 返回某个规则集的变更历史（rule_id=0 为全局规则），新的在前。
-func SuperRoleHistory(c yee.Context) (err error) {
-	u := new(model.CoreRuleSetHistory)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+	var list []struct {
+		ID          uint   `json:"id"`
+		RuleID      uint   `json:"rule_id"`
+		Operator    string `json:"operator"`
+		Note        string `json:"note"`
+		CreatedAt   string `json:"created_at"`
+		CanRollback bool   `json:"can_rollback"`
 	}
-	var list []model.CoreRuleSetHistory
-	model.DB().Model(model.CoreRuleSetHistory{}).Where("rule_id = ?", u.RuleId).Order("id desc").Limit(50).Find(&list)
+	if err := model.DB().Model(model.CoreRuleSetHistory{}).Select("id, rule_id, operator, note, created_at, COALESCE(JSON_TYPE(`before`) = 'OBJECT', FALSE) AS can_rollback").Where("rule_id = ?", id).Order("id desc").Limit(50).Find(&list).Error; err != nil {
+		return ruleError(c, err)
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayload(list))
 }
 
 // SuperRoleRollback 把规则集恢复到某条历史记录的变更前状态（回滚返回恢复后的规则集，
 // 便于前端直接刷新），并再记一条历史 —— 回滚本身同样可追溯、可再回滚。
-func SuperRoleRollback(c yee.Context) (err error) {
-	u := new(model.CoreRuleSetHistory)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
+func SuperRoleRollback(c yee.Context) error {
+	var input struct {
+		ID      uint `json:"id"`
+		Version uint `json:"version"`
+	}
+	if err := readStrict(c, &input); err != nil || input.ID == 0 || input.Version == 0 {
+		return ruleError(c, errors.New("缺少有效的历史记录 ID 或规则集版本"))
 	}
 	var h model.CoreRuleSetHistory
-	if errors.Is(model.DB().Model(model.CoreRuleSetHistory{}).Where("id =?", u.ID).First(&h).Error, gorm.ErrRecordNotFound) || len(h.Before) == 0 {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
+	if err := model.DB().First(&h, input.ID).Error; err != nil || h.RuleId == 0 {
+		return ruleError(c, errors.New(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
 	}
-	snapshot, err := decodeRuleSetHistorySnapshot(h.Before)
+	next, err := restoreRuleSetFromHistory(h.Before)
 	if err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
+		return ruleError(c, err)
 	}
-	restored, err := restoreRuleSetFromHistory(snapshot)
-	if err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
+	if next.ID != h.RuleId {
+		return ruleError(c, errors.New("历史快照与规则集不匹配"))
 	}
-	// 先按当前命名空间契约校验快照：非法载荷必须在任何规则集读取/写入之前拦下。
-	var target engine.AuditRole
-	if err := json.Unmarshal(restored.AuditRole, &target); err != nil {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
-	}
-	beforeAudit, exists := loadRuleSet(h.RuleId)
-	current, _ := loadRuleSetRecord(h.RuleId)
-	if h.RuleId == 0 {
-		if !exists {
-			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_RULE_HISTORY_NOT_FOUND)))
-		}
-		applyRuleSet(0, restored.AuditRole)
-		writeRuleHistory(0, beforeAudit, target, operatorName(c), fmt.Sprintf("回滚到历史 #%d", h.ID))
-		return c.JSON(http.StatusOK, common.SuccessPayload(restored))
-	}
-	if !exists {
-		// 规则集已被删除（删除同样记历史）：按快照重建，让删除也能反悔
-		model.DB().Create(&model.CoreRules{
-			ID:         h.RuleId,
-			Desc:       restored.Desc,
-			AuditRole:  restored.AuditRole,
-			Definition: restored.Definition,
-			Dialect:    restored.Dialect,
-			Scope:      restored.Scope,
+	before, err := loadRuleSetRecord(h.RuleId)
+	note := fmt.Sprintf("回滚到历史 #%d", h.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) && next.DefaultKey == nil && input.Version == next.Version && string(h.After) == "null" {
+		// Only a deletion snapshot may bring back a removed custom policy.
+		next.Version++
+		err = model.DB().Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(next).Error; err != nil {
+				return err
+			}
+			return writeRuleSetHistory(tx, next.ID, nil, next, operatorName(c), note)
 		})
-	} else {
-		applyRestoredRuleSet(h.RuleId, restored)
-	}
-	writeRuleSetHistory(h.RuleId, current, restored, operatorName(c), fmt.Sprintf("回滚到历史 #%d", h.ID))
-	return c.JSON(http.StatusOK, common.SuccessPayload(restored))
-}
-
-// shouldRejectEmptyRuleSet 判断本次写入是否属于「疑似空载荷」。
-//
-// c.Bind 解析成功但规则整体为零值时，绝大多数情况是前端漏传字段，而不是真要清空规则集：
-// 全零会把强制类规则全关、禁止类规则全开，等于静默改变审核口径，因此要求显式
-// confirm=true 才放行；before 本来就是零值（首次配置）不算异常。
-func shouldRejectEmptyRuleSet(before, after *engine.AuditRole, confirm bool) bool {
-	if confirm || after == nil || before == nil {
-		return false
-	}
-	return reflect.ValueOf(*after).IsZero() && !reflect.ValueOf(*before).IsZero()
-}
-
-// loadRuleSet 读取规则集当前值：ruleId=0 为全局规则（内存缓存），>0 为 core_rules.id。
-func loadRuleSet(ruleId uint) (engine.AuditRole, bool) {
-	var out engine.AuditRole
-	if ruleId == 0 {
-		if p := model.GloRole.Load(); p != nil {
-			return *p, true
+	} else if err == nil {
+		if (before.DefaultKey == nil) != (next.DefaultKey == nil) {
+			return ruleError(c, errors.New("不能改变默认策略归属"))
 		}
-		return out, false
+		next.DefaultKey = nil
+		next.Version = input.Version
+		if err := prepareRuleUpdate(before, next); err != nil {
+			return ruleError(c, err)
+		}
+		err = replacePolicy(before, next, operatorName(c), note)
 	}
-	var r model.CoreRules
-	if errors.Is(model.DB().Model(model.CoreRules{}).Where("id =?", ruleId).First(&r).Error, gorm.ErrRecordNotFound) {
-		return out, false
+	if err != nil {
+		return ruleError(c, err)
 	}
-	if err := json.Unmarshal(r.AuditRole, &out); err != nil {
-		return out, false
-	}
-	return out, true
+	return c.JSON(http.StatusOK, common.SuccessPayload(next))
 }
 
 // loadRuleSetRecord 读取规则集当前行，供回滚时记录变更前状态。
-func loadRuleSetRecord(ruleId uint) (*model.CoreRules, bool) {
+func loadRuleSetRecord(ruleId uint) (*model.CoreRules, error) {
 	if ruleId == 0 {
-		return nil, false
+		return nil, gorm.ErrRecordNotFound
 	}
 	var rule model.CoreRules
-	if errors.Is(model.DB().Model(model.CoreRules{}).Where("id =?", ruleId).First(&rule).Error, gorm.ErrRecordNotFound) {
-		return nil, false
+	if err := model.DB().Where("id = ?", ruleId).First(&rule).Error; err != nil {
+		return nil, err
 	}
-	return &rule, true
+	return &rule, nil
 }
 
-func emptyRuleSetHistoryField(raw json.RawMessage) bool {
-	value := strings.TrimSpace(string(raw))
-	return value == "" || value == "null"
+func restoreRuleSetFromHistory(raw model.JSON) (*model.CoreRules, error) {
+	var row model.CoreRules
+	if err := jsonv2.Unmarshal(raw, &row, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return nil, err
+	}
+	if row.ID == 0 || row.Version == 0 {
+		return nil, errors.New("没有可回滚的变更前快照")
+	}
+	if err := normalizeDataSourceRuleSet(&row); err != nil {
+		return nil, err
+	}
+	return &row, nil
 }
 
-// decodeRuleSetHistorySnapshot 校验 CoreRules JSON 快照，拒绝空载荷。
-func decodeRuleSetHistorySnapshot(data []byte) (model.JSON, error) {
-	var presence struct {
-		AuditRole  json.RawMessage `json:"audit_role"`
-		Definition json.RawMessage `json:"definition"`
-	}
-	if err := json.Unmarshal(data, &presence); err != nil {
-		return nil, fmt.Errorf("规则集历史快照非法: %w", err)
-	}
-	if emptyRuleSetHistoryField(presence.AuditRole) && emptyRuleSetHistoryField(presence.Definition) {
-		return nil, errors.New("规则集历史快照为空，无法回滚")
-	}
-	return model.JSON(data), nil
-}
-
-// restoreRuleSetFromHistory 直接把 CoreRules JSON 快照还原成规则集。
-func restoreRuleSetFromHistory(snapshot model.JSON) (*model.CoreRules, error) {
-	var out model.CoreRules
-	if err := json.Unmarshal(snapshot, &out); err != nil {
-		return nil, fmt.Errorf("规则集历史快照非法: %w", err)
-	}
-	if out.Dialect == "hbase" {
-		if emptyRuleSetHistoryField(json.RawMessage(out.Definition)) {
-			out.Definition = nil
+func replacePolicy(before, next *model.CoreRules, operator, note string) error {
+	return model.DB().Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(model.CoreRules{}).Where("id = ? AND version = ?", before.ID, before.Version).Updates(map[string]any{
+			"desc": next.Desc, "definition": next.Definition, "version": next.Version,
+		})
+		if result.Error != nil {
+			return result.Error
 		}
-		if _, err := out.HBaseRole(); err != nil {
-			return nil, err
+		if result.RowsAffected != 1 {
+			return errVersion
 		}
-	}
-	return &out, nil
-}
-
-// applyRestoredRuleSet 使用 map 更新，确保回滚能把 dialect/definition/scope 清空或覆盖。
-func applyRestoredRuleSet(ruleId uint, restored *model.CoreRules) {
-	model.DB().Model(model.CoreRules{}).Where("id =?", ruleId).Updates(map[string]interface{}{
-		"desc":       restored.Desc,
-		"audit_role": restored.AuditRole,
-		"definition": restored.Definition,
-		"dialect":    restored.Dialect,
-		"scope":      restored.Scope,
+		return writeRuleSetHistory(tx, next.ID, before, next, operator, note)
 	})
 }
 
-// applyRuleSet 写入规则集；全局规则同时刷新内存缓存（与原有的即时生效语义一致）。
-func applyRuleSet(ruleId uint, rules model.JSON) {
-	if ruleId == 0 {
-		model.DB().Model(model.CoreGlobalConfiguration{}).Where("1=1").Updates(&model.CoreGlobalConfiguration{AuditRole: rules})
-		var v engine.AuditRole
-		if err := rules.UnmarshalToJSON(&v); err == nil {
-			model.GloRole.Store(&v)
-		}
-		return
+func writeRuleSetHistory(tx *gorm.DB, ruleId uint, before, after *model.CoreRules, operator, note string) error {
+	b, err := json.Marshal(before)
+	if err != nil {
+		return err
 	}
-	model.DB().Model(model.CoreRules{}).Where("id =?", ruleId).Updates(&model.CoreRules{AuditRole: rules})
-}
-
-// ruleHistorySnapshot 把全局规则包装成与其他规则集一致的 CoreRules JSON 快照。
-func ruleHistorySnapshot(rules engine.AuditRole) model.JSON {
-	audit, _ := json.Marshal(rules)
-	snapshot, _ := json.Marshal(&model.CoreRules{AuditRole: model.JSON(audit)})
-	return snapshot
-}
-
-// writeRuleHistory 记录一次全局规则变更，供审计与一键回滚。
-func writeRuleHistory(ruleId uint, before, after engine.AuditRole, operator, note string) {
-	model.DB().Create(&model.CoreRuleSetHistory{
-		RuleId:    ruleId,
-		Before:    ruleHistorySnapshot(before),
-		After:     ruleHistorySnapshot(after),
-		Operator:  operator,
-		Note:      note,
+	a, err := json.Marshal(after)
+	if err != nil {
+		return err
+	}
+	return tx.Create(&model.CoreRuleSetHistory{
+		RuleId: ruleId, Before: b, After: a, Operator: operator, Note: note,
 		CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
-	})
-}
-
-// writeRuleSetHistory 直接保存完整的 CoreRules JSON 快照。
-func writeRuleSetHistory(ruleId uint, before, after *model.CoreRules, operator, note string) {
-	b, _ := json.Marshal(before)
-	a, _ := json.Marshal(after)
-	model.DB().Create(&model.CoreRuleSetHistory{
-		RuleId:    ruleId,
-		Before:    b,
-		After:     a,
-		Operator:  operator,
-		Note:      note,
-		CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
-	})
+	}).Error
 }
 
 // operatorName 取当前登录用户名；解析失败留痕为 unknown，不阻断变更本身。

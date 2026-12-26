@@ -1,8 +1,6 @@
 package archguard
 
 import (
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -43,35 +41,6 @@ func TestRedisRuleDefaultLevels(t *testing.T) {
 		}
 		if r.Category() == redischeck.CategorySecurity && lv != redischeck.LevelError {
 			t.Errorf("安全类规则 %q 的默认级别是 %q，必须是 error", r.Name(), lv)
-		}
-	}
-}
-
-// TestRedisFrontendRuleLevels 核对规则页里每条 Redis 规则都写了 level，且与引擎一致。
-//
-// 规则页的 level 决定级别下拉显示成「默认(拦截/提示/观察)」；漏写会退回 error，
-// 于是提示类规则在页面上看起来像拦截规则，用户不敢开。
-func TestRedisFrontendRuleLevels(t *testing.T) {
-	root := filepath.Join(moduleRoot(t), "..")
-	rulesTS := readFile(t, filepath.Join(root, "front/src/views/manager/rules/rules.ts"))
-	// redisRule('Name', 'category', tp, 'level')：tp 与 level 都可省略
-	re := regexp.MustCompile(`redisRule\('([A-Za-z]+)',\s*'[^']+'(?:,\s*\d+)?(?:,\s*'([a-z]+)')?\)`)
-	got := map[string]string{}
-	for _, m := range re.FindAllStringSubmatch(rulesTS, -1) {
-		got[m[1]] = m[2]
-	}
-	for _, r := range redischeck.All() {
-		lv, ok := got[r.Name()]
-		if !ok {
-			t.Errorf("规则 %q 不在 rules.ts 的 redisRule 调用里", r.Name())
-			continue
-		}
-		if lv == "" {
-			t.Errorf("规则 %q 没写 level：级别下拉会显示成「默认(拦截)」，与引擎的 %q 不一致", r.Name(), r.DefaultLevel())
-			continue
-		}
-		if lv != string(r.DefaultLevel()) {
-			t.Errorf("规则 %q 前端 level=%q，引擎 DefaultLevel=%q", r.Name(), lv, r.DefaultLevel())
 		}
 	}
 }

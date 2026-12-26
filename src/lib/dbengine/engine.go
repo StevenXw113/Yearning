@@ -1,9 +1,9 @@
 // Package dbengine 统一主程序侧的数据引擎适配层。
 //
-// 每个数据源类型（mysql / postgres / mongodb / redis / doris）注册一个 Engine，
+// 每个数据源类型（mysql / postgres / mongodb / redis / doris / hbase）注册一个 Engine，
 // 散落在各 handler 里的 `switch s.DBType` 分支收敛成接口调用：handler 只认
 // dbengine.For(dbType)，不认识具体引擎。引擎之间的差异（方言、连接方式、
-// 规则集形态、执行策略）全部由本包回答。
+// 规则方言、执行策略）全部由本包回答。
 //
 // 规则审核**不在这里**：它由引擎 HTTP 通道按 kind 统一分派；本包负责元数据、
 // 补全、提交硬保底、连接探活与执行策略。
@@ -18,7 +18,6 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
-	"engine/ruleset"
 )
 
 // FieldInfo 表字段详情（前端「表结构」契约）。
@@ -75,7 +74,6 @@ type Policy struct {
 type Engine interface {
 	Identity
 	ConnectionTester
-	RuleConverter
 	MetadataReader
 	ObjectReader
 	QueryTreeReader
@@ -96,19 +94,6 @@ type ConnectionTester interface {
 	ValidateConnection(src *model.CoreDataSource) error
 	// TestConnection 用明文口令探活该引擎的连接。
 	TestConnection(ctx context.Context, src *model.CoreDataSource, password string) error
-}
-
-type RuleConverter interface {
-	// RuleDialect 该引擎绑定的规则集方言。
-	RuleDialect() ruleset.Dialect
-	// SupportsRuleDefinition 该引擎的规则集是否支持 Definition 形态（MongoDB）。
-	SupportsRuleDefinition() bool
-	// ValidateRuleDefinition 校验该引擎的规则集 Definition。
-	ValidateRuleDefinition(def ruleset.Definition) error
-	// DefinitionToRole 把该引擎的规则集 Definition 转成引擎请求规则。
-	DefinitionToRole(def ruleset.Definition) (*api.AuditRole, error)
-	// RoleToDefinition 把引擎请求规则转回该引擎的规则集 Definition。
-	RoleToDefinition(role *api.AuditRole) (*ruleset.Definition, error)
 }
 
 type MetadataReader interface {

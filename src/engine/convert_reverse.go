@@ -87,6 +87,7 @@ func MongoRulesFromAPI(p api.MongoRules) MongoRules {
 		MongoForbidDangerous:        p.MongoForbidDangerous,
 		MongoForbidWhere:            p.MongoForbidWhere,
 		MongoForbidDropCollection:   p.MongoForbidDropCollection,
+		MongoForbidRenameCollection: p.MongoForbidRenameCollection,
 		MongoForbidSystemCollection: p.MongoForbidSystemCollection,
 		MongoForbidAdminCommand:     p.MongoForbidAdminCommand,
 		MongoForbidImmutableID:      p.MongoForbidImmutableId,

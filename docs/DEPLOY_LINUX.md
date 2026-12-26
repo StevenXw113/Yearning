@@ -230,6 +230,6 @@ curl -fsS https://192.168.10.20/sso/state
 | 检测/执行/查询报引擎连接错误 | engine 未起，或 `RpcAddr` 与 `engine -addr` 不一致 |
 | Echo 502 | 主程序没监听 8000；先 `curl -fsS http://127.0.0.1:8000/readyz` |
 | 上传 413 | `Security.MaxBodyMiB` 太小 |
-| AI 助手无回复 | 模型配置/出网问题，或未对 `/api/v4/ai-assistant/sessions/{session_id}/messages` 关缓冲 |
+| AI 助手无回复 | 模型配置/出网问题，或未对 `/api/ai-assistant/sessions/{session_id}/messages` 关缓冲 |
 | 定时执行时间不对 | 核对主程序、数据库时区与预期调度时间 |
-| 登录后 `/api/v2` 全 401 | `SecretKey` 被更换，旧 token 失效，重新登录 |
+| 登录后 `/api` 全 401 | `SecretKey` 被更换，旧 token 失效，重新登录 |

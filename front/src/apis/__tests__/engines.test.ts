@@ -10,7 +10,7 @@ import {
 import { request } from '@/config/request';
 
 vi.mock('@/config/request', () => ({
-  COMMON_URI: '/api/v2',
+  COMMON_URI: '/api',
   request: { get: vi.fn() },
 }));
 
@@ -22,16 +22,26 @@ describe('authenticated public engine catalog', () => {
       data: { code: 1200, payload: [] },
     });
     await getEngines();
-    expect(request.get).toHaveBeenCalledWith('/api/v2/fetch/engines');
+    expect(request.get).toHaveBeenCalledWith('/api/fetch/engines');
   });
 
-  it('uses server IDs and names for source types, keeping only port defaults locally', async () => {
+  it('uses server IDs, names and default ports for new source types', async () => {
     vi.mocked(request.get).mockResolvedValue({
       data: {
         code: 1200,
         payload: [
-          { db_type: 17, kind: 'mysql', name: 'Managed SQL' },
-          { db_type: 29, kind: 'redis', name: 'Managed Redis' },
+          {
+            db_type: 17,
+            kind: 'future',
+            name: 'Managed SQL',
+            default_port: 4581,
+          },
+          {
+            db_type: 29,
+            kind: 'redis',
+            name: 'Managed Redis',
+            default_port: 6379,
+          },
         ],
       },
     });
@@ -42,7 +52,7 @@ describe('authenticated public engine catalog', () => {
     ]);
     expect(dbTypeLabel(29)).toBe('Managed Redis');
     expect(dbTypeLabel(999)).toBe('999');
-    expect(dbTypePort(17, 1)).toBe(3306);
+    expect(dbTypePort(17, 1)).toBe(4581);
     expect(dbTypePort(29, 1)).toBe(6379);
     expect(dbTypePort(999, 1234)).toBe(1234);
   });

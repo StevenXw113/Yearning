@@ -98,7 +98,7 @@ func TestMongoRuntimeLive(t *testing.T) {
 		var rep *api.CheckReply
 		if os.Getenv("YEARNING_PV011_ENGINE_URL") != "" {
 			rep = &api.CheckReply{}
-			rpc(t, "/v1/check", req, rep)
+			rpc(t, "/check", req, rep)
 		} else {
 			var err error
 			rep, err = e.Check(ctx, req)
@@ -130,7 +130,7 @@ func TestMongoRuntimeLive(t *testing.T) {
 		req := &api.ExecRequest{Source: source, RuleSet: &api.AuditRole{MongoRules: rules}, Order: &api.Order{Sql: command, DataBase: database, WorkId: "pv011_" + bson.NewObjectID().Hex()}}
 		if os.Getenv("YEARNING_PV011_ENGINE_URL") != "" {
 			rep := &api.ExecReply{}
-			rpc(t, "/v1/exec", req, rep)
+			rpc(t, "/exec", req, rep)
 			return rep
 		}
 		rep, err := e.Exec(ctx, req)

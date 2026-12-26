@@ -6,7 +6,7 @@
 
 主程序管理身份、权限、审批、工单、规则加载、调度、执行证据、结果持久化和通知。主程序从元数据库重新加载数据源，解密口令，构造服务端请求；不能使用浏览器传来的连接参数替换持久化配置。
 
-引擎管理业务数据源连接、TLS、会话、元数据、补全、查询预检、实际取数、变更执行及恢复产物。SQL 连接池由引擎按[资源预算](../../../docs/engine-refactor/concurrency-design.md)缓存和复用；请求结束不代表物理连接已关闭。主程序的 `lib/dbengine` 是业务策略与远程访问门面；各适配器通过 `remoteSource` 共用元数据、连接探活、对象检查与补全转发。注册表保留组合接口 `Engine`，调用方按职责使用 `MetadataReader`、`RuleConverter`、`ChangeValidator` 等能力。对象页签、在线变更和执行计划展示字段以 `engine/api.EngineDescriptor` 为准，更新字段后执行 `go generate ./tools/contracts`。
+引擎管理业务数据源连接、TLS、会话、元数据、补全、查询预检、实际取数、变更执行及恢复产物。SQL 连接池由引擎按[资源预算](../../../docs/engine-refactor/concurrency-design.md)缓存和复用；请求结束不代表物理连接已关闭。主程序的 `lib/dbengine` 是业务策略与远程访问门面；各适配器通过 `remoteSource` 共用元数据、连接探活、对象检查与补全转发。注册表保留组合接口 `Engine`，调用方按职责使用 `MetadataReader`、`Identity`、`ChangeValidator` 等能力。对象页签、在线变更和执行计划展示字段以 `engine/api.EngineDescriptor` 为准，更新字段后执行 `go generate ./tools/contracts`。
 
 ## 调用路径
 
@@ -21,16 +21,16 @@ flowchart LR
 
 | 用途 | 契约 | 说明 |
 | --- | --- | --- |
-| 能力目录 | `GET /v1/engines` | 主程序的 `GET /api/v2/fetch/engines` 经 JWT 鉴权后返回同版 `api.Engines()`，不是对远端引擎的健康检查 |
-| 查询预检 | `POST /v1/query` | 检查与准备查询，不返回业务行 |
-| 合并 ALTER | `POST /v1/merge-alter-tables` | 合并语句，不执行变更 |
-| 探活、元数据、补全、对象信息 | `SourceRequest` / `SourceReply`，`/v1/source` | 各数据源按能力共用操作枚举与 DTO |
-| 实际只读查询 | `ReadRequest` / `ReadReply`，`/v1/read` | 引擎先审核，再执行受预算限制的读取 |
-| 提交及执行前审核 | `CheckRequest` / `CheckReply`，`/v1/check` | 沿用公共审核接口与规则结果 |
-| 原生变更 | `ExecRequest` / `ExecReply`，`/v1/exec` | 保留既有执行证据、事务与恢复语义 |
-| MySQL 在线 DDL | `OSCRequest` / `OSCReply`，`/v1/osc` | 主程序保存证据并轮询；引擎运行 gh-ost |
+| 能力目录 | `GET /engines` | 主程序的 `GET /api/fetch/engines` 经 JWT 鉴权后返回同版 `api.Engines()`，不是对远端引擎的健康检查 |
+| 查询预检 | `POST /query` | 检查与准备查询，不返回业务行 |
+| 合并 ALTER | `POST /merge-alter-tables` | 合并语句，不执行变更 |
+| 探活、元数据、补全、对象信息 | `SourceRequest` / `SourceReply`，`/source` | 各数据源按能力共用操作枚举与 DTO |
+| 实际只读查询 | `ReadRequest` / `ReadReply`，`/read` | 引擎先审核，再执行受预算限制的读取 |
+| 提交及执行前审核 | `CheckRequest` / `CheckReply`，`/check` | 沿用公共审核接口与规则结果 |
+| 原生变更 | `ExecRequest` / `ExecReply`，`/exec` | 保留既有执行证据、事务与恢复语义 |
+| MySQL 在线 DDL | `OSCRequest` / `OSCReply`，`/osc` | 主程序保存证据并轮询；引擎运行 gh-ost |
 
-除能力目录使用 GET 外，表中引擎操作均为 POST。Source、Read、OSC 请求必须携带 `version=1`（`DataSourceContractVersion`）。没有本地连接回退，传输失败不自动重放。
+主程序的 HTTP、WebSocket 业务接口统一使用 `/api` 前缀，引擎接口直接挂在根路径。两者均不提供版本路径别名。除能力目录使用 GET 外，表中引擎操作均为 POST。Source、Read、OSC 请求必须携带 `version=1`（`DataSourceContractVersion`）。没有本地连接回退，传输失败不自动重放。
 
 ## 查询与授权
 
@@ -40,7 +40,9 @@ WebSocket 每条查询重新检查 token、当前查询审批和数据源权限�
 
 引擎保留 SQL 只读事务、原生只读命令白名单、PostgreSQL 查询监控与预算、MongoDB 游标和响应预算、Redis 分页及部署预算。脱敏在引擎产生结果时完成。SQL 返回列无法证明来源时按整行脱敏，MongoDB 隐藏动态键和值，Redis 继续按既有命令结果形态处理。主程序负责审计与指标，不接触原生查询连接。
 
-[HBase](../../../docs/engine-refactor/hbase-datasource-design.md) 按源隔离查询、单元格 DML、增量 DDL 与管理操作，变更要求 审批绑定。不提供助手入口。各用途复用 `AuditRole.hbase`，不使用 MongoDB 的 `Definition`。主程序校验绑定并逐次加载规则，引擎在预检及实际读取时实施同一策略。
+六类数据源都只存 `data_source` 作用域的 `Definition`。保存绑定和运行时共用 `ResolveDefinition`：`rule_id=0` 按 `Kind()` 逐次读取 `default_key`，正整数只认同方言自定义规则。两者不合并；缺失、编译失败或默认规则启用清单中 `effect=permission` 的项均阻断。平台行数上限和连接用途限制独立生效。
+
+[HBase](../../../docs/engine-refactor/hbase-datasource-design.md) 按源隔离查询、单元格 DML、增量 DDL 与管理操作，变更要求显式绑定自定义规则和审批证据，只读源可用类型默认规则。不提供助手入口。
 
 Redis 对象预览由引擎生成受限命令，通过同一个 Read 审核取数流程执行；主程序保存返回的审计命令。AI MongoDB 目录读取 validator 与索引，不抽样业务文档；查询树的结构抽样能力仍由引擎执行。
 

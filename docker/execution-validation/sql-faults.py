@@ -164,7 +164,7 @@ token = require(api("/login", {"username": "admin", "password": "Yearning_admin"
 reviewer = "pv003_process_dba"
 require(
     api(
-        "/api/v2/manage/user?tp=add",
+        "/api/manage/user?tp=add",
         {
             "username": reviewer,
             "password": "pv003-reviewer-fixture",
@@ -217,7 +217,7 @@ try:
                     },
                 },
             )
-        require(api("/api/v2/manage/db", {"tp": "create", "db": source}, token))
+        require(api("/api/manage/db", {"tp": "create", "db": source}, token))
         sources[kind] = scalar(
             "SELECT source_id FROM " + META + ".core_data_sources WHERE source='pv003-process-" + kind + "'"
         )
@@ -232,7 +232,7 @@ try:
                 text = "UPDATE " + table + " SET v=v+1 WHERE id=1"
                 batch = require(
                     api(
-                        "/api/v2/common/batch",
+                        "/api/common/batch",
                         {
                             "type": 1,
                             "tx_mode": 1,
@@ -255,7 +255,7 @@ try:
                 work = scalar("SELECT work_id FROM " + META + ".core_sql_orders WHERE batch_id='" + batch + "'")
                 require(
                     api(
-                        "/api/v2/audit/order/state",
+                        "/api/audit/order/state",
                         {
                             "work_id": work,
                             "source_id": sources[kind],
@@ -335,7 +335,7 @@ try:
                 with concurrent.futures.ThreadPoolExecutor() as pool:
                     future = pool.submit(
                         api,
-                        "/api/v2/audit/order/state",
+                        "/api/audit/order/state",
                         {"work_id": work, "tp": "execute"},
                         token,
                     )
@@ -440,7 +440,7 @@ try:
                             raise RuntimeError("blocked transactional update survived killed engine")
                         for action in ["execute", "retry", "skip"]:
                             reply = api(
-                                "/api/v2/audit/order/state",
+                                "/api/audit/order/state",
                                 {"work_id": work, "tp": action},
                                 token,
                             )

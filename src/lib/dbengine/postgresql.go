@@ -4,9 +4,7 @@ import (
 	"Yearning-go/src/model"
 	"errors"
 
-	"engine/api"
 	"engine/dba"
-	"engine/ruleset"
 )
 
 func init() {
@@ -38,22 +36,6 @@ func (postgresqlEngine) ValidateConnection(src *model.CoreDataSource) error {
 		return errors.New("数据源为空")
 	}
 	return src.Connection.Validate("postgres")
-}
-
-func (postgresqlEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectPostgres }
-
-func (postgresqlEngine) SupportsRuleDefinition() bool { return false }
-
-func (postgresqlEngine) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("该数据源类型不支持规则集定义")
-}
-
-func (postgresqlEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
-}
-
-func (postgresqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
 func (e postgresqlEngine) classifyChange(_ *model.CoreDataSource, text string) (Change, error) {

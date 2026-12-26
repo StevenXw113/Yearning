@@ -228,10 +228,7 @@
             v-if="!optionalFlow && (!connection.isHBase || dbForm.hbaseAccess)"
             :label="$t('menu.manage.flow')"
           >
-            <a-select
-              v-model:value="dbForm.flow_id"
-              @change="mergeFlow"
-            >
+            <a-select v-model:value="dbForm.flow_id" @change="mergeFlow">
               <a-select-option v-for="i in flow" :key="i.id" :value="i.id">{{
                 i.source
               }}</a-select-option>
@@ -279,9 +276,18 @@
                 class="source-editor-wide"
               >
                 <a-select v-model:value="dbForm.rule_id">
-                  <a-select-option :key="-1" :value="0">{{
-                    $t('db.global')
-                  }}</a-select-option>
+                  <a-select-option
+                    :key="-1"
+                    :value="0"
+                    :disabled="requiresCustomPolicy(dbForm)"
+                    >{{
+                      $t(
+                        requiresCustomPolicy(dbForm)
+                          ? 'selectCustomPolicy'
+                          : 'ruleTypeDefault',
+                      )
+                    }}</a-select-option
+                  >
                   <a-select-option
                     v-for="i in compatibleRules"
                     :key="i.id"
@@ -419,6 +425,7 @@
     sourceForm,
     sourcePayload,
     connectionProblem,
+    requiresCustomPolicy,
     type SourceForm,
     useEngineCatalog,
   } from './connection';
@@ -432,11 +439,11 @@
     Source,
   } from '@/apis/db';
   import { querySchemaList } from '@/apis/source';
-  import { CustomRule, isRuleSetCompatibleWithDBType } from '@/apis/rules';
+  import { RuleSet, canBindRuleSet } from '@/apis/rules';
   import { getAccess } from '@/apis/access';
 
   const props = defineProps<{
-    rules: CustomRule[];
+    rules: RuleSet[];
   }>();
 
   // 编辑保存成功后通知父组件(刷新列表),替代原全局 EventBus('postOk')
@@ -490,7 +497,9 @@
       connection.value.isHBase && dbForm.value.hbaseSecurity === 'production',
     ),
   );
-  const flow = computed(() => availableFlows(commonStore.flow, productionSource.value));
+  const flow = computed(() =>
+    availableFlows(commonStore.flow, productionSource.value),
+  );
 
   const steps = ref([] as Steps[]);
 
@@ -504,7 +513,7 @@
 
   const compatibleRules = computed(() =>
     (props.rules || []).filter((item) =>
-      isRuleSetCompatibleWithDBType(item, dbForm.value.db_type),
+      canBindRuleSet(item, dbForm.value.db_type),
     ),
   );
 
@@ -572,7 +581,8 @@
         !isProductionFlow(
           dbForm.value,
           productionTags.value,
-          connection.value.isHBase && dbForm.value.hbaseSecurity === 'production',
+          connection.value.isHBase &&
+            dbForm.value.hbaseSecurity === 'production',
         )),
   );
   const mergeFlow = async (vl: number) => {
@@ -590,6 +600,7 @@
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
       locale.value,
+      compatibleRules.value,
     );
     if (connectionError.value) return;
     dbForm.value.exclude_db_list = excludeDB.value.join(',');
@@ -675,6 +686,7 @@
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
       locale.value,
+      compatibleRules.value,
     );
     if (connectionError.value) return;
     loading.value = true;

@@ -1,4 +1,4 @@
-import { request } from '@/config/request';
+import { COMMON_URI, request } from '@/config/request';
 
 export function getPublicBranding() {
   return request.get('/fetch');
@@ -34,7 +34,7 @@ export function changeLocalPassword(
   newPassword: string,
 ) {
   return request.post(
-    '/api/v2/local-admin/password',
+    `${COMMON_URI}/local-admin/password`,
     { currentPassword, newPassword },
     { feedback: 'local' },
   );

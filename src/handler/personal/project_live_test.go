@@ -51,7 +51,7 @@ func TestMultiEngineProjectLive(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
-	if err := db.AutoMigrate(&model.CoreSqlOrder{}, &model.CoreDataSource{}, &model.CoreWorkflowTpl{}, &model.CoreWorkflowDetail{}, &model.CoreOrderRelevant{}, &model.CoreMember{}, &model.CoreCustomRule{}); err != nil {
+	if err := db.AutoMigrate(&model.CoreRules{}, &model.CoreSqlOrder{}, &model.CoreDataSource{}, &model.CoreWorkflowTpl{}, &model.CoreWorkflowDetail{}, &model.CoreOrderRelevant{}, &model.CoreMember{}, &model.CoreCustomRule{}); err != nil {
 		t.Fatal(err)
 	}
 	old, general := model.DB(), model.C.General
@@ -90,6 +90,12 @@ func TestMultiEngineProjectLive(t *testing.T) {
 		{Type: &dml, SourceId: "redis", DataBase: "db0", SQL: "SET fixture value EX 60"},
 		{Type: &dml, SourceId: "postgres", DataBase: "app", SQL: "UPDATE a SET x=1 WHERE id=1"},
 		{Type: &ddl, SourceId: "doris", DataBase: "warehouse", SQL: "CREATE TABLE fixture (id INT) DISTRIBUTED BY HASH(id) BUCKETS 1"},
+	}
+	for _, dialect := range []string{"mysql", "mongodb", "redis", "postgres", "doris"} {
+		row := submissionPolicy(t, dialect, &api.AuditRole{})
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	for i, name := range []string{"mysql", "mongodb", "redis", "postgres", "doris", "test", "readonly"} {
 		tpl := model.CoreWorkflowTpl{Source: name, Steps: model.JSON(fmt.Sprintf(`[{"auditor":["admin"]},{"auditor":["review-%s"]}]`, name))}

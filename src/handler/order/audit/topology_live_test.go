@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/model"
 	"github.com/go-sql-driver/mysql"
 	driver "gorm.io/driver/mysql"
@@ -107,9 +108,14 @@ func TestExecutionTopologyLive(t *testing.T) {
 		}
 		return json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(reply)
 	}
-	rules := &api.AuditRole{}
+	template := &api.AuditRole{}
 	if target.Kind == "postgres" {
-		rules.PostgresRules = api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true}, RuleLevel: map[string]string{}}
+		template.PostgresRules = api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true}, RuleLevel: map[string]string{}}
+	}
+	policy := executionPolicy(t, target.Kind, template)
+	_, rules, err := dbengine.ResolveDefinition(kind, &policy)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var staleApproval *api.ExecutionAuthorization
 	request := func(t *testing.T, source *api.DataSource, command string, orderType int32, id string) *api.ExecRequest {
@@ -121,7 +127,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 				return req
 			}
 			var review api.CheckReply
-			if err := rpc(target.EngineURL, "/v1/check", &api.CheckRequest{Source: source, Schema: target.Database, Sql: command, Mode: "write", RuleSet: rules}, &review); err != nil || !review.Ok {
+			if err := rpc(target.EngineURL, "/check", &api.CheckRequest{Source: source, Schema: target.Database, Sql: command, Mode: "write", RuleSet: rules}, &review); err != nil || !review.Ok {
 				t.Fatalf("review failed: %v %s", err, review.Error)
 			}
 			now := time.Now().UTC()
@@ -131,7 +137,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 	}
 	executeFixture := func(t *testing.T, source *api.DataSource, command string) {
 		var outcome api.ExecReply
-		if err := rpc(target.EngineURL, "/v1/exec", request(t, source, command, 0, name), &outcome); err != nil || !outcome.Ok {
+		if err := rpc(target.EngineURL, "/exec", request(t, source, command, 0, name), &outcome); err != nil || !outcome.Ok {
 			t.Fatalf("engine failed: %v %s", err, outcome.Error)
 		}
 	}
@@ -183,7 +189,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 			query = fmt.Sprintf(`{"find":%q,"filter":{"_id":%d},"limit":2}`, name, id)
 		}
 		var reply api.ReadReply
-		if err := rpc(target.EngineURL, "/v1/read", &api.ReadRequest{Version: 1, Actor: "topology_verifier", Source: current, Schema: target.Database, SQL: query, RuleSet: rules, Limit: 2}, &reply); err != nil || !reply.Ok || len(reply.Results) != 1 {
+		if err := rpc(target.EngineURL, "/read", &api.ReadRequest{Version: 1, Actor: "topology_verifier", Source: current, Schema: target.Database, SQL: query, RuleSet: rules, Limit: 2}, &reply); err != nil || !reply.Ok || len(reply.Results) != 1 {
 			t.Fatalf("rpc failed: read evidence %v %s", err, reply.Error)
 		}
 		n := -1
@@ -205,7 +211,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 		if err := db.Create(&order).Error; err != nil {
 			t.Fatal("create isolated work order")
 		}
-		marker, err := prepareExecution(db, &order, kind, rules)
+		marker, err := prepareExecution(db, &order, kind, &policy, rules)
 		if err != nil {
 			t.Fatal("create durable execution guard")
 		}
@@ -213,7 +219,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 		req := request(t, source, order.SQL, 1, order.WorkId)
 		// A stopped old PostgreSQL endpoint cannot be re-reviewed. Reuse the content
 		// approval captured while it was alive; the engine still validates the digest.
-		rpcErr := rpc(base, "/v1/exec", req, &reply)
+		rpcErr := rpc(base, "/exec", req, &reply)
 		var outcome *api.ExecReply
 		if rpcErr == nil {
 			outcome = &reply
@@ -253,7 +259,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 			t.Fatalf("state mismatch record/attempt/audit: expected=%s records=%d audit=%d status=%d", wantState, len(records), audits, stored.Status)
 		}
 		if wantState != "not_started" {
-			if _, err := prepareExecution(db, &order, kind, rules); err == nil {
+			if _, err := prepareExecution(db, &order, kind, &policy, rules); err == nil {
 				t.Fatal("guard permitted replay after confirmed or unknown write")
 			}
 		}
@@ -316,7 +322,7 @@ func TestExecutionTopologyLive(t *testing.T) {
 		if db.First(&order, "work_id=?", id).Error != nil || db.First(&record, "work_id=?", id).Error != nil || record.ExecutionState != "unknown" || record.AttemptState != "unknown" || record.AffectedKnown {
 			t.Fatal("state mismatch unknown evidence changed during topology recovery")
 		}
-		if _, err := prepareExecution(db, &order, kind, rules); err == nil {
+		if _, err := prepareExecution(db, &order, kind, &policy, rules); err == nil {
 			t.Fatal("guard permitted replay after topology recovery")
 		}
 		verify(t, 2, 1)

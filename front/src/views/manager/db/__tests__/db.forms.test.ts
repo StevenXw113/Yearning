@@ -9,15 +9,17 @@ import { createPinia } from 'pinia';
 import Antd from 'ant-design-vue';
 import i18n from '@/lang';
 import { request } from '@/config/request';
+import { getRuleSets } from '@/apis/rules';
 import DBForm from '../dbForm.vue';
 import DBModal from '../dbModal.vue';
 
 vi.mock('@/config/request', () => ({
-  COMMON_URI: '/api/v2',
+  COMMON_URI: '/api',
   request: { get: vi.fn(), post: vi.fn() },
 }));
-vi.mock('@/apis/rules', () => ({
-  getCustomRulesList: vi.fn().mockResolvedValue({ data: { payload: [] } }),
+vi.mock('@/apis/rules', async original => ({
+  ...await original<typeof import('@/apis/rules')>(),
+  getRuleSets: vi.fn().mockResolvedValue({ data: { payload: [] } }),
 }));
 vi.mock('@/apis/flow', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/apis/flow')>()),
@@ -32,11 +34,11 @@ vi.mock('@/apis/source', () => ({
 const submitted: { url: unknown; body: unknown }[] = [];
 
 const catalog = [
-  { db_type: 0, kind: 'mysql', name: 'MySQL' },
-  { db_type: 1, kind: 'postgres', name: 'PostgreSQL' },
-  { db_type: 2, kind: 'mongodb', name: 'MongoDB' },
-  { db_type: 3, kind: 'redis', name: 'Redis' },
-  { db_type: 4, kind: 'doris', name: 'Doris' },
+  { db_type: 0, kind: 'mysql', default_port: 3306, name: 'MySQL' },
+  { db_type: 1, kind: 'postgres', default_port: 5432, name: 'PostgreSQL' },
+  { db_type: 2, kind: 'mongodb', default_port: 27017, name: 'MongoDB' },
+  { db_type: 3, kind: 'redis', default_port: 6379, name: 'Redis' },
+  { db_type: 4, kind: 'doris', default_port: 9030, name: 'Doris' },
 ].map((engine) => ({
   ...engine,
   language: 'sql',
@@ -89,6 +91,56 @@ beforeEach(() => {
 });
 
 describe('source engine forms', () => {
+  it('按注册目录选择新增类型、隔离同类型自定义集，切换类型回到 0', async () => {
+    catalogResponse = async () => ({
+      data: {
+        code: 1200,
+        payload: [
+          ...catalog,
+          { ...catalog[0], db_type: 87, kind: 'future', name: 'Future' },
+        ],
+      },
+    });
+    const item = {
+      id: 88,
+      version: 3,
+      desc: 'Future custom',
+      dialect: 'future',
+      scope: 'data_source',
+      definition: {
+        dialect: 'future',
+        scope: 'data_source',
+        settings: {},
+        rules: [],
+      },
+    };
+    vi.mocked(getRuleSets, { partial: true }).mockResolvedValueOnce({
+      data: {
+        code: 1200,
+        text: '',
+        payload: [
+          item,
+          { ...item, id: 90, default_key: 'future', desc: 'hidden default' },
+        ],
+      },
+    });
+    const w = await mountForm();
+    const ruleSelect = () =>
+      w
+        .findAllComponents({ name: 'AFormItem' })
+        .find((f) => f.props('label') === i18n.global.t('common.rules'))!
+        .getComponent({ name: 'ASelect' });
+    await selectType(w, 87);
+    expect(ruleSelect().props('value')).toBe(0);
+    await ruleSelect().vm.$emit('update:value', 88);
+    expect(ruleSelect().text()).toContain('Future custom');
+    await ruleSelect().vm.$emit('update:value', 90);
+    expect(ruleSelect().text()).not.toContain('hidden default');
+    await selectType(w, 0);
+    expect(ruleSelect().props('value')).toBe(0);
+    await ruleSelect().vm.$emit('update:value', 88);
+    expect(ruleSelect().text()).not.toContain('Future custom');
+  });
   it('creates and edits a read-only HBase source without credentials or a change workflow', async () => {
     catalogResponse = async () => ({
       data: {
@@ -99,6 +151,8 @@ describe('source engine forms', () => {
             ...catalog[0],
             db_type: 5,
             kind: 'hbase',
+            default_port: 9090,
+            custom_rules_for_changes: true,
             name: 'HBase',
             language: 'json',
             execute: false,
@@ -122,6 +176,7 @@ describe('source engine forms', () => {
       flow_id: 1,
     });
     await selectType(wrapper, 5);
+    expect(wrapper.text()).toContain('系统默认规则');
     for (const key of ['username', 'password', 'flow_id'])
       expect(field(wrapper, key)).toBeUndefined();
     expect(
@@ -150,6 +205,7 @@ describe('source engine forms', () => {
     const created = (submitted[0].body as { db: Record<string, unknown> }).db;
     expect(created).toMatchObject({
       db_type: 5,
+      rule_id: 0,
       is_query: 1,
       environment_tag: 'test',
       flow_id: 0,
@@ -164,15 +220,67 @@ describe('source engine forms', () => {
         },
       },
     });
+    const policy = {
+      id: 9,
+      version: 1,
+      desc: 'read rules',
+      dialect: 'hbase',
+      scope: 'data_source',
+      definition: {
+        dialect: 'hbase',
+        scope: 'data_source',
+        settings: {
+          production_audit_required: false,
+          audit_unavailable: '',
+          execution_timeout_ms: 0,
+          max_result_rows: 0,
+          max_result_bytes: 0,
+          max_affect_rows: 0,
+        },
+        rules: [
+          { id: 'HBaseForceMask', enabled: true, level: 'error' as const },
+        ],
+      },
+    };
     const modal = mount(DBModal, {
-      props: { rules: [] },
+      props: {
+        rules: [
+          policy,
+          { ...policy, id: 11, default_key: 'hbase', desc: 'system' },
+          {
+            id: 10,
+            version: 1,
+            desc: 'old',
+            dialect: 'hbase',
+            scope: 'data_source',
+            definition: { ...policy.definition, dialect: 'other' },
+          },
+        ],
+      },
       global: { plugins: [createPinia(), Antd, i18n] },
     });
     await (
       modal.vm as unknown as { fillInfo: (s: object) => Promise<void> }
-    ).fillInfo({ ...created, source_id: 'hb' });
+    ).fillInfo({ ...created, source_id: 'hb', rule_id: 10 });
     await flushPromises();
     expect(field(modal, 'username')).toBeUndefined();
+    await modal.findComponent({ name: 'AModal' }).vm.$emit('ok');
+    await flushPromises();
+    expect(submitted).toHaveLength(1);
+    await modal
+      .getComponent({ name: 'ACollapse' })
+      .vm.$emit('update:activeKey', ['advanced']);
+    await flushPromises();
+    const ruleSelect = modal
+      .findAllComponents({ name: 'AFormItem' })
+      .find((item) => item.props('label') === i18n.global.t('common.rules'))!
+      .getComponent({ name: 'ASelect' });
+    await ruleSelect.vm.$emit('update:value', 11);
+    await modal.findComponent({ name: 'AModal' }).vm.$emit('ok');
+    await flushPromises();
+    expect(submitted).toHaveLength(1);
+    await ruleSelect.vm.$emit('update:value', 9);
+    expect(ruleSelect.text()).toContain('read rules');
     await field(modal, 'hbaseProbeTable')
       .findComponent({ name: 'AInput' })
       .vm.$emit('update:value', 'other');
@@ -182,6 +290,7 @@ describe('source engine forms', () => {
       tp: 'edit',
       db: {
         source_id: 'hb',
+        rule_id: 9,
         connection: { hbase: { namespace: 'demo', probe_table: 'other' } },
       },
     });
@@ -304,7 +413,7 @@ describe('source engine forms', () => {
 
   it('loads the public catalog and offers explicit Redis modes with seeds help', async () => {
     const wrapper = await mountForm();
-    expect(request.get).toHaveBeenCalledWith('/api/v2/fetch/engines');
+    expect(request.get).toHaveBeenCalledWith('/api/fetch/engines');
     await selectType(wrapper, 4);
     expect(field(wrapper, 'db_type').text()).toContain('Doris');
     expect(field(wrapper, 'redisMode')).toBeUndefined();
@@ -367,7 +476,7 @@ describe('source engine forms', () => {
         .trigger('click');
       await vi.waitFor(() => expect(request.post).toHaveBeenCalled());
       expect(submitted).toContainEqual({
-        url: '/api/v2/manage/db',
+        url: '/api/manage/db',
         body: expect.objectContaining({
           tp: 'create',
           db: expect.objectContaining({
@@ -427,7 +536,7 @@ describe('source engine forms', () => {
       .trigger('click');
     await vi.waitFor(() => expect(request.post).toHaveBeenCalled());
     expect(submitted).toContainEqual({
-      url: '/api/v2/manage/db',
+      url: '/api/manage/db',
       body: expect.objectContaining({
         tp: 'create',
         db: expect.objectContaining({
@@ -558,7 +667,7 @@ describe('source engine forms', () => {
       await wrapper.findComponent({ name: 'AModal' }).vm.$emit('ok');
       await flushPromises();
       expect(submitted).toContainEqual({
-        url: '/api/v2/manage/db',
+        url: '/api/manage/db',
         body: expect.objectContaining({
           tp: 'edit',
           db: expect.objectContaining({
@@ -734,7 +843,7 @@ describe('source engine forms', () => {
     await wrapper.findComponent({ name: 'AModal' }).vm.$emit('ok');
     await flushPromises();
     expect(submitted).toContainEqual({
-      url: '/api/v2/manage/db',
+      url: '/api/manage/db',
       body: expect.objectContaining({
         db: expect.objectContaining({
           connection: {
@@ -787,7 +896,7 @@ describe('source engine forms', () => {
     await wrapper.findComponent({ name: 'AModal' }).vm.$emit('ok');
     await flushPromises();
     expect(submitted).toContainEqual({
-      url: '/api/v2/manage/db',
+      url: '/api/manage/db',
       body: expect.objectContaining({
         tp: 'edit',
         db: expect.objectContaining({
@@ -872,7 +981,7 @@ describe('source engine forms', () => {
       .trigger('click');
     await flushPromises();
     expect(submitted).toContainEqual({
-      url: '/api/v2/manage/db',
+      url: '/api/manage/db',
       body: expect.objectContaining({
         tp: 'test',
         db: expect.objectContaining({

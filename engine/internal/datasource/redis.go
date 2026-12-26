@@ -6,9 +6,7 @@ import (
 
 	model "engine/internal/sourceconn"
 
-	"engine/api"
 	"engine/rediscommand"
-	"engine/ruleset"
 )
 
 func init() { register(model.DBTypeRedis, redisEngine{}) }
@@ -47,23 +45,6 @@ func (redisEngine) TestConnection(ctx context.Context, src *model.CoreDataSource
 		return err
 	}
 	return client.Close()
-}
-
-func (redisEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectRedis }
-
-// SupportsRuleDefinition Redis 的规则集没有 Definition 形态。
-func (redisEngine) SupportsRuleDefinition() bool { return false }
-
-func (redisEngine) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("该数据源类型不支持规则集定义")
-}
-
-func (redisEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
-}
-
-func (redisEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
 // ListDatabases 列出逻辑库编号（db0..dbN）。

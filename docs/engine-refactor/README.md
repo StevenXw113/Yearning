@@ -28,9 +28,10 @@ flowchart LR
 | [DDL 与执行进度](engine-ownership-implementation.md#在线-ddl-的运行条件) | 原生变更、远程 gh-ost、进度及防重放 |
 | [历史示例工单修订](sql-example-revision.md) | DBA 修订及重新审批规则 |
 | [对象工作区](object-workspace.md) | 对象浏览与受限预览 |
+| [统一审核规则与新引擎接入](hbase-audit/design.md) | 类型目录、策略绑定、版本和接入检查 |
 | [规则和 PostgreSQL 参数](rule-completion-and-postgres-parameters.md) | 规则目录及资源预算参数 |
 
-[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)默认关闭，生产模式要求 mTLS、Kerberos 和分布式集群。Get 和有界 Scan 使用全局或数据源专用的 HBase 查询规则。单元格变更、增量 DDL 和管理工单要求独立网关、专用规则集和授权绑定。
+[并发治理](concurrency-design.md)说明持久队列、跨引擎共享预算、取消及未知占用对账。[HBase 接入](hbase-datasource-design.md)默认关闭，生产模式要求 mTLS、Kerberos 和分布式集群。Get 和有界 Scan 默认使用 HBase 类型策略，也可绑定自定义规则集。单元格变更、增量 DDL 和管理工单要求独立网关、专用规则集和授权绑定。
 
 ## 主程序职责与运行约束
 

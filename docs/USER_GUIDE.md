@@ -4,7 +4,7 @@
 
 - **连接与授权**：[MySQL / Doris](../engine/README.md)、[PostgreSQL](#postgresql-连接)、[MongoDB / Redis](#mongodb--redis-连接)、[HBase](#hbase)。
 - **工单操作**：[审核入口](#工单审核入口与按钮)、[历史示例工单修订](engine-refactor/sql-example-revision.md)、[在线 DDL 进度](engine-refactor/engine-ownership-implementation.md#在线-ddl-的运行条件)、[失败与重试](#执行失败与重试)。
-- **升级**：先备份平台配置和业务数据，在隔离环境复核连接和规则。PostgreSQL、MongoDB、Redis 的旧连接需重新配置；MongoDB / Redis 不读取旧扁平规则和旧执行结果。MySQL 沿用原规则字段。
+- **升级**：先备份平台配置和业务数据，在隔离环境复核连接和规则。PostgreSQL、MongoDB、Redis 的旧连接需重新配置；MongoDB / Redis 不读取旧扁平规则和旧执行结果。审核策略只接受按数据源类型导出的 Definition。
 
 ## 企业账号授权
 
@@ -70,7 +70,7 @@ SSO 只负责登录。平台使用五个固定角色，所有用户默认属于�
 
 - **接入**：管理员按用途启用[网关](engine-refactor/hbase-datasource-design.md)，填写主机、端口、命名空间、探测表和负责人，再按职责设置用户角色。明文网关仅限隔离测试，生产使用[安全网关](../engine/hbase-gateway/README.md)。
 - **查询**：在空编辑器选择 **Get JSON** 或 **Scan JSON**，填写表、行键和列。能读描述符时右键表名查看列族，否则向业务方确认列族和限定符。结果按单元格显示，二进制字段使用 Base64；脱敏会遮蔽行键、限定符和值。查询源禁止变更，HBase 不支持 AI 助手。
-- **Scan 被拒绝**：按错误编号核对表、列族、投影、前缀和 `limit`。默认用全局规则，绑定[专用规则集](engine-refactor/hbase-datasource-design.md#审核规则)后以专用设置为准。
+- **Scan 被拒绝**：按错误编号核对表、列族、投影、前缀、`limit` 和申请单元格数。只读源未指定规则集时使用 HBase 默认策略。管理员可在「审核规则 → HBase」复制默认策略，按用途调整后绑定[专用规则集](engine-refactor/hbase-datasource-design.md#审核规则)。平台硬限制与数据源脱敏仍生效。
 - **变更**：分别创建 DML、增量 DDL 或管理源，配置专用规则并检查用户角色，生产变更还需绑定审批流。[普通变更](engine-refactor/hbase-datasource-design.md#dml-与增量-ddl-工单)可操作指定版本的单元格、建表或新增列族。删表、截断、删除或修改列族、ACL、命名空间及集群开关走[管理工单](engine-refactor/hbase-datasource-design.md#管理工单)，须确认完整目标。生产环境需通过末级审批。
 
 ## 审批后为什么还在等待
@@ -200,31 +200,28 @@ MongoDB 和 Redis 的 CA、客户端证书、私钥字段填写 PEM 内容；客
 
 编辑已有数据源时，密码留空表示保留；连接测试会在服务端复用该数据源已保存的密码。数据源列表不返回密码或 TLS PEM。编辑和连接测试中，未提交的 `ca_file` / `cert` / `key_file` 保留原值，显式空字符串表示清除对应字段。更换客户端证书时应同时更新证书和私钥。
 
-## 规则命名空间与升级重配
+## 按数据源类型管理审核规则
 
-在规则管理页分别检查并保存 MongoDB 和 Redis 配置，包括规则开关、阈值与级别。MySQL 的规则字段和 `RuleLevel` 保持顶层结构；PostgreSQL 使用 `postgres.RuleEnabled` 和 `postgres.RuleLevel`，Doris 保持现有字段结构。
+1. 在「审核规则」打开目标类型，默认显示该类型的系统默认规则集。修改前先看引用的源名称和数量；默认策略不能改名或删除。
+2. 某些源需要例外时，先复制当前策略、填写名称，再独立调整开关、参数和级别。副本与原策略不叠加，也不会随默认策略更新。可按规则 ID、名称、分类、操作和启用状态筛选；筛选不会裁剪保存内容。
+3. 在数据源表单选择「类型默认」或本类型的自定义规则集。HBase 变更源必须选择自定义集并显式配置授权与依赖名单。类型不符、策略不存在或校验失败均阻止使用，不会自动放行。
+4. 保存冲突时刷新并重新核对。历史回滚恢复所选记录**变更前**的配置并生成新版本。仍被引用的自定义集需先解除或更换绑定才能删除。
+5. 导出的是独立 Definition；在同一类型页签导入时另取名称，只创建副本，不覆盖默认设置，不携带 ID、版本、权限主体或绑定。通用文本匹配是独立的补充检查。
 
 MongoDB 还可启用节点可写、目标集合存在、严格集合验证器、capped 集合限制、最终索引数量、真实全集合扫描及阻塞排序规则。审核与执行前复检均由引擎读取真实事实；审核页和执行结果页可展开查看当前元数据、预计最终状态、计划和规则证据。权限不足或无法探测时显示 UNKNOWN，按 error / warn / observe 处理。已有规则集的新开关默认关闭；预计最终状态与执行计划不提供事务隔离或实际影响数量保证。参数、预算及支持边界见 [MongoDB 规则模块](../engine/internal/mongocheck/README.md#运行时事实finalmetadata-与真实计划)。
 
-规则管理 API / 平台持久化 JSON 将 MongoDB 和 Redis 配置分别放在 `mongodb`、`redis` 下，每个引擎拥有自己的 `RuleLevel`。规则页保存 payload 直接使用这一命名空间结构，不写入版本字段。下面仅展示结构片段，请勿用它覆盖完整规则集：
+MongoDB 最小导入示例（仅启用空过滤条件检查，不是完整的生产建议）：
 
 ```json
 {
-  "RuleLevel": {},
-  "mongodb": {
-    "MongoForbidEmptyFilter": true,
-    "RuleLevel": { "MongoForbidEmptyFilter": "error" }
-  },
-  "redis": {
-    "RedisDeleteKey": true,
-    "RuleLevel": { "RedisDeleteKey": "warn" }
-  }
+  "dialect": "mongodb",
+  "scope": "data_source",
+  "settings": {"max_affect_rows": 1000},
+  "rules": [{"id": "mongo.empty_filter", "enabled": true, "level": "error"}]
 }
 ```
 
-主程序到引擎的规则 API 同样使用 `mongodb` / `redis` 命名空间，叶子字段转成 `mongo_forbid_empty_filter` 等 snake_case 名称，级别容器为 `rule_levels`。不要将内部引擎 API 的字段名直接粘贴到规则管理 JSON。
-
-规则只从 `mongodb` / `redis` 命名空间读取。请重新核对规则，避免误以为升级前的扁平设置仍然生效。
+可选项由[审核目录](engine-refactor/hbase-audit/design.md)决定。MongoDB 删除集合和重命名集合独立配置；SQL 删除表、删除库的检查若省略仍保持拦截，必须明确关闭才能解除相应检查。关掉普通审核检查不会授予数据库权限。
 
 ## 查询结果脱敏
 

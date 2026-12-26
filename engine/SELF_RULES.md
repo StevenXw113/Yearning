@@ -25,7 +25,7 @@ SQL 方言策略清单见 [RULES.md](RULES.md)。
 - `forbid-drop` — 开关：`DDLEnableDropDatabase`、`DDLEnableDropTable`；禁止 DROP DATABASE / DROP TABLE（受「允许删除数据库/表」两个开关控制）
 - `forbid-truncate` — 开关：`DDLForbidTruncate`；禁止 TRUNCATE（不可回滚，如需清空数据请改用 DELETE 并走审批）
 
-## MongoDB 侧 · internal/mongocheck（29 条）
+## MongoDB 侧 · internal/mongocheck（30 条）
 
 - `MongoCollectionPrefix` — 开关：`MongoCollectionPrefix`；集合名需以参数为前缀（空 = 不生效）
 - `MongoForbidAdminCommand` — 开关：`MongoForbidAdminCommand`；禁止 createUser / dropUser / grantRolesToUser / createRole 等账号与权限管理命令
@@ -35,10 +35,11 @@ SQL 方言策略清单见 [RULES.md](RULES.md)。
 - `MongoForbidCollMod` — 开关：`MongoForbidCollMod`；禁止 collMod（修改 validator / TTL / 索引可见性等集合元数据）
 - `MongoForbidCollectionScan` — 开关：`MongoForbidCollectionScan`；真实 queryPlanner 的获胜计划禁止 COLLSCAN
 - `MongoForbidDangerous` — 开关：`MongoForbidDangerous`；禁止 dropDatabase / eval / mapReduce 等危险命令
-- `MongoForbidDropCollection` — 开关：`MongoForbidDropCollection`；禁止 drop / renameCollection 集合
+- `MongoForbidDropCollection` — 开关：`MongoForbidDropCollection`；禁止集合操作 drop
 - `MongoForbidEmptyFilter` — 开关：`MongoForbidEmptyFilter`；禁止无 filter 的 update / delete / findAndModify（否则作用于整个集合）
 - `MongoForbidImmutableId` — 开关：`MongoForbidImmutableId`；禁止修改 _id（不可变字段：$set / $unset / $rename / 替换文档）
 - `MongoForbidMultiWrite` — 开关：`MongoForbidMultiWrite`；禁止单个子句更新或删除多条文档（update 的 multi: true / delete 的 limit: 0）
+- `MongoForbidRenameCollection` — 开关：`MongoForbidRenameCollection`；禁止集合操作 renamecollection
 - `MongoForbidSystemCollection` — 开关：`MongoForbidSystemCollection`；禁止对 system.* 集合（system.users / system.profile / system.js / system.views）做变更
 - `MongoForbidUpsert` — 开关：`MongoForbidUpsert`；禁止 update / findAndModify 的 upsert: true（未命中时会插入文档）
 - `MongoForbidWhere` — 开关：`MongoForbidWhere`；禁止 $where（把脚本推到服务端执行）

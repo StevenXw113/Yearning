@@ -36,7 +36,7 @@ go generate ./tools/contracts
 go test ./tools/contracts ./src/archguard
 ```
 
-页面从 `GET /api/v2/fetch/engines` 读取同版能力目录，按 `object_tabs`、`explain` 和 `online_schema_change` 等字段展示功能。该接口不是远端实例探活，也不替代服务端权限检查。类型变更后回到 `front/` 执行测试和构建。
+页面从 `GET /api/fetch/engines` 读取同版能力目录，按 `object_tabs`、`explain` 和 `online_schema_change` 等字段展示功能。该接口不是远端实例探活，也不替代服务端权限检查。类型变更后回到 `front/` 执行测试和构建。
 
 ## 主要代码入口
 

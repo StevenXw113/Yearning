@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"engine/api"
+	"engine/ruleset"
 	"errors"
 	"fmt"
 	"reflect"
@@ -34,6 +36,7 @@ func ExecuteWorkOrder(order *model.CoreSqlOrder, actor string) (bool, error) {
 // A GORM boundary double: no SQL driver, network or database writes are used.
 // Transactions snapshot the durable rows so a failed result write retains the guard.
 type executionStore struct {
+	rule                                                            model.CoreRules
 	mu                                                              sync.Mutex
 	source                                                          model.CoreDataSource
 	order                                                           model.CoreSqlOrder
@@ -83,13 +86,28 @@ func (s *executionTx) Rollback() error {
 	return nil
 }
 
+func executionPolicy(t *testing.T, dialect string, role *api.AuditRole) model.CoreRules {
+	t.Helper()
+	def, err := ruleset.FromRole(ruleset.Dialect(dialect), role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := jsonv2.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return model.CoreRules{Desc: "execution " + dialect, DefaultKey: &dialect, Version: 1, Scope: "data_source", Dialect: dialect, Definition: data}
+}
+
 func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionStore {
 	t.Helper()
 	i18n.MakeBuild(i18n.CN)
 	oldLogger := model.DefaultLogger
 	model.DefaultLogger = yeelogger.DefaultLogger
 	t.Cleanup(func() { model.DefaultLogger = oldLogger })
+	desc, _ := api.EngineByDBType(kind)
 	s := &executionStore{
+		rule:   executionPolicy(t, desc.Kind, &api.AuditRole{}),
 		source: model.CoreDataSource{SourceId: "source", DBType: kind},
 		order:  model.CoreSqlOrder{ID: 1, WorkId: "order", SourceId: "source", Status: model.OrderStatusWaiting, Type: 1, SQL: "command one; command two;"},
 	}
@@ -118,6 +136,8 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 			return
 		}
 		switch dest := tx.Statement.Dest.(type) {
+		case *model.CoreRules:
+			*dest = s.rule
 		case *model.CoreGlobalConfiguration:
 			dest.ID = 1
 		case *[]model.CoreSqlOrder:
@@ -243,7 +263,7 @@ func authorizeExecutionFixture(t *testing.T, s *executionStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, role, err := factory.CheckDataSourceRuleSet(&s.source)
+	_, role, err := factory.LoadDataSourceRuleSet(workOrderDB(), &s.source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -762,14 +782,8 @@ func TestExecuteWorkOrderForwardsSourceID(t *testing.T) {
 }
 
 func TestExecuteWorkOrderBindsRulesBeforeDispatch(t *testing.T) {
-	for _, kind := range []int{model.DBTypeMongoDB, model.DBTypeRedis} {
+	for _, kind := range []int{0, model.DBTypeDoris, model.DBTypePostgreSQL, model.DBTypeMongoDB, model.DBTypeRedis} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
-			originalRules := model.GloRole.Load()
-			t.Cleanup(func() { model.GloRole.Store(originalRules) })
-			model.GloRole.Store(&engine.AuditRole{
-				MongoRules: engine.MongoRules{MongoMaxAffectRows: 37, RuleLevel: map[string]string{"MongoMaxAffectRows": "warn"}},
-				RedisRules: engine.RedisRules{RedisKeyPrefix: "orders:", RedisMaxWriteKeys: 23, RuleLevel: map[string]string{"RedisMaxWriteKeys": "observe"}},
-			})
 			var expected string
 			checkSnapshot := func(record model.CoreSqlRecord) {
 				t.Helper()
@@ -784,17 +798,23 @@ func TestExecuteWorkOrderBindsRulesBeforeDispatch(t *testing.T) {
 				if err := json.Unmarshal(payload, &saved); err != nil {
 					t.Fatal(err)
 				}
-				if saved.RuleVersion != 1 || string(saved.RulesSnapshot) != expected {
+				if saved.RuleVersion != 7 || string(saved.RulesSnapshot) != expected {
 					t.Fatalf("rule binding missing or changed: version=%d snapshot=%s want=%s", saved.RuleVersion, saved.RulesSnapshot, expected)
 				}
 			}
 			var store *executionStore
 			store = executionHarness(t, kind, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-				var namespace any = req.RuleSet.MongoRules
-				if kind == model.DBTypeRedis {
-					namespace = req.RuleSet.RedisRules
+				if kind == model.DBTypeMongoDB && req.RuleSet.MongoMaxAffectRows != 37 || kind == model.DBTypeRedis && (req.RuleSet.RedisMaxWriteKeys != 23 || req.RuleSet.RedisKeyPrefix != "orders:") {
+					t.Fatal("compiled binding not dispatched")
 				}
-				encoded, err := json.Marshal(namespace)
+				def, err := ruleset.FromRole(ruleset.Dialect(store.rule.Dialect), req.RuleSet)
+				if err != nil {
+					t.Fatal(err)
+				}
+				encoded, err := json.Marshal(struct {
+					ID         uint               `json:"rule_id"`
+					Definition ruleset.Definition `json:"definition"`
+				}{42, def})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -804,13 +824,19 @@ func TestExecuteWorkOrderBindsRulesBeforeDispatch(t *testing.T) {
 				}
 				checkSnapshot(store.records[0])
 				// A later rule edit must not change the committed attempt's evidence.
-				model.GloRole.Load().MongoRules.RuleLevel["MongoMaxAffectRows"] = "error"
-				model.GloRole.Load().RedisRules.RuleLevel["RedisMaxWriteKeys"] = "error"
+				store.rule = executionPolicy(t, store.rule.Dialect, &api.AuditRole{})
 				return &api.ExecReply{Ok: true, ExecutionState: "succeeded", Records: []*api.Record{
 					{Sql: "command one", ExecutionState: "succeeded"},
 					{Sql: "command two", ExecutionState: "succeeded"},
 				}}, nil
 			}))
+			role := &api.AuditRole{MongoRules: api.MongoRules{MongoMaxAffectRows: 37}}
+			if kind == model.DBTypeRedis {
+				role = &api.AuditRole{RedisRules: api.RedisRules{RedisKeyPrefix: "orders:", RedisMaxWriteKeys: 23, RuleLevels: map[string]string{"RedisMaxWriteKeys": "observe"}}}
+			}
+			store.rule = executionPolicy(t, store.rule.Dialect, role)
+			store.rule.ID, store.rule.Version = 42, 7
+			authorizeExecutionFixture(t, store)
 			if _, err := ExecuteWorkOrder(&store.order, "tester"); err != nil {
 				t.Fatal(err)
 			}
@@ -837,12 +863,6 @@ func TestExecuteWorkOrderRetainsRuleBindingOnUncertainResult(t *testing.T) {
 	for _, kind := range []int{model.DBTypeMongoDB, model.DBTypeRedis} {
 		for _, failPersistence := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%d/persistence%t", kind, failPersistence), func(t *testing.T) {
-				originalRules := model.GloRole.Load()
-				t.Cleanup(func() { model.GloRole.Store(originalRules) })
-				model.GloRole.Store(&engine.AuditRole{
-					MongoRules: engine.MongoRules{MongoMaxAffectRows: 37},
-					RedisRules: engine.RedisRules{RedisMaxWriteKeys: 23},
-				})
 				var before model.CoreSqlRecord
 				var store *executionStore
 				store = executionHarness(t, kind, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
@@ -868,5 +888,49 @@ func TestExecuteWorkOrderRetainsRuleBindingOnUncertainResult(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestExecutionKeepsSQLPolicyAndStricterPlatformLimit(t *testing.T) {
+	for _, tc := range []struct{ configured, platform, want uint32 }{{50, 7, 7}, {3, 7, 3}, {0, 7, 7}, {50, 0, 50}} {
+		t.Run(fmt.Sprintf("%d/%d", tc.configured, tc.platform), func(t *testing.T) {
+			dispatched := false
+			store := executionHarness(t, 0, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
+				dispatched = true
+				if req.RuleSet == nil || req.RuleSet.MaxAffectRows != tc.want || req.MaxAffectRows != tc.platform || !req.RuleSet.DmlWhere || !req.RuleSet.DmlTransaction {
+					t.Fatal("submitted rule or hard cap lost")
+				}
+				return &api.ExecReply{Ok: true, ExecutionState: "succeeded", AffectedKnown: true}, nil
+			}))
+			store.order.TxMode = 1
+			store.source.RuleId = 8
+			store.rule = executionPolicy(t, "mysql", &api.AuditRole{DmlWhere: true, MaxAffectRows: tc.configured})
+			store.rule.ID, store.rule.DefaultKey = 8, nil
+			if _, err := executeWorkOrderContext(t.Context(), &store.order, "tester", tc.platform); err != nil || !dispatched {
+				t.Fatalf("dispatch failed: %v", err)
+			}
+			var evidence struct {
+				ID         uint               `json:"rule_id"`
+				Definition ruleset.Definition `json:"definition"`
+			}
+			if err := json.Unmarshal(store.records[0].RulesSnapshot, &evidence); err != nil {
+				t.Fatal(err)
+			}
+			actual, err := ruleset.Compile(evidence.Definition)
+			if err != nil || evidence.ID != 8 || !actual.DmlTransaction || !actual.DmlWhere || actual.MaxAffectRows != tc.want {
+				t.Fatalf("snapshot differs from dispatch: %v", err)
+			}
+		})
+	}
+}
+
+func TestExecutionRejectsInvalidRuleBeforeDispatch(t *testing.T) {
+	store := executionHarness(t, model.DBTypeRedis, executionRPC(func(context.Context, *api.ExecRequest) (*api.ExecReply, error) {
+		t.Fatal("dispatched invalid policy")
+		return nil, nil
+	}))
+	store.rule.Definition = model.JSON(`null`)
+	if _, err := ExecuteWorkOrder(&store.order, "tester"); err == nil || len(store.records) != 0 {
+		t.Fatal("execution started without compiled policy")
 	}
 }

@@ -140,11 +140,11 @@ func TestChangeSubmissionLive(t *testing.T) {
 			default:
 				t.Fatal("this suite covers postgres, doris, mongodb and redis; MySQL has its TIMESTAMP matrix")
 			}
-			rule := model.CoreRules{Desc: nonce + "_" + kind, Dialect: kind, Scope: "data_source", AuditRole: factory.JsonStringify(role)}
-			if kind == "mongodb" {
-				def := ruleset.MongoDefinitionFromAPI(engine.AuditRoleToAPI(&role))
-				rule.Definition, rule.AuditRole = factory.JsonStringify(def), nil
+			def, err := ruleset.FromRole(ruleset.Dialect(kind), engine.AuditRoleToAPI(&role))
+			if err != nil {
+				t.Fatal(err)
 			}
+			rule := model.CoreRules{Desc: nonce + "_" + kind, Dialect: kind, Scope: "data_source", Definition: factory.JsonStringify(def)}
 			if err := meta.Create(&rule).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -184,11 +184,11 @@ func TestChangeSubmissionLive(t *testing.T) {
 						if tc.wrongType {
 							tp = 1 - tp
 						}
-						path := "/api/v2/common/post"
+						path := "/api/common/post"
 						body := map[string]any{"source_id": source.SourceId, "data_base": target.Database, "sql": tc.command, "type": tp, "delay": "manual", "text": label}
 						wantOrders := 1
 						if batch {
-							path, wantOrders = "/api/v2/common/batch", 2
+							path, wantOrders = "/api/common/batch", 2
 							body = map[string]any{"type": tp, "delay": "manual", "text": label, "items": []map[string]any{
 								{"source_id": source.SourceId, "data_base": target.Database, "sql": valid},
 								{"source_id": source.SourceId, "data_base": target.Database, "sql": tc.command},
@@ -201,7 +201,7 @@ func TestChangeSubmissionLive(t *testing.T) {
 						}
 						t.Cleanup(func() {
 							for _, order := range orders {
-								if code, text := call("/api/v2/audit/order/state", map[string]any{"work_id": order.WorkId, "tp": "undo"}); code != 1200 {
+								if code, text := call("/api/audit/order/state", map[string]any{"work_id": order.WorkId, "tp": "undo"}); code != 1200 {
 									t.Error("withdraw test order:", text)
 								}
 							}

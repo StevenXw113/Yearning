@@ -9,7 +9,6 @@ import (
 	"engine/internal/mongocheck"
 	"engine/mongodb"
 	"engine/mongoguard"
-	"engine/ruleset"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	driver "go.mongodb.org/mongo-driver/v2/mongo"
@@ -67,35 +66,9 @@ func New(client *driver.Client) *Engine {
 	return &Engine{client: client}
 }
 
-// Audit audits with the AuditRole rule contract.
-func (e *Engine) Audit(ctx context.Context, input Input, rules *api.AuditRole) (Decision, error) {
-	return e.auditAPI(ctx, input, rules)
-}
-
-// AuditDefinition audits a MongoDB data-source rule set. Invalid definitions
-// fail closed before command execution.
-func (e *Engine) AuditDefinition(ctx context.Context, input Input, def ruleset.Definition) (Decision, error) {
-	if err := ruleset.ValidateMongoDefinition(def); err != nil {
-		return Decision{Allowed: false, Error: err}, err
-	}
-	return e.auditAPI(ctx, input, ruleset.MongoDefinitionToAPI(def))
-}
-
+// Execute rechecks the compiled policy immediately before the write.
 func (e *Engine) Execute(ctx context.Context, order Order, rules *api.AuditRole) (Result, error) {
-	def := ruleset.MongoDefinitionFromAPI(rules)
-	return e.ExecuteDefinition(ctx, order, def)
-}
-
-// ExecuteDefinition validates the rule set, re-audits the command, and then executes.
-func (e *Engine) ExecuteDefinition(ctx context.Context, order Order, def ruleset.Definition) (Result, error) {
-	if err := ruleset.ValidateMongoDefinition(def); err != nil {
-		return Result{Status: "blocked", Error: err}, nil
-	}
-	decision, err := e.AuditDefinition(ctx, Input{
-		Command:  order.Command,
-		Database: order.Database,
-		Mode:     ModeWrite,
-	}, def)
+	decision, err := e.Audit(ctx, Input{Command: order.Command, Database: order.Database, Mode: ModeWrite}, rules)
 	if err != nil {
 		return Result{Status: "failed", Error: err}, nil
 	}
@@ -117,7 +90,7 @@ func (e *Engine) ExecuteDefinition(ctx context.Context, order Order, def ruleset
 	if _, err := mongodb.Validate(cmd); err != nil {
 		return Result{Status: "failed", Error: err}, nil
 	}
-	out, err := mongodb.Execute(ctx, e.client, order.Database, cmd, def.Settings.MaxAffectRows)
+	out, err := mongodb.Execute(ctx, e.client, order.Database, cmd, int(rules.MongoMaxAffectRows))
 	if err != nil {
 		return Result{Status: "failed", Error: err}, nil
 	}
@@ -139,7 +112,10 @@ func (e *Engine) Query(ctx context.Context, input Input) (bson.M, error) {
 	return raw, nil
 }
 
-func (e *Engine) auditAPI(ctx context.Context, input Input, rules *api.AuditRole) (Decision, error) {
+func (e *Engine) Audit(ctx context.Context, input Input, rules *api.AuditRole) (Decision, error) {
+	if err := api.ValidateRules("mongodb", rules); err != nil {
+		return Decision{Error: err}, err
+	}
 	mode := ModeWrite
 	if strings.EqualFold(strings.TrimSpace(string(input.Mode)), string(ModeQuery)) {
 		mode = ModeQuery

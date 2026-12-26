@@ -1,6 +1,9 @@
 package ruleset
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"math"
+)
 
 // ParamType describes how a rule parameter is represented in Definition.Rule.Params.
 // Parameters are always encoded as a JSON object; scalar params are rejected by validators.
@@ -14,8 +17,18 @@ const (
 
 // ManifestRule is the externally exportable metadata for one stable rule ID.
 type ManifestRule struct {
+	// DefaultEnabled describes the initial template, not an implicit override
+	// of a stored Definition. Inverted checks require an explicit false to grant.
+	DefaultEnabled        bool            `json:"default_enabled,omitempty"`
+	Inverted              bool            `json:"inverted,omitempty"`
+	Effect                string          `json:"effect,omitempty"`
+	AllowedLevels         []string        `json:"allowed_levels,omitempty"`
+	Requires              []string        `json:"requires,omitempty"`
+	Min                   int             `json:"min,omitempty"`
+	Max                   int             `json:"max,omitempty"`
+	Unit                  string          `json:"unit,omitempty"`
 	ID                    string          `json:"id"`
-	AuditRoleField        string          `json:"audit_role_field"`
+	AuditRoleField        string          `json:"-"`
 	Name                  string          `json:"name"`
 	Desc                  string          `json:"desc"`
 	Category              string          `json:"category"`
@@ -28,25 +41,41 @@ type ManifestRule struct {
 	ProductionRecommended bool            `json:"production_recommended"`
 }
 
-// Manifest is the rule catalog used by rule-set import, export and UI rendering.
-type Manifest struct {
-	Dialect Dialect        `json:"dialect"`
-	Scope   Scope          `json:"scope"`
-	Rules   []ManifestRule `json:"rules"`
+// SettingSpec describes an execution limit outside the finding/level model.
+type SettingSpec struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	I18n string `json:"i18n"`
+	Min  int    `json:"min"`
+	Max  int    `json:"max"`
 }
 
-// MongoManifest returns the complete MongoDB data-source rule catalog.
+// Manifest is the rule catalog used by rule-set import, export and UI rendering.
+type Manifest struct {
+	Settings       []SettingSpec  `json:"settings,omitempty"`
+	RequireEnabled bool           `json:"require_enabled"`
+	Dialect        Dialect        `json:"dialect"`
+	Scope          Scope          `json:"scope"`
+	Rules          []ManifestRule `json:"rules"`
+}
+
+var mongoMaxAffectRows = SettingSpec{
+	Key: "max_affect_rows", Name: "最大影响文档数", I18n: "MongoMaxAffectRows.name", Max: math.MaxInt32,
+}
+
+// mongoManifest returns the complete MongoDB data-source rule catalog.
 // IDs are stable public identifiers (`mongo.*`); AuditRoleField names the matching AuditRole switch.
-func MongoManifest() Manifest {
+func mongoManifest() Manifest {
 	return Manifest{
-		Dialect: DialectMongoDB,
-		Scope:   ScopeDataSource,
+		Dialect:  DialectMongoDB,
+		Settings: []SettingSpec{mongoMaxAffectRows},
+		Scope:    ScopeDataSource,
 		Rules: []ManifestRule{
 			{ID: "mongo.runtime.writable", AuditRoleField: "MongoRequireWritable", Name: "节点可写检查", Desc: "运行时 hello 确认可写；探测失败保留 UNKNOWN。", Category: "security", Modes: []string{"write"}, ParamType: ParamTypeNone, DefaultLevel: LevelError},
 			{ID: "mongo.collection.exists", AuditRoleField: "MongoRequireCollection", Name: "目标集合存在", Desc: "读取真实集合元数据；权限不足不能视为集合不存在。", Category: "structure", Modes: []string{"write", "query"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
 			{ID: "mongo.collection.validator", AuditRoleField: "MongoRequireValidator", Name: "集合验证器", Desc: "预计最终集合必须配置 strict/error 验证器；无法推导时保留 UNKNOWN。", Category: "structure", Modes: []string{"write"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
 			{ID: "mongo.collection.capped", AuditRoleField: "MongoForbidCappedCollection", Name: "固定大小集合限制", Desc: "当前及预计最终状态不得为 capped 集合。", Category: "structure", Modes: []string{"write"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
-			{ID: "mongo.index_count_limit", AuditRoleField: "MongoIndexCountLimit", Name: "最终索引数量", Desc: "真实索引与本次变更合并后的数量上限，0 不限制；无法推导时保留 UNKNOWN。", Category: "structure", Modes: []string{"write"}, ParamType: ParamTypeInt, ParamKey: "max_indexes", DefaultLevel: LevelWarn},
+			{ID: "mongo.index_count_limit", AuditRoleField: "MongoIndexCountLimit", Name: "最终索引数量", Desc: "真实索引与本次变更合并后的数量上限，停用时不限制；无法推导时保留 UNKNOWN。", Category: "structure", Modes: []string{"write"}, ParamType: ParamTypeInt, ParamKey: "max_indexes", DefaultLevel: LevelWarn},
 			{ID: "mongo.plan.collection_scan", AuditRoleField: "MongoForbidCollectionScan", Name: "全集合扫描", Desc: "仅根据真实 queryPlanner 的获胜计划识别 COLLSCAN；未知计划按配置级别处理。", Category: "performance", Modes: []string{"write", "query"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
 			{ID: "mongo.plan.blocking_sort", AuditRoleField: "MongoForbidBlockingSort", Name: "阻塞排序", Desc: "仅根据真实获胜计划识别阻塞 SORT，排除被拒绝的候选计划。", Category: "performance", Modes: []string{"write", "query"}, ParamType: ParamTypeNone, DefaultLevel: LevelWarn},
 			{
@@ -66,12 +95,12 @@ func MongoManifest() Manifest {
 			},
 			{
 				ID: "mongo.collection.drop", AuditRoleField: "MongoForbidDropCollection", Name: "集合删除",
-				Desc: "检查删除或重命名集合的操作。", Category: "security", Modes: []string{"write"},
+				Desc: "检查删除集合的操作。", Category: "security", Modes: []string{"write"},
 				ParamType: ParamTypeNone, DefaultLevel: LevelError, SafetyBaseline: true, ProductionRecommended: true,
 			},
 			{
-				ID: "mongo.collection.rename", AuditRoleField: "MongoForbidDropCollection", Name: "集合重命名",
-				Desc: "检查删除或重命名集合的操作。", Category: "security", Modes: []string{"write"},
+				ID: "mongo.collection.rename", AuditRoleField: "MongoForbidRenameCollection", Name: "集合重命名",
+				Desc: "检查重命名集合的操作。", Category: "security", Modes: []string{"write"},
 				ParamType: ParamTypeNone, DefaultLevel: LevelError, SafetyBaseline: true, ProductionRecommended: true,
 			},
 			{
@@ -111,23 +140,23 @@ func MongoManifest() Manifest {
 			},
 			{
 				ID: "mongo.index_key_limit", AuditRoleField: "MongoIndexKeyLimit", Name: "索引键数上限",
-				Desc: "单个索引的键数上限；0 表示不检查。", Category: "structure", Modes: []string{"write"},
-				ParamType: ParamTypeInt, ParamKey: "max_keys", DefaultParams: json.RawMessage(`{"max_keys":0}`), DefaultLevel: LevelWarn,
+				Desc: "单个索引的键数上限；停用时不检查。", Category: "structure", Modes: []string{"write"},
+				ParamType: ParamTypeInt, ParamKey: "max_keys", DefaultLevel: LevelWarn,
 			},
 			{
 				ID: "mongo.index_name_spec", AuditRoleField: "MongoIndexNameSpec", Name: "索引命名正则",
-				Desc: "索引名称必须匹配此正则表达式，例如 ^idx_；留空不检查。", Category: "structure", Modes: []string{"write"},
-				ParamType: ParamTypeString, ParamKey: "pattern", DefaultParams: json.RawMessage(`{"pattern":""}`), DefaultLevel: LevelWarn,
+				Desc: "索引名称必须匹配此正则表达式，例如 ^idx_；停用时不检查。", Category: "structure", Modes: []string{"write"},
+				ParamType: ParamTypeString, ParamKey: "pattern", DefaultLevel: LevelWarn,
 			},
 			{
 				ID: "mongo.collection_prefix", AuditRoleField: "MongoCollectionPrefix", Name: "集合名前缀",
-				Desc: "集合名必须使用指定前缀；留空不检查。", Category: "structure", Modes: []string{"write"},
-				ParamType: ParamTypeString, ParamKey: "prefix", DefaultParams: json.RawMessage(`{"prefix":""}`), DefaultLevel: LevelWarn,
+				Desc: "集合名必须使用指定前缀；停用时不检查。", Category: "structure", Modes: []string{"write"},
+				ParamType: ParamTypeString, ParamKey: "prefix", DefaultLevel: LevelWarn,
 			},
 			{
 				ID: "mongo.max_collection_name_len", AuditRoleField: "MongoMaxCollectionNameLen", Name: "集合名长度上限",
-				Desc: "集合名长度上限；0 表示不检查。", Category: "structure", Modes: []string{"write"},
-				ParamType: ParamTypeInt, ParamKey: "max_length", DefaultParams: json.RawMessage(`{"max_length":0}`), DefaultLevel: LevelWarn,
+				Desc: "集合名长度上限；停用时不检查。", Category: "structure", Modes: []string{"write"},
+				ParamType: ParamTypeInt, ParamKey: "max_length", DefaultLevel: LevelWarn,
 			},
 			{
 				ID: "mongo.regex_unanchored", AuditRoleField: "MongoRegexUnanchored", Name: "正则前缀锚定检查",
@@ -146,8 +175,8 @@ func MongoManifest() Manifest {
 			},
 			{
 				ID: "mongo.large_in_list", AuditRoleField: "MongoLargeInList", Name: "IN 列表长度上限",
-				Desc: "$in 列表元素个数上限；0 表示不检查。", Category: "performance", Modes: []string{"write", "query"},
-				ParamType: ParamTypeInt, ParamKey: "max_items", DefaultParams: json.RawMessage(`{"max_items":0}`), DefaultLevel: LevelWarn,
+				Desc: "$in 列表元素个数上限；停用时不检查。", Category: "performance", Modes: []string{"write", "query"},
+				ParamType: ParamTypeInt, ParamKey: "max_items", DefaultLevel: LevelWarn,
 			},
 			{
 				ID: "mongo.query.no_filter", AuditRoleField: "MongoQueryForbidNoFilter", Name: "查询过滤条件检查",
@@ -166,14 +195,4 @@ func MongoManifest() Manifest {
 			},
 		},
 	}
-}
-
-// MongoKnownRules returns the set of stable MongoDB rule IDs accepted by import and validation.
-func MongoKnownRules() map[string]struct{} {
-	manifest := MongoManifest()
-	out := make(map[string]struct{}, len(manifest.Rules))
-	for _, rule := range manifest.Rules {
-		out[rule.ID] = struct{}{}
-	}
-	return out
 }

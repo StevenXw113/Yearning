@@ -176,14 +176,14 @@ func (r *liveRun) call(token, path string, body any) {
 func (r *liveRun) order(target liveTarget, sql string, kind int, method string) model.CoreSqlOrder {
 	r.t.Helper()
 	label := "engine-ownership-" + r.nonce + "-" + fmt.Sprint(len(r.evidence.Orders))
-	r.call(r.token, "/api/v2/common/post", map[string]any{"source_id": target.SourceID, "data_base": target.Database, "sql": sql, "type": kind, "delay": "manual", "text": label, "ddl_method": method})
+	r.call(r.token, "/api/common/post", map[string]any{"source_id": target.SourceID, "data_base": target.Database, "sql": sql, "type": kind, "delay": "manual", "text": label, "ddl_method": method})
 	var order model.CoreSqlOrder
 	if err := model.DB().Where("text = ? AND username = ?", label, r.actor).First(&order).Error; err != nil {
 		r.t.Fatal(err)
 	}
 	r.evidence.Orders = append(r.evidence.Orders, order.WorkId)
 	for n := 0; n < 8 && order.Status == model.OrderStatusAuditing; n++ {
-		r.call(r.admin, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": order.WorkId, "flag": order.CurrentStep})
+		r.call(r.admin, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": order.WorkId, "flag": order.CurrentStep})
 		if err := model.DB().Where("work_id = ?", order.WorkId).First(&order).Error; err != nil {
 			r.t.Fatal(err)
 		}
@@ -191,7 +191,7 @@ func (r *liveRun) order(target liveTarget, sql string, kind int, method string) 
 	if order.Status != model.OrderStatusWaiting {
 		r.t.Fatalf("approval did not reach waiting: %s %d", order.WorkId, order.Status)
 	}
-	r.call(r.admin, "/api/v2/audit/order/state", map[string]any{"tp": "execute", "work_id": order.WorkId})
+	r.call(r.admin, "/api/audit/order/state", map[string]any{"tp": "execute", "work_id": order.WorkId})
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		if err := model.DB().Where("work_id = ?", order.WorkId).First(&order).Error; err != nil {
@@ -227,15 +227,15 @@ func (r *liveRun) order(target liveTarget, sql string, kind int, method string) 
 
 func (r *liveRun) connect(target liveTarget) *websocket.Conn {
 	r.t.Helper()
-	r.call(r.token, "/api/v2/query/post", map[string]any{"source_id": target.QueryID, "text": "engine-ownership-" + r.nonce})
+	r.call(r.token, "/api/query/post", map[string]any{"source_id": target.QueryID, "text": "engine-ownership-" + r.nonce})
 	var approval model.CoreQueryOrder
 	if err := model.DB().Where("username = ?", r.actor).Last(&approval).Error; err != nil {
 		r.t.Fatal(err)
 	}
 	if approval.Status == 1 {
-		r.call(r.admin, "/api/v2/audit/query/agreed", map[string]any{"work_id": approval.WorkId})
+		r.call(r.admin, "/api/audit/query/agreed", map[string]any{"work_id": approval.WorkId})
 	}
-	url := "ws" + strings.TrimPrefix(r.url, "http") + "/api/v2/query/results?source_id=" + target.QueryID
+	url := "ws" + strings.TrimPrefix(r.url, "http") + "/api/query/results?source_id=" + target.QueryID
 	cfg, err := websocket.NewConfig(url, r.url)
 	if err != nil {
 		r.t.Fatal(err)

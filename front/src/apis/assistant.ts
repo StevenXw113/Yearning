@@ -1,8 +1,8 @@
 import { ref } from 'vue';
-import { request, Res } from '@/config/request';
+import { COMMON_URI, request, Res } from '@/config/request';
 import { pinia, useUserStore } from '@/store';
 
-const base = '/api/v4/ai-assistant';
+const base = `${COMMON_URI}/ai-assistant`;
 export type AssistantTask = 'platform_help' | 'sql_generate' | 'sql_optimize';
 export type Operation = 'select' | 'insert' | 'update' | 'delete' | 'ddl';
 export interface AssistantSource {

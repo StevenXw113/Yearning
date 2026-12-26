@@ -61,7 +61,10 @@ func TestMongoRuntimeDeployedLive(t *testing.T) {
 		t.Fatal("MongoDB source is not an explicit acceptance target")
 	}
 	role := &api.AuditRole{MongoRules: api.MongoRules{MongoRequireWritable: true, MongoRequireCollection: true, MongoRequireValidator: true, MongoForbidCappedCollection: true, MongoIndexCountLimit: 4, MongoForbidCollectionScan: true, MongoForbidBlockingSort: true, RuleLevels: map[string]string{"MongoForbidCollectionScan": "error", "MongoRequireCollection": "error", "MongoRequireValidator": "error"}}}
-	def := ruleset.MongoDefinitionFromAPI(role)
+	def, err := ruleset.FromRole(ruleset.DialectMongoDB, role)
+	if err != nil {
+		t.Fatal(err)
+	}
 	encoded, _ := json.Marshal(def)
 	rule := model.CoreRules{Desc: actor, Dialect: "mongodb", Scope: string(ruleset.ScopeDataSource), Definition: encoded}
 	if err := model.DB().Create(&rule).Error; err != nil {
@@ -141,7 +144,7 @@ func TestMongoRuntimeDeployedLive(t *testing.T) {
 	// A full scan must fail at submission without creating an order or changing data.
 	label := actor + "_blocked"
 	body, _ := json.Marshal(map[string]any{"source_id": actor, "data_base": database, "sql": fmt.Sprintf(`{"update":%q,"updates":[{"q":{"value":1},"u":{"$inc":{"value":1}}}]}`, name), "type": 1, "delay": "manual", "text": label, "ddl_method": "native"})
-	req, _ := http.NewRequest(http.MethodPost, base+"/api/v2/common/post", bytes.NewReader(body))
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/common/post", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := r.http.Do(req)

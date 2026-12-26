@@ -60,7 +60,7 @@ func TestCheckBlockedWhenRulesOn(t *testing.T) {
 		`{"dropDatabase":1}`:       "dropDatabase",
 		`{"eval":"while(true){}"}`: "eval",
 		`{"delete":"users","deletes":[{"q":{"$where":"1"},"limit":0}]}`: "$where",
-		`{"drop":"users"}`: "renameCollection",
+		`{"drop":"users"}`: "drop",
 	}
 	for q, want := range block {
 		_, findings, err := Check(q, allOn())

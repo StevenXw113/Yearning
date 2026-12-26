@@ -23,13 +23,13 @@ func TestHTTPLogOmitsUntrustedRequestFields(t *testing.T) {
 	var output bytes.Buffer
 	e := yee.New()
 	install(e, slog.New(slog.NewJSONHandler(&output, nil)))
-	e.GET("/api/v2/source/:id", func(c yee.Context) error {
+	e.GET("/api/fetch/:tp", func(c yee.Context) error {
 		return c.ServerError(http.StatusForbidden, "permission denied")
 	})
-	before := metrics.HTTPRequestsTotal.With("/api/v2/source/:id", "GET", "error").Value()
+	before := metrics.HTTPRequestsTotal.With("/api/fetch/:tp", "GET", "error").Value()
 	authBefore := metrics.HTTPAuthDeniedTotal.Value()
 	for i := 0; i < 3; i++ {
-		req := httptest.NewRequest(http.MethodGet, "/api/v2/source/SECRET-path?password=SECRET-query&sql=SELECT+secret", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/fetch/SECRET-path?password=SECRET-query&sql=SELECT+secret", nil)
 		req.Header.Set("Authorization", "Bearer SECRET-token")
 		req.Header.Set("Cookie", "session=SECRET-cookie")
 		rec := httptest.NewRecorder()
@@ -44,12 +44,12 @@ func TestHTTPLogOmitsUntrustedRequestFields(t *testing.T) {
 			t.Errorf("request data leaked: %s", private)
 		}
 	}
-	for _, field := range []string{"http_request_completed", "/api/v2/source/:id", "status", "403", "duration_ms"} {
+	for _, field := range []string{"http_request_completed", "/api/fetch/:tp", "status", "403", "duration_ms"} {
 		if !strings.Contains(got, field) {
 			t.Errorf("missing diagnostic %q", field)
 		}
 	}
-	if got := metrics.HTTPRequestsTotal.With("/api/v2/source/:id", "GET", "error").Value() - before; got != 3 {
+	if got := metrics.HTTPRequestsTotal.With("/api/fetch/:tp", "GET", "error").Value() - before; got != 3 {
 		t.Fatalf("failure count=%d", got)
 	}
 	if got := metrics.HTTPAuthDeniedTotal.Value() - authBefore; got != 3 {

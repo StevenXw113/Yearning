@@ -7,7 +7,6 @@ import (
 	"Yearning-go/src/model"
 
 	"engine/api"
-	"engine/ruleset"
 	"gorm.io/gorm"
 )
 
@@ -57,26 +56,5 @@ func SourceAddressFilter(text string) func(*gorm.DB) *gorm.DB {
     WHEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.kind')) = 'hbase'
     THEN JSON_UNQUOTE(JSON_EXTRACT(connection, '$.hbase.address')) END
    ELSE ip END LIKE ?`, model.DBTypeMongoDB, model.DBTypeRedis, model.DBTypePostgreSQL, model.DBTypeHBase, "%"+text+"%")
-	}
-}
-
-// RuleSnapshot 返回该引擎在执行记录里留存的规则契约版本与规则快照。
-// 只有拥有独立规则命名空间的引擎（PostgreSQL / MongoDB / Redis / HBase）才有快照；
-// SQL 家族的规则在顶层，没有可单独留存的命名空间。
-func RuleSnapshot(e interface{ RuleDialect() ruleset.Dialect }, role *api.AuditRole) (int, any) {
-	if role == nil {
-		return 0, nil
-	}
-	switch e.RuleDialect() {
-	case ruleset.DialectHBase:
-		return 1, role.HBaseRules
-	case ruleset.DialectPostgres:
-		return 1, role.PostgresRules
-	case ruleset.DialectMongoDB:
-		return 1, role.MongoRules
-	case ruleset.DialectRedis:
-		return 1, role.RedisRules
-	default:
-		return 0, nil
 	}
 }

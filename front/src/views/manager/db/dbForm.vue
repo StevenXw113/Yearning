@@ -57,11 +57,20 @@
       />
     </a-form-item>
     <a-form-item class="field-half" :label="$t('common.rules')">
-      <!-- 新建时即可指定规则集,与编辑弹窗对齐;0 = 全局规则 -->
+      <!-- 新建时即可指定规则集,与编辑弹窗对齐;0 表示跟随类型默认 -->
       <a-select v-model:value="dbForm.rule_id" style="width: 100%">
-        <a-select-option :key="-1" :value="0">{{
-          $t('db.global')
-        }}</a-select-option>
+        <a-select-option
+          :key="-1"
+          :value="0"
+          :disabled="requiresCustomPolicy(dbForm)"
+          >{{
+            $t(
+              requiresCustomPolicy(dbForm)
+                ? 'selectCustomPolicy'
+                : 'ruleTypeDefault',
+            )
+          }}</a-select-option
+        >
         <a-select-option
           v-for="i in compatibleRuleSets"
           :key="i.id"
@@ -325,14 +334,11 @@
     sourceForm,
     sourcePayload,
     connectionProblem,
+    requiresCustomPolicy,
     type SourceForm,
     useEngineCatalog,
   } from './connection';
-  import {
-    getCustomRulesList,
-    isRuleSetCompatibleWithDBType,
-    type CustomRule,
-  } from '@/apis/rules';
+  import { getRuleSets, canBindRuleSet, type RuleSet } from '@/apis/rules';
   import { availableFlows, isProductionFlow } from '@/apis/flow';
   import { getAccess } from '@/apis/access';
   import { useCommonStore } from '@/store';
@@ -351,8 +357,8 @@
 
   const checked = ref(false);
 
-  // 规则集选项(与编辑弹窗同源 getCustomRulesList);0 = 全局规则
-  const ruleSets = ref([] as CustomRule[]);
+  // 规则集选项(与编辑弹窗同源 getRuleSets);0 = 类型默认
+  const ruleSets = ref([] as RuleSet[]);
   const productionTags = ref<string[]>([]);
 
   const optionalFlow = computed(
@@ -362,7 +368,8 @@
         !isProductionFlow(
           dbForm.value,
           productionTags.value,
-          connection.value.isHBase && dbForm.value.hbaseSecurity === 'production',
+          connection.value.isHBase &&
+            dbForm.value.hbaseSecurity === 'production',
         )),
   );
   const productionTagOptions = computed(() =>
@@ -370,17 +377,15 @@
   );
 
   const compatibleRuleSets = computed(() =>
-    ruleSets.value.filter((item) =>
-      isRuleSetCompatibleWithDBType(item, dbForm.value.db_type),
-    ),
+    ruleSets.value.filter((item) => canBindRuleSet(item, dbForm.value.db_type)),
   );
 
   onMounted(async () => {
     const [rulesRes, settingRes] = await Promise.all([
-      getCustomRulesList(),
+      getRuleSets(),
       getAccess(),
     ]);
-    ruleSets.value = rulesRes.data.payload;
+    ruleSets.value = rulesRes.data.payload ?? [];
     productionTags.value = Array.isArray(
       settingRes.data.payload.other?.production_audit_tags,
     )
@@ -564,7 +569,6 @@
       Object.assign(dbForm.value, {
         is_query: 1,
         environment_tag: 'test',
-        rule_id: 0,
         flow_id: null,
         username: '',
         password: '',
@@ -585,19 +589,8 @@
     dbForm.value.pgSSLMode = 'disable';
     dbForm.value.connection = undefined;
     connectionError.value = '';
-    // 类型切换后旧规则集可能不再兼容，先回到全局规则，避免提交后才被后端拒绝。
-    if (
-      dbForm.value.rule_id !== 0 &&
-      !isRuleSetCompatibleWithDBType(
-        ruleSets.value.find((item) => item.id === dbForm.value.rule_id) || {
-          dialect: '',
-          audit_role: {},
-        },
-        v,
-      )
-    ) {
-      dbForm.value.rule_id = 0;
-    }
+    // 不跨方言沿用规则集 ID。
+    dbForm.value.rule_id = 0;
   };
 
   const formRef = ref();
@@ -633,6 +626,7 @@
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
       locale.value,
+      compatibleRuleSets.value,
     );
     if (connectionError.value) return;
     try {
@@ -665,6 +659,7 @@
       dbForm.value,
       dbTypeKind(dbForm.value.db_type),
       locale.value,
+      compatibleRuleSets.value,
     );
     if (connectionError.value) return;
     loading.value = true;

@@ -16,8 +16,8 @@ import (
 )
 
 const maxRows = api.HBaseMaxRows
-const maxCells = 1000
-const maxValue = 64 << 10
+const maxCells = api.HBaseMaxCells
+const maxValue = api.HBaseMaxValueBytes
 const maxResult = 4 << 20
 
 var badCommand = errors.New("HBase 只接受指定表和列的单行 get 或有界 scan，请检查参数、编码和限制")
@@ -158,7 +158,7 @@ func parseWithRules(text string, platformLimit uint64, rules api.HBaseRules) (co
 	}
 
 	if err := c.audit(rules); err != nil {
-		return command{}, err
+		return command{findings: c.findings}, err
 	}
 	if platformLimit > 0 && platformLimit < uint64(c.limit) {
 		c.limit = int32(platformLimit)

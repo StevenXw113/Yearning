@@ -28,9 +28,9 @@ func TestHBaseStrictChange(t *testing.T) {
 		if _, err := plan(tc.text, tc.access, rules); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := plan(tc.text, tc.access, api.HBaseRules{AllowedTables: "events", AllowedFamilies: "cf"}); err == nil || !strings.Contains(err.Error(), tc.id) {
-			t.Fatalf("missing %s denial: %v", tc.id, err)
-		}
+		requireChangeBlock(t, tc.access, tc.text, api.HBaseRules{}, tc.id)
+		requireChangeBlock(t, tc.access, strings.Replace(tc.text, "events", "other", 1), rules, "HBaseAllowedTables")
+		requireChangeBlock(t, tc.access, strings.Replace(tc.text, `"cf"`, `"other"`, 1), rules, "HBaseAllowedFamilies")
 		for _, access := range []string{"", "ddl", "dml"} {
 			if access != tc.access {
 				if _, err := plan(tc.text, access, rules); err == nil {
@@ -108,5 +108,111 @@ func TestHBaseChangeApprovalAndGateway(t *testing.T) {
 	deny("不匹配")
 	if _, err := prepare(source, "demo", scan, rules, 0); err == nil {
 		t.Fatal("write identity queried")
+	}
+}
+
+// Both paths must decide statically, even with the gateway disabled.
+func requireChangeBlock(t *testing.T, access, text string, rules api.HBaseRules, id string) {
+	t.Helper()
+	t.Setenv("ENGINE_HBASE_TEST_ENABLED", "false")
+	cfg := &api.HBaseConnectionConfig{Address: "127.0.0.1", Port: 10001, Namespace: "demo", ProbeTable: "events", Access: access, Transport: "buffered", Protocol: "binary", AuthMode: "simple"}
+	if access == "admin" {
+		cfg.ProbeTable, cfg.Transport, cfg.Protocol, cfg.ClusterID = "", "mtls", "admin-v1", "id"
+	}
+	src := &api.DataSource{Kind: "hbase", SourceID: "test", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: cfg}}
+	role := &api.AuditRole{HBaseRules: rules}
+	check := Preflight(t.Context(), &api.CheckRequest{Source: src, Schema: "demo", Mode: "write", Sql: text, RuleSet: role})
+	if check.Ok || !strings.HasPrefix(check.Error, id+"：") || len(check.Records) != 1 || len(check.Records[0].Findings) != 1 {
+		t.Errorf("expected %s, got %+v", id, check)
+		return
+	}
+	f := check.Records[0].Findings[0]
+	if f.RuleID != id || f.Level != "error" || f.Action != "BLOCK" || f.Category != "change" || api.HBaseReviewHash(check.Records) != "" {
+		t.Errorf("unexpected block: %+v", f)
+	}
+	order := &api.Order{Sql: text, WorkId: "test", SourceId: src.SourceID, DataBase: "demo", Username: "writer"}
+	if access == "dml" {
+		order.Type = 1
+	}
+	auth := &api.ExecutionAuthorization{Digest: api.ApprovalDigest(order, src, role), ObjectsHash: "evidence", ApprovedBy: "reviewer", ApprovedAt: time.Now().Add(-time.Minute), ExpiresAt: time.Now().Add(time.Hour)}
+	exec := Execute(t.Context(), &api.ExecRequest{Order: order, Source: src, RuleSet: role, Authorization: auth})
+	if exec.Ok || exec.ExecutionState != "not_started" || exec.Error != check.Error || len(exec.Records) != 1 || len(exec.Records[0].Findings) != 1 || exec.Records[0].Findings[0].RuleID != id {
+		t.Errorf("check %s vs execution %+v", check.Error, exec)
+	}
+}
+
+func TestHBaseChangeThresholds(t *testing.T) {
+	const modify = `{"op":"modify_family","table":"events","family":"cf","max_versions":3,"ttl_seconds":86400,"confirm":"demo:events:cf"}`
+	allowed := api.HBaseRules{AllowedTables: "events", AllowedFamilies: "cf", AllowPut: true, AllowCreateTable: true, AllowAddFamily: true, AllowModifyFamily: true}
+	// An accepted static plan must not need a live transport or dispatch a write.
+	accept := func(access, text string, rules api.HBaseRules) {
+		t.Helper()
+		cfg := &api.HBaseConnectionConfig{Access: access, Namespace: "demo"}
+		if access == "admin" {
+			if _, _, err := parseAdmin(text, cfg, rules); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		var c change
+		if !decodeStrict(text, &c, 128<<10) {
+			t.Fatal("invalid fixture")
+		}
+		if op, err := c.plan(cfg, rules); err != nil || op == nil {
+			t.Fatalf("%s: %v", c.Op, err)
+		}
+	}
+	for _, tc := range []struct {
+		encoding, value string
+		size            int
+	}{{"base64", "AP8=", 2}, {"hex", "00ff", 2}, {"utf8", "汉", 3}} {
+		text := strings.NewReplacer("base64", tc.encoding, "AP8=", tc.value).Replace(validPut)
+		rules := allowed
+		accept("dml", text, rules)
+		rules.MaxPutValueBytes = tc.size
+		accept("dml", text, rules)
+		rules.MaxPutValueBytes--
+		requireChangeBlock(t, "dml", text, rules, "HBaseMaxPutValueBytes")
+	}
+	for _, tc := range []struct{ access, text string }{{"ddl", validDDL}, {"ddl", strings.Replace(validDDL, "create_table", "add_family", 1)}, {"admin", modify}} {
+		rules := allowed
+		accept(tc.access, tc.text, rules)
+		rules.MaxFamilyVersions, rules.MaxFamilyTTLSeconds = 3, 86400
+		accept(tc.access, tc.text, rules)
+		rules.MaxFamilyVersions = 2
+		requireChangeBlock(t, tc.access, tc.text, rules, "HBaseMaxFamilyVersions")
+		rules.MaxFamilyVersions, rules.MaxFamilyTTLSeconds = 3, 86399
+		requireChangeBlock(t, tc.access, tc.text, rules, "HBaseMaxFamilyTTLSeconds")
+	}
+}
+
+func TestHBaseChangeValidationPrecedesPolicy(t *testing.T) {
+	rules := api.HBaseRules{MaxPutValueBytes: 1, MaxFamilyVersions: 1, MaxFamilyTTLSeconds: 60}
+	requireChangeBlock(t, "dml", validPut, rules, "HBaseAllowPut")
+	requireChangeBlock(t, "ddl", validDDL, rules, "HBaseAllowCreateTable")
+	for _, tc := range []struct{ access, text string }{
+		{"dml", strings.Replace(validPut, "AP8=", "invalid", 1)},
+		{"dml", strings.Replace(validPut, "123", "0", 1)},
+		{"dml", strings.Replace(validPut, "put", "delete_version", 1)},
+		{"ddl", strings.Replace(validDDL, "86400", "59", 1)},
+		{"ddl", strings.Replace(validDDL, "create_table", "drop_table", 1)},
+		{"dml", validDDL}, {"ddl", validPut},
+	} {
+		var c change
+		if !decodeStrict(tc.text, &c, 128<<10) {
+			t.Fatal("invalid fixture")
+		}
+		if _, err := c.plan(&api.HBaseConnectionConfig{Access: tc.access}, rules); err != badChange {
+			t.Errorf("%s/%s: expected command error, got %v", tc.access, c.Op, err)
+		}
+	}
+	for _, text := range []string{
+		`{"op":"grant","table":"events","principal":"bad user","action":"READ","confirm":"demo:events:bad user:READ"}`,
+		`{"op":"modify_family","table":"events","family":"cf","max_versions":11,"ttl_seconds":3600,"confirm":"demo:events:cf"}`,
+		`{"op":"set_balancer","enabled":false,"table":"","confirm":"cluster:id"}`,
+	} {
+		if _, _, err := parseAdmin(text, &api.HBaseConnectionConfig{Namespace: "demo", ClusterID: "id"}, rules); err != errAdmin {
+			t.Errorf("expected parameter error, got %v", err)
+		}
 	}
 }

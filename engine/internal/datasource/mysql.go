@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"engine/api"
-	"engine/ruleset"
 	"gorm.io/gorm"
 )
 
@@ -17,9 +15,9 @@ const dbTypeMySQL = 0
 
 func init() {
 	register(dbTypeMySQL, sqlEngine{
-		kind:       "mysql",
-		dbType:     dbTypeMySQL,
-		dialect:    ruleset.DialectMySQL,
+		kind:   "mysql",
+		dbType: dbTypeMySQL,
+
 		sysSchemas: []string{"information_schema", "mysql", "performance_schema", "sys"},
 		policy: Policy{
 			SupportsDDL:        true,
@@ -34,9 +32,9 @@ func init() {
 // sqlEngine 是走 information_schema / SHOW 语句的 MySQL 系方言引擎（MySQL / Doris），
 // 差异只有 kind、db_type、规则集方言、系统库列表与行为策略。
 type sqlEngine struct {
-	kind       string
-	dbType     int
-	dialect    ruleset.Dialect
+	kind   string
+	dbType int
+
 	sysSchemas []string
 	policy     Policy
 }
@@ -77,22 +75,6 @@ func (e sqlEngine) TestConnection(ctx context.Context, src *model.CoreDataSource
 		return err
 	}
 	return model.Close(db)
-}
-
-func (e sqlEngine) RuleDialect() ruleset.Dialect { return e.dialect }
-
-func (e sqlEngine) SupportsRuleDefinition() bool { return false }
-
-func (e sqlEngine) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("该数据源类型不支持规则集定义")
-}
-
-func (e sqlEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
-}
-
-func (e sqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
 // ListDatabases 列出库：系统库始终剔除，用户配置的排除库列表按 hideExcluded 剔除。

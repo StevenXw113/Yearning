@@ -149,7 +149,7 @@ func TestMongoLiveIntegration(t *testing.T) {
 		cli := &http.Client{Timeout: 30 * time.Second}
 		command := `{"update":"http_policy","updates":[{"q":{"fixture":true},"u":{"$set":{"v":9}},"multi":true}]}`
 		request := &api.ExecRequest{Source: source, RuleSet: rules(0), Order: &api.Order{Sql: command, DataBase: database, SourceId: source.SourceID}}
-		response, _ := postJSON(t, cli, base+"/v1/exec", "", request)
+		response, _ := postJSON(t, cli, base+"/exec", "", request)
 		if response.StatusCode != http.StatusUnauthorized {
 			t.Fatal("HTTP engine accepted missing token")
 		}
@@ -167,14 +167,14 @@ func TestMongoLiveIntegration(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				response, body := postJSON(t, cli, base+"/v1/check", token, &api.CheckRequest{Source: source, Schema: database, Sql: string(encoded), RuleSet: policy, Mode: "write"})
+				response, body := postJSON(t, cli, base+"/check", token, &api.CheckRequest{Source: source, Schema: database, Sql: string(encoded), RuleSet: policy, Mode: "write"})
 				var checked api.CheckReply
 				if json.Unmarshal(body, &checked) != nil || response.StatusCode != http.StatusOK || !checked.Ok || len(checked.Records) != 1 || checked.Records[0].Level != tc.severity || checked.Records[0].RuleID != "mongo.multi_write" {
 					t.Fatalf("HTTP policy check failed for %s", tc.level)
 				}
 				request.Order.Sql = string(encoded)
 				request.RuleSet = policy
-				response, body = postJSON(t, cli, base+"/v1/exec", token, request)
+				response, body = postJSON(t, cli, base+"/exec", token, request)
 				var reply api.ExecReply
 				if json.Unmarshal(body, &reply) != nil || response.StatusCode != http.StatusOK {
 					t.Fatal("invalid HTTP execution response")

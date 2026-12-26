@@ -14,7 +14,6 @@
 package model
 
 import (
-	"Yearning-go/src/engine"
 	"Yearning-go/src/lib/enc"
 	"github.com/cookieY/yee/logger"
 	"sync/atomic"
@@ -90,7 +89,6 @@ var (
 	GloAI      atomic.Pointer[AI]
 	GloOther   atomic.Pointer[Other]
 	GloMessage atomic.Pointer[Message]
-	GloRole    atomic.Pointer[engine.AuditRole]
 	GloBrand   atomic.Pointer[Brand]
 )
 
@@ -98,7 +96,6 @@ func init() {
 	GloAI.Store(&AI{})
 	GloOther.Store(&Other{})
 	GloMessage.Store(&Message{})
-	GloRole.Store(&engine.AuditRole{})
 	GloBrand.Store(&Brand{ProductName: DefaultProductName})
 }
 

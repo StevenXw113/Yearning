@@ -14,8 +14,8 @@
 
 ## 接口与版本约束
 
-- `GET /api/v2/audit/order/revision?work_id=...`：查询原稿、历史版本、当前修订号和修订权限。
-- `POST /api/v2/audit/order/revision`：提交 `work_id`、`base_revision`、`sql`、`reason`。版本已变化时拒绝保存。
+- `GET /api/audit/order/revision?work_id=...`：查询原稿、历史版本、当前修订号和修订权限。
+- `POST /api/audit/order/revision`：提交 `work_id`、`base_revision`、`sql`、`reason`。版本已变化时拒绝保存。
 - 示例工单的同意审批、人工执行、标记完成请求携带页面所见的 `sql_revision`，旧版本请求会被拒绝。
 
 ## 升级与验收

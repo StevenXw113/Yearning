@@ -91,12 +91,12 @@
   import { ReloadOutlined } from '@ant-design/icons-vue';
   import { tableRef } from '@/components/table';
   import { useI18n } from 'vue-i18n';
-  import { CustomRule, getCustomRulesList } from '@/apis/rules';
+  import { RuleSet, getRuleSets } from '@/apis/rules';
 
   const { t } = useI18n();
 
-  const props = defineProps<{access?:Access}>();
-  const rules = ref([] as CustomRule[]);
+  const props = defineProps<{ access?: Access }>();
+  const rules = ref([] as RuleSet[]);
 
   const tblRef = reactive<tableRef>({
     col: [
@@ -157,7 +157,7 @@
   });
 
   onMounted(async () => {
-    const { data } = await getCustomRulesList();
+    const { data } = await getRuleSets();
     rules.value = data.payload;
   });
 </script>

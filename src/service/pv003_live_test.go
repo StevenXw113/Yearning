@@ -303,35 +303,35 @@ func TestPV003AccountCreationLive(t *testing.T) {
 	if sso.VerifySubject(context.Background(), a.user) != nil {
 		t.Fatal("missing participant session")
 	}
-	check(a, "GET", "/api/v2/access", "", `"roles":["tester"]`)
-	check(admin, "PUT", "/api/v2/manage/members", `{"expr":{"role":"system_admin"}}`, `"page":2`)
-	check(admin, "GET", "/api/v2/manage/members/principals", "", admin.user)
+	check(a, "GET", "/api/access", "", `"roles":["tester"]`)
+	check(admin, "PUT", "/api/manage/members", `{"expr":{"role":"system_admin"}}`, `"page":2`)
+	check(admin, "GET", "/api/manage/members/principals", "", admin.user)
 	save := func(key string, version int, disabled bool) {
 		t.Helper()
-		check(admin, "POST", "/api/v2/manage/bindings", fmt.Sprintf(`{"username":%q,"version":%d,"disabled":%t,"roles":["tester"],"reason":"fixture"}`, key, version, disabled), `"code":1200`)
+		check(admin, "POST", "/api/manage/bindings", fmt.Sprintf(`{"username":%q,"version":%d,"disabled":%t,"roles":["tester"],"reason":"fixture"}`, key, version, disabled), `"code":1200`)
 	}
 	save(second.user, 1, false)
 	if login("12", 200).user != second.user || permission.IsSuperUser(second.user) {
 		t.Fatal("revoked admin restored on login")
 	}
 	save(a.user, 0, true)
-	call(a, "GET", "/api/v2/access", "", 401)
+	call(a, "GET", "/api/access", "", 401)
 	login("10", 403)
 	if sso.VerifySubject(context.Background(), a.user) == nil {
 		t.Fatal("disabled participant session accepted")
 	}
 	save(a.user, 1, false)
-	call(a, "GET", "/api/v2/access", "", 401)
-	check(admin, "GET", "/api/v2/manage/members/events", "", `"reason":"fixture"`)
+	call(a, "GET", "/api/access", "", 401)
+	check(admin, "GET", "/api/manage/members/events", "", `"reason":"fixture"`)
 	if err := checkAdminSetup(db); err != nil {
 		t.Fatal(err)
 	}
-	check(admin, "POST", "/api/v2/manage/bindings", `{"username":"local_admin","version":1,"disabled":true,"roles":["tester"],"reason":"fixture"}`, "仅可通过主机配置管理")
+	check(admin, "POST", "/api/manage/bindings", `{"username":"local_admin","version":1,"disabled":true,"roles":["tester"],"reason":"fixture"}`, "仅可通过主机配置管理")
 	if !permission.IsSuperUser(model.LocalAdminUsername) {
 		t.Fatal("lost local administrator grant")
 	}
 	call(admin, "POST", "/sso/logout", "{}", 200)
-	call(admin, "GET", "/api/v2/access", "", 401)
+	call(admin, "GET", "/api/access", "", 401)
 }
 
 func TestLocalAdminLive(t *testing.T) {
@@ -413,8 +413,8 @@ func TestLocalAdminLive(t *testing.T) {
 		return raw
 	}
 	const login = "/sso/local/login"
-	const access = "/api/v2/access"
-	const change = "/api/v2/local-admin/password"
+	const access = "/api/access"
+	const change = "/api/local-admin/password"
 	credentials := func(p string) string { return fmt.Sprintf(`{"username":"local_admin","password":%q}`, p) }
 	call("POST", "/sso/emergency/login", "{}", 404)
 	call("POST", "/sso/emergency/logout", "{}", 404)
@@ -436,7 +436,7 @@ func TestLocalAdminLive(t *testing.T) {
 	bearer = "sso." + strings.TrimPrefix(bearer, "local.")
 	call("GET", access, "", 401)
 	bearer = result.Payload.Token
-	directory := string(call("PUT", "/api/v2/manage/members", "{}", 200))
+	directory := string(call("PUT", "/api/manage/members", "{}", 200))
 	if !strings.Contains(directory, `"page":1`) || strings.Contains(directory, "emergency_admin") || strings.Contains(directory, "password_hash") {
 		t.Fatal("unexpected directory")
 	}

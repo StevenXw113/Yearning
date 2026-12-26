@@ -1,419 +1,369 @@
 <template>
-  <div class="page-toolbar">
-    <div class="page-toolbar-search">
-      <a-input-search
-        :placeholder="$t('ruleSearchTips')"
-        enter-button
-        style="max-width: 320px"
-        @search="onSearch"
-      />
-    </div>
-    <a-space wrap>
-      <a-button @click="helpOpen = true">{{ $t('ruleHelp') }}</a-button>
-      <a-button v-if="!isAdd" @click="onHistory">{{
-        $t('ruleHistory')
-      }}</a-button>
-      <a-button type="primary" @click="onSave">{{
-        $t('common.save')
-      }}</a-button>
-    </a-space>
-  </div>
-  <a-segmented
-    class="rule-categories"
-    v-model:value="activeCat"
-    :options="catOptions"
-  />
-  <a-table
-    bordered
-    :columns="col"
-    :scroll="{ x: 1000 }"
-    :data-source="rules"
-    :pagination="{
-      pageSize: props.engine === 'hbase' ? 30 : 20,
-      showTotal: (total: number) => $t('common.count', { count: total }),
-    }"
-    size="small"
-  >
-    <template #bodyCell="{ column, record }">
-      <template v-if="column.dataIndex === 'name'">
-        <div>{{ record.displayName }}</div>
-        <code class="rule-id">{{ record.name }}</code>
-      </template>
-      <template v-if="column.dataIndex === 'level'">
-        <span v-if="record.fixedLevel">{{ record.fixedLevel }}</span>
-        <a-select
-          v-else
-          size="small"
-          style="width: 100%"
-          :value="
-            ruleConfig(ruleValues, record.name, false).RuleLevel?.[
-              record.name
-            ] || ''
-          "
-          :aria-label="`${record.displayName} ${t('ruleLevelTitle')}`"
-          :options="levelOptions(record)"
-          @change="(v: string) => setLevel(record.name, v)"
-        />
-      </template>
-      <template v-if="column.dataIndex === 'action'">
-        <a-space v-if="record.tp === 0" wrap>
-          <a-switch
-            :aria-label="record.displayName"
-            :checked="isRuleEnabled(record)"
-            @update:checked="(v: boolean) => setEngineValue(record, v)"
-          ></a-switch>
-        </a-space>
+  <div :inert="saving || undefined">
+    <a-space v-if="manifest.settings?.length" wrap class="settings">
+      <label
+        v-for="field in manifest.settings"
+        :key="field.key"
+        class="setting"
+        :for="`setting-${field.key}`"
+      >
+        {{ settingLabel(field) }}
         <a-input-number
-          v-if="record.tp === 1"
-          :min="record.minValue ?? 0"
-          :max="record.maxValue ?? Number.MAX_SAFE_INTEGER"
+          :id="`setting-${field.key}`"
+          :min="field.min"
+          :max="field.max"
           :precision="0"
-          :aria-label="record.displayName"
-          :value="ruleConfig(ruleValues, record.name, false)[record.name]"
-          @update:value="
-            (v: string | number | null) => setEngineValue(record, v)
-          "
-        >
-        </a-input-number>
-        <a-input
-          v-if="record.tp === 2"
-          :value="ruleConfig(ruleValues, record.name, false)[record.name]"
-          @update:value="
-            (v: string | number | null) => setEngineValue(record, v)
-          "
-        ></a-input>
-        <a-textarea
-          v-if="record.tp === 3"
-          :value="ruleConfig(ruleValues, record.name, false)[record.name]"
-          @update:value="
-            (v: string | number | null) => setEngineValue(record, v)
-          "
-          :rows="6"
-        >
-        </a-textarea>
-      </template>
-    </template>
-  </a-table>
-
-  <a-modal
-    v-model:open="helpOpen"
-    :title="$t('ruleHelp')"
-    :footer="null"
-    :width="680"
+          v-model:value="values[field.key]"
+        />
+      </label>
+    </a-space>
+    <ManifestEditor
+      ref="editor"
+      :manifest="manifest"
+      :system-default="isDefault"
+      :changed="changed"
+      v-model="rules"
+    />
+  </div>
+  <footer ref="bar" tabindex="-1" class="save-bar">
+    <a-alert v-if="issue" :message="issue.message" type="warning" show-icon>
+      <template v-if="issue.id" #action
+        ><a-button type="link" size="small" @click="locateIssue">{{
+          t('ruleLocate')
+        }}</a-button></template
+      >
+    </a-alert>
+    <div class="save-actions" :class="{ clean: !dirty }">
+      <div class="context">
+        <strong :title="desc || record?.desc">{{
+          desc || record?.desc
+        }}</strong>
+        <span v-if="!isAdd">{{ t('ruleImpact', { count: references }) }}</span>
+      </div>
+      <a-button
+        v-if="changes.length"
+        ref="reviewButton"
+        data-testid="review"
+        :disabled="saving"
+        @click="reviewOpen = true"
+        >{{ t('ruleReview', { count: changes.length }) }}</a-button
+      >
+      <a-button
+        type="primary"
+        :loading="saving"
+        :disabled="!dirty || !!issue"
+        @click="onSave"
+        >{{ t('common.save') }}</a-button
+      >
+    </div>
+  </footer>
+  <a-drawer
+    v-model:open="reviewOpen"
+    @after-open-change="returnToBar"
+    :title="t('ruleReview', { count: changes.length })"
+    width="min(560px, 100vw)"
   >
-    <p>{{ $t('ruleHelpIntro') }}</p>
-    <ul style="padding-left: 18px">
-      <li>{{ $t('ruleHelpAdd') }}</li>
-      <li>{{ $t('ruleHelpEnable') }}</li>
-      <li>{{ $t('ruleHelpDelete') }}</li>
-    </ul>
-    <p style="margin-bottom: 0">{{ $t('ruleHelpDoc') }}</p>
-  </a-modal>
-
+    <p v-if="!isAdd">{{ t('ruleImpact', { count: references }) }}</p>
+    <section v-for="change in changes" :key="change.key" class="change">
+      <div class="change-title">
+        <strong>{{ change.title }}</strong>
+        <a-button
+          type="link"
+          size="small"
+          :aria-label="`${t('ruleUndo')} ${change.title}`"
+          @click="undo(change)"
+          ><template #icon><UndoOutlined /></template
+          >{{ t('ruleUndo') }}</a-button
+        >
+      </div>
+      <div v-for="field in change.fields" :key="field.label" class="comparison">
+        <span>{{ field.label }}</span>
+        <div
+          ><span>{{ t('ruleBefore') }}</span> {{ field.before || '—' }}</div
+        >
+        <div
+          ><span>{{ t('ruleAfter') }}</span> {{ field.after || '—' }}</div
+        >
+      </div>
+    </section>
+  </a-drawer>
   <a-drawer
     v-model:open="historyOpen"
     :title="$t('ruleHistory')"
     placement="right"
-    :width="560"
+    width="min(620px, 100vw)"
   >
+    <a-alert
+      v-if="dirty"
+      show-icon
+      type="info"
+      :message="t('ruleFinishFirst')"
+    />
     <a-table
       bordered
       size="small"
+      :scroll="{ x: 520 }"
+      row-key="id"
       :columns="historyCol"
       :data-source="history"
-      :pagination="{ pageSize: 10 }"
+      :pagination="{ pageSize: 10, hideOnSinglePage: true }"
     >
-      <template #bodyCell="{ column, record }">
+      <template #bodyCell="{ column, record: entry }">
         <template v-if="column.dataIndex === 'action'">
           <a-popconfirm
+            v-if="entry.can_rollback && !dirty"
             :title="$t('ruleRollbackConfirm')"
-            @confirm="onRollback(record.id)"
+            @confirm="onRollback(entry)"
           >
             <a-button size="small" danger>{{ $t('ruleRollback') }}</a-button>
           </a-popconfirm>
+          <span v-else>{{ t('ruleNoRollback') }}</span>
         </template>
       </template>
     </a-table>
   </a-drawer>
-
-  <a-back-top />
 </template>
-
 <script lang="ts" setup>
+  import { computed, ref, shallowRef } from 'vue';
+  import { App } from 'ant-design-vue';
+  import { useI18n } from 'vue-i18n';
   import {
-    Rule,
-    rule,
-    ruleCategories,
-    filterRules,
-    filterByEngine,
-    categoryCounts,
-    ruleConfig,
-    type RuleCategory,
-    type RuleEngine,
-  } from './rules';
-  import { computed, onMounted, ref, watch } from 'vue';
-  import {
-    Rules,
-    RuleHistory,
-    getRulesList,
-    updateRules,
-    updateGlobalRules,
+    type RuleSet,
+    type RuleHistory,
+    type RuleSetting,
+    type RuleManifest,
+    type RuleSetRule,
     addRules,
+    updateRules,
     getRuleHistory,
     rollbackRule,
-    buildMongoRuleSetDefinition,
-    updateMongoRuleSetDefinition,
-    type RuleSetDefinition,
   } from '@/apis/rules';
-  import { App } from 'ant-design-vue';
-  const { message } = App.useApp();
-  import { useI18n } from 'vue-i18n';
+  import { UndoOutlined } from '@ant-design/icons-vue';
+  import { initialRule, manifestIssue, sameRule } from './manifest';
+  import ManifestEditor from './ManifestEditor.vue';
 
   const props = defineProps<{
-    global?: boolean;
+    manifest: RuleManifest;
+    record?: RuleSet;
     desc: string;
     isAdd?: boolean;
-    // 只显示该数据库类型适用的规则；不传 = 全部（开关仍是同一份全局配置）
-    engine?: RuleEngine;
   }>();
-
-  const { t } = useI18n();
-
-  const emit = defineEmits(['ok']);
-
-  const col = computed(() =>
-    [
-      {
-        title: t('common.table.name'),
-        dataIndex: 'name',
-        width: 220,
-      },
-      {
-        title: t('common.table.type'),
-        dataIndex: 'type',
-        width: 80,
-        filters: [
-          { text: 'DDL', value: 'DDL' },
-          { text: 'DML', value: 'DML' },
-          { text: 'MongoDB', value: 'MongoDB' },
-          { text: 'Redis', value: 'Redis' },
-          { text: 'HBase', value: 'HBase' },
-          { text: 'Doris', value: 'Doris' },
-          { text: 'PostgreSQL', value: 'PostgreSQL' },
-        ],
-        onFilter: (value: string, record: any) => record.type.includes(value),
-      },
-      {
-        title: t('common.desc'),
-        dataIndex: 'desc',
-      },
-      {
-        // 规则级别：拦截(错误) / 提示(警告) / 观察。后两者不拦提交，用于新规则灰度上线。
-        title: t('ruleLevelTitle'),
-        dataIndex: 'level',
-        width: 130,
-      },
-      {
-        title: t('common.action'),
-        dataIndex: 'action',
-        width: 180,
-      },
-    ].filter(
-      (column) =>
-        column.dataIndex !== 'type' ||
-        new Set(pool.value.map((r) => r.type)).size > 1,
-    ),
+  const emit = defineEmits<{
+    'ok': [id: number];
+    'update:desc': [value: string];
+    'name-required': [];
+  }>();
+  const { t, te } = useI18n();
+  const { message } = App.useApp();
+  const editor = ref<InstanceType<typeof ManifestEditor>>();
+  const isDefault = computed(
+    () => !props.isAdd && props.record?.default_key === props.manifest.dialect,
   );
-
-  // 未配置时显示「默认(拦截)」这种直白写法：括号里是这条规则自带的默认级别
-  // （rules.ts 的 level，由 archguard 核对与引擎 DefaultLevel 一致；SQL 规则缺省一律 error）。
-  const shortLevel = (v?: string) => {
-    switch (v) {
-      case 'warn':
-        return t('ruleLevelShortWarn');
-      case 'observe':
-        return t('ruleLevelShortObserve');
-      default:
-        return t('ruleLevelShortError');
+  // 列表和工作副本隔离；ManifestEditor 始终以不可变方式替换已改动项。
+  const rules = shallowRef<RuleSetRule[]>(props.record?.definition.rules ?? []);
+  const settingLabel = (field: RuleSetting) =>
+    field.i18n && te(field.i18n) ? t(field.i18n) : field.name;
+  const values = ref<Record<string, number | null>>({});
+  for (const field of props.manifest.settings ?? []) {
+    const value = props.record?.definition.settings[field.key];
+    values.value[field.key] = typeof value === 'number' ? value : field.min;
+  }
+  const originalValues = { ...values.value };
+  const settingsProblem = computed(() => {
+    for (const field of props.manifest.settings ?? []) {
+      const value = values.value[field.key];
+      if (
+        value == null ||
+        !Number.isSafeInteger(value) ||
+        value < field.min ||
+        value > field.max
+      )
+        return {
+          id: field.key,
+          message: t('ruleSettingInvalid', {
+            name: settingLabel(field),
+            min: field.min,
+            max: field.max,
+          }),
+        };
     }
-  };
-
-  const levelOptions = (r: Rule) => [
-    { value: '', label: `${t('ruleLevelDefault')}(${shortLevel(r.level)})` },
-    { value: 'error', label: t('ruleLevelError') },
-    { value: 'warn', label: t('ruleLevelWarn') },
-    { value: 'observe', label: t('ruleLevelObserve') },
-  ];
-
-  const ruleValues = ref<Rules>({});
-  const currentDefinition = ref<RuleSetDefinition | null>(null);
-
-  const isMongoRuleSet = computed(() => props.engine === 'mongo');
-
-  const isRuleEnabled = (r: Rule) => {
-    const config = ruleConfig(ruleValues.value, r.name, false);
-    if (r.inverted) return !config[r.name];
-    return r.catalogRule
-      ? config.RuleEnabled?.[r.name] === true
-      : Boolean(config[r.name]);
-  };
-
-  const setEngineValue = (r: Rule, v: boolean | string | number | null) => {
-    if (v === null) v = 0;
-    if (r.catalogRule) {
-      (ruleConfig(ruleValues.value, r.name).RuleEnabled ??= {})[r.name] =
-        v === true;
-      return;
-    }
-    ruleConfig(ruleValues.value, r.name)[r.name] = r.inverted ? !v : v;
-  };
-
-  // 列表 = 分类页签 × 搜索关键字 的交集;rule 是静态名单,过滤全部走计算属性
-  const activeCat = ref<RuleCategory | 'all'>('all');
-  const keyword = ref('');
-  // 按数据库类型过滤后的规则池：分类页签的计数也要基于它，否则数字与实际行数对不上
-  const pool = computed(() =>
-    filterByEngine(rule, props.engine).filter(
-      (r) => props.global || props.engine === 'hbase' || r.type !== 'HBase',
-    ),
-  );
-  const counts = computed(() => categoryCounts(pool.value, props.engine));
-  const catOptions = computed(() => [
-    {
-      label: `${t('ruleCatAll')} (${counts.value.all})`,
-      value: 'all' as const,
-    },
-    ...ruleCategories(props.engine)
-      .filter((c) => counts.value[c.key] > 0)
-      .map((c) => ({
-        label: `${t(c.i18n)} (${counts.value[c.key]})`,
-        value: c.key,
-      })),
-  ]);
-  const rules = computed(() =>
-    filterRules(pool.value, activeCat.value, props.engine).filter(
-      (item) =>
-        keyword.value === '' ||
-        [item.name, item.displayName, item.desc].some((value) =>
-          value?.toLowerCase().includes(keyword.value.toLowerCase()),
-        ),
-    ),
-  );
-
-  watch(
-    () => props.engine,
-    () => {
-      activeCat.value = 'all';
-      keyword.value = '';
-      if (props.isAdd) ruleValues.value = {};
-    },
-  );
-
-  const id = ref(0);
-
-  const onSearch = (vl: string) => {
-    keyword.value = vl;
-  };
-
-  // 全局规则自己拉数据（类型页签切换会重建组件，父级注入会丢）；规则集仍由父级 onRules 注入
-  onMounted(async () => {
-    if (!props.global) return;
-    const { data } = await getRulesList();
-    ruleValues.value = data.payload as unknown as Rules;
+    return undefined;
   });
-
-  // 级别下拉：未配置就是「默认」——引擎按规则自带的默认级别处理
-  // （安全类 error、结构与性能类 warn）。这里必须把键删掉而不是写空串，
-  // 否则页面会把「没人配过」显示成「配了某个值」。
-  const setLevel = (name: string, v: string) => {
-    const levels = (ruleConfig(ruleValues.value, name).RuleLevel ??= {});
-    if (v === '') {
-      delete levels[name];
+  const references = computed(
+    () => props.record?.ref_count ?? props.record?.ref_sources?.length ?? 0,
+  );
+  const saving = ref(false);
+  const reviewOpen = ref(false);
+  const bar = ref<HTMLElement>();
+  const reviewButton = ref<{ $el: HTMLButtonElement }>();
+  function returnToBar(open: boolean) {
+    if (!open)
+      (reviewButton.value?.$el ?? bar.value)?.focus({ preventScroll: true });
+  }
+  const original = new Map(
+    props.record?.definition.rules.map((item) => [item.id, item]),
+  );
+  const catalog = new Map(props.manifest.rules.map((meta) => [meta.id, meta]));
+  const changed = computed(
+    () =>
+      new Set(
+        rules.value
+          .filter((rule) => {
+            const meta = catalog.get(rule.id);
+            return (
+              !meta ||
+              !sameRule(rule, original.get(rule.id) ?? initialRule(meta))
+            );
+          })
+          .map((rule) => rule.id),
+      ),
+  );
+  const issue = computed(
+    () =>
+      settingsProblem.value ??
+      manifestIssue(props.manifest, rules.value, isDefault.value),
+  );
+  function locateIssue() {
+    const id = issue.value?.id;
+    if (!id) return;
+    if (settingsProblem.value) {
+      const input = document.getElementById(`setting-${id}`);
+      input?.focus();
+      input?.scrollIntoView?.({ block: 'center' });
+    } else void editor.value?.locate(id);
+  }
+  type Change = {
+    key: string;
+    title: string;
+    fields: { label: string; before: string; after: string }[];
+    restore: () => void;
+  };
+  const changes = computed(() => {
+    const items: Change[] = [];
+    const oldName = props.record?.desc ?? '';
+    if (
+      !props.isAdd &&
+      !isDefault.value &&
+      props.desc.trim() !== oldName.trim()
+    ) {
+      items.push({
+        key: 'name',
+        title: t('rulePolicyName'),
+        fields: [{ label: '', before: oldName, after: props.desc.trim() }],
+        restore: () => emit('update:desc', oldName),
+      });
+    }
+    for (const field of props.manifest.settings ?? []) {
+      const key = field.key;
+      if (values.value[key] !== originalValues[key])
+        items.push({
+          key: `setting:${key}`,
+          title: settingLabel(field),
+          fields: [
+            {
+              label: '',
+              before: String(originalValues[key]),
+              after: String(values.value[key] ?? ''),
+            },
+          ],
+          restore: () => {
+            values.value[key] = originalValues[key];
+          },
+        });
+    }
+    const levels = {
+      error: t('ruleLevelError'),
+      warn: t('ruleLevelWarn'),
+      observe: t('ruleLevelObserve'),
+    };
+    for (const rule of rules.value) {
+      const meta = catalog.get(rule.id);
+      if (!meta || !changed.value.has(rule.id)) continue;
+      const saved = original.get(rule.id);
+      const base = saved ?? initialRule(meta);
+      const fields: Change['fields'] = [];
+      const diff = (label: string, before: unknown, after: unknown) => {
+        if (before !== after)
+          fields.push({
+            label,
+            before: String(before ?? ''),
+            after: String(after ?? ''),
+          });
+      };
+      diff(
+        meta.effect && te(`manifestEffect.${meta.effect}`)
+          ? t(`manifestEffect.${meta.effect}`)
+          : t('customRuleEnabled'),
+        t(base.enabled ? 'ruleOn' : 'ruleOff'),
+        t(rule.enabled ? 'ruleOn' : 'ruleOff'),
+      );
+      diff(t('ruleLevelTitle'), levels[base.level], levels[rule.level]);
+      if (meta.param_key)
+        diff(
+          meta.param_key,
+          base.params?.[meta.param_key],
+          rule.params?.[meta.param_key],
+        );
+      items.push({
+        key: `rule:${rule.id}`,
+        title: te(rule.id + '.name') ? t(rule.id + '.name') : meta.name,
+        fields,
+        restore: () => {
+          rules.value = saved
+            ? rules.value.map((item) => (item.id === rule.id ? saved : item))
+            : rules.value.filter((item) => item.id !== rule.id);
+        },
+      });
+    }
+    return items;
+  });
+  const dirty = computed(() => !!props.isAdd || changes.value.length > 0);
+  function undo(change: Change) {
+    if (changes.value.length === 1) reviewOpen.value = false;
+    change.restore();
+  }
+  async function onSave() {
+    if (saving.value || !editor.value || issue.value || !dirty.value) return;
+    const { record, manifest, isAdd } = props;
+    const desc = isDefault.value ? record!.desc : props.desc.trim();
+    if (!desc) {
+      message.warning(t('manifestNameRequired'));
+      emit('name-required');
       return;
     }
-    levels[name] = v;
-  };
-
-  const onRules = (
-    r: Rules,
-    ids: number,
-    definition?: RuleSetDefinition | null,
-  ) => {
-    ruleValues.value = r;
-    id.value = ids;
-    // Definition 是引擎事实来源；编辑时带着它保存，避免丢掉 UI 未映射的规则。
-    currentDefinition.value = definition ?? null;
-  };
-
-  // Definition 生成器按扁平的 Mongo* 字段读取；audit_role 仍保留命名空间结构。
-  const mongoDefinitionAudit = (audit: Rules): Rules => {
-    const nested = (audit.mongodb ?? {}) as Record<string, unknown>;
-    const flat = { ...audit, ...nested } as Rules;
-    flat.RuleLevel = {
-      ...(audit.RuleLevel ?? {}),
-      ...((nested.RuleLevel as Record<string, string> | undefined) ?? {}),
+    const target = { dialect: manifest.dialect, scope: 'data_source' } as const;
+    const settings = { ...record?.definition.settings };
+    for (const [key, value] of Object.entries(values.value))
+      if (value != null) settings[key] = value;
+    const policy = {
+      ...target,
+      desc,
+      definition: { ...target, settings, rules: rules.value },
     };
-    return flat;
-  };
-
-  const onSave = async () => {
-    const audit: Rules =
-      !props.global && props.engine === 'hbase'
-        ? { hbase: ruleValues.value.hbase ?? {} }
-        : ruleValues.value;
-    const definitionAudit = mongoDefinitionAudit(audit);
-    if (props.isAdd) {
-      const { data } = await addRules({
-        desc: props.desc,
-        audit_role: audit,
-        ...(props.engine === 'postgres' || props.engine === 'hbase'
-          ? { dialect: props.engine, scope: 'data_source' }
-          : {}),
-        ...(isMongoRuleSet.value
-          ? {
-              definition: buildMongoRuleSetDefinition(definitionAudit),
-              dialect: 'mongodb',
-              scope: 'data_source',
-            }
-          : {}),
-      });
-      if (data.code !== 1200) return;
-    } else if (props.global) {
-      const { data } = await updateGlobalRules(audit);
-      if (data.code !== 1200) return;
-    } else if (isMongoRuleSet.value) {
-      const { data } = await updateRules({
-        desc: props.desc,
-        audit_role: audit,
-        definition: updateMongoRuleSetDefinition(
-          currentDefinition.value,
-          definitionAudit,
-        ),
-        dialect: 'mongodb',
-        scope: 'data_source',
-        id: id.value,
-      });
-      if (data.code !== 1200) return;
-    } else {
-      const { data } = await updateRules({
-        desc: props.desc,
-        audit_role: audit,
-        ...(props.engine === 'postgres' || props.engine === 'hbase'
-          ? { dialect: props.engine, scope: 'data_source' }
-          : {}),
-        id: id.value,
-      });
-      if (data.code !== 1200) return;
+    saving.value = true;
+    try {
+      if (isAdd) {
+        const { data } = await addRules(policy);
+        if (data.code === 1200) {
+          message.success(t('ruleSetCreated'));
+          emit('ok', data.payload.id);
+        }
+      } else if (record) {
+        const { data } = await updateRules({
+          ...policy,
+          id: record.id,
+          version: record.version,
+        });
+        if (data.code === 1200) {
+          message.success(t('ruleSaved'));
+          emit('ok', record.id);
+        }
+      }
+    } finally {
+      saving.value = false;
     }
-    emit('ok');
-  };
-
-  // 全局规则的历史挂在 rule_id=0 上，规则集历史挂在各自的 id 上（与后端一致）。
-  const ruleId = computed(() => (props.global ? 0 : id.value));
-
+  }
   const historyOpen = ref(false);
-
-  const helpOpen = ref(false);
 
   const history = ref<RuleHistory[]>([]);
 
@@ -424,40 +374,148 @@
     { title: t('common.action'), dataIndex: 'action', width: 90 },
   ];
 
+  const historyLoading = ref(false);
   const onHistory = async () => {
-    const { data } = await getRuleHistory(ruleId.value);
-    if (data.code !== 1200) return;
-    history.value = data.payload;
-    historyOpen.value = true;
+    if (!props.record || props.isAdd || saving.value || historyLoading.value)
+      return;
+    historyLoading.value = true;
+    try {
+      const { data } = await getRuleHistory(props.record.id);
+      if (data.code !== 1200 || props.isAdd || saving.value) return;
+      history.value = data.payload;
+      historyOpen.value = true;
+    } finally {
+      historyLoading.value = false;
+    }
   };
 
-  const onRollback = async (hid: number) => {
-    const { data } = await rollbackRule(hid);
-    if (data.code !== 1200) return;
-    currentDefinition.value = data.payload.definition || null;
-    ruleValues.value = data.payload.audit_role;
-    message.success(t('ruleRollbackDone'));
-    historyOpen.value = false;
+  const onRollback = async (entry: RuleHistory) => {
+    if (
+      !props.record ||
+      props.isAdd ||
+      dirty.value ||
+      saving.value ||
+      !entry.can_rollback ||
+      entry.rule_id !== props.record.id
+    )
+      return;
+    saving.value = true;
+    try {
+      const { data } = await rollbackRule({
+        id: entry.id,
+        version: props.record.version,
+      });
+      if (data.code !== 1200) return;
+      emit('ok', props.record.id);
+      message.success(t('ruleRollbackDone'));
+      historyOpen.value = false;
+    } finally {
+      saving.value = false;
+    }
   };
-
-  defineExpose({
-    onRules,
-  });
+  defineExpose({ dirty, saving, historyLoading, onHistory });
 </script>
-
 <style scoped>
-  .rule-id {
-    color: var(--ant-color-text-secondary, #737373);
-    font-size: 12px;
+  .settings {
+    margin-bottom: 12px;
+  }
+  .setting {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .save-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    background: var(--ui-surface);
+    border-top: 1px solid var(--ui-border);
+    padding: 12px 0 max(12px, env(safe-area-inset-bottom));
+  }
+  .save-bar :deep(.ant-alert) {
+    margin-bottom: 10px;
+    overflow-wrap: anywhere;
+    max-height: 25vh;
+    overflow: auto;
+  }
+  .save-actions,
+  .context,
+  .change-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .context {
+    min-width: 0;
+    flex: 1;
+    color: var(--ui-text-muted);
+  }
+  .context strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ui-text);
+  }
+  .context span {
+    flex-shrink: 0;
+    font-size: 13px;
+  }
+  .change {
+    padding: 14px 0;
+    border-top: 1px solid var(--ui-border);
     overflow-wrap: anywhere;
   }
-
-  .rule-categories {
-    max-width: 100%;
-    margin-bottom: 16px;
+  .change-title {
+    justify-content: space-between;
   }
-
-  .rule-categories :deep(.ant-segmented-group) {
-    flex-wrap: wrap;
+  .comparison {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 16px;
+    padding-top: 8px;
+    white-space: pre-wrap;
+  }
+  .comparison > span {
+    grid-column: 1/-1;
+  }
+  .comparison > span:empty {
+    display: none;
+  }
+  .comparison div span {
+    font-size: 13px;
+    color: var(--ui-text-muted);
+  }
+  .comparison div:last-child {
+    color: var(--ui-focus);
+  }
+  @container (max-width:620px) {
+    .save-actions {
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .context {
+      flex-basis: 100%;
+      justify-content: space-between;
+    }
+    .clean .context {
+      flex: 1;
+    }
+    .clean .context strong {
+      display: none;
+    }
+    .context span {
+      flex-shrink: 1;
+      overflow-wrap: anywhere;
+    }
+    .setting {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+  }
+  @media (max-width: 480px) {
+    .comparison {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

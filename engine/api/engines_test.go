@@ -5,7 +5,7 @@ import "testing"
 func TestEngineDescriptors(t *testing.T) {
 	for _, kind := range []string{"mysql", "postgres", "mongodb", "redis", "doris", "hbase"} {
 		d, ok := EngineByKind(kind)
-		if !ok || d.Kind != kind || d.Name == "" {
+		if !ok || d.Kind != kind || d.Name == "" || d.DefaultPort < 1 || d.DefaultPort > 65535 || d.CustomRulesForChanges != (kind == "hbase") {
 			t.Fatalf("descriptor %q: %+v", kind, d)
 		}
 		byID, ok := EngineByDBType(d.DBType)

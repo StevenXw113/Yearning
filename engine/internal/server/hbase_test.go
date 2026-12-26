@@ -161,10 +161,10 @@ func TestHBaseThrift2(t *testing.T) {
 		}
 	}
 	// The mock gateway sees the platform limit of 3, but audit checks the requested 100.
-	q.RuleSet.HBaseRules = api.HBaseRules{RequireLimit: true, MaxScanRows: 5, RuleLevels: map[string]string{
-		"HBaseRequireLimit": "observe", "HBaseMaxScanRows": "warn",
+	q.RuleSet.HBaseRules = api.HBaseRules{RequireLimit: true, MaxScanRows: 5, MaxScanCells: 99, RuleLevels: map[string]string{
+		"HBaseRequireLimit": "observe", "HBaseMaxScanRows": "warn", "HBaseMaxScanCells": "observe",
 	}}
-	if r, err := e.Read(ctx, q); err != nil || !r.Ok || !strings.Contains(r.Audit, "HBaseRequireLimit OBSERVE") || !strings.Contains(r.Audit, "HBaseMaxScanRows WARN") {
+	if r, err := e.Read(ctx, q); err != nil || !r.Ok || !strings.Contains(r.Audit, "HBaseRequireLimit OBSERVE") || !strings.Contains(r.Audit, "HBaseMaxScanRows WARN") || !strings.Contains(r.Audit, "HBaseMaxScanCells OBSERVE") {
 		t.Fatalf("missing non-blocking read audit: %+v %v", r, err)
 	}
 	q.RuleSet.HBaseRules = api.HBaseRules{}
@@ -222,7 +222,7 @@ func TestHBaseLive(t *testing.T) {
 	source := func(t *testing.T, op api.SourceOperation) api.SourceReply {
 		t.Helper()
 		var r api.SourceReply
-		call(t, "/v1/source", &api.SourceRequest{Version: api.DataSourceContractVersion, Source: s, Operation: op, Database: "demo", Object: "events"}, &r)
+		call(t, "/source", &api.SourceRequest{Version: api.DataSourceContractVersion, Source: s, Operation: op, Database: "demo", Object: "events"}, &r)
 		return r
 	}
 	read := func(t *testing.T, text string) api.ReadReply {
@@ -230,7 +230,7 @@ func TestHBaseLive(t *testing.T) {
 		q := demoRead(s)
 		q.SQL = text
 		var r api.ReadReply
-		call(t, "/v1/read", q, &r)
+		call(t, "/read", q, &r)
 		return r
 	}
 	if r := source(t, api.SourceTest); !r.Ok {
@@ -289,7 +289,7 @@ func TestHBaseLive(t *testing.T) {
 			before := governance.Sockets.Render()
 			for range 12 {
 				var r api.ReadReply
-				call(t, "/v1/read", q, &r)
+				call(t, "/read", q, &r)
 				if !r.Ok || len(r.Results) != 1 || len(r.Results[0].Data) != 1 || r.Results[0].Data[0]["value"] != "******" || governance.Sockets.Render() != before {
 					t.Fatalf("bounded scan failed or socket not released: %s", r.Error)
 				}
@@ -313,7 +313,7 @@ func TestHBaseLive(t *testing.T) {
 				q.SQL = tc.sql
 				q.Limit = tc.limit
 				var r api.ReadReply
-				call(t, "/v1/read", q, &r)
+				call(t, "/read", q, &r)
 				if !r.Ok || len(r.Results) != 1 || len(r.Results[0].Data) != len(tc.values) {
 					t.Fatalf("unexpected fixture result: %s", r.Error)
 				}
@@ -431,6 +431,72 @@ func TestHBasePolicyParity(t *testing.T) {
 				t.Fatalf("read: %+v %v", r, err)
 			}
 		})
+	}
+}
+
+func TestHBaseScanCellsAndOrderedFindings(t *testing.T) {
+	t.Setenv("ENGINE_HBASE_TEST_ENABLED", "false")
+	e := NewEngine()
+	q := demoRead(demoSource("127.0.0.1", 9090)) // Platform limit 3 does not reduce the requested cells.
+	get := strings.Replace(demoGet, `"columns":[`, `"columns":[{"family":"cf","qualifier":{"encoding":"utf8","value":"private"}},`, 1)
+	scan := strings.NewReplacer(`"get"`, `"scan"`, `"row"`, `"prefix"`).Replace(get)
+	limited := strings.Replace(scan, `"op"`, `"limit":20,"op"`, 1)
+	check := func(text string, rules api.HBaseRules) *api.CheckReply {
+		t.Helper()
+		q.SQL, q.RuleSet.HBaseRules = text, rules
+		r, err := e.Check(t.Context(), &api.CheckRequest{Source: q.Source, Schema: q.Schema, Mode: "query", Sql: text, RuleSet: q.RuleSet})
+		if err != nil || len(r.Records) != 1 {
+			t.Fatalf("check: %+v %v", r, err)
+		}
+		if !r.Ok {
+			read, err := e.Read(t.Context(), q)
+			if err != nil || read.Ok || read.Error != r.Error || len(read.Results) != 0 {
+				t.Fatalf("check %s vs read %+v %v", r.Error, read, err)
+			}
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		text string
+		max  int
+	}{{get, 1}, {scan, 0}, {scan, 200}, {limited, 40}} {
+		if r := check(tc.text, api.HBaseRules{MaxScanCells: tc.max}); !r.Ok || len(r.Records[0].Findings) != 0 {
+			t.Errorf("unexpected scan restriction: %+v", r)
+		}
+	}
+	if r := check(limited, api.HBaseRules{MaxScanCells: 39}); r.Ok || !strings.HasPrefix(r.Error, "HBaseMaxScanCells") {
+		t.Errorf("20 rows × 2 columns: %+v", r)
+	}
+	rules := api.HBaseRules{AllowedTables: "events,secretTable", AllowedFamilies: "cf,secretFamily", ForbidScan: true, RequireLimit: true, MaxScanCells: 199, RuleLevels: map[string]string{"HBaseForbidScan": "observe", "HBaseRequireLimit": "warn"}}
+	r := check(scan, rules)
+	rec := r.Records[0]
+	if r.Ok || rec.Level != 1 || !strings.HasPrefix(r.Error, "HBaseMaxScanCells") || rec.Error != r.Error || len(rec.Findings) != 3 {
+		t.Fatalf("lost or obscured block: %+v", rec)
+	}
+	// The host records just the error when Read is blocked. It must stand on
+	// its own without copying the command, the allowlists, or the block twice.
+	wantError := "HBaseMaxScanCells：" + rec.Findings[2].Message + "；[HBaseForbidScan OBSERVE] 仅允许单行 Get；[HBaseRequireLimit WARN] Scan 必须显式指定 limit"
+	if r.Error != wantError || rec.Error != wantError || strings.Contains(rec.Findings[2].Message, "[HBase") {
+		t.Errorf("incomplete or duplicated audit: %s / %s", r.Error, rec.Error)
+	}
+	for _, secret := range []string{"abc", "private", "secretTable", "secretFamily", "events", "qualifier"} {
+		if strings.Contains(r.Error, secret) || strings.Contains(rec.Error, secret) {
+			t.Error("sensitive data in audit error")
+		}
+	}
+	for i, want := range []struct{ id, action string }{{"HBaseForbidScan", "OBSERVE"}, {"HBaseRequireLimit", "WARN"}, {"HBaseMaxScanCells", "BLOCK"}} {
+		f := rec.Findings[i]
+		if f.RuleID != want.id || f.Action != want.action || strings.Contains(f.Message, "abc") || strings.Contains(f.Message, "private") {
+			t.Errorf("finding %d: %+v", i, f)
+		}
+	}
+	rules.RuleLevels["HBaseMaxScanCells"] = "warn"
+	if r := check(scan, rules); !r.Ok || r.Records[0].Level != 2 || len(r.Records[0].Findings) != 3 {
+		t.Errorf("non-blocking scan: %+v", r.Records[0])
+	}
+	delete(rules.RuleLevels, "HBaseRequireLimit")
+	if r := check(scan, rules); r.Ok || !strings.HasPrefix(r.Error, "HBaseRequireLimit") || len(r.Records[0].Findings) != 2 {
+		t.Errorf("did not stop at first block: %+v", r.Records[0])
 	}
 }
 

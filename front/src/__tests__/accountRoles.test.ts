@@ -5,7 +5,7 @@ import AccountRoles from '@/views/manager/user/AccountRoles.vue';
 import { request } from '@/config/request';
 import { roleCatalog } from '@/apis/access';
 vi.mock('@/config/request', () => ({
-  COMMON_URI: '/api/v2',
+  COMMON_URI: '/api',
   request: { get: vi.fn(), post: vi.fn() },
 }));
 const global = {
@@ -56,7 +56,7 @@ it('keeps tester checked and saves only fixed roles, state and revision', async 
       .find((b) => b.text().includes('保存设置'))!;
     await save.trigger('click');
     await flushPromises();
-    expect(request.post).toHaveBeenCalledWith('/api/v2/manage/bindings', {
+    expect(request.post).toHaveBeenCalledWith('/api/manage/bindings', {
       ...payload,
       reason: '项目需要',
       roles: ['tester', 'approver', 'developer'],

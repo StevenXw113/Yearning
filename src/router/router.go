@@ -98,7 +98,7 @@ func AddRouter(e *yee.Core) {
 	// 探针与指标：JWT 之外（探针/Prometheus 不带用户令牌），仅暴露状态与聚合计数
 	apis.RegisterProbeRoutes(e)
 	// 校验 key 必须与 factory.JwtAuth 的签名 key 一致：两者都用派生自 SecretKey 的
-	// JwtSigningKey()，否则登录签发的 token 会被判 signature is invalid，导致所有 /api/v2 请求 401。
+	// JwtSigningKey()，否则登录签发的 token 会被判 signature is invalid，导致所有 /api 请求 401。
 	// 认证中间件是本仓自有实现(factory.JwtMiddleware):yee 内置版锁定 golang-jwt v3,
 	// 是 v3 无法退役的唯一原因;本版语义与 yee 版逐条对齐,统一走 jwt/v5。
 	MountBusinessAPI(e, factory.JwtMiddleware(model.JwtSigningKey()))
@@ -109,11 +109,10 @@ func MountBusinessAPI(e *yee.Core, authenticate yee.HandlerFunc) {
 	if authenticate == nil {
 		panic("authentication middleware is required")
 	}
-	r := e.Group("/api/v2", authenticate)
+	r := e.Group("/api", authenticate)
 	if model.C.LocalAdmin.Enable {
 		r.POST("/local-admin/password", login.ChangeLocalPassword)
 	}
-	r.POST("/chat", assistant.LegacyUnavailable)
 	assistant.Register(e)
 	r.Restful("/common/:tp", personal.PersonalRestFulAPis())
 	r.Restful("/dash/:tp", apis.YearningDashApis())
@@ -153,11 +152,7 @@ func MountBusinessAPI(e *yee.Core, authenticate yee.HandlerFunc) {
 	setting.Restful("", settings.SettingsApis())
 	setting.POST("/brand", settings.SuperSaveBrand)
 
-	roles := manager.Group("/roles/:tp")
-	roles.Restful("", roles2.RolesApis())
-	manager.GET("/rules-manifest", roles2.SuperRulesManifest)
-	manager.GET("/rule-sets/export", roles2.SuperRuleSetExport)
-	manager.POST("/rule-sets/import", roles2.SuperRuleSetImport)
+	roles2.Register(manager)
 
 	autoTask := manager.Group("/task")
 	autoTask.Restful("", autoTask2.SuperAutoTaskApis())

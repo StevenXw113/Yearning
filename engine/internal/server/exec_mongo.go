@@ -10,7 +10,6 @@ import (
 	mongoe "engine/mongo"
 	"engine/mongoconn"
 	"engine/mongodb"
-	"engine/ruleset"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -27,23 +26,18 @@ func connectMongo(ctx context.Context, ds *api.DataSource) (*mongo.Client, error
 	return mongoconn.Open(ctx, mongoconn.Config{Address: c.Address, Port: c.Port, Username: ds.Username, Password: ds.Password, AuthDB: c.AuthDB, CA: ds.Ca, Cert: ds.Cert, Key: ds.Key})
 }
 
-func mongoExecDefinition(req *api.ExecRequest) (ruleset.Definition, error) {
-	if req == nil || req.Order == nil {
-		return ruleset.Definition{}, fmt.Errorf("MongoDB 工单为空")
-	}
-	def := mongoPolicy(req.Source, req.RuleSet)
-	return def, ruleset.ValidateMongoDefinition(def)
-}
-
 // execMongo validates current policy and maps confirmed or uncertain execution outcomes.
 func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
-	def, err := mongoExecDefinition(req)
+	if req == nil || req.Order == nil {
+		return &api.ExecReply{Error: "MongoDB 工单为空"}, nil
+	}
+	policy, err := mongoPolicy(req.Source, req.RuleSet)
 	if err != nil {
 		return &api.ExecReply{Ok: false, Error: err.Error()}, nil
 	}
 	// 审批到执行之间规则集可能收紧：用当前规则集再审一次，error 级中止、
 	// warn 级随执行明细留痕。
-	warns, recheckErr := recheckMongoRules(req, def)
+	warns, recheckErr := recheckMongoRules(req, policy)
 	if recheckErr != nil {
 		return &api.ExecReply{Ok: false, Error: recheckErr.Error()}, nil
 	}
@@ -60,7 +54,7 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 		return &api.ExecReply{Ok: false, Error: "连接 MongoDB 失败: " + err.Error()}, nil
 	}
 	defer func() { _ = mongoconn.Close(context.Background(), client) }()
-	decision, auditErr := mongoe.New(client).AuditDefinition(ctx, mongoe.Input{Command: req.Order.Sql, Database: req.Order.DataBase, Mode: mongoe.ModeWrite}, def)
+	decision, auditErr := mongoe.New(client).Audit(ctx, mongoe.Input{Command: req.Order.Sql, Database: req.Order.DataBase, Mode: mongoe.ModeWrite}, policy)
 	if auditErr != nil || decision.Error != nil || !decision.Allowed {
 		message := mongoe.Messages(decision.Findings)
 		if auditErr != nil {
@@ -80,10 +74,7 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 		}
 	}
 
-	maxAffectRows := def.Settings.MaxAffectRows
-	if maxAffectRows == 0 && req.RuleSet != nil {
-		maxAffectRows = int(req.RuleSet.MongoMaxAffectRows)
-	}
+	maxAffectRows := int(policy.MongoMaxAffectRows)
 	if advisory(req.Source) {
 		maxAffectRows = int(req.MaxAffectRows)
 	} // MongoDB still enforces the snapshot count/bytes limits.
@@ -91,7 +82,7 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	// 引擎没有主程序的元数据库，这里不再挂 WatchIndexBuild 进度回传；
 	// 索引构建完成与否仍由执行结果体现。见 design.md 语义核对第 4 条。
 	out, err := mongodb.Execute(ctx, client, req.Order.DataBase, cmd, maxAffectRows)
-	if advisory(req.Source) && def.Settings.MaxAffectRows > 0 && out.AffectedKnown && int64(out.Affected) > int64(def.Settings.MaxAffectRows) {
+	if advisory(req.Source) && policy.MongoMaxAffectRows > 0 && out.AffectedKnown && int64(out.Affected) > int64(policy.MongoMaxAffectRows) {
 		warns = append(warns, "规则提醒：影响文档数量超过规则集上限")
 	}
 	rep := mongoExecutionReply(req.Order.Sql, req.Order.DataBase, out, err)
@@ -149,13 +140,13 @@ func mongoExecutionReply(command, database string, out mongodb.Outcome, err erro
 	return rep
 }
 
-func recheckMongoRules(req *api.ExecRequest, def ruleset.Definition) ([]string, error) {
+func recheckMongoRules(req *api.ExecRequest, policy *api.AuditRole) ([]string, error) {
 	engine := mongoe.New(nil)
-	decision, err := engine.AuditDefinition(nil, mongoe.Input{
+	decision, err := engine.Audit(nil, mongoe.Input{
 		Command:  req.Order.Sql,
 		Database: req.Order.DataBase,
 		Mode:     mongoe.ModeWrite,
-	}, def)
+	}, policy)
 	if err != nil {
 		return nil, fmt.Errorf("执行前复核失败: %w", err)
 	}

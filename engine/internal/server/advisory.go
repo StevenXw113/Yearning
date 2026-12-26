@@ -48,17 +48,23 @@ func redisReview(s *api.DataSource, hits []redischeck.Finding) {
 		}
 	}
 }
-func mongoPolicy(s *api.DataSource, role *api.AuditRole) ruleset.Definition {
-	def := ruleset.MongoDefinitionFromAPI(role)
-	if advisory(s) {
-		def.Rules = slices.Clone(def.Rules)
-		for i, r := range def.Rules {
-			if r.Level == ruleset.LevelError {
-				def.Rules[i].Level = ruleset.LevelWarn
-			}
+func mongoPolicy(s *api.DataSource, role *api.AuditRole) (*api.AuditRole, error) {
+	if err := api.ValidateRules("mongodb", role); err != nil {
+		return nil, err
+	}
+	if !advisory(s) {
+		return role, nil
+	}
+	def, err := ruleset.FromRole(ruleset.DialectMongoDB, role)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range def.Rules {
+		if r.Level == ruleset.LevelError {
+			def.Rules[i].Level = ruleset.LevelWarn
 		}
 	}
-	return def
+	return ruleset.Compile(def)
 }
 func postgresReviewRules(s *api.DataSource, role *api.AuditRole) api.PostgresRules {
 	cfg := postgresConfigRules(role)

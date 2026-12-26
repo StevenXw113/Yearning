@@ -9,17 +9,15 @@ import (
 	"engine/api"
 	"engine/internal/hbase"
 	model "engine/internal/sourceconn"
-	"engine/ruleset"
 )
 
 // Unsupported capabilities (SQL sessions, ruleset definitions, AI, indexes)
 // inherit the fail-closed implementation, never a SQL fallback.
 type hbaseEngine struct{ rejected }
 
-func init()                                      { register(api.DBTypeHBase, hbaseEngine{}) }
-func (hbaseEngine) Kind() string                 { return "hbase" }
-func (hbaseEngine) DBType() int                  { return api.DBTypeHBase }
-func (hbaseEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectHBase }
+func init()                      { register(api.DBTypeHBase, hbaseEngine{}) }
+func (hbaseEngine) Kind() string { return "hbase" }
+func (hbaseEngine) DBType() int  { return api.DBTypeHBase }
 func (hbaseEngine) Policy() Policy {
 	return Policy{Query: FlavorHBase, Retry: RetryByEvidence, ApprovalBinding: true, SupportsDDL: true}
 }

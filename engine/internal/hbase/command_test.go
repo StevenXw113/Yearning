@@ -98,3 +98,17 @@ func TestScanResultBudgets(t *testing.T) {
 		t.Fatal("accepted more than 4 MiB")
 	}
 }
+
+func TestHBaseBlockedReadRetainsNotes(t *testing.T) {
+	t.Setenv("ENGINE_HBASE_TEST_ENABLED", "false")
+	cfg := &api.HBaseConnectionConfig{Address: "127.0.0.1", Port: 9090, Namespace: "demo", ProbeTable: "events", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}
+	src := &api.DataSource{Kind: "hbase", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: cfg}}
+	role := &api.AuditRole{HBaseRules: api.HBaseRules{RequireLimit: true, MaxScanRows: 99, RuleLevels: map[string]string{"HBaseRequireLimit": "warn"}}}
+	check := Preflight(t.Context(), &api.CheckRequest{Source: src, Schema: "demo", Mode: "query", Sql: scan, RuleSet: role})
+	result, err := Read(t.Context(), &api.ReadRequest{Source: src, Schema: "demo", SQL: scan, RuleSet: role, Limit: 1})
+	if check.Ok || result != nil || err == nil || err.Error() != check.Error ||
+		!strings.HasPrefix(check.Error, "HBaseMaxScanRows：") || !strings.HasSuffix(check.Error, "；[HBaseRequireLimit WARN] Scan 必须显式指定 limit") ||
+		strings.Contains(check.Error, "00ff") || strings.Contains(check.Error, "/w==") {
+		t.Fatalf("check %q vs read %v", check.Error, err)
+	}
+}

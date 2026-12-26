@@ -28,13 +28,13 @@
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/v2/access` | 当前用户的角色及管理员标识 |
-| `GET /api/v2/access/audit` | 审计摘要，仅审计和系统管理员 |
-| `GET /api/v2/manage/bindings?user=…` | 系统管理员读取账号角色、状态和版本 |
-| `POST /api/v2/manage/bindings` | 系统管理员提交 `username`、`roles`、`disabled`、`version`、`reason` |
-| `PUT /api/v2/manage/members` | 成员分页列表与筛选 |
-| `GET /api/v2/manage/members/events` | 授权历史，支持按成员查询和游标翻页 |
-| `GET /api/v2/manage/members/principals` | 有效管理员候选 |
+| `GET /api/access` | 当前用户的角色及管理员标识 |
+| `GET /api/access/audit` | 审计摘要，仅审计和系统管理员 |
+| `GET /api/manage/bindings?user=…` | 系统管理员读取账号角色、状态和版本 |
+| `POST /api/manage/bindings` | 系统管理员提交 `username`、`roles`、`disabled`、`version`、`reason` |
+| `PUT /api/manage/members` | 成员分页列表与筛选 |
+| `GET /api/manage/members/events` | 授权历史，支持按成员查询和游标翻页 |
+| `GET /api/manage/members/principals` | 有效管理员候选 |
 
 ## 上线检查
 

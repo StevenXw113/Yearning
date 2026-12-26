@@ -7,7 +7,7 @@ import FlowModal from '../views/manager/flow/flowModal.vue';
 import UserTable from '../views/manager/user/userTable.vue';
 
 vi.mock('@/config/request', () => ({
-  COMMON_URI: '/api/v2',
+  COMMON_URI: '/api',
   request: { put: vi.fn(), get: vi.fn(), post: vi.fn() },
 }));
 vi.mock('@/store', () => ({
@@ -78,7 +78,7 @@ describe('workflow management', () => {
       await flushPromises();
       expect(w.emitted('success')).toBeUndefined();
       expect(request.post).toHaveBeenCalledWith(
-        '/api/v2/manage/tpl',
+        '/api/manage/tpl',
         expect.objectContaining({
           source: '新名称',
           id: 1,
@@ -112,7 +112,7 @@ describe('workflow management', () => {
       await w.get('.ok').trigger('click');
       await flushPromises();
       expect(request.post).toHaveBeenCalledWith(
-        '/api/v2/manage/tpl',
+        '/api/manage/tpl',
         expect.objectContaining({
           steps: expect.arrayContaining([
             { type: 1, desc: '审核', auditor: [] },
@@ -134,7 +134,7 @@ describe('workflow management', () => {
       await w.get('.ok').trigger('click');
       await flushPromises();
       expect(request.post).toHaveBeenCalledWith(
-        '/api/v2/manage/tpl',
+        '/api/manage/tpl',
         expect.objectContaining({ id: 0, version: 0, production: true }),
       );
     } finally {
@@ -176,7 +176,7 @@ describe('user directory', () => {
         .trigger('click');
       await flushPromises();
       expect(request.put).toHaveBeenLastCalledWith(
-        '/api/v2/manage/members',
+        '/api/manage/members',
         expect.objectContaining({
           current: 1,
           expr: expect.objectContaining({ status: 'active' }),
@@ -288,7 +288,7 @@ describe('user directory', () => {
       await w.get('form').trigger('submit');
       await flushPromises();
       expect(request.put).toHaveBeenLastCalledWith(
-        '/api/v2/manage/members',
+        '/api/manage/members',
         expect.objectContaining({
           current: 1,
           expr: expect.objectContaining({ keyword: '李' }),
@@ -298,7 +298,7 @@ describe('user directory', () => {
       await w.get('.reset').trigger('click');
       await flushPromises();
       expect(request.put).toHaveBeenLastCalledWith(
-        '/api/v2/manage/members',
+        '/api/manage/members',
         expect.objectContaining({
           current: 1,
           expr: expect.objectContaining({ keyword: '', status: 'all' }),

@@ -18,7 +18,7 @@ func TestHBaseSourcePolicy(t *testing.T) {
 	if wire, err := calls.DataSourceToAPI(&s); err != nil || wire.Kind != "hbase" {
 		t.Fatal(err)
 	}
-	if !slices.Contains(DMLTypes(), s.DBType) || !slices.Contains(DDLTypes(), s.DBType) || !e.Policy().ApprovalBinding || e.Policy().Retry != RetryByEvidence || e.SupportsRuleDefinition() || e.ValidateChange(&s, "put", 0) == nil {
+	if !slices.Contains(DMLTypes(), s.DBType) || !slices.Contains(DDLTypes(), s.DBType) || !e.Policy().ApprovalBinding || e.Policy().Retry != RetryByEvidence || e.ValidateChange(&s, "put", 0) == nil {
 		t.Fatal("unexpected write or ruleset support")
 	}
 	for _, edit := range []func(*model.CoreDataSource){func(p *model.CoreDataSource) { p.EnvironmentTag = "prod" }, func(p *model.CoreDataSource) { p.IsProduction = true }, func(p *model.CoreDataSource) { p.IsQuery = 2 }, func(p *model.CoreDataSource) { p.Username = "foo" }} {

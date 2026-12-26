@@ -3,34 +3,8 @@ package roles
 import (
 	"testing"
 
-	"Yearning-go/src/engine"
 	"Yearning-go/src/model"
 )
-
-func TestShouldRejectEmptyRuleSet(t *testing.T) {
-	full := engine.AuditRole{DMLWhere: true, DMLMaxInsertRows: 10}
-	zero := engine.AuditRole{}
-	partial := engine.AuditRole{DMLMaxInsertRows: 10}
-
-	cases := []struct {
-		name    string
-		before  *engine.AuditRole
-		after   *engine.AuditRole
-		confirm bool
-		want    bool
-	}{
-		{"空载荷清空规则集应拒绝", &full, &zero, false, true},
-		{"空载荷但显式 confirm 应放行", &full, &zero, true, false},
-		{"普通改动应放行", &full, &partial, false, false},
-		{"本来就是空集应放行", &zero, &zero, false, false},
-		{"读不到旧值(规则集不存在)应放行", nil, &zero, false, false},
-	}
-	for _, c := range cases {
-		if got := shouldRejectEmptyRuleSet(c.before, c.after, c.confirm); got != c.want {
-			t.Errorf("%s: got %v want %v", c.name, got, c.want)
-		}
-	}
-}
 
 // TestMergeRuleSetRefs 规则集列表引用可见:把 core_data_sources 的引用行
 // 聚合进规则集列表(引用数 + 引用方名单),让管理员改规则集前看清影响面。
@@ -88,4 +62,37 @@ func TestMergeRuleSetRefs(t *testing.T) {
 			t.Errorf("应返回空列表: %v", got)
 		}
 	})
+}
+
+func TestDefaultRuleReferences(t *testing.T) {
+	h, m := "hbase", "mysql"
+	rows := mergeRuleSetRefs([]model.CoreRules{{ID: 5, Dialect: h, DefaultKey: &h}, {ID: 6, Dialect: m, DefaultKey: &m}, {ID: 10, Dialect: h}}, []ruleSetRefRow{{DBType: model.DBTypeHBase, Source: "read"}, {DBType: 0, Source: "orders"}, {RuleID: 10, DBType: model.DBTypeHBase, Source: "write"}})
+	for i, source := range []string{"read", "orders", "write"} {
+		if rows[i].RefCount != 1 || rows[i].RefSources[0] != source {
+			t.Fatal(rows)
+		}
+	}
+}
+
+func TestDefaultPolicyCannotBeForged(t *testing.T) {
+	d := "hbase"
+	row := model.CoreRules{ID: 5, Version: 2, Dialect: d, Scope: "data_source", DefaultKey: &d, Desc: "HBase"}
+	for _, patch := range []func(*model.CoreRules){func(p *model.CoreRules) { p.Dialect = "mysql" }, func(p *model.CoreRules) { p.Version = 1 }, func(p *model.CoreRules) { p.DefaultKey = &d }, func(p *model.CoreRules) { p.Desc = "rename" }} {
+		next := row
+		next.DefaultKey = nil
+		patch(&next)
+		if err := prepareRuleUpdate(&row, &next); err == nil {
+			t.Fatal("accepted invalid edit", next)
+		}
+	}
+	next := row
+	next.DefaultKey = nil
+	if err := prepareRuleUpdate(&row, &next); err != nil || next.DefaultKey == nil || *next.DefaultKey != d || next.Version != 3 {
+		t.Fatal(err, next)
+	}
+}
+func TestRejectCrossDialectImport(t *testing.T) {
+	if _, err := parseRuleSetImport([]byte(`{"dialect":"mysql","scope":"data_source","rules":[{"id":"DMLWhere","enabled":true,"level":"error"}]}`), "redis"); err == nil {
+		t.Fatal("wrong target")
+	}
 }

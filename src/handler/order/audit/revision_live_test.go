@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"Yearning-go/src/engine"
+	"Yearning-go/internal/handlertest"
 	"Yearning-go/src/handler/manage/flow"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/enc"
@@ -29,8 +29,10 @@ import (
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
 	"Yearning-go/src/service"
+	jsonv2 "encoding/json/v2"
 	"engine/api"
 	"engine/postgresconn"
+	"engine/ruleset"
 	"github.com/BurntSushi/toml"
 	"github.com/cookieY/yee"
 	yeelog "github.com/cookieY/yee/logger"
@@ -112,7 +114,6 @@ func TestSQLRevisionLive(t *testing.T) {
 	if err := meta.First(&model.GloPer).Error; err != nil {
 		t.Fatal("initialize isolated metadata:", err)
 	}
-	model.GloRole.Store(&engine.AuditRole{})
 	model.GloOther.Store(&model.Other{Limit: 1000, ExQueryTime: 60})
 	model.GloMessage.Store(&model.Message{})
 	model.GloAI.Store(&model.AI{})
@@ -182,11 +183,19 @@ func TestSQLRevisionLive(t *testing.T) {
 		if i == 1 {
 			dialect = "postgres"
 		}
-		role := engine.AuditRole{DMLWhere: true, MaxAffectRows: 1000}
+		role := api.AuditRole{DmlWhere: true, MaxAffectRows: 1000}
 		if i == 1 {
-			role.PostgresRules = api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true, "PostgresWritePredicate": true}}
+			role.PostgresRules = api.PostgresRules{PostgresMaxAffectRows: 1000, RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true, "PostgresWritePredicate": true}}
 		}
-		rule := model.CoreRules{Desc: "SQL revision " + dialect, Dialect: dialect, Scope: "data_source", AuditRole: factory.JsonStringify(role)}
+		def, err := ruleset.FromRole(ruleset.Dialect(dialect), &role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := jsonv2.Marshal(def)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rule := model.CoreRules{Desc: "SQL revision " + dialect, Dialect: dialect, Scope: "data_source", Version: 1, Definition: data}
 		if err := meta.Create(&rule).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +222,7 @@ func TestSQLRevisionLive(t *testing.T) {
 	}
 
 	app := yee.New()
-	router.AddRouter(app)
+	router.MountBusinessAPI(app, handlertest.Claims)
 	server := httptest.NewServer(app)
 	defer server.Close()
 	type response struct {
@@ -294,14 +303,11 @@ func TestSQLRevisionLive(t *testing.T) {
 	ok := func(r response) bool { return r.HTTP == http.StatusOK && r.Code == 1200 }
 	tokens := map[string]string{}
 	for _, user := range users {
-		r := call("", "POST", "/login", map[string]string{"username": user, "password": password})
-		var login struct {
-			Token string `json:"token"`
+		token, err := factory.JwtAuth(factory.Token{Username: user, RealName: user})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := json.Unmarshal(r.Payload, &login); err != nil || !ok(r) || login.Token == "" {
-			t.Fatal("isolated test login failed:", user)
-		}
-		tokens[user] = login.Token
+		tokens[user] = token
 	}
 	state := func(wid string) model.CoreSqlOrder {
 		t.Helper()
@@ -331,7 +337,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		if source.DBType == 1 {
 			schema = "public"
 		}
-		r := call(tokens[users[0]], "POST", "/api/v2/common/post", map[string]any{"source_id": source.SourceId, "data_base": schema, "type": kind, "sql": text, "text": label, "delay": "manual", "tx_mode": 1, "sql_ready": true, "sql_revision": 77, "sql_approved_revision": 77, "sql_prepared_by": users[0]})
+		r := call(tokens[users[0]], "POST", "/api/common/post", map[string]any{"source_id": source.SourceId, "data_base": schema, "type": kind, "sql": text, "text": label, "delay": "manual", "tx_mode": 1, "sql_ready": true, "sql_revision": 77, "sql_approved_revision": 77, "sql_prepared_by": users[0]})
 		check(label+" submitted", ok(r), r.Text)
 		var order model.CoreSqlOrder
 		if err := meta.Where("text = ?", label).Order("id desc").First(&order).Error; err != nil {
@@ -343,7 +349,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		return order.WorkId
 	}
 	action := func(user, wid, tp string, rev uint, step int) response {
-		return call(tokens[user], "POST", "/api/v2/audit/order/state", map[string]any{"work_id": wid, "tp": tp, "sql_revision": rev, "flag": step, "text": "SQL revision acceptance"})
+		return call(tokens[user], "POST", "/api/audit/order/state", map[string]any{"work_id": wid, "tp": tp, "sql_revision": rev, "flag": step, "text": "SQL revision acceptance"})
 	}
 	agree := func(wid string, rev uint) {
 		t.Helper()
@@ -353,7 +359,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		}
 	}
 	revise := func(user, wid, text string, base uint) response {
-		return call(tokens[user], "POST", "/api/v2/audit/order/revision", map[string]any{"work_id": wid, "base_revision": base, "sql": text, "reason": "替换示例并核对真实数据"})
+		return call(tokens[user], "POST", "/api/audit/order/revision", map[string]any{"work_id": wid, "base_revision": base, "sql": text, "reason": "替换示例并核对真实数据"})
 	}
 	value := func(db *sql.DB, id int) int {
 		t.Helper()
@@ -381,17 +387,17 @@ func TestSQLRevisionLive(t *testing.T) {
 			r := action(users[1], wid, tp, 0, 0)
 			check(dialect+" unprepared "+tp+" denied", !ok(r), r.Text)
 		}
-		r = call(tokens[users[1]], "POST", "/api/v2/audit/order/scheduled", map[string]any{"work_id": wid, "sql_revision": 0, "delay": time.Now().Add(time.Minute).Format("2006-01-02 15:04")})
+		r = call(tokens[users[1]], "POST", "/api/audit/order/scheduled", map[string]any{"work_id": wid, "sql_revision": 0, "delay": time.Now().Add(time.Minute).Format("2006-01-02 15:04")})
 		check(dialect+" scheduled execution denied", !ok(r), r.Text)
 		for _, user := range []string{users[0], users[3], users[4]} {
 			r := revise(user, wid, "UPDATE probe SET v=10 WHERE id=1", 0)
 			check(dialect+" revision permission denied for "+user, !ok(r), r.Text)
 		}
-		r = call(tokens[users[3]], "GET", "/api/v2/audit/order/revision?work_id="+wid, nil)
+		r = call(tokens[users[3]], "GET", "/api/audit/order/revision?work_id="+wid, nil)
 		check(dialect+" unrelated revision history denied", !ok(r))
 		r = revise(users[1], wid, example, 0)
 		check(dialect+" unchanged SQL denied", !ok(r))
-		r = call(tokens[users[1]], "POST", "/api/v2/audit/order/revision", map[string]any{"work_id": wid, "sql": "UPDATE probe SET v=10 WHERE id=1", "base_revision": 0, "reason": " "})
+		r = call(tokens[users[1]], "POST", "/api/audit/order/revision", map[string]any{"work_id": wid, "sql": "UPDATE probe SET v=10 WHERE id=1", "base_revision": 0, "reason": " "})
 		check(dialect+" blank reason denied", !ok(r))
 		for _, bad := range []string{"ALTER TABLE probe ADD bypass int", "UPDATE probe SET v=3 WHERE id=1; DROP TABLE probe", "SELECT 1", "UPDATE probe SET missing_column=1 WHERE id=1", "UPDATE probe SET v=10"} {
 			r = revise(users[1], wid, bad, 0)
@@ -412,7 +418,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		r = action(users[1], wid, "mark", 1, 0)
 		check(dialect+" unapproved real SQL cannot be marked complete", !ok(r))
 		for _, tp := range []string{"agree", "execute", "mark"} {
-			r = call(tokens[users[1]], "POST", "/api/v2/audit/order/state", map[string]any{"work_id": wid, "tp": tp, "flag": 1, "text": "missing expected revision"})
+			r = call(tokens[users[1]], "POST", "/api/audit/order/state", map[string]any{"work_id": wid, "tp": tp, "flag": 1, "text": "missing expected revision"})
 			check(dialect+" missing expected revision "+tp+" denied", !ok(r))
 		}
 		r = action(users[1], wid, "agree", 1, 1)
@@ -463,7 +469,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		count, _ := service.RunArchiveOnce()
 		model.C.General.ArchiveDays = 0
 		check(dialect+" real archival migrates versioned order", count == 1)
-		r = call(tokens[users[2]], "GET", "/api/v2/record/archive_detail?work_id="+wid, nil)
+		r = call(tokens[users[2]], "GET", "/api/record/archive_detail?work_id="+wid, nil)
 		var archived struct {
 			Revisions []model.CoreSqlRevision      `json:"revisions"`
 			Records   []model.CoreSqlRecordArchive `json:"records"`
@@ -473,7 +479,7 @@ func TestSQLRevisionLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(dialect+" archive detail preserves original revision and execution version", ok(r) && len(archived.Revisions) == 3 && len(archived.Records) > 0 && archived.Records[0].SQLRevision == 2 && archived.Order.SQLRevision == 2, r.Text)
-		r = call(tokens[users[1]], "GET", "/api/v2/audit/order/revision?work_id="+wid, nil)
+		r = call(tokens[users[1]], "GET", "/api/audit/order/revision?work_id="+wid, nil)
 		var revisionProfile struct {
 			CanRevise bool                    `json:"can_revise"`
 			Revisions []model.CoreSqlRevision `json:"revisions"`
@@ -528,7 +534,7 @@ func TestSQLRevisionLive(t *testing.T) {
 		check(dialect+" external real execution can be marked complete after approval", ok(r) && state(concurrent).Status == 1 && value(db, 5) >= 31, r.Text)
 	}
 	// A real mixed batch must stop at its first unprepared example.
-	batch := call(tokens[users[0]], "POST", "/api/v2/common/batch", map[string]any{"type": 1, "delay": "none", "text": "SQL revision mixed batch", "items": []map[string]any{
+	batch := call(tokens[users[0]], "POST", "/api/common/batch", map[string]any{"type": 1, "delay": "none", "text": "SQL revision mixed batch", "items": []map[string]any{
 		{"source_id": sources[0].SourceId, "data_base": business, "sql": "UPDATE probe SET v=999 WHERE id=999"},
 		{"source_id": sources[0].SourceId, "data_base": business, "sql": "UPDATE probe SET v=7 WHERE id=3"},
 	}})
@@ -542,12 +548,12 @@ func TestSQLRevisionLive(t *testing.T) {
 	report.Orders = append(report.Orders, first, second)
 	agree(first, 0)
 	agree(second, 0)
-	r := call(tokens[users[1]], "POST", "/api/v2/audit/order/batch", map[string]string{"batch_id": batchID})
+	r := call(tokens[users[1]], "POST", "/api/audit/order/batch", map[string]string{"batch_id": batchID})
 	check("mixed batch stops before unprepared sample and later writes", ok(r) && state(first).Status == 5 && state(second).Status == 5 && value(my, 3) == 0 && bytes.Contains(r.Payload, []byte(`"ok":false`)), r.Text, string(r.Payload))
 	r = revise(users[1], first, "UPDATE probe SET v=6 WHERE id=2", 0)
 	check("batch sample can be revised", ok(r), r.Text)
 	agree(first, 1)
-	r = call(tokens[users[1]], "POST", "/api/v2/audit/order/batch", map[string]string{"batch_id": batchID})
+	r = call(tokens[users[1]], "POST", "/api/audit/order/batch", map[string]string{"batch_id": batchID})
 	check("prepared batch executes in order with ordinary item", ok(r) && state(first).Status == 1 && state(second).Status == 1 && value(my, 2) == 6 && value(my, 3) == 7, r.Text, string(r.Payload))
 	ddl := legacyOrder(sources[0], 0, "CREATE TABLE example_only(id int PRIMARY KEY)", "mysql DDL revision")
 	agree(ddl, 0)

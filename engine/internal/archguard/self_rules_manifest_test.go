@@ -178,51 +178,6 @@ func TestMongoRuleDefaultLevels(t *testing.T) {
 	}
 }
 
-// TestMongoRulesHaveFrontendEntries 核对每条引擎规则都能在规则页配出来。
-//
-// 规则页的开关列表（rules.ts）与文案（两个语言的 i18n）是前端**静态**维护的，
-// 引擎加了规则而前端没加，页面上就找不到这个开关——用户以为没这条规则。
-// 这是跨语言的核对，只能扫文本，但足够挡住「加了引擎规则忘了前端」。
-func TestMongoRulesHaveFrontendEntries(t *testing.T) {
-	root := filepath.Join(moduleRoot(t), "..")
-	rulesTS := readFile(t, filepath.Join(root, "front/src/views/manager/rules/rules.ts"))
-	langs := map[string]string{
-		"zh-cn": readFile(t, filepath.Join(root, "front/src/lang/zh-cn/rule/index.ts")),
-		"en-us": readFile(t, filepath.Join(root, "front/src/lang/en-us/rule/index.ts")),
-	}
-	for _, r := range mongocheck.All() {
-		if !strings.Contains(rulesTS, "'"+r.Name()+"'") {
-			t.Errorf("规则 %q 不在 front/src/views/manager/rules/rules.ts 里：规则页配不出这个开关", r.Name())
-		}
-		for lang, content := range langs {
-			if !strings.Contains(content, r.Name()+":") {
-				t.Errorf("规则 %q 缺少 %s 文案（front/src/lang/%s/rule/index.ts）", r.Name(), lang, lang)
-			}
-		}
-	}
-}
-
-// TestRedisRulesHaveFrontendEntries 核对每条 Redis 规则在规则页里都有开关与文案。
-// 少了文案或开关，规则页就配不出这一条——引擎侧再正确也用不上。
-func TestRedisRulesHaveFrontendEntries(t *testing.T) {
-	root := filepath.Join(moduleRoot(t), "..")
-	rulesTS := readFile(t, filepath.Join(root, "front/src/views/manager/rules/rules.ts"))
-	langs := map[string]string{
-		"zh-cn": readFile(t, filepath.Join(root, "front/src/lang/zh-cn/rule/index.ts")),
-		"en-us": readFile(t, filepath.Join(root, "front/src/lang/en-us/rule/index.ts")),
-	}
-	for _, r := range redischeck.All() {
-		if !strings.Contains(rulesTS, "'"+r.Name()+"'") {
-			t.Errorf("规则 %q 不在 front/src/views/manager/rules/rules.ts 里：规则页配不出这个开关", r.Name())
-		}
-		for lang, content := range langs {
-			if !strings.Contains(content, r.Name()+":") {
-				t.Errorf("规则 %q 缺少 %s 文案（front/src/lang/%s/rule/index.ts）", r.Name(), lang, lang)
-			}
-		}
-	}
-}
-
 // mongoExecOnlyByName 归一化匹配 mongoExecOnly 里的开关名
 func mongoExecOnlyByName(name string) (string, bool) {
 	for k := range mongoExecOnly {
@@ -231,16 +186,6 @@ func mongoExecOnlyByName(name string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// readFile 读文件，失败即测试失败（护栏读不到文件等于没护栏）
-func readFile(t *testing.T, path string) string {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("读取 %s 失败: %v", path, err)
-	}
-	return string(b)
 }
 
 // TestRedisSwitchesAreImplemented 反向核对：AuditRole 里每个 Redis* 开关都必须有实现。
@@ -316,7 +261,6 @@ func TestDorisConfigCoversAllSwitches(t *testing.T) {
 
 // TestDorisRuleDefaultLevels 核对规则自带的默认级别：取值合法，安全类必须 error。
 func TestDorisRuleDefaultLevels(t *testing.T) {
-	rulesTS := readFile(t, filepath.Join(moduleRoot(t), "..", "front/src/views/manager/rules/rules.ts"))
 	for _, r := range dorischeck.All() {
 		lv := r.DefaultLevel()
 		if !dorischeck.ValidLevel(lv) {
@@ -325,30 +269,6 @@ func TestDorisRuleDefaultLevels(t *testing.T) {
 		}
 		if r.Category() == dorischeck.CategorySecurity && lv != dorischeck.LevelError {
 			t.Errorf("安全类规则 %q 的默认级别是 %q，必须是 error", r.Name(), lv)
-		}
-		block, ok := ruleRowIn(rulesTS, r.Name())
-		if !ok || declaredLevel(block) != string(lv) {
-			t.Errorf("规则 %q 的前端默认级别必须与引擎 %q 一致", r.Name(), lv)
-		}
-	}
-}
-
-// TestDorisRulesHaveFrontendEntries 核对每条 Doris 规则在规则页里都有开关与文案。
-func TestDorisRulesHaveFrontendEntries(t *testing.T) {
-	root := filepath.Join(moduleRoot(t), "..")
-	rulesTS := readFile(t, filepath.Join(root, "front/src/views/manager/rules/rules.ts"))
-	langs := map[string]string{
-		"zh-cn": readFile(t, filepath.Join(root, "front/src/lang/zh-cn/rule/index.ts")),
-		"en-us": readFile(t, filepath.Join(root, "front/src/lang/en-us/rule/index.ts")),
-	}
-	for _, r := range dorischeck.All() {
-		if !strings.Contains(rulesTS, "'"+r.Name()+"'") {
-			t.Errorf("规则 %q 不在 front/src/views/manager/rules/rules.ts 里：规则页配不出这个开关", r.Name())
-		}
-		for lang, content := range langs {
-			if !strings.Contains(content, r.Name()+":") {
-				t.Errorf("规则 %q 缺少 %s 文案（front/src/lang/%s/rule/index.ts）", r.Name(), lang, lang)
-			}
 		}
 	}
 }

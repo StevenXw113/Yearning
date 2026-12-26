@@ -34,15 +34,40 @@ type operation func(context.Context, mutation.Changes) error
 
 var badChange = errors.New("HBase 只接受显式版本的单元格 put/delete_version 或指定版本数和 TTL 的 create_table/add_family")
 
+// Check only validated commands. Whole-table operations additionally check
+// every existing family against the gateway's descriptor before dispatch.
+func authorizeChange(r api.HBaseRules, op, table, family string) error {
+	if id, allowed := r.GrantFor(op); !allowed {
+		return &denial{id, "未授权变更操作：" + op}
+	}
+	if table != "" && !listed(r.AllowedTables, table) {
+		return &denial{"HBaseAllowedTables", "变更表不在白名单中"}
+	}
+	if family != "" && !listed(r.AllowedFamilies, family) {
+		return &denial{"HBaseAllowedFamilies", "变更列族不在白名单中"}
+	}
+	return nil
+}
+
+func validFamilyOptions(versions, ttl int) bool {
+	minVersions, maxVersions := api.HBaseRuleRange("HBaseMaxFamilyVersions")
+	minTTL, maxTTL := api.HBaseRuleRange("HBaseMaxFamilyTTLSeconds")
+	return versions >= minVersions && versions <= maxVersions && ttl >= minTTL && ttl <= maxTTL
+}
+
+func auditFamilyOptions(r api.HBaseRules, versions, ttl int) error {
+	if r.MaxFamilyVersions > 0 && versions > r.MaxFamilyVersions {
+		return &denial{"HBaseMaxFamilyVersions", "列族版本数超出规则上限，请减小 max_versions"}
+	}
+	if r.MaxFamilyTTLSeconds > 0 && ttl > r.MaxFamilyTTLSeconds {
+		return &denial{"HBaseMaxFamilyTTLSeconds", "列族 TTL 超出规则上限，请减小 ttl_seconds"}
+	}
+	return nil
+}
+
 func (c *change) plan(cfg *api.HBaseConnectionConfig, r api.HBaseRules) (operation, error) {
 	if !api.ValidHBaseTable(c.Table) || !familyName.MatchString(c.Family) {
 		return nil, badChange
-	}
-	if !slices.Contains(strings.Split(r.AllowedTables, ","), c.Table) {
-		return nil, &denial{"HBaseAllowedTables", "变更表不在白名单中"}
-	}
-	if !slices.Contains(strings.Split(r.AllowedFamilies, ","), c.Family) {
-		return nil, &denial{"HBaseAllowedFamilies", "变更列族不在白名单中"}
 	}
 	switch cfg.Access {
 	case "dml":
@@ -55,49 +80,49 @@ func (c *change) plan(cfg *api.HBaseConnectionConfig, r api.HBaseRules) (operati
 		if e1 != nil || e2 != nil {
 			return nil, badChange
 		}
-		table := []byte(cfg.Namespace + ":" + c.Table)
+		var value []byte
 		if c.Op == "put" {
-			if !r.AllowPut {
-				return nil, &denial{"HBaseAllowPut", "未允许单元格写入"}
-			}
 			v, err := c.Value.decodeLimit(maxValue)
 			if err != nil {
 				return nil, badChange
 			}
-			put := &mutation.TPut{Row: row, ColumnValues: []*wire.TCell{{Family: []byte(c.Family), Qualifier: q, Value: v, Timestamp: c.Timestamp}}}
-			return func(ctx context.Context, g mutation.Changes) error { return g.Put(ctx, table, put) }, nil
-		}
-		if c.Value != nil {
+			value = v
+		} else if c.Value != nil {
 			return nil, badChange
 		}
-		if !r.AllowDeleteVersion {
-			return nil, &denial{"HBaseAllowDeleteVersion", "未允许精确版本删除"}
+		if err := authorizeChange(r, c.Op, c.Table, c.Family); err != nil {
+			return nil, err
+		}
+		table := []byte(cfg.Namespace + ":" + c.Table)
+		if c.Op == "put" {
+			if r.MaxPutValueBytes > 0 && len(value) > r.MaxPutValueBytes {
+				return nil, &denial{"HBaseMaxPutValueBytes", "单元格值解码后超出规则上限，请减小写入值"}
+			}
+			put := &mutation.TPut{Row: row, ColumnValues: []*wire.TCell{{Family: []byte(c.Family), Qualifier: q, Value: value, Timestamp: c.Timestamp}}}
+			return func(ctx context.Context, g mutation.Changes) error { return g.Put(ctx, table, put) }, nil
 		}
 		// TDeleteType.DELETE_COLUMN = 0. Never rely on the upstream default (all versions).
 		del := &mutation.TDelete{Row: row, Columns: []*mutation.TVersion{{Family: []byte(c.Family), Qualifier: q, Timestamp: *c.Timestamp}}, DeleteType: 0}
 		return func(ctx context.Context, g mutation.Changes) error { return g.DeleteSingle(ctx, table, del) }, nil
 	case "ddl":
-		if c.Row != nil || c.Qualifier != nil || c.Value != nil || c.Timestamp != nil ||
-			c.Versions == nil || *c.Versions < 1 || *c.Versions > 10 ||
-			c.TTL == nil || *c.TTL < 60 || *c.TTL > 31536000 {
+		if (c.Op != "create_table" && c.Op != "add_family") || c.Row != nil || c.Qualifier != nil || c.Value != nil || c.Timestamp != nil ||
+			c.Versions == nil || c.TTL == nil || !validFamilyOptions(int(*c.Versions), int(*c.TTL)) {
 			return nil, badChange
+		}
+		if err := authorizeChange(r, c.Op, c.Table, c.Family); err != nil {
+			return nil, err
+		}
+		if err := auditFamilyOptions(r, int(*c.Versions), int(*c.TTL)); err != nil {
+			return nil, err
 		}
 		name := &wire.TTableName{Ns: []byte(cfg.Namespace), Qualifier: []byte(c.Table)}
 		family := &wire.TFamily{Name: []byte(c.Family), MaxVersions: c.Versions, TimeToLive: c.TTL}
-		switch c.Op {
-		case "create_table":
-			if !r.AllowCreateTable {
-				return nil, &denial{"HBaseAllowCreateTable", "未允许建表"}
-			}
+		if c.Op == "create_table" {
 			return func(ctx context.Context, g mutation.Changes) error {
 				return g.CreateTable(ctx, &wire.TDescriptor{TableName: name, Columns: []*wire.TFamily{family}}, nil)
 			}, nil
-		case "add_family":
-			if !r.AllowAddFamily {
-				return nil, &denial{"HBaseAllowAddFamily", "未允许新增列族"}
-			}
-			return func(ctx context.Context, g mutation.Changes) error { return g.AddColumnFamily(ctx, name, family) }, nil
 		}
+		return func(ctx context.Context, g mutation.Changes) error { return g.AddColumnFamily(ctx, name, family) }, nil
 	}
 	return nil, badChange
 }
@@ -191,6 +216,10 @@ func Execute(ctx context.Context, r *api.ExecRequest) *api.ExecReply {
 	rec := &api.Record{ExecutionState: "not_started", AffectedKnown: true, AffectUnit: "row", Status: "执行失败", Level: 1}
 	fail := func(err error) *api.ExecReply {
 		rec.Error = err.Error()
+		var d *denial
+		if errors.As(err, &d) {
+			rec.Findings = []api.Finding{d.finding("change")}
+		}
 		return &api.ExecReply{ExecutionState: rec.ExecutionState, AffectedKnown: rec.AffectedKnown, AffectUnit: rec.AffectUnit, Error: rec.Error, Records: []*api.Record{rec}}
 	}
 	if err := r.Source.ValidateHBase(); err != nil {

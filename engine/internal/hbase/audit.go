@@ -3,6 +3,7 @@ package hbase
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -38,13 +39,20 @@ func (c *command) audit(r api.HBaseRules) error {
 		{scan && r.RequireLimit && !c.explicitLimit, "HBaseRequireLimit", "Scan 必须显式指定 limit"},
 		{scan && r.MaxScanRows > 0 && int(c.limit) > r.MaxScanRows, "HBaseMaxScanRows", "Scan 申请行数超出规则上限，请缩小 limit"},
 		{scan && r.MinPrefixBytes > 0 && (!c.prefix || len(c.start) < r.MinPrefixBytes), "HBaseMinPrefixBytes", "必须使用满足最短字节数的前缀扫描"},
+		{scan && r.MaxScanCells > 0 && int(c.limit)*len(c.columns) > r.MaxScanCells, "HBaseMaxScanCells", "Scan 申请单元格数超出规则上限，请缩小 limit 或减少投影列"},
 	} {
 		if !check.hit {
 			continue
 		}
 		level := r.RuleLevels[check.id]
 		if level != "warn" && level != "observe" {
-			return &denial{check.id, check.reason}
+			d := &denial{check.id, check.reason}
+			// Blocked reads expose only the error to the host. Wrap the denial so
+			// its structured finding still carries just the blocking reason.
+			if len(c.findings) > 0 {
+				return fmt.Errorf("%w；%s", d, c.notes())
+			}
+			return d
 		}
 		c.findings = append(c.findings, api.Finding{
 			RuleID: check.id, Version: "1", Category: "read", Level: level,
@@ -54,11 +62,19 @@ func (c *command) audit(r api.HBaseRules) error {
 	return nil
 }
 
+func (c *command) notes() string {
+	notes := make([]string, 0, len(c.findings))
+	for _, f := range c.findings {
+		notes = append(notes, "["+f.RuleID+" "+f.Action+"] "+f.Message)
+	}
+	return strings.Join(notes, "；")
+}
+
 func Preflight(ctx context.Context, r *api.CheckRequest) *api.CheckReply {
 	if r.Mode == "write" || r.Mode == "" {
 		rec, err := reviewChange(ctx, r, nil)
 		if err != nil {
-			return blocked(err, "change")
+			return blocked(err, "change", nil)
 		}
 		return &api.CheckReply{Ok: true, Records: []*api.Record{rec}}
 	}
@@ -67,30 +83,31 @@ func Preflight(ctx context.Context, r *api.CheckRequest) *api.CheckReply {
 	}
 	c, err := prepare(r.Source, r.Schema, r.Sql, r.RuleSet, 0)
 	if err != nil {
-		return blocked(err, "read")
+		return blocked(err, "read", c.findings)
 	}
-	rec := &api.Record{Sql: r.Sql, Findings: c.findings}
-	var notes []string
+	rec := &api.Record{Sql: r.Sql, Findings: c.findings, Error: c.notes()}
 	for _, f := range c.findings {
 		if f.Level == "warn" {
 			rec.Level, rec.Status = 2, "警告"
 		} else if rec.Level == 0 {
 			rec.Level, rec.Status = 3, "观察"
 		}
-		notes = append(notes, "["+f.RuleID+" "+f.Action+"] "+f.Message)
 	}
-	rec.Error = strings.Join(notes, "；")
 	return &api.CheckReply{Ok: true, Records: []*api.Record{rec}}
 }
-func blocked(err error, category string) *api.CheckReply {
+
+func (d *denial) finding(category string) api.Finding {
+	return api.Finding{
+		RuleID: d.id, Version: "1", Category: category, Level: "error",
+		Status: "FAIL", Action: "BLOCK", Message: d.reason,
+	}
+}
+
+func blocked(err error, category string, prior []api.Finding) *api.CheckReply {
 	reply := &api.CheckReply{Error: err.Error()}
 	var d *denial
 	if errors.As(err, &d) {
-		finding := api.Finding{
-			RuleID: d.id, Version: "1", Category: category, Level: "error",
-			Status: "FAIL", Action: "BLOCK", Message: d.reason,
-		}
-		reply.Records = []*api.Record{{Level: 1, Error: d.Error(), Findings: []api.Finding{finding}}}
+		reply.Records = []*api.Record{{Level: 1, Error: reply.Error, Findings: append(prior, d.finding(category))}}
 	}
 	return reply
 }

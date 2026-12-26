@@ -19,7 +19,7 @@ interface Res<T> {
 
 const { t } = i18n.global;
 
-const COMMON_URI = '/api/v2';
+const COMMON_URI = '/api';
 
 const request: AxiosInstance = axios.create({
   timeout: 200000,
@@ -97,7 +97,7 @@ request.interceptors.request.use((config) => {
     config.headers.set('Authorization', 'Bearer ' + token);
     if (
       token.startsWith('sso.') &&
-      config.url?.startsWith('/api/') &&
+      config.url?.startsWith(`${COMMON_URI}/`) &&
       activityUntil > Date.now()
     ) {
       config.headers.set('X-Yearning-Activity', '1');

@@ -43,48 +43,53 @@
 
 ## 审核规则
 
-在**审核规则 → HBase** 设置全局规则。也可在自定义规则集中选择 **HBase**，保存后在数据源的规则下拉框绑定。`rule_id=0` 使用全局配置；专用规则集**整套替代**全局规则，不继承全局脱敏或白名单。如所有查询都必须脱敏，请同时配置数据源脱敏。专用规则集必须明确声明 `dialect=hbase`，至少一项非零、非空或开启，不接受 MongoDB `definition`。规则集不存在、方言错误或配置非法均拒绝查询，不回退。
+在**审核规则 → HBase**按用途复制策略并在数据源中绑定。只读源未指定自定义策略时使用 HBase 类型默认，初始限制为最多扫描 100 行，不授予变更权限。变更源必须显式绑定专用规则集。已绑定规则集不存在、方言不匹配或配置无效时拒绝派发，不自动回退。
 
-[配置契约](../../engine/api/hbase_rules.go)存放在 `audit_role.hbase`。未配置时仍强制只读、固定 namespace、显式投影、有界扫描、单版本及下文的硬上限。查询规则中数值 `0`、空名单及关闭的开关不增加约束。变更恰好相反，操作未显式允许或名单不完整即拒绝。拒绝未知键、重复键、非精确大小写、`null`、越界数值和非法名单。
+[规则清单](../../engine/ruleset/hbase.go)通过 `GET /api/manage/rule-catalog` 提供六组共 30 项的参数范围、级别与依赖。管理端只存 `dialect=hbase`、`scope=data_source` 的 Definition，不接受运行时字段或双份配置。保存、导入、恢复历史、绑定和派发都要重新校验。[引擎运行时参数](../../engine/api/hbase_rules.go)只用于内部调用。
 
-`HBaseForbidScan`、`HBaseRequireLimit`、`HBaseMaxScanRows`、`HBaseMinPrefixBytes` 和 `HBaseMaxColumns` 支持在 `audit_role.hbase.RuleLevel` 中按规则名设置级别。默认和 `error` 拦截；`warn` 提示、`observe` 观察，均记录命中但不拦截。级别不会自动开启规则，不能单独构成专用规则集。操作授权、白名单、强制脱敏及平台硬上限不能降级。下表按默认拦截级别说明。
+每条规则必须给出 `id`、`enabled` 和 `level`。启用有参规则须提供对应 `params`；关闭规则可保留参数，不参与执行。至少启用一条规则。拒绝重复键、未知字段或 ID、显式 null、越界值、非法名单、非默认 settings 及缺失依赖。配置阈值不会授予操作权限。缺省或关闭的变更授权表示拒绝该操作。
+
+以下六项查询检查支持 `error`（拦截）、`warn`（警告）、`observe`（观察），默认拦截。授权、名单、脱敏及变更阈值的级别固定为 `error`，脱敏本身只遮蔽输出。平台单版本、固定 namespace、有界扫描、显式投影等底线不可降级。
 
 | 规则 ID | 适用范围 | 判定与动作 |
 | --- | --- | --- |
 | `HBaseAllowedTables` | 查询、变更 | 只能访问列表中的表；表名不带 namespace。 |
 | `HBaseAllowedFamilies` | 查询、变更 | 每个投影列或变更目标的列族都要匹配，任一不匹配则整条拒绝。 |
-| `HBaseMaxColumns` | Get、Scan | 限制投影列数，范围 0–16。 |
+| `HBaseMaxColumns` | Get、Scan | 限制投影列数，范围 1–16。 |
 | `HBaseForbidScan` | Scan | 开启后只允许单行 Get。 |
 | `HBaseRequireLimit` | Scan | 开启后必须显式填写 `limit`。 |
-| `HBaseMaxScanRows` | Scan | 范围 0–100。按命令申请行数判断，缺省算 100，超过上限拒绝；通过后再套用平台限行。 |
-| `HBaseMinPrefixBytes` | Scan | 范围 0–4096。大于 0 时按解码后的字节数检查前缀，拒绝 `start_row` / `stop_row` 区间模式。 |
+| `HBaseMaxScanRows` | Scan | 范围 1–100。按命令申请行数判断，缺省算 100，超过上限拒绝；通过后再套用平台限行。 |
+| `HBaseMinPrefixBytes` | Scan | 范围 1–4096。启用后按解码后的字节数检查前缀，拒绝 `start_row` / `stop_row` 区间模式。 |
+| `HBaseMaxScanCells` | Scan | `max_cells` 为 1–1000。用申请行数 × 投影数计算，早于平台限行，非实际返回量。 |
+| `HBaseMaxPutValueBytes` | put | `max_bytes` 为 1–65536，按解码后的值长度检查。 |
+| `HBaseMaxFamilyVersions` | create_table、add_family、modify_family | `max_versions` 为 1–10。 |
+| `HBaseMaxFamilyTTLSeconds` | 同上 | `max_ttl_seconds` 为 60–31536000 秒。 |
 | `HBaseForceMask` | 结果及导出 | 强制遮蔽 RowKey、qualifier 和 value；与数据源脱敏取并集。 |
 
 名单用英文逗号分隔，区分大小写，最多 100 个合法且不重复的名称，无空格或通配符。它们限制数据读取和变更，不过滤探活、目录或结构；要限制元数据可见范围，使用独立网关身份和 HBase ACL。
 
-**可导入示例**：仅允许 `events` 表的 `cf` 列族，保留 Get；Scan 必须指定行数、最多 10 行、前缀至少 3 字节。下文的 Get 和前缀 Scan 可以通过，区间 Scan 被拒绝。结果全部脱敏。
+**可导入示例**：只接受以下独立 Definition，不接受外层包装。仅允许 `events` 表的 `cf` 列族，保留 Get；未写 limit 时提示，按默认 100 行触发行数拦截；区间扫描触发最短前缀检查。结果强制脱敏。
 
 ```json
 {
   "dialect": "hbase",
   "scope": "data_source",
-  "audit_role": {
-    "hbase": {
-      "HBaseAllowedTables": "events",
-      "HBaseAllowedFamilies": "cf",
-      "HBaseMaxColumns": 4,
-      "HBaseForbidScan": false,
-      "HBaseRequireLimit": true,
-      "HBaseMaxScanRows": 10,
-      "HBaseMinPrefixBytes": 3,
-      "HBaseForceMask": true,
-      "RuleLevel": { "HBaseRequireLimit": "warn" }
-    }
-  }
+  "settings": {},
+  "rules": [
+    {"id":"HBaseAllowedTables","enabled":true,"level":"error","params":{"tables":"events"}},
+    {"id":"HBaseAllowedFamilies","enabled":true,"level":"error","params":{"families":"cf"}},
+    {"id":"HBaseMaxColumns","enabled":true,"level":"error","params":{"max_columns":4}},
+    {"id":"HBaseRequireLimit","enabled":true,"level":"warn"},
+    {"id":"HBaseMaxScanRows","enabled":true,"level":"error","params":{"max_rows":10}},
+    {"id":"HBaseMinPrefixBytes","enabled":true,"level":"error","params":{"min_bytes":3}},
+    {"id":"HBaseForceMask","enabled":true,"level":"error"}
+  ]
 }
 ```
 
-主程序对同一 WebSocket 上的每条命令重新读取授权、审批和规则。引擎的预检和实际读取[共用审核逻辑](../../engine/internal/hbase/audit.go)，先检查命令与范围，再按表、列族、列数、扫描条件的顺序检查，遇到首个拦截项即拒绝，否则汇总所有提示和观察。`/v1/check` 返回 `Finding`（规则 ID、版本、动作和原因）；拦截发生在连接前，命中信息带规则 ID，平台记录到 `core_query_records.audit`。未获授权或审批时不进入引擎。结果脱敏不改写审计中的命令原文。撤权影响后续命令，不会收回已经发送的结果。
+授予操作时，将相应的 `HBaseAllow…` 规则设为 `enabled:true`，并启用所需名单。表级操作依赖 `tables`、`families`，ACL 另需 `principals`；命名空间操作依赖 `namespaces`，集群操作依赖 `clusters`。名单键放在相应 `HBaseAllowed…` 规则的 `params` 内。
+
+主程序对同一 WebSocket 上的每条命令重新读取授权、审批和规则。引擎的预检和实际读取[共用审核逻辑](../../engine/internal/hbase/audit.go)，先检查命令与范围，再按表、列族、列数、扫描条件的顺序检查，遇到首个拦截项即拒绝，保留此前已命中的警告和观察。`/check` 返回 `Finding`（规则 ID、版本、动作和原因）；拦截发生在连接前，命中信息带规则 ID，平台记录到 `core_query_records.audit`。未获授权或审批时不进入引擎。结果脱敏不改写审计中的命令原文。撤权影响后续命令，不会收回已经发送的结果。
 
 ## 查询示例
 
@@ -155,7 +160,7 @@
 
 ### 审批、复核与异常处理
 
-- 申请页检测和提交复用 `/v1/check` 的变更审核。批量按子工单审核、审批和执行，跨工单没有原子性。禁止 SQL 事务、备份、gh-ost、示例 SQL 和自动任务。工单会保存 JSON 原文，查询脱敏不覆盖工单；测试时只允许合成数据，不在工单中填写凭据。
+- 申请页检测和提交复用 `/check` 的变更审核。批量按子工单审核、审批和执行，跨工单没有原子性。禁止 SQL 事务、备份、gh-ost、示例 SQL 和自动任务。工单会保存 JSON 原文，查询脱敏不覆盖工单；测试时只允许合成数据，不在工单中填写凭据。
 - **生产变更由末级审批人确认**，申请人不能自批。审批时核对工单内容、申请人、时间安排、用途、数据源、规则和目标证据。有效期从审批通过起最多 24 小时，定时执行不能延长有效期。配置或证据不匹配须重新提单。所有变更都核对实际集群 ID；DML 复核 ACL 过滤后的表可见性，不读取单元格；DDL 检查建表或新增列族的前置条件。这不是表级锁，不能阻止外部并发变更。
 - 人工、批量和定时均走持久队列。派发前复核权限与规则、保存带规则快照的 `unknown` 保护记录；引擎校验授权摘要及现场证据后只提交一次操作。派发后未得到确认、响应丢失或结果落库失败均不可自动重放；只在所有尝试都有 `not_started` 证据时才允许重试。遇到 `unknown` 先由独立验收身份核对结构、版本、相邻列和审计，不要直接重提。
 - DML 不接受整行、整列族或全版本删除。管理操作仅限独立管理源上的白名单命令，不提供管理 Shell。停用时先撤权、排查排队及在途工单，再移除相应网关配置并重启引擎。
@@ -216,7 +221,7 @@
 
 ## 运行边界
 
-[主程序策略](../../src/lib/dbengine/hbase.go)校验数据源并通过公共门面转发。`/v1/source` 处理目录和探活，`/v1/check` 的 `mode=query` 只做静态预检。实际查询使用 `/v1/read`，由[引擎适配器](../../engine/internal/datasource/hbase.go)调用[查询实现](../../engine/internal/hbase/read.go)。不经过 SQL 专用 `/v1/query`。引擎基于 Apache HBase `rel/2.5.11` 的[精简 IDL](../../engine/internal/hbasethrift/README.md)生成客户端，Thrift 编译器和 Go runtime 均为 `0.22.0`。
+[主程序策略](../../src/lib/dbengine/hbase.go)校验数据源并通过公共门面转发。`/source` 处理目录和探活，`/check` 的 `mode=query` 只做静态预检。实际查询使用 `/read`，由[引擎适配器](../../engine/internal/datasource/hbase.go)调用[查询实现](../../engine/internal/hbase/read.go)。不经过 SQL 专用 `/query`。引擎基于 Apache HBase `rel/2.5.11` 的[精简 IDL](../../engine/internal/hbasethrift/README.md)生成客户端，Thrift 编译器和 Go runtime 均为 `0.22.0`。
 
 | 范围 | 上限与失败行为 |
 | --- | --- |
@@ -242,7 +247,7 @@ ENGINE_HBASE_TEST_ENABLED=true YEARNING_HBASE_TEST_ADDR=127.0.0.1:9090 \
   go test ./internal/server -run '^TestHBaseLive$' -count=1 -v
 ```
 
-未提供地址时跳过，不算实机通过。测试使用临时 HTTP 引擎的 `/v1/source` 和 `/v1/read`，不经过主程序账号与审批流程。需要进一步验证时，在同一命令前增加以下环境变量：
+未提供地址时跳过，不算实机通过。测试使用临时 HTTP 引擎的 `/source` 和 `/read`，不经过主程序账号与审批流程。需要进一步验证时，在同一命令前增加以下环境变量：
 
 - `YEARNING_HBASE_TEST_FIXTURE=true`：要求 `demo:events` 的 `cf` 至少保留两个版本。`abc` 行 `cf:q` 先后写入 `version-one`、`pv010-live`，另写 `cf:other`。`abc:2` 和 `abd` 的 `cf:q` 分别写 `prefix-second`、`exclusive-boundary`，不创建 `no-such-key` 行。验证投影、单版本、前缀、左右边界、平台和命令行数上限及空结果。
 - `YEARNING_HBASE_TEST_ACL=true`：额外准备 `demo:restricted`，同样有 `abc` 行的 `cf:q`。启用 HBase ACL，网关身份仅有 `demo:events` 表级 `READ`。验证不可见表不能探活、Get 或 Scan，表描述符不可访问，拒绝后已授权表仍能读取。

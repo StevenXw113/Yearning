@@ -21,6 +21,8 @@ import (
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
+	"engine/api"
+	"engine/ruleset"
 	"github.com/cookieY/yee"
 	mysql "github.com/go-sql-driver/mysql"
 )
@@ -87,7 +89,11 @@ func TestMySQLSubmissionLive(t *testing.T) {
 			t.Error("remove dedicated business database:", err)
 		}
 	})
-	rule := model.CoreRules{Desc: database, Dialect: "mysql", Scope: "data_source", AuditRole: factory.JsonStringify(map[string]any{"MaxTableNameLen": 64, "MaxColumnNameLen": 64})}
+	def, err := ruleset.FromRole(ruleset.DialectMySQL, &api.AuditRole{MaxTableNameLen: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := model.CoreRules{Desc: database, Dialect: "mysql", Scope: "data_source", Definition: factory.JsonStringify(def)}
 	if err := meta.Create(&rule).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +170,11 @@ func TestMySQLSubmissionLive(t *testing.T) {
 						if temporary {
 							command = strings.Replace(command, "CREATE TABLE", "CREATE TEMPORARY TABLE", 1)
 						}
-						path := "/api/v2/common/post"
+						path := "/api/common/post"
 						body := map[string]any{"source_id": fixture.SourceId, "data_base": database, "sql": command, "type": 0, "delay": "manual", "text": label}
 						wantOrders := 1
 						if batch {
-							path, wantOrders = "/api/v2/common/batch", 2
+							path, wantOrders = "/api/common/batch", 2
 							body = map[string]any{"type": 0, "delay": "manual", "text": label, "items": []map[string]any{
 								{"source_id": fixture.SourceId, "data_base": database, "sql": "CREATE TABLE `" + database + "`.`first_probe` (id INT)"},
 								{"source_id": fixture.SourceId, "data_base": database, "sql": command},
@@ -182,7 +188,7 @@ func TestMySQLSubmissionLive(t *testing.T) {
 						// Accepted fixtures are withdrawn through the API; audits remain.
 						defer func() {
 							for _, order := range orders {
-								if code, text := call("/api/v2/audit/order/state", map[string]any{"work_id": order.WorkId, "tp": "undo"}); code != 1200 {
+								if code, text := call("/api/audit/order/state", map[string]any{"work_id": order.WorkId, "tp": "undo"}); code != 1200 {
 									t.Error("withdraw fixture order:", text)
 								}
 							}

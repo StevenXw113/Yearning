@@ -1,58 +1,89 @@
-import { describe, expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import Antd from 'ant-design-vue';
+import Antd, { App } from 'ant-design-vue';
 import i18n from '@/lang';
+import { updateRules, type RuleManifest } from '@/apis/rules';
 import Rules from '../rules.vue';
-import { RULE_ENGINES } from '../rules';
+vi.mock(import('@/apis/rules'), async (original) => ({
+  ...(await original()),
+  updateRules: vi.fn().mockResolvedValue({ data: { code: 1200 } }),
+}));
 
-describe('规则名称与级别', () => {
-  it.each(RULE_ENGINES)('$label 名称列展示中文名称及规则编号', ({ key }) => {
-    const wrapper = mount(Rules, {
-      props: { desc: '测试', engine: key },
-      global: { plugins: [Antd, i18n] },
-    });
-    const rows = wrapper.findAll('tbody tr.ant-table-row');
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      const nameCell = row.find('td');
-      expect(nameCell.find('.ant-tag').exists()).toBe(false);
-      expect(nameCell.find('div').text()).toMatch(/[\u4e00-\u9fff]/);
-      expect(nameCell.find('code').text()).toMatch(/^[A-Za-z0-9-]+$/);
-    }
-    wrapper.unmount();
-  });
-
-  it.each([
-    { engine: 'mysql' as const, name: 'DDLEnableDropTable' },
-    { engine: 'mongo' as const, name: 'MongoForbidDropCollection' },
-    { engine: 'redis' as const, name: 'RedisForbidDangerous' },
-    { engine: 'doris' as const, name: 'DDLForbidTruncate' },
-  ])(
-    '$engine 高危规则可以开启并选择拦截级别',
-    async ({ engine, name }) => {
-      const wrapper = mount(Rules, {
-        props: { desc: '测试', engine },
-        global: { plugins: [Antd, i18n] },
-      });
-      await wrapper.vm.$nextTick();
-      expect(wrapper.text()).not.toContain('mongo.multi_write');
-      expect(wrapper.text()).not.toContain('mongo.collection.drop');
-      expect(wrapper.text()).not.toContain('mongo.account.privilege');
-      const row = wrapper
-        .findAll('tbody tr')
-        .find((r) => r.text().includes(name))!;
-      const control = row.findComponent({ name: 'ASwitch' });
-      expect(control.props('disabled')).toBeFalsy();
-      await control.vm.$emit('update:checked', true);
-      expect(control.props('checked')).toBe(true);
-      const level = row.findComponent({ name: 'ASelect' });
-      expect(level.props('options')).toContainEqual({
-        value: 'error',
-        label: '拦截(错误)',
-      });
-      await level.vm.$emit('change', 'error');
-      expect(level.props('value')).toBe('error');
-      wrapper.unmount();
+it('MongoDB 直接按公开 ID 分别配置集合删除和重命名，保留设置和未改动项', async () => {
+  const feedback = vi
+    .spyOn(App, 'useApp')
+    .mockReturnValue({ message: { success: vi.fn() } } as unknown as ReturnType<
+      typeof App.useApp
+    >);
+  const target = { dialect: 'mongodb', scope: 'data_source' };
+  const manifest: RuleManifest = {
+    ...target,
+    name: 'MongoDB',
+    db_type: 82,
+    settings: [
+      {
+        key: 'max_affect_rows',
+        name: 'Fallback',
+        i18n: 'MongoMaxAffectRows.name',
+        min: 0,
+        max: 2147483647,
+      },
+    ],
+    rules: ['mongo.collection.drop', 'mongo.collection.rename'].map((id) => ({
+      id,
+      name: id,
+      desc: '',
+      category: 'structure',
+      modes: ['write'],
+      param_type: 'none',
+      default_level: 'error',
+      production_recommended: false,
+      safety_baseline: false,
+    })),
+  };
+  const rules = manifest.rules.map(({ id }) => ({
+    id,
+    level: 'error' as const,
+    enabled: true,
+  }));
+  const record = {
+    ...target,
+    desc: ' fixed ',
+    id: 41,
+    version: 9,
+    default_key: 'mongodb',
+    ref_sources: ['a'],
+    definition: {
+      ...target,
+      rules,
+      settings: { max_affect_rows: 10, execution_timeout_ms: 2000 },
     },
-  );
+  };
+  const w = mount(Rules, {
+    props: { manifest, record, desc: 'attempted rename' },
+    global: { plugins: [Antd, i18n] },
+  });
+  expect(w.text()).toContain('变更文档数上限');
+  const row = w.get('[data-rule-id="mongo.collection.drop"]');
+  expect(row.text()).toContain('集合删除');
+  await row.getComponent({ name: 'ASwitch' }).vm.$emit('update:checked', false);
+  await w.getComponent({ name: 'AInputNumber' }).vm.$emit('update:value', 25);
+  await w
+    .get('button.ant-btn-primary:not(.ant-input-search-button)')
+    .trigger('click');
+  expect(updateRules).toHaveBeenCalledWith({
+    ...target,
+    id: 41,
+    version: 9,
+    desc: ' fixed ',
+    definition: {
+      ...target,
+      settings: { max_affect_rows: 25, execution_timeout_ms: 2000 },
+      rules: [{ ...rules[0], enabled: false }, rules[1]],
+    },
+  });
+  expect(record.definition.settings.max_affect_rows).toBe(10);
+  expect(rules[0].enabled).toBe(true);
+  w.unmount();
+  feedback.mockRestore();
 });

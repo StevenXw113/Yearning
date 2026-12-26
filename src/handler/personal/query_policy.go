@@ -21,18 +21,13 @@ func checkQuerySide(parent context.Context, source *model.CoreDataSource, schema
 	if err := parent.Err(); err != nil {
 		return "", err
 	}
-	if source == nil {
-		return "", errors.New("数据源为空")
-	}
-	required := model.ProductionAuditRequired(source)
-	_, rule, rerr := factory.CheckDataSourceRuleSet(source)
-	if rerr != nil {
-		return queryAuditUnavailable(required, "规则集加载失败", rerr)
-	}
 	ctx, cancel := context.WithTimeout(parent, querySideCheckTimeout)
 	defer cancel()
 	return checkQueryPolicy(ctx, source, schema, command,
-		func(int) (*engine.AuditRole, error) { return rule, nil },
+		func(int) (*engine.AuditRole, error) {
+			_, rule, err := factory.CheckDataSourceRuleSet(source)
+			return rule, err
+		},
 		func(ctx context.Context, req *api.CheckRequest) (*api.CheckReply, error) {
 			client, err := calls.Client()
 			if err != nil {
@@ -81,13 +76,4 @@ func checkQueryPolicy(ctx context.Context, source *model.CoreDataSource, schema,
 		}
 	}
 	return strings.Join(notes, "；"), nil
-}
-func queryAuditUnavailable(required bool, stage string, err error) (string, error) {
-	if err == nil {
-		return "", nil
-	}
-	if required {
-		return "", fmt.Errorf("生产数据源%s，已阻断查询：%w", stage, err)
-	}
-	return stage + "，未做查询侧规则审核：" + err.Error(), nil
 }

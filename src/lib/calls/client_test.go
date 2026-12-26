@@ -15,6 +15,33 @@ import (
 	"engine/api"
 )
 
+func TestEngineClientUsesUnversionedPaths(t *testing.T) {
+	checkEnginePath(t, "/check", (*EngineClient).Check)
+	checkEnginePath(t, "/exec", (*EngineClient).Exec)
+	checkEnginePath(t, "/source", (*EngineClient).Source)
+	checkEnginePath(t, "/read", (*EngineClient).Read)
+	checkEnginePath(t, "/query", (*EngineClient).Query)
+	checkEnginePath(t, "/osc", (*EngineClient).OSC)
+	checkEnginePath(t, "/merge-alter-tables", (*EngineClient).MergeAlterTables)
+}
+
+func checkEnginePath[Req, Reply any](t *testing.T, path string, invoke func(*EngineClient, context.Context, *Req) (*Reply, error)) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != path {
+			t.Errorf("got %s %s, want POST %s", r.Method, r.URL.Path, path)
+		}
+		if r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Errorf("missing engine bearer token for %s", path)
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	if _, err := invoke(newTestClient(t, srv, "fixture"), t.Context(), new(Req)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTransportErrorsDoNotExposeRemoteContent(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

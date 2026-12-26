@@ -18,6 +18,7 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
 	"Yearning-go/src/lib/enc"
+	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 	"engine/api"
 
@@ -109,6 +110,9 @@ func newAutoTaskStore(t *testing.T, kind int) *autoTaskStore {
 	}
 	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
+		case *model.CoreRules:
+			desc, _ := api.EngineByDBType(s.source.DBType)
+			*dest = submissionPolicy(t, desc.Kind, &api.AuditRole{})
 		case *model.CoreGlobalConfiguration:
 			dest.ID = 1
 		case *[]model.CoreSqlOrder:
@@ -227,7 +231,11 @@ func authorizeAutoTaskFixture(t *testing.T, s *autoTaskStore) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	auth := api.ExecutionAuthorization{Digest: api.ApprovalDigest(calls.OrderToAPI(&s.order), wire, engine.AuditRoleToAPI(model.GloRole.Load())), ApprovedBy: "independent-reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: "fixture-objects"}
+	_, role, err := factory.CheckDataSourceRuleSet(&s.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := api.ExecutionAuthorization{Digest: api.ApprovalDigest(calls.OrderToAPI(&s.order), wire, engine.AuditRoleToAPI(role)), ApprovedBy: "independent-reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: "fixture-objects"}
 	s.order.ExecutionAuthorization, err = json.Marshal(auth)
 	if err != nil {
 		t.Fatal(err)
@@ -247,12 +255,27 @@ var (
 	autoTaskEngineURL  string
 	activeAutoTask     atomic.Pointer[autoTaskExchange]
 	autoTaskDispatches = make(chan autoTaskDispatch, 8)
+	queryDispatches    = make(chan api.ReadRequest, 1)
 )
 
 // calls.Client is process-scoped, so the engine double lives for the same lifetime.
 func TestMain(m *testing.M) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/check" {
+		if r.URL.Path == "/read" {
+			var req api.ReadRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			select {
+			case queryDispatches <- req:
+				_ = json.NewEncoder(w).Encode(api.ReadReply{Ok: true})
+			default:
+				w.WriteHeader(http.StatusConflict)
+			}
+			return
+		}
+		if r.URL.Path == "/check" {
 			serveSubmissionCheck(w, r)
 			return
 		}
@@ -276,11 +299,10 @@ func TestMain(m *testing.M) {
 }
 func TestAutoTaskQueuesDurableIntent(t *testing.T) {
 	i18n.MakeBuild(i18n.CN)
-	oldGeneral, oldRules, oldLogger := model.C.General, model.GloRole.Load(), model.DefaultLogger
+	oldGeneral, oldLogger := model.C.General, model.DefaultLogger
 	model.C.General.SecretKey = "offline-auto-task-test"
 	model.DefaultLogger = yeelogger.DefaultLogger
-	model.GloRole.Store(&engine.AuditRole{})
-	t.Cleanup(func() { model.C.General = oldGeneral; model.GloRole.Store(oldRules); model.DefaultLogger = oldLogger })
+	t.Cleanup(func() { model.C.General = oldGeneral; model.DefaultLogger = oldLogger })
 	for _, kind := range []int{0, 1, 2, 3} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
 			s := newAutoTaskStore(t, kind)

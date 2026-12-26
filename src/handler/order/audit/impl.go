@@ -19,6 +19,7 @@ import (
 	"engine/api"
 	"engine/dba"
 	"engine/governance"
+	"engine/ruleset"
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
@@ -223,8 +224,7 @@ func ExecuteOrder(u *Confirm, user string) common.Resp {
 
 // withTxMode 工单级事务模式覆写：tx=1 时强制 DML 走事务（引擎按 DmlTransaction
 // 开事务），优先级高于规则集的同名开关，覆盖执行/重试/定时/批次全链路。
-// 必须返回拷贝：ruleId=0 时 CheckDataSourceRuleSet 返回全局规则单例（model.GloRole.Load()），
-// 原地修改会把覆写泄漏给之后的所有请求。浅拷贝即可，RuleLevel map 只读共享。
+// 仅覆盖本次派发的副本，不修改加载出的数据源规则。
 func withTxMode(rule *engine.AuditRole, tx uint) *engine.AuditRole {
 	if rule == nil || tx != 1 {
 		return rule
@@ -315,7 +315,7 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	// 所有数据源统一走引擎 Exec：MongoDB / Redis 由引擎的 execCommand 分支执行
 	// （硬保底 → 连接 → 前镜像 → 命令执行），SQL 由引擎的拆分执行路径处理；
 	// 落库（core_sql_records / core_rollbacks / 流程明细）由本函数按 Records/Rollback 统一写。
-	_, rule, err := factory.CheckDataSourceRuleSet(&source)
+	binding, rule, err := factory.LoadDataSourceRuleSet(workOrderDB().WithContext(parent), &source)
 	if err != nil {
 		return false, err
 	}
@@ -348,7 +348,7 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	}
 	// gh-ost 仅按工单明确选择执行，失败时禁止改用原生执行。
 	if order.DDLMethod == model.DDLMethodGhost {
-		return RunOSC(order, &source, actor, rule)
+		return RunOSC(order, &source, actor, rule, binding)
 	}
 
 	client, err := workOrderClient()
@@ -369,7 +369,7 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 		maxAffectRows > 0 && (wireRules.MaxAffectRows == 0 || maxAffectRows < wireRules.MaxAffectRows) {
 		wireRules.MaxAffectRows = maxAffectRows
 	}
-	marker, err := prepareExecution(workOrderDB(), order, source.DBType, wireRules)
+	marker, err := prepareExecution(workOrderDB(), order, source.DBType, binding, wireRules)
 	if err != nil {
 		return false, err
 	}
@@ -413,22 +413,31 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 
 // prepareExecution serializes even automatic callers on the order row. An unknown
 // marker must commit before dispatch, and survives any failure to store the reply.
-func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, rules *api.AuditRole) (*model.CoreSqlRecord, error) {
+func prepareExecution(db *gorm.DB, order *model.CoreSqlOrder, kind int, binding *model.CoreRules, rules *api.AuditRole) (*model.CoreSqlRecord, error) {
 	marker := &model.CoreSqlRecord{
 		SQLRevision: order.SQLRevision,
 		WorkId:      order.WorkId, SQL: order.SQL, State: "unknown", ExecutionState: "unknown", AttemptState: "unknown",
 		Time: time.Now().Format("2006-01-02 15:04"),
 	}
-	version, namespace := dbengine.RuleSnapshot(dbengine.For(kind), rules)
-	marker.RuleVersion = version
-	if namespace != nil {
-		snapshot, err := json.Marshal(namespace)
-		if err != nil {
-			return nil, fmt.Errorf("记录工单实际执行规则失败: %w", err)
-		}
-		marker.RulesSnapshot = model.JSON(snapshot)
+	// Capture exactly what will be dispatched, including transaction overrides
+	// and platform ceilings, with the revision from the same metadata read.
+	if binding == nil || binding.Version == 0 || rules == nil || binding.Dialect != dbengine.For(kind).Kind() {
+		return nil, errors.New("缺少有效的执行规则或版本")
 	}
-	err := db.Transaction(func(tx *gorm.DB) error {
+	effective, err := ruleset.FromRole(ruleset.Dialect(binding.Dialect), rules)
+	if err != nil {
+		return nil, fmt.Errorf("记录工单实际执行规则失败: %w", err)
+	}
+	snapshot, err := json.Marshal(struct {
+		ID         uint               `json:"rule_id"`
+		Definition ruleset.Definition `json:"definition"`
+	}{binding.ID, effective})
+	if err != nil {
+		return nil, err
+	}
+	marker.RuleVersion = int(binding.Version)
+	marker.RulesSnapshot = model.JSON(snapshot)
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var current model.CoreSqlOrder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("work_id =?", order.WorkId).First(&current).Error; err != nil {
 			return err

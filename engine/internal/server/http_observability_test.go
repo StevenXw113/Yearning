@@ -37,13 +37,13 @@ func TestHTTPObservabilityInvalidRepeatedAndConcurrentRequests(t *testing.T) {
 		name, path, token, body, method, result string
 		status                                  int
 	}{
-		{"invalid-json", "/v1/check", "valid-token", `{"sql":"` + secret + `",`, "Check", "error", 400},
-		{"multiple-json", "/v1/check", "valid-token", `{} {"password":"` + secret + `"}`, "Check", "error", 400},
-		{"trailing-garbage", "/v1/check", "valid-token", `{} ` + secret, "Check", "error", 400},
-		{"unauthorized", "/v1/check", secret, `{}`, "Check", "error", 401},
-		{"business-failure", "/v1/exec", "valid-token", `{}`, "Exec", "error", 200},
-		{"blocked-record", "/v1/query", "valid-token", `{"kind":"mysql","sql":"DELETE FROM t WHERE secret='` + secret + `'","source":{"kind":"mysql"}}`, "Query", "error", 200},
-		{"success", "/v1/merge-alter-tables", "valid-token", `{"sqls":"SELECT 1"}`, "MergeAlterTables", "ok", 200},
+		{"invalid-json", "/check", "valid-token", `{"sql":"` + secret + `",`, "Check", "error", 400},
+		{"multiple-json", "/check", "valid-token", `{} {"password":"` + secret + `"}`, "Check", "error", 400},
+		{"trailing-garbage", "/check", "valid-token", `{} ` + secret, "Check", "error", 400},
+		{"unauthorized", "/check", secret, `{}`, "Check", "error", 401},
+		{"business-failure", "/exec", "valid-token", `{}`, "Exec", "error", 200},
+		{"blocked-record", "/query", "valid-token", `{"kind":"mysql","sql":"DELETE FROM t WHERE secret='` + secret + `'","source":{"kind":"mysql"}}`, "Query", "error", 200},
+		{"success", "/merge-alter-tables", "valid-token", `{"sqls":"SELECT 1"}`, "MergeAlterTables", "ok", 200},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,7 +116,7 @@ func TestDecodeAcceptsOnlyOneJSONValue(t *testing.T) {
 		t.Run(tc.body, func(t *testing.T) {
 			var req api.QueryRequest
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/query", strings.NewReader(tc.body))
+			r := httptest.NewRequest(http.MethodPost, "/query", strings.NewReader(tc.body))
 			if got := decode(w, r, &req); got != tc.ok {
 				t.Fatalf("decode = %v, want %v", got, tc.ok)
 			}

@@ -207,7 +207,7 @@ func TestOIDCApplicationLive(t *testing.T) {
 		return result.Payload.User
 	}
 	user := login(b, "rotate", "first")
-	const access = "/api/v2/access"
+	const access = "/api/access"
 	raw, _ := call(b, "GET", access, "", "", 200)
 	if !strings.Contains(raw, `"system_admin"`) {
 		t.Fatal("missing explicit bootstrap grant")

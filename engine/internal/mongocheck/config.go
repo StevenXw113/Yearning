@@ -27,6 +27,7 @@ type Config struct {
 	ForbidDangerous        bool
 	ForbidWhere            bool
 	ForbidDropCollection   bool
+	ForbidRenameCollection bool
 	ForbidSystemCollection bool
 	ForbidAdminCommand     bool
 	ForbidImmutableID      bool
@@ -68,12 +69,7 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 	if r == nil {
 		return cfg
 	}
-	// 级别可能位于顶层 RuleLevels 或 mongodb.RuleLevels；两者合并，
-	// Mongo 命名空间优先，避免把 warn/observe 误判为默认 error。
-	cfg.Levels = make(map[string]string, len(r.RuleLevels)+len(r.MongoRules.RuleLevels))
-	for name, level := range r.RuleLevels {
-		cfg.Levels[name] = level
-	}
+	cfg.Levels = make(map[string]string, len(r.MongoRules.RuleLevels))
 	for name, level := range r.MongoRules.RuleLevels {
 		cfg.Levels[name] = level
 	}

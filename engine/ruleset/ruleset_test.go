@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestValidateRejectsInvalidRules(t *testing.T) {
+func TestCompileRejectsInvalidRules(t *testing.T) {
 	base := Definition{Dialect: DialectMongoDB, Scope: ScopeDataSource}
 	cases := []struct {
 		name string
@@ -30,7 +30,7 @@ func TestValidateRejectsInvalidRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.set.Validate(map[string]struct{}{"mongo.multi_write": {}}); err == nil {
+			if _, err := Compile(tc.set); err == nil {
 				t.Fatalf("expected error")
 			}
 		})
@@ -38,8 +38,8 @@ func TestValidateRejectsInvalidRules(t *testing.T) {
 }
 
 func TestDecodeAndLookup(t *testing.T) {
-	data := []byte(`{"dialect":"mongodb","rules":[{"id":"mongo.multi_write","enabled":true,"level":"warn"}]}`)
-	got, err := Decode(data)
+	data := []byte(`{"dialect":"mongodb","scope":"data_source","rules":[{"id":"mongo.multi_write","enabled":true,"level":"warn"}]}`)
+	got, err := DecodeStrict(data)
 	if err != nil {
 		t.Fatal(err)
 	}

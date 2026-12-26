@@ -8,11 +8,11 @@ import { request } from '@/config/request';
 import DBTable from '../dbTable.vue';
 
 vi.mock('@/config/request', () => ({
-  COMMON_URI: '/api/v2',
+  COMMON_URI: '/api',
   request: { get: vi.fn(), put: vi.fn() },
 }));
 vi.mock('@/apis/rules', () => ({
-  getCustomRulesList: vi.fn().mockResolvedValue({ data: { payload: [] } }),
+  getRuleSets: vi.fn().mockResolvedValue({ data: { payload: [] } }),
 }));
 vi.mock('../dbModal.vue', () => ({ default: { template: '<div />' } }));
 
@@ -160,7 +160,7 @@ describe('datasource list addresses', () => {
     const expr = { source: '', ip: 'r2:6380', idc: '', is_query: -1 };
     wrapper.findComponent({ name: 'DBTableSearch' }).vm.$emit('search', expr);
     await flushPromises();
-    expect(request.put).toHaveBeenLastCalledWith('/api/v2/manage/db', {
+    expect(request.put).toHaveBeenLastCalledWith('/api/manage/db', {
       expr,
       current: 1,
       pageSize: 10,

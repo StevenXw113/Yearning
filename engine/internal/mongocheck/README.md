@@ -6,7 +6,7 @@ MongoDB 审核规则，基于命令结构与规则开关实现；使用专属 Mo
 
 ## 设计目标
 
-让 MongoDB 成为与 MySQL 对等的「数据引擎」：同一份规则集（`core_rules.audit_role`）、
+让 MongoDB 成为与 MySQL 对等的「数据引擎」：同一份规则集（`core_rules.definition`）、
 同一套级别（error / warn / observe）、同一个规则页，规则可注册、可分级、可配参。
 审核输入按引擎分别处理：MySQL / PostgreSQL 使用词法规则与真实数据库原生校验，MongoDB 使用 Extended JSON 命令。集合删除、重命名及账号权限变更按对应规则的开关和级别审核。
 
@@ -28,7 +28,7 @@ Mongo 命令分两类入口，引擎必须知道自己在审哪一种：
 
 | Mode | 入口 | 输入 | 写命令 |
 | --- | --- | --- | --- |
-| `write`（默认） | 申请页检测 `PUT /api/v2/fetch/test`、工单执行前复检 | 变更命令 | 正常审核 |
+| `write`（默认） | 申请页检测 `PUT /api/fetch/test`、工单执行前复检 | 变更命令 | 正常审核 |
 | `query` | 查询页 WebSocket（`SocketQueryResults` 的 Mongo 分支） | 只读命令 | **直接拒绝**（非规则，硬拦） |
 
 `CheckRequest.mode` 为空时按 `write` 处理，保证旧调用方行为不变。
@@ -92,7 +92,8 @@ cfg.Level(rule)                  // 级别：RuleLevels[Name] 优先，非法/�
 | `MongoForbidEmptyFilter` | security | error | `updates[].q` / `deletes[].q` / 顶层 `q`\|`query` 为空 |
 | `MongoForbidDangerous` | security | error | `dropDatabase` / `eval` / `mapReduce` |
 | `MongoForbidWhere` | security | error | `$where` / `$function` / `$accumulator`（服务端脚本） |
-| `MongoForbidDropCollection` | security | error | `drop` / `renameCollection`（含 `dropTarget:true`） |
+| `MongoForbidDropCollection` | security | error | `drop` |
+| `MongoForbidRenameCollection` | security | error | `renameCollection`（含 `dropTarget:true`） |
 | `MongoForbidSystemCollection` | security | error | 目标集合 ∈ `system.*`（`system.users` / `system.profile` / `system.js` / `system.views`） |
 | `MongoForbidAdminCommand` | security | error | `createUser` / `dropUser` / `grantRolesToUser` / `createRole` … 归 DDL 并拦 |
 | `MongoForbidImmutableId` | security | error | `$set` / `$unset` / `$rename` 触及 `_id`（`$setOnInsert` 除外） |

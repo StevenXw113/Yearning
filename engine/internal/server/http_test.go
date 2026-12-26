@@ -55,7 +55,7 @@ func TestEngineHTTPWire(t *testing.T) {
 	cli := &http.Client{Timeout: 10 * time.Second}
 
 	// Check 已实现,应返回 Ok=true 且对合法 SQL 拆分出记录。
-	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: src, Schema: "native_audit",
+	rep, body := postJSON(t, cli, base+"/check", "", &api.CheckRequest{Source: src, Schema: "native_audit",
 		Sql: "SELECT 1; SELECT 2", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusOK {
 		t.Fatalf("Check status=%d body=%s", rep.StatusCode, body)
@@ -69,7 +69,7 @@ func TestEngineHTTPWire(t *testing.T) {
 	}
 
 	// MergeAlterTables:同表 ALTER 合并。
-	rep, body = postJSON(t, cli, base+"/v1/merge-alter-tables", "",
+	rep, body = postJSON(t, cli, base+"/merge-alter-tables", "",
 		&api.MergeAlterTablesRequest{Sqls: "ALTER TABLE t ADD a INT; ALTER TABLE t ADD b INT"})
 	var mg api.MergeAlterTablesReply
 	_ = json.Unmarshal(body, &mg)
@@ -78,7 +78,7 @@ func TestEngineHTTPWire(t *testing.T) {
 	}
 
 	// Exec:空工单/无数据源应返回 Ok=false 且不 panic(业务错误走 200+Ok=false)。
-	rep, body = postJSON(t, cli, base+"/v1/exec", "",
+	rep, body = postJSON(t, cli, base+"/exec", "",
 		&api.ExecRequest{Order: &api.Order{Sql: "SELECT 1"}, RuleSet: &api.AuditRole{}, Source: &api.DataSource{Kind: "mysql", Ip: "", Port: 3306}})
 	var ex api.ExecReply
 	_ = json.Unmarshal(body, &ex)
@@ -87,7 +87,7 @@ func TestEngineHTTPWire(t *testing.T) {
 	}
 
 	// Query:合法 SQL 拆出语句。
-	rep, body = postJSON(t, cli, base+"/v1/query", "",
+	rep, body = postJSON(t, cli, base+"/query", "",
 		&api.QueryRequest{Kind: "mysql",
 			Source: src, Schema: "native_audit", Sql: "SELECT 1; SELECT 2", InsulateWordList: "phone,email"})
 	var qr api.QueryReply
@@ -97,13 +97,13 @@ func TestEngineHTTPWire(t *testing.T) {
 	}
 
 	// 方法不匹配 → 405(Go 1.22 method routing 默认行为)。
-	res, err := http.Get(base + "/v1/check")
+	res, err := http.Get(base + "/check")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /v1/check 应 405, got %d", res.StatusCode)
+		t.Fatalf("GET /check 应 405, got %d", res.StatusCode)
 	}
 }
 
@@ -116,19 +116,19 @@ func TestAuthHTTPEndToEnd(t *testing.T) {
 	cli := &http.Client{Timeout: 10 * time.Second}
 
 	// 无令牌 → 401
-	rep, _ := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+	rep, _ := postJSON(t, cli, base+"/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
 		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("无令牌应 401, got %d", rep.StatusCode)
 	}
 	// 错令牌 → 401
-	rep, _ = postJSON(t, cli, base+"/v1/check", "wrong", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+	rep, _ = postJSON(t, cli, base+"/check", "wrong", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
 		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("错令牌应 401, got %d", rep.StatusCode)
 	}
 	// 对令牌 → 到达业务逻辑(200,业务结果非认证错误)
-	rep, body := postJSON(t, cli, base+"/v1/check", "s3cret-token", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+	rep, body := postJSON(t, cli, base+"/check", "s3cret-token", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
 		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusOK {
 		t.Fatalf("对令牌应到达业务逻辑, got %d body=%s", rep.StatusCode, body)
@@ -149,7 +149,7 @@ func TestAuthHTTPDisabled(t *testing.T) {
 	base, stop := startHTTPTest(t, "")
 	defer stop()
 	cli := &http.Client{Timeout: 10 * time.Second}
-	rep, body := postJSON(t, cli, base+"/v1/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
+	rep, body := postJSON(t, cli, base+"/check", "", &api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
 		Sql: "SELECT 1", RuleSet: &api.AuditRole{}})
 	if rep.StatusCode != http.StatusOK {
 		t.Fatalf("未启用认证时不应拒绝: %d body=%s", rep.StatusCode, body)
@@ -192,7 +192,7 @@ func TestBodySizeLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequest(http.MethodPost, base+"/v1/check", bytes.NewReader(b))
+	req, err := http.NewRequest(http.MethodPost, base+"/check", bytes.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
 	}

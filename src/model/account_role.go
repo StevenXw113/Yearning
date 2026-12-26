@@ -55,17 +55,13 @@ type CoreMemberRoleEvent struct {
 	CreatedAt time.Time
 }
 
-// Never expose the digest or connection material to the browser. Rule severity
-// changes do not retarget an existing test job.
+// Never expose the digest or connection material to the browser. Track binding
+// changes even for test orders, not edits to the selected policy itself.
 func SourceRevision(s *CoreDataSource) string {
 	if s == nil {
 		return ""
 	}
-	ruleID := s.RuleId
-	if TestChangeExempt(s) {
-		ruleID = 0
-	}
-	fields := []any{s.ID, s.SourceId, s.DBType, s.IP, s.Port, s.Username, s.Password, s.Connection, s.AuthDatabase, s.CAFile, s.Cert, s.KeyFile, s.EnvironmentTag, s.IsProduction, s.IsQuery, s.FlowID, ruleID, s.ExcludeDbList, s.InsulateWordList}
+	fields := []any{s.ID, s.SourceId, s.DBType, s.IP, s.Port, s.Username, s.Password, s.Connection, s.AuthDatabase, s.CAFile, s.Cert, s.KeyFile, s.EnvironmentTag, s.IsProduction, s.IsQuery, s.FlowID, s.RuleId, s.ExcludeDbList, s.InsulateWordList}
 	if ProtectedSource(s) && s.IsQuery != 1 {
 		fields = append(fields, "fixed-roles-v1")
 	}

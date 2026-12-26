@@ -38,53 +38,48 @@ func parseAdmin(text string, cfg *api.HBaseConnectionConfig, r api.HBaseRules) (
 		return c, "", errAdmin
 	}
 	target, confirm := c.Table, cfg.Namespace+":"+c.Table
-	grant := false
 	count := 3 // op, confirm, table
 	switch c.Op {
-	case "drop_table":
-		grant = r.AllowDropTable
-	case "truncate_table":
-		grant = r.AllowTruncateTable
+	case "drop_table", "truncate_table":
 	case "drop_family", "modify_family":
-		if !familyName.MatchString(c.Family) || !listed(r.AllowedFamilies, c.Family) {
+		if !familyName.MatchString(c.Family) {
 			return c, "", errAdmin
 		}
 		confirm += ":" + c.Family
-		count, grant = 4, r.AllowDropFamily
+		count = 4
 		if c.Op == "modify_family" {
-			if c.Versions < 1 || c.Versions > 10 || c.TTL < 60 || c.TTL > 31536000 {
+			if !validFamilyOptions(c.Versions, c.TTL) {
 				return c, "", errAdmin
 			}
-			count, grant = 6, r.AllowModifyFamily
+			count = 6
 		}
 	case "grant", "revoke":
-		if !listed(r.AllowedPrincipals, c.Principal) || (c.Action != "READ" && c.Action != "WRITE") {
+		if !api.ValidHBaseTable(c.Principal) || len(c.Principal) > 64 || (c.Action != "READ" && c.Action != "WRITE") {
 			return c, "", errAdmin
 		}
-		count, grant = 5, c.Op == "grant" && r.AllowGrant || c.Op == "revoke" && r.AllowRevoke
+		count = 5
 		confirm += ":" + c.Principal + ":" + c.Action
 	case "create_namespace", "modify_namespace", "drop_namespace":
-		if !listed(r.AllowedNamespaces, cfg.Namespace) || cfg.Namespace == "default" {
+		if cfg.Namespace == "default" {
 			return c, "", errAdmin
 		}
 		target, confirm = "@namespace", "namespace:"+cfg.Namespace
-		count, grant = 2, r.AllowDropNamespace
+		count = 2
 		if c.Op != "drop_namespace" {
 			if strings.TrimSpace(c.Description) == "" || len(c.Description) > 256 {
 				return c, "", errAdmin
 			}
-			count, grant = 3, c.Op == "create_namespace" && r.AllowCreateNamespace || c.Op == "modify_namespace" && r.AllowModifyNamespace
+			count = 3
 		}
 	case "set_balancer", "set_normalizer":
-		if !listed(r.AllowedClusters, cfg.ClusterID) || c.Enabled == nil {
+		if c.Enabled == nil {
 			return c, "", errAdmin
 		}
 		target, confirm = "@cluster", "cluster:"+cfg.ClusterID
-		grant = c.Op == "set_balancer" && r.AllowSetBalancer || c.Op == "set_normalizer" && r.AllowSetNormalizer
 	default:
 		return c, "", errAdmin
 	}
-	if target == c.Table && (!api.ValidHBaseTable(c.Table) || !listed(r.AllowedTables, c.Table) || len(c.Table) > 50) {
+	if target == c.Table && (!api.ValidHBaseTable(c.Table) || len(c.Table) > 50) {
 		return c, "", errAdmin
 	}
 	// Every branch requires all of its fields. An additional field, even a zero
@@ -92,8 +87,21 @@ func parseAdmin(text string, cfg *api.HBaseConnectionConfig, r api.HBaseRules) (
 	if len(fields) != count || c.Confirm != confirm || len(cfg.Namespace) > 50 {
 		return c, "", errAdmin
 	}
-	if !grant {
-		return c, "", &denial{"HBaseAdmin", "未授权管理操作：" + c.Op}
+	if err := authorizeChange(r, c.Op, c.Table, c.Family); err != nil {
+		return c, "", err
+	}
+	switch {
+	case c.Principal != "" && !listed(r.AllowedPrincipals, c.Principal):
+		return c, "", &denial{"HBaseAllowedPrincipals", "目标用户不在白名单中"}
+	case target == "@namespace" && !listed(r.AllowedNamespaces, cfg.Namespace):
+		return c, "", &denial{"HBaseAllowedNamespaces", "目标命名空间不在白名单中"}
+	case target == "@cluster" && !listed(r.AllowedClusters, cfg.ClusterID):
+		return c, "", &denial{"HBaseAllowedClusters", "目标集群不在白名单中"}
+	}
+	if c.Op == "modify_family" {
+		if err := auditFamilyOptions(r, c.Versions, c.TTL); err != nil {
+			return c, "", err
+		}
 	}
 	return c, target, nil
 }

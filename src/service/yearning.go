@@ -14,8 +14,6 @@
 package service
 
 import (
-	"Yearning-go/src/engine"
-
 	"Yearning-go/src/handler/order/audit"
 	"Yearning-go/src/lib/localadmin"
 	"Yearning-go/src/lib/observability"
@@ -41,14 +39,13 @@ import (
 )
 
 // loadDBInit 加载全局配置到进程内缓存。
-// 解析失败必须中断启动：否则查询行数上限、审核规则等会静默变成零值。
+// 解析失败必须中断启动：否则查询行数上限等会静默变成零值。
 func loadDBInit() error {
 	if err := model.DB().First(&model.GloPer).Error; err != nil {
 		return err
 	}
 	var message model.Message
 	var other model.Other
-	var role engine.AuditRole
 	var ai model.AI
 	brand := model.Brand{ProductName: model.DefaultProductName}
 	if model.GloPer.Brand != nil {
@@ -69,11 +66,6 @@ func loadDBInit() error {
 			return err
 		}
 	}
-	if model.GloPer.AuditRole != nil {
-		if err := json.Unmarshal(model.GloPer.AuditRole, &role); err != nil {
-			return err
-		}
-	}
 	if model.GloPer.AI != nil {
 		if err := json.Unmarshal(model.GloPer.AI, &ai); err != nil {
 			return err
@@ -81,7 +73,6 @@ func loadDBInit() error {
 	}
 	model.GloMessage.Store(&message)
 	model.GloOther.Store(&other)
-	model.GloRole.Store(&role)
 	model.GloAI.Store(&ai)
 	model.GloBrand.Store(&brand)
 	return nil

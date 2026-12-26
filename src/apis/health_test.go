@@ -11,13 +11,12 @@ import (
 func newProbeCore() *yee.Core {
 	e := yee.New()
 	// 模拟 AddRouter 的关键组合：静态单段路由与探针路由共存
-	e.GET("/login", func(c yee.Context) error { return c.String(200, "login") })
+	e.GET("/fetch", func(c yee.Context) error { return c.String(200, "fetch") })
 	RegisterProbeRoutes(e)
 	return e
 }
 
-// TestProbeRoutesServe 验证 /:tp 参数路由与 /login 等静态路由共存且互不抢路由：
-// gin 内核同层静态优先，但这里用真实请求锁死行为，防止 yee 升级后悄悄改变。
+// TestProbeRoutesServe 验证探针与 /fetch 等静态路由互不影响。
 func TestProbeRoutesServe(t *testing.T) {
 	e := newProbeCore()
 
@@ -26,7 +25,7 @@ func TestProbeRoutesServe(t *testing.T) {
 		status int
 		body   string
 	}{
-		{"/login", 200, "login"},          // 静态路由不受探针路由影响
+		{"/fetch", 200, "fetch"},          // 静态路由不受探针路由影响
 		{"/health", 200, `"status":"ok"`}, // 探针
 		{"/metrics", 200, "# HELP"},       // Prometheus 文本
 	}

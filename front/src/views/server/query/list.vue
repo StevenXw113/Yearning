@@ -79,6 +79,7 @@
   import { IQueryListResp, QueryParams, queryStopOrder } from '@/apis/query';
   import PageHeader from '@/components/pageHeader/pageHeader.vue';
   import QueryProfile from '@/components/queryProfile/queryProfile.vue';
+  import { COMMON_URI } from '@/config/request';
   import { checkSchema, StateQueryUsage } from '@/lib';
   import QuerySearch from './querySearch.vue';
   import { computed, reactive, ref, watch } from 'vue';
@@ -160,7 +161,7 @@
     websocket: useWebSocket(
       computed(
         () =>
-          `${checkSchema()}/api/v2/audit/query/list?tp=${props.isRecord ? 'record' : isMine.value ? 'mine' : 'order'}`,
+          `${checkSchema()}${COMMON_URI}/audit/query/list?tp=${props.isRecord ? 'record' : isMine.value ? 'mine' : 'order'}`,
       ),
       {
         autoReconnect: {

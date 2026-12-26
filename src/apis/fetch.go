@@ -1,7 +1,6 @@
 package apis
 
 import (
-	"Yearning-go/src/handler/assistant"
 	"Yearning-go/src/handler/fetch"
 	"github.com/cookieY/yee"
 	"net/http"
@@ -57,10 +56,8 @@ func FetchResourceForPut(y yee.Context) (err error) {
 		return fetch.FetchSQLTest(y)
 	case "merge":
 		return fetch.FetchMergeDDL(y)
-	case "advisor", "text2sql":
-		return assistant.LegacyUnavailable(y)
 	}
-	return y.JSON(http.StatusOK, "Illegal")
+	return y.String(http.StatusNotFound, "404 NOT FOUND")
 }
 
 func FetchResourceForPost(y yee.Context) (err error) {

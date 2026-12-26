@@ -82,17 +82,8 @@ export interface Source {
   environment_tag?: string;
 }
 
-// 引擎 ID、名称和能力由公共目录提供；端口只是表单的连接默认值。
+// 引擎 ID、名称、能力和默认端口由公共目录提供。
 const engines = ref<EngineDescriptor[]>([]);
-const defaultPorts: Record<string, number> = {
-  mysql: 3306,
-  postgres: 5432,
-  mongodb: 27017,
-  redis: 6379,
-  doris: 9030,
-  hbase: 9090,
-};
-
 export const DB_TYPES = computed(() =>
   engines.value.map((engine) => ({
     value: engine.db_type,
@@ -120,7 +111,7 @@ export const dbTypeKind = (value: number) => dbTypeDescriptor(value)?.kind;
 export const dbTypeDialect = (value: number): string => dbTypeKind(value) ?? '';
 
 export const dbTypePort = (value: number, fallback: number) =>
-  defaultPorts[dbTypeKind(value) ?? ''] ?? fallback;
+  dbTypeDescriptor(value)?.default_port ?? fallback;
 
 // 目录为空：表单没有可选引擎，不能选型也不能提交。
 export const dbCatalogEmpty = computed(() => engines.value.length === 0);

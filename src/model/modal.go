@@ -55,10 +55,10 @@ type CoreGlobalConfiguration struct {
 	Message       JSON   `gorm:"type:json;" json:"message"`
 	Other         JSON   `gorm:"type:json;" json:"other"`
 	Stmt          uint   `gorm:"type:tinyint(2) not null default 0" json:"stmt"`
-	AuditRole     JSON   `gorm:"type:json;" json:"audit_role"`
-	Board         string `gorm:"type:longtext" json:"board"`
-	AI            JSON   `gorm:"type:json;" json:"ai"`
-	Brand         JSON   `gorm:"type:json;" json:"brand"`
+
+	Board string `gorm:"type:longtext" json:"board"`
+	AI    JSON   `gorm:"type:json;" json:"ai"`
+	Brand JSON   `gorm:"type:json;" json:"brand"`
 }
 
 type CoreSqlRecord struct {
@@ -288,10 +288,13 @@ type CoreOrderComment struct {
 }
 
 type CoreRules struct {
-	ID        uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
-	Desc      string `gorm:"type:longtext;not null" json:"desc"`
-	AuditRole JSON   `gorm:"type:json;" json:"audit_role"`
-	// Definition 是 MongoDB 数据源规则集；AuditRole 是其扁平映射，供引擎请求使用。
+	// NULL for independent custom policies. The unique key gives each dialect exactly one managed default.
+	DefaultKey *string `gorm:"type:varchar(32);uniqueIndex:uq_rules_default_key" json:"default_key,omitempty"`
+	Version    uint    `gorm:"not null;default:1" json:"version"`
+	ID         uint    `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
+	Desc       string  `gorm:"type:longtext;not null" json:"desc"`
+
+	// 所有引擎只持久化 Definition；派发时按清单编译。
 	Definition JSON   `gorm:"type:json;" json:"definition"`
 	Dialect    string `gorm:"type:varchar(32);not null;default ''" json:"dialect"`
 	Scope      string `gorm:"type:varchar(32);not null;default ''" json:"scope"`
@@ -311,7 +314,7 @@ type CoreCustomRule struct {
 }
 
 // CoreRuleSetHistory 记录审核规则集的每次变更，用于审计与一键回滚。
-// RuleId 语义：0 = 全局规则（core_global_configurations.audit_role），>0 = core_rules.id。
+// RuleId 指向默认或自定义规则集的真实 core_rules.id。
 type CoreRuleSetHistory struct {
 	ID        uint   `gorm:"primary_key;AUTO_INCREMENT" json:"id"`
 	RuleId    uint   `gorm:"type:int(11);not null;index:rule_idx" json:"rule_id"`

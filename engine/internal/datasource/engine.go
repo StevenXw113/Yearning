@@ -20,7 +20,6 @@ import (
 	model "engine/internal/sourceconn"
 
 	"engine/api"
-	"engine/ruleset"
 )
 
 // FieldInfo 表字段详情（前端「表结构」契约）。
@@ -79,7 +78,6 @@ type Policy struct {
 type Engine interface {
 	Identity
 	ConnectionTester
-	RuleConverter
 	MetadataReader
 	ObjectReader
 	QueryTreeReader
@@ -104,19 +102,6 @@ type ConnectionTester interface {
 	ValidateConnection(src *model.CoreDataSource) error
 	// TestConnection 用明文口令探活该引擎的连接。
 	TestConnection(ctx context.Context, src *model.CoreDataSource, password string) error
-}
-
-type RuleConverter interface {
-	// RuleDialect 该引擎绑定的规则集方言。
-	RuleDialect() ruleset.Dialect
-	// SupportsRuleDefinition 该引擎的规则集是否支持 Definition 形态（MongoDB）。
-	SupportsRuleDefinition() bool
-	// ValidateRuleDefinition 校验该引擎的规则集 Definition。
-	ValidateRuleDefinition(def ruleset.Definition) error
-	// DefinitionToRole 把该引擎的规则集 Definition 转成引擎请求规则。
-	DefinitionToRole(def ruleset.Definition) (*api.AuditRole, error)
-	// RoleToDefinition 把引擎请求规则转回该引擎的规则集 Definition。
-	RoleToDefinition(role *api.AuditRole) (*ruleset.Definition, error)
 }
 
 type MetadataReader interface {

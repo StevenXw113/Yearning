@@ -1,46 +1,19 @@
 package roles
 
-import (
-	"Yearning-go/src/handler/common"
-	"Yearning-go/src/i18n"
-	"github.com/cookieY/yee"
-	"net/http"
-)
+import "github.com/cookieY/yee"
 
-func RolesApis() yee.RestfulAPI {
-	return yee.RestfulAPI{
-		Post: SuperCustomRoles,
-	}
-}
-
-func SuperCustomRoles(c yee.Context) (err error) {
-	tp := c.Params("tp")
-	switch tp {
-	case "global":
-		return SuperFetchRoles(c)
-	case "global_updated":
-		return SuperSaveRoles(c)
-	case "list":
-		return SuperRolesList(c)
-	case "add":
-		return SuperRolesAdd(c)
-	case "updated":
-		return SuperRoleUpdate(c)
-	case "delete":
-		return SuperRoleDelete(c)
-	case "profile":
-		return SuperRoleProfile(c)
-	case "history":
-		return SuperRoleHistory(c)
-	case "rollback":
-		return SuperRoleRollback(c)
-	case "custom_list":
-		return SuperCustomRuleList(c)
-	case "custom_save":
-		return SuperCustomRuleSave(c)
-	case "custom_delete":
-		return SuperCustomRuleDelete(c)
-	}
-	return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
-
+// Register only under the authenticated administrator group.
+func Register(manager *yee.Router) {
+	manager.GET("/rule-catalog", SuperRuleCatalog)
+	manager.GET("/rule-sets", SuperRolesList)
+	manager.POST("/rule-sets", SuperRolesAdd)
+	manager.PUT("/rule-sets", SuperRoleUpdate)
+	manager.DELETE("/rule-sets", SuperRoleDelete)
+	manager.GET("/rule-sets/history", SuperRoleHistory)
+	manager.POST("/rule-sets/rollback", SuperRoleRollback)
+	manager.GET("/rule-sets/export", SuperRuleSetExport)
+	manager.POST("/rule-sets/import", SuperRuleSetImport)
+	manager.GET("/text-rules", SuperCustomRuleList)
+	manager.PUT("/text-rules", SuperCustomRuleSave)
+	manager.DELETE("/text-rules", SuperCustomRuleDelete)
 }

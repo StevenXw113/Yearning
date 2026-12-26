@@ -95,7 +95,7 @@ func TestExecutionPersistenceFaultsLive(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, role, err := factory.CheckDataSourceRuleSet(&source)
+			binding, role, err := factory.CheckDataSourceRuleSet(&source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +183,7 @@ func TestExecutionPersistenceFaultsLive(t *testing.T) {
 					var marker *model.CoreSqlRecord
 					if scenario == "guard_failure" {
 						trigger("core_sql_records", "INSERT")
-						if _, err := prepareExecution(db, &order, source.DBType, rules); err == nil {
+						if _, err := prepareExecution(db, &order, source.DBType, binding, rules); err == nil {
 							t.Fatal("guard storage failure authorized dispatch")
 						}
 						FinalizeExecution(order.WorkId, errors.New("guard failed"))
@@ -195,7 +195,7 @@ func TestExecutionPersistenceFaultsLive(t *testing.T) {
 							for range 12 {
 								wg.Go(func() {
 									copy := order
-									candidate, err := prepareExecution(db, &copy, source.DBType, rules)
+									candidate, err := prepareExecution(db, &copy, source.DBType, binding, rules)
 									if err == nil {
 										mutex.Lock()
 										marker = candidate
@@ -209,7 +209,7 @@ func TestExecutionPersistenceFaultsLive(t *testing.T) {
 								t.Fatalf("guard competition winners=%d", winners)
 							}
 						} else {
-							marker, err = prepareExecution(db, &order, source.DBType, rules)
+							marker, err = prepareExecution(db, &order, source.DBType, binding, rules)
 							if err != nil {
 								t.Fatal(err)
 							}
@@ -243,7 +243,7 @@ func TestExecutionPersistenceFaultsLive(t *testing.T) {
 							}
 						}
 						FinalizeExecution(order.WorkId, runErr)
-						if _, err := prepareExecution(db, &order, source.DBType, rules); err == nil {
+						if _, err := prepareExecution(db, &order, source.DBType, binding, rules); err == nil {
 							t.Fatal("finished or uncertain write authorized replay")
 						}
 					}
@@ -355,7 +355,7 @@ func runFaultEngineProcess(t *testing.T, request *api.ExecRequest, afterCommit b
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Post("http://"+address+"/v1/exec", "application/json", bytes.NewReader(data))
+	response, err := client.Post("http://"+address+"/exec", "application/json", bytes.NewReader(data))
 	if !afterCommit {
 		if err == nil {
 			response.Body.Close()

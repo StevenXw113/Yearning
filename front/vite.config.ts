@@ -35,22 +35,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/register': {
-        target: 'http://127.0.0.1:8000',
-      },
-      '/_next': {
-        target: 'http://127.0.0.1:8000',
-      },
-      '/chatbot': {
-        target: 'http://127.0.0.1:8000',
-      },
       '/fetch': {
         target: 'http://127.0.0.1:8000',
       },
       '/lang': {
-        target: 'http://127.0.0.1:8000',
-      },
-      '/login': {
         target: 'http://127.0.0.1:8000',
       },
       '/api': {
@@ -59,16 +47,7 @@ export default defineConfig({
         // 升级请求不会被转发，前端只会报「WebSocket连接失败」
         ws: true,
       },
-      '/ldap': {
-        target: 'http://127.0.0.1:8000',
-      },
-      '/downlaod/*': {
-        target: 'http://127.0.0.1:8000',
-      },
       '/sso': { target: 'http://127.0.0.1:8000' },
-      '/oidc': {
-        target: 'http://127.0.0.1:8000',
-      },
     },
   },
   plugins: [

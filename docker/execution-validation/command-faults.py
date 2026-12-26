@@ -288,7 +288,7 @@ try:
                 username="admin",
                 password=doris_credentials["admin"],
             )
-        require(api("/api/v2/manage/db", {"tp": "create", "db": source}, token))
+        require(api("/api/manage/db", {"tp": "create", "db": source}, token))
         source_id = scalar(
             "SELECT source_id FROM " + META + ".core_data_sources WHERE source='pv003-extra-" + kind + "'"
         )
@@ -323,7 +323,7 @@ try:
                 )
             batch = require(
                 api(
-                    "/api/v2/common/batch",
+                    "/api/common/batch",
                     {
                         "type": 1,
                         "tx_mode": 1,
@@ -346,7 +346,7 @@ try:
             work = scalar("SELECT work_id FROM " + META + ".core_sql_orders WHERE batch_id='" + batch + "'")
             require(
                 api(
-                    "/api/v2/audit/order/state",
+                    "/api/audit/order/state",
                     {
                         "work_id": work,
                         "source_id": source_id,
@@ -414,7 +414,7 @@ try:
             with concurrent.futures.ThreadPoolExecutor() as pool:
                 future = pool.submit(
                     api,
-                    "/api/v2/audit/order/state",
+                    "/api/audit/order/state",
                     {"work_id": work, "tp": "execute"},
                     token,
                 )
@@ -497,7 +497,7 @@ try:
                     for action in ["execute", "retry", "skip"]:
                         if (
                             api(
-                                "/api/v2/audit/order/state",
+                                "/api/audit/order/state",
                                 {"work_id": work, "tp": action},
                                 token,
                             ).get("code")

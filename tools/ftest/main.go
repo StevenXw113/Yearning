@@ -137,7 +137,7 @@ func login(u, p string) string {
 }
 
 func submit(token, text, sql, delay string, backup int) {
-	call(token, "/api/v2/common/post", map[string]any{
+	call(token, "/api/common/post", map[string]any{
 		"source_id": *sourceID, "data_base": *schema, "table": *tableName, "text": text,
 		"type": 1, "backup": backup, "delay": delay, "sql": sql,
 	})
@@ -158,7 +158,7 @@ func statusOf(wid string) int {
 }
 
 func checkSQL(token, sql string) (float64, string, string) {
-	r := call(token, "/api/v2/fetch/test", map[string]any{"sql": sql, "source_id": *sourceID, "data_base": *schema, "table": ""}, "PUT")
+	r := call(token, "/api/fetch/test", map[string]any{"sql": sql, "source_id": *sourceID, "data_base": *schema, "table": ""}, "PUT")
 	pl, _ := r["payload"].([]any)
 	if len(pl) == 0 {
 		return -1, "", textOf(r)
@@ -178,8 +178,8 @@ func cellValue() string {
 
 // wsQuery 走查询 WebSocket 链路取一批数据（查询审核关闭时，后端要求存在已批准的查询工单）
 func wsQuery(token, sql string) (rows []map[string]any, export bool, err error) {
-	call(token, "/api/v2/query/post", map[string]any{"text": marker + "查询", "export": 0, "source_id": *sourceID})
-	ws, derr := websocket.Dial("ws://"+strings.TrimPrefix(*base, "http://")+"/api/v2/query/results?source_id="+*sourceID, token, *base)
+	call(token, "/api/query/post", map[string]any{"text": marker + "查询", "export": 0, "source_id": *sourceID})
+	ws, derr := websocket.Dial("ws://"+strings.TrimPrefix(*base, "http://")+"/api/query/results?source_id="+*sourceID, token, *base)
 	if derr != nil {
 		return nil, false, derr
 	}
@@ -214,7 +214,7 @@ func wsQuery(token, sql string) (rows []map[string]any, export bool, err error) 
 
 // batchSubmit 提交项目级工单（批量）：items 中每条明细生成一个独立子工单，共享批次号。
 func batchSubmit(token, text string, tp, backup int, delay string, items []map[string]any) map[string]any {
-	return call(token, "/api/v2/common/batch", map[string]any{
+	return call(token, "/api/common/batch", map[string]any{
 		"type": tp, "backup": backup, "delay": delay, "text": text, "items": items,
 	})
 }
@@ -272,7 +272,7 @@ func wsAsk(ws *websocket.Conn, current, pageSize int) ([]map[string]any, int64) 
 
 // auditRows 取审批列表一页
 func auditRows(token string, current, pageSize int) []map[string]any {
-	ws, err := websocket.Dial("ws://"+strings.TrimPrefix(*base, "http://")+"/api/v2/audit/order/list", token, *base)
+	ws, err := websocket.Dial("ws://"+strings.TrimPrefix(*base, "http://")+"/api/audit/order/list", token, *base)
 	if err != nil {
 		return nil
 	}
@@ -362,29 +362,52 @@ func main() {
 		fatal("登录失败：检查 -users 与主程序是否在跑")
 	}
 
-	// 基线：目标表首行的原值、数据源脱敏字段原值、全局规则集原值
+	// 基线：目标表首行的原值、数据源脱敏字段原值、MySQL 默认规则集原值
 	var origInsulate string
 	_ = metaDB.QueryRow("SELECT insulate_word_list FROM core_data_sources WHERE source_id = ?", *sourceID).Scan(&origInsulate)
 	origCell := cellValue()
-	origRule := call(adminTok, "/api/v2/manage/roles/global", nil)
-	settings := call(adminTok, "/api/v2/manage/setting", nil, "GET")["payload"].(map[string]any)
+	const policies = "/api/manage/rule-sets"
+	var original map[string]any
+	if rows, ok := call(adminTok, policies, nil, "GET")["payload"].([]any); ok {
+		for _, raw := range rows {
+			if m, ok := raw.(map[string]any); ok && m["default_key"] == "mysql" {
+				original = m
+				break
+			}
+		}
+	}
+	if original == nil {
+		fatal("缺少 MySQL 默认规则集")
+	}
+	version := original["version"].(float64)
+	policy := func(def any) map[string]any {
+		return map[string]any{"id": original["id"], "version": version, "dialect": "mysql", "scope": "data_source", "desc": original["desc"], "definition": def}
+	}
+	save := func(def any) {
+		res := call(adminTok, policies, policy(def), "PUT")
+		if codeOf(res) != 1200 {
+			fatal("保存规则集失败，请检查版本及定义")
+		}
+		version++
+	}
+	settings := call(adminTok, "/api/manage/setting", nil, "GET")["payload"].(map[string]any)
 	origExport, _ := settings["other"].(map[string]any)["export"].(bool)
 
 	fmt.Printf("ftest 目标 %s（数据源 %s，表 %s.%s）\n\n", *base, *sourceID, *schema, *tableName)
 
 	fmt.Println("=== 组 1 认证与权限 ===")
 	check("T1.1", "四个测试账号登录成功", adminTok != "" && devTok != "" && dbaTok != "" && roTok != "", "")
-	r := call(devTok, "/api/v2/manage/roles/global_updated", origRule["payload"])
-	check("T1.2", "申请人保存全局规则集被拒（越权）", codeOf(r) != 1200, fmt.Sprintf("code=%v", r["code"]))
-	r = call(roTok, "/api/v2/audit/order/state", map[string]any{"tp": "execute", "work_id": "not-exist"})
+	r := call(devTok, policies, policy(original["definition"]), "PUT")
+	check("T1.2", "申请人保存类型默认规则集被拒（越权）", codeOf(r) != 1200, fmt.Sprintf("code=%v", r["code"]))
+	r = call(roTok, "/api/audit/order/state", map[string]any{"tp": "execute", "work_id": "not-exist"})
 	check("T1.3", "无关人执行他人工单被拒", codeOf(r) != 1200, fmt.Sprintf("code=%v text=%s", r["code"], textOf(r)))
 
 	// 超级管理员身份不替代数据源授权。
 	submit(devTok, marker+"管理员执行", fmt.Sprintf("UPDATE %s SET email = email WHERE %s = %d;", *tableName, *idColumn, *idValue), "manual", 0)
 	widAdm, _, _ := orderOf(marker + "管理员执行")
-	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": widAdm, "flag": *approveFlag})
+	call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": widAdm, "flag": *approveFlag})
 	waitAdm := statusOf(widAdm) == 5
-	r = call(adminTok, "/api/v2/audit/order/state", map[string]any{"tp": "execute", "work_id": widAdm})
+	r = call(adminTok, "/api/audit/order/state", map[string]any{"tp": "execute", "work_id": widAdm})
 	check("T1.4", "超级管理员可执行他人工单（不受「相关人」限制）",
 		waitAdm && codeOf(r) == 1200 && statusOf(widAdm) == 1,
 		fmt.Sprintf("wait=%v code=%v status=%d", waitAdm, r["code"], statusOf(widAdm)))
@@ -419,37 +442,37 @@ func main() {
 	lv, _, _ := checkSQL(dbaTok, noop)
 	check("T2.3", "SQL 检测通过（level=0）", lv == 0, fmt.Sprintf("level=%v", lv))
 
-	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": widNow, "flag": *approveFlag})
+	call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": widNow, "flag": *approveFlag})
 	check("T2.4", "立即执行：审批后 status=1（已执行）", statusOf(widNow) == 1, fmt.Sprintf("status=%d", statusOf(widNow)))
 
 	widT, _, delayT := orderOf(marker + "定时")
-	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": widT, "flag": *approveFlag})
+	call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": widT, "flag": *approveFlag})
 	check("T2.5", "定时执行：审批后 status=5 且保留 delay 时间",
 		statusOf(widT) == 5 && strings.Contains(delayT, "-"), fmt.Sprintf("status=%d delay=%s", statusOf(widT), delayT))
 
 	widM, _, delayM := orderOf(marker + "人工")
-	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": widM, "flag": *approveFlag})
+	call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": widM, "flag": *approveFlag})
 	waitOK := statusOf(widM) == 5 && delayM == "manual"
-	r = call(roTok, "/api/v2/audit/order/state", map[string]any{"tp": "execute", "work_id": widM})
+	r = call(roTok, "/api/audit/order/state", map[string]any{"tp": "execute", "work_id": widM})
 	rejOK := codeOf(r) != 1200 && strings.Contains(textOf(r), "相关人")
-	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "execute", "work_id": widM})
+	call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "execute", "work_id": widM})
 	check("T2.6", "人工执行：等待→相关人执行成功、无关人被拒",
 		waitOK && rejOK && statusOf(widM) == 1, fmt.Sprintf("wait=%v reject=%v final=%d", waitOK, rejOK, statusOf(widM)))
 
 	widR, _, _ := orderOf(marker + "驳回")
-	r = call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "reject", "work_id": widR, "flag": 0, "text": "层级不对"})
+	r = call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "reject", "work_id": widR, "flag": 0, "text": "层级不对"})
 	msg := textOf(r)
 	check("T2.7", "驳回：层级不对时给出准确原因（非权限文案）",
 		codeOf(r) != 1200 && strings.Contains(msg, "审核人") && !strings.Contains(msg, "%s"), fmt.Sprintf("text=%s", msg))
-	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "reject", "work_id": widR, "flag": *approveFlag, "text": "功能测试驳回"})
+	call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "reject", "work_id": widR, "flag": *approveFlag, "text": "功能测试驳回"})
 	check("T2.7b", "驳回：本阶段审核人驳回成功 status=0", statusOf(widR) == 0, fmt.Sprintf("status=%d", statusOf(widR)))
 
 	widU, _, _ := orderOf(marker + "撤销")
-	call(devTok, "/api/v2/audit/order/state", map[string]any{"tp": "undo", "work_id": widU})
+	call(devTok, "/api/audit/order/state", map[string]any{"tp": "undo", "work_id": widU})
 	check("T2.8", "申请人撤销后 status=6", statusOf(widU) == 6, fmt.Sprintf("status=%d", statusOf(widU)))
 
 	widB, _, _ := orderOf(marker + "回滚")
-	call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": widB, "flag": *approveFlag})
+	call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": widB, "flag": *approveFlag})
 	after := cellValue()
 	var rbSQL string
 	_ = metaDB.QueryRow("SELECT `sql` FROM core_rollbacks WHERE work_id = ? ORDER BY id DESC LIMIT 1", widB).Scan(&rbSQL)
@@ -461,47 +484,45 @@ func main() {
 		fmt.Sprintf("after=%s rollback=%q restored=%s", after, rbSQL, cellValue()))
 
 	fmt.Println("\n=== 组 3 规则 ===")
-	copyMap := func(src any) map[string]any {
-		out := map[string]any{}
-		if m, ok := src.(map[string]any); ok {
-			for k, v := range m {
-				out[k] = v
+	withRule := func(id, level string) map[string]any {
+		var def map[string]any
+		b, _ := json.Marshal(original["definition"])
+		if err := json.Unmarshal(b, &def); err != nil {
+			fatal(err.Error())
+		}
+		entries := def["rules"].([]any)
+		for _, raw := range entries {
+			entry := raw.(map[string]any)
+			if entry["id"] == id {
+				entry["enabled"] = true
+				entry["level"] = level
+				return def
 			}
 		}
-		return out
+		def["rules"] = append(entries, map[string]any{"id": id, "enabled": true, "level": level})
+		return def
 	}
-	warn := copyMap(origRule["payload"])
-	warn["DMLWhere"] = true
-	warn["RuleLevel"] = map[string]string{"DMLWhere": "warn"}
-	call(adminTok, "/api/v2/manage/roles/global_updated", warn)
+	save(withRule("DMLWhere", "warn"))
 	lv, st2, _ := checkSQL(adminTok, "DELETE FROM "+*tableName)
 	check("T3.1", "规则级别 warn：命中只提示不拦", lv == 2 && st2 == "警告", fmt.Sprintf("level=%v status=%s", lv, st2))
 
-	trunc := copyMap(origRule["payload"])
-	trunc["DDLForbidTruncate"] = true
-	call(adminTok, "/api/v2/manage/roles/global_updated", trunc)
+	save(withRule("DDLForbidTruncate", "error"))
 	lv, _, _ = checkSQL(adminTok, "TRUNCATE TABLE "+*tableName)
 	check("T3.2", "自研规则（禁止 TRUNCATE）生效", lv == 1, fmt.Sprintf("level=%v", lv))
 
-	r = call(adminTok, "/api/v2/manage/roles/global_updated", map[string]any{})
+	r = call(adminTok, policies, map[string]any{}, "PUT")
 	check("T3.3", "空载荷规则集被护栏拒绝", codeOf(r) == 5555, fmt.Sprintf("code=%v", r["code"]))
 
-	call(adminTok, "/api/v2/manage/roles/global_updated", origRule["payload"]) // 还原规则集
-	call(adminTok, "/api/v2/manage/roles/add", map[string]any{"desc": marker + "临时集", "audit_role": origRule["payload"]})
-	var rid float64
-	if pl, ok := call(adminTok, "/api/v2/manage/roles/list", nil)["payload"].([]any); ok {
-		for _, it := range pl {
-			if m, ok := it.(map[string]any); ok && m["desc"] == marker+"临时集" {
-				rid, _ = m["id"].(float64)
-			}
-		}
-	}
-	r = call(adminTok, "/api/v2/manage/roles/delete", map[string]any{"id": int(rid)})
+	save(original["definition"])
+	created := call(adminTok, policies, map[string]any{"desc": marker + "临时集", "dialect": "mysql", "scope": "data_source", "definition": original["definition"]})
+	row, _ := created["payload"].(map[string]any)
+	rid, _ := row["id"].(float64)
+	r = call(adminTok, policies, map[string]any{"id": rid, "version": row["version"]}, "DELETE")
 	check("T3.4", "规则集新建后可删除", rid > 0 && codeOf(r) == 1200, fmt.Sprintf("id=%v code=%v", rid, r["code"]))
 	rbCode := -1.0
-	if hl, ok := call(adminTok, "/api/v2/manage/roles/history", map[string]any{"rule_id": int(rid)})["payload"].([]any); ok && len(hl) > 0 {
+	if hl, ok := call(adminTok, fmt.Sprintf("%s/history?rule_id=%d", policies, int(rid)), nil, "GET")["payload"].([]any); ok && len(hl) > 0 {
 		first, _ := hl[0].(map[string]any)
-		rbCode = codeOf(call(adminTok, "/api/v2/manage/roles/rollback", map[string]any{"id": int(first["id"].(float64))}))
+		rbCode = codeOf(call(adminTok, policies+"/rollback", map[string]any{"id": first["id"], "version": row["version"]}))
 	}
 	check("T3.5", "删除后可从变更历史回滚恢复", rbCode == 1200, fmt.Sprintf("code=%v", rbCode))
 
@@ -532,11 +553,11 @@ func main() {
 	// 导出开关：打开后响应应带 export=true
 	if other, ok := settings["other"].(map[string]any); ok {
 		other["export"] = true
-		call(adminTok, "/api/v2/manage/setting", map[string]any{"message": settings["message"], "other": other, "ai": settings["ai"]})
+		call(adminTok, "/api/manage/setting", map[string]any{"message": settings["message"], "other": other, "ai": settings["ai"]})
 		_, export1, err := wsQuery(adminTok, "SELECT 1")
 		check("T4.5", "打开导出开关后 export=true", err == nil && export1, fmt.Sprintf("export=%v err=%v", export1, err))
 		other["export"] = origExport
-		call(adminTok, "/api/v2/manage/setting", map[string]any{"message": settings["message"], "other": other, "ai": settings["ai"]})
+		call(adminTok, "/api/manage/setting", map[string]any{"message": settings["message"], "other": other, "ai": settings["ai"]})
 	}
 
 	// 查询工单编号同样基于自增 id
@@ -548,10 +569,10 @@ func main() {
 
 	fmt.Println("\n=== 组 5 权限管理 ===")
 	applicant, _ := cred(1)
-	r = call(adminTok, "/api/v2/access", nil, "GET")
+	r = call(adminTok, "/api/access", nil, "GET")
 	access, _ := r["payload"].(map[string]any)
 	check("T5.1", "读取系统管理员角色", codeOf(r) == 1200 && access["admin"] == true, fmt.Sprintf("code=%v", r["code"]))
-	r = call(adminTok, "/api/v2/manage/bindings?user="+applicant, nil, "GET")
+	r = call(adminTok, "/api/manage/bindings?user="+applicant, nil, "GET")
 	pay, _ := r["payload"].(map[string]any)
 	memberRoles, _ := pay["roles"].([]any)
 	check("T5.2", "读取用户角色", codeOf(r) == 1200 && len(memberRoles) > 0 && memberRoles[0] == "tester", fmt.Sprintf("code=%v", r["code"]))
@@ -592,7 +613,7 @@ func main() {
 		total == 3 && distinctWid == 3 && auditing == 3,
 		fmt.Sprintf("total=%d distinct_wid=%d auditing=%d", total, distinctWid, auditing))
 
-	qr := call(devTok, "/api/v2/common/batch?batch_id="+bid, nil, "GET")
+	qr := call(devTok, "/api/common/batch?batch_id="+bid, nil, "GET")
 	qpl, _ := qr["payload"].([]any)
 	check("T7.3", "批次查询接口返回全部子工单", codeOf(qr) == 1200 && len(qpl) == 3,
 		fmt.Sprintf("code=%v rows=%d", qr["code"], len(qpl)))
@@ -600,7 +621,7 @@ func main() {
 	wids := batchWorkIds(bid)
 	// 项目级展示、逐条审核：审批一条只影响该条，其余仍在审核中
 	if len(wids) > 0 {
-		call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": wids[0], "flag": *approveFlag})
+		call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": wids[0], "flag": *approveFlag})
 	}
 	oneDone := batchCount("SELECT COUNT(*) FROM core_sql_orders WHERE batch_id = ? AND `status` = 5", bid)
 	stillAuditing := batchCount("SELECT COUNT(*) FROM core_sql_orders WHERE batch_id = ? AND `status` = 2", bid)
@@ -608,24 +629,24 @@ func main() {
 		oneDone == 1 && stillAuditing == 2, fmt.Sprintf("done=%d auditing=%d", oneDone, stillAuditing))
 
 	// 分页单位是项目：同一批次的子工单不会被拆到不同页各显示一组
-	spread := listBatchPages(dbaTok, "/api/v2/audit/order/list", 3, 6)
+	spread := listBatchPages(dbaTok, "/api/audit/order/list", 3, 6)
 	check("T7.4b", "审批列表按项目分页：同批次子工单不跨页",
 		len(spread) > 0 && splitBatches(spread) == 0,
 		fmt.Sprintf("batches=%d split=%d", len(spread), splitBatches(spread)))
 
 	for _, w := range wids[1:] {
-		call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": w, "flag": *approveFlag})
+		call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": w, "flag": *approveFlag})
 	}
 	wait5 := batchCount("SELECT COUNT(*) FROM core_sql_orders WHERE batch_id = ? AND `status` = 5", bid)
 	check("T7.4c", "其余子工单逐条审批后都停在 status=5（不自动执行）", wait5 == 3,
 		fmt.Sprintf("status5=%d", wait5))
 
-	r = call(roTok, "/api/v2/audit/order/batch", map[string]any{"batch_id": bid})
+	r = call(roTok, "/api/audit/order/batch", map[string]any{"batch_id": bid})
 	check("T7.5", "无关人批量执行被拒且工单状态不变",
 		codeOf(r) == 5555 && batchCount("SELECT COUNT(*) FROM core_sql_orders WHERE batch_id = ? AND `status` = 5", bid) == 3,
 		fmt.Sprintf("code=%v text=%s", r["code"], textOf(r)))
 
-	r = call(dbaTok, "/api/v2/audit/order/batch", map[string]any{"batch_id": bid})
+	r = call(dbaTok, "/api/audit/order/batch", map[string]any{"batch_id": bid})
 	res, _ := r["payload"].([]any)
 	allOK := len(res) == 3
 	for _, it := range res {
@@ -659,9 +680,9 @@ func main() {
 	})
 	fbid, _ := r["payload"].(string)
 	for _, w := range batchWorkIds(fbid) {
-		call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": w, "flag": *approveFlag})
+		call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": w, "flag": *approveFlag})
 	}
-	r = call(dbaTok, "/api/v2/audit/order/batch", map[string]any{"batch_id": fbid})
+	r = call(dbaTok, "/api/audit/order/batch", map[string]any{"batch_id": fbid})
 	fres, _ := r["payload"].([]any)
 	firstOK, secondFail := false, false
 	if len(fres) >= 2 {
@@ -694,12 +715,12 @@ func main() {
 	_, _ = target.Exec("UPDATE "+*tableName+" SET email = ? WHERE "+*idColumn+" = 3", origB3)
 
 	fmt.Println("\n=== 组 8 列表按项目聚合（我的工单 / 记录） ===")
-	mineSeen := listBatchPages(devTok, "/api/v2/common/list", 3, 6)
+	mineSeen := listBatchPages(devTok, "/api/common/list", 3, 6)
 	check("T8.1", "我的工单：带 batch_id 且同批次子工单不跨页",
 		len(mineSeen) > 0 && splitBatches(mineSeen) == 0,
 		fmt.Sprintf("batches=%d split=%d", len(mineSeen), splitBatches(mineSeen)))
 
-	recSeen := listBatchPages(adminTok, "/api/v2/record/list", 3, 6)
+	recSeen := listBatchPages(adminTok, "/api/record/list", 3, 6)
 	check("T8.2", "记录列表：带 batch_id 且同批次子工单不跨页",
 		len(recSeen) > 0 && splitBatches(recSeen) == 0,
 		fmt.Sprintf("batches=%d split=%d", len(recSeen), splitBatches(recSeen)))
@@ -728,7 +749,7 @@ func main() {
 	sortBid, _ := sr["payload"].(string)
 	sw := batchWorkIds(sortBid)
 	if len(sw) > 0 {
-		call(dbaTok, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": sw[0], "flag": *approveFlag})
+		call(dbaTok, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": sw[0], "flag": *approveFlag})
 	}
 	gotSeq, seqOK, prev := []int{}, true, 0
 	for _, row := range auditRows(adminTok, 1, 50) {

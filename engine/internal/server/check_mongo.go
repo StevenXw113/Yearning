@@ -11,14 +11,17 @@ import (
 )
 
 func checkMongoContext(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
-	def := mongoPolicy(req.Source, req.RuleSet)
+	policy, err := mongoPolicy(req.Source, req.RuleSet)
+	if err != nil {
+		return &api.CheckReply{Error: err.Error()}
+	}
 	engine := mongoe.New(nil)
 	input := mongoe.Input{
 		Command:  req.Sql,
 		Database: req.Schema,
 		Mode:     mongoe.Mode(req.GetMode()),
 	}
-	decision, err := engine.AuditDefinition(ctx, input, def)
+	decision, err := engine.Audit(ctx, input, policy)
 	if err != nil {
 		return &api.CheckReply{Ok: false, Error: err.Error()}
 	}
@@ -35,7 +38,7 @@ func checkMongoContext(ctx context.Context, req *api.CheckRequest) *api.CheckRep
 		client, connectErr := connectMongo(ctx, req.Source)
 		if connectErr == nil {
 			defer mongoconn.Close(context.Background(), client)
-			decision, err = mongoe.New(client).AuditDefinition(ctx, input, def)
+			decision, err = mongoe.New(client).Audit(ctx, input, policy)
 			if err != nil {
 				return &api.CheckReply{Error: err.Error()}
 			}

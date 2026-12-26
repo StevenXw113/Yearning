@@ -7,9 +7,7 @@ import (
 
 	model "engine/internal/sourceconn"
 
-	"engine/api"
 	"engine/dba"
-	"engine/ruleset"
 )
 
 func init() {
@@ -53,22 +51,6 @@ func (postgresqlEngine) TestConnection(ctx context.Context, src *model.CoreDataS
 		return err
 	}
 	return db.Close()
-}
-
-func (postgresqlEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectPostgres }
-
-func (postgresqlEngine) SupportsRuleDefinition() bool { return false }
-
-func (postgresqlEngine) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("该数据源类型不支持规则集定义")
-}
-
-func (postgresqlEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
-}
-
-func (postgresqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
 // ListDatabases 列出 schema（PostgreSQL 的「库」）：系统 schema 始终剔除，

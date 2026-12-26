@@ -1,53 +1,52 @@
 package db
 
 import (
+	"net/http"
 	"testing"
 
 	"Yearning-go/src/model"
 )
 
 func TestValidateRuleSetBinding(t *testing.T) {
-	mongoSource := &model.CoreDataSource{DBType: model.DBTypeMongoDB, RuleId: 1}
-	mysqlSource := &model.CoreDataSource{DBType: 0, RuleId: 1}
-
-	cases := []struct {
-		name    string
-		source  *model.CoreDataSource
-		rule    *model.CoreRules
-		wantErr bool
-	}{
-		{"Mongo 拒绝非法定义", mongoSource, &model.CoreRules{Dialect: "mongodb", Definition: []byte(`{}`)}, true},
-		{
-			"Mongo 绑定有效定义",
-			mongoSource,
-			&model.CoreRules{Dialect: "mongodb", Definition: []byte(`{
-				"dialect": "mongodb",
-				"dialects": ["mongodb"],
-				"scope": "data_source",
-				"settings": {},
-				"rules": [
-					{"id":"mongo.collection.drop","enabled":true,"level":"error"},
-					{"id":"mongo.collection.rename","enabled":true,"level":"error"},
-					{"id":"mongo.account.privilege","enabled":true,"level":"error"}
-				]
-			}`)},
-			false,
-		},
-		{"Mongo 拒绝 MySQL 方言", mongoSource, &model.CoreRules{Dialect: "mysql"}, true},
-		{"MongoDB 方言规则集可直接绑定", mongoSource, &model.CoreRules{Dialect: "mongodb"}, false},
-		{"MySQL 绑定无方言规则集", mysqlSource, &model.CoreRules{}, false},
-		{"MySQL 拒绝 Mongo 方言", mysqlSource, &model.CoreRules{Dialect: "mongodb"}, true},
-		{"MySQL 拒绝 Redis 方言", mysqlSource, &model.CoreRules{Dialect: "redis"}, true},
-		{"非 Mongo 拒绝 Definition", mysqlSource, &model.CoreRules{Dialect: "mysql", Definition: []byte(`{}`)}, true},
-		{"nil 规则集放行", mysqlSource, nil, false},
-		{"无绑定放行", &model.CoreDataSource{DBType: 0, RuleId: 0}, &model.CoreRules{Dialect: "mongodb"}, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			err := validateRuleSetBinding(c.source, c.rule)
-			if (err != nil) != c.wantErr {
-				t.Fatalf("validateRuleSetBinding() error = %v, wantErr %v", err, c.wantErr)
-			}
-		})
+	mysql := "mysql"
+	valid := model.CoreRules{ID: 7, Dialect: mysql, Scope: "data_source", Definition: model.JSON(`{"dialect":"mysql","scope":"data_source","rules":[]}`)}
+	def := valid
+	def.DefaultKey = &mysql
+	mongo := model.CoreRules{ID: 7, Dialect: "mongodb", Scope: "data_source", Definition: model.JSON(`{"dialect":"mongodb","scope":"data_source","rules":[{"id":"mongo.collection.drop","enabled":true,"level":"error"}]}`)}
+	for _, action := range []string{"create", "edit"} {
+		for _, tc := range []struct {
+			name     string
+			kind, id int
+			row      *model.CoreRules
+			ok       bool
+		}{
+			{"SQL default", 0, 0, &def, true},
+			{"custom SQL", 0, 7, &valid, true},
+			{"custom MongoDB", model.DBTypeMongoDB, 7, &mongo, true},
+			{"default by id", 0, 7, &def, false},
+			{"custom as default", 0, 0, &valid, false},
+			{"invalid default", 0, 0, &model.CoreRules{ID: 7, Dialect: mysql, Scope: "data_source", DefaultKey: &mysql, Definition: model.JSON(`null`)}, false},
+			{"missing", 0, 7, nil, false},
+			{"negative", 0, -1, &valid, false},
+			{"no dialect", 0, 7, &model.CoreRules{ID: 7, Scope: "data_source"}, false},
+			{"wrong scope", 0, 7, &model.CoreRules{ID: 7, Dialect: mysql, Scope: "global"}, false},
+			{"wrong dialect", 0, 7, &mongo, false},
+			{"bad SQL definition", 0, 7, &model.CoreRules{ID: 7, Dialect: mysql, Scope: "data_source", Definition: model.JSON(`{}`)}, false},
+			{"missing MongoDB definition", model.DBTypeMongoDB, 7, &model.CoreRules{ID: 7, Dialect: "mongodb", Scope: "data_source"}, false},
+			{"bad MongoDB definition", model.DBTypeMongoDB, 7, &model.CoreRules{ID: 7, Dialect: "mongodb", Scope: "data_source", Definition: model.JSON(`{}`)}, false},
+		} {
+			t.Run(action+"/"+tc.name, func(t *testing.T) {
+				src := model.CoreDataSource{SourceId: "demo", DBType: tc.kind, RuleId: tc.id}
+				if tc.kind == model.DBTypeMongoDB {
+					src.Connection = mongoConfig("admin")
+				}
+				store := sourceHarness(t, model.CoreDataSource{SourceId: "demo", DBType: tc.kind})
+				store.rule = tc.row
+				resp := sourceRequest(t, http.MethodPost, sourceBody(t, action, src))
+				if (responseCode(t, resp) == 1200) != tc.ok || (store.writes != 0) != tc.ok {
+					t.Fatalf("writes=%d response=%s", store.writes, resp.Body)
+				}
+			})
+		}
 	}
 }

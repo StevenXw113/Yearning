@@ -33,7 +33,7 @@ func TestHTTPBoundIncludesSlowResponseLifetime(t *testing.T) {
 	defer func() { close(finish); workers.Wait() }()
 	for range limit {
 		workers.Go(func() {
-			r := httptest.NewRequest(http.MethodGet, "/v1/engines", nil)
+			r := httptest.NewRequest(http.MethodGet, "/engines", nil)
 			r.Header.Set("Authorization", "Bearer test")
 			h.ServeHTTP(&heldResponse{header: http.Header{}, started: started, finish: finish}, r)
 		})
@@ -45,7 +45,7 @@ func TestHTTPBoundIncludesSlowResponseLifetime(t *testing.T) {
 			t.Fatal("response did not start")
 		}
 	}
-	r := httptest.NewRequest(http.MethodGet, "/v1/engines", nil)
+	r := httptest.NewRequest(http.MethodGet, "/engines", nil)
 	r.Header.Set("Authorization", "Bearer test")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -57,7 +57,7 @@ func TestHTTPBoundIncludesSlowResponseLifetime(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatal("overload blocked health probe")
 	}
-	r = httptest.NewRequest(http.MethodPost, "/v1/osc", strings.NewReader(`{"version":1,"operation":"cancel","job_id":"missing"}`))
+	r = httptest.NewRequest(http.MethodPost, "/osc", strings.NewReader(`{"version":1,"operation":"cancel","job_id":"missing"}`))
 	r.Header.Set("Authorization", "Bearer test")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)

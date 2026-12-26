@@ -35,7 +35,6 @@ export default {
   'db.ssl.ca': 'CA cert',
   'db.ssl.certificate': 'Cert',
   'db.ssl.key': 'Key File',
-  'db.global': 'Default audit rule',
   'db.environment.tag': 'Environment tag',
   'db.environment.tag.tips':
     'e.g. production / pre-production; matching production audit tags requires manual query approval',

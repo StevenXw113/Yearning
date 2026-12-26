@@ -32,14 +32,14 @@ func NewHandler(eng *Engine, token string) http.Handler {
 	controlSlots := make(chan struct{}, 2)
 	h := &handler{eng: eng}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/osc", timed("OSC", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /osc", timed("OSC", func(w http.ResponseWriter, r *http.Request) {
 		var req api.OSCRequest
 		if !decode(w, r, &req) {
 			return
 		}
 		reply(w, h.eng.OSC(r.Context(), &req), nil)
 	}))
-	mux.HandleFunc("POST /v1/read", timed("Read", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /read", timed("Read", func(w http.ResponseWriter, r *http.Request) {
 		var req api.ReadRequest
 		if !decode(w, r, &req) {
 			return
@@ -47,18 +47,18 @@ func NewHandler(eng *Engine, token string) http.Handler {
 		rep, err := h.eng.Read(r.Context(), &req)
 		reply(w, rep, err)
 	}))
-	mux.HandleFunc("POST /v1/source", timed("Source", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /source", timed("Source", func(w http.ResponseWriter, r *http.Request) {
 		var req api.SourceRequest
 		if !decode(w, r, &req) {
 			return
 		}
 		reply(w, h.eng.Source(r.Context(), &req), nil)
 	}))
-	mux.HandleFunc("POST /v1/check", timed("Check", h.check))
-	mux.HandleFunc("POST /v1/merge-alter-tables", timed("MergeAlterTables", h.mergeAlterTables))
-	mux.HandleFunc("POST /v1/exec", timed("Exec", h.exec))
-	mux.HandleFunc("POST /v1/query", timed("Query", h.query))
-	mux.HandleFunc("GET /v1/engines", func(w http.ResponseWriter, r *http.Request) { reply(w, api.Engines(), nil) })
+	mux.HandleFunc("POST /check", timed("Check", h.check))
+	mux.HandleFunc("POST /merge-alter-tables", timed("MergeAlterTables", h.mergeAlterTables))
+	mux.HandleFunc("POST /exec", timed("Exec", h.exec))
+	mux.HandleFunc("POST /query", timed("Query", h.query))
+	mux.HandleFunc("GET /engines", func(w http.ResponseWriter, r *http.Request) { reply(w, api.Engines(), nil) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -76,7 +76,7 @@ func NewHandler(eng *Engine, token string) http.Handler {
 			return
 		}
 		available := slots
-		if r.URL.Path == "/v1/osc" {
+		if r.URL.Path == "/osc" {
 			available = controlSlots
 		}
 		select {
@@ -243,13 +243,13 @@ func observeRequest(method string, duration time.Duration, status int, failed bo
 
 func rpcMethod(path string) string {
 	switch path {
-	case "/v1/check":
+	case "/check":
 		return "Check"
-	case "/v1/query":
+	case "/query":
 		return "Query"
-	case "/v1/exec":
+	case "/exec":
 		return "Exec"
-	case "/v1/merge-alter-tables":
+	case "/merge-alter-tables":
 		return "MergeAlterTables"
 	default:
 		return "Other"

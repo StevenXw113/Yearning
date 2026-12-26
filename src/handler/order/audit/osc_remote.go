@@ -64,9 +64,12 @@ func newRemoteOSCJob(order *model.CoreSqlOrder, source *model.CoreDataSource, ru
 
 // Commit unknown evidence before asking the engine to start. Transport loss never
 // authorizes another start; numeric progress and final evidence remain host-owned.
-func runRemoteOSC(order *model.CoreSqlOrder, actor string, job *remoteOSCJob) error {
+func runRemoteOSC(order *model.CoreSqlOrder, actor string, job *remoteOSCJob, binding *model.CoreRules) error {
 	defer orders.running.Delete(order.WorkId)
-	_, err := prepareExecution(workOrderDB(), order, 0, nil)
+	if job.request.Execution == nil {
+		return errors.New("缺少 OSC 执行配置")
+	}
+	_, err := prepareExecution(workOrderDB(), order, 0, binding, job.request.Execution.RuleSet)
 	if err != nil {
 		return errors.New("OSC 执行保护校验失败，禁止重复执行")
 	}

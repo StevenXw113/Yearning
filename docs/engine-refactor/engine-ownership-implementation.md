@@ -29,14 +29,14 @@ Source、Read、OSC 共用 `version=1`、`Source` 身份及连接结构，未知
 
 | 接口 | 操作 / 输入 | 结果 |
 | --- | --- | --- |
-| `POST /v1/source` | `validate`、`test` | 配置校验、连接探活 |
+| `POST /source` | `validate`、`test` | 配置校验、连接探活 |
 | 同上 | `databases`、`collections`、`tree_databases`、`tree_collections` | 对象名称及树节点 |
 | 同上 | `fields`、`catalog_fields`、`indexes`、`advisor`、`highlight` | 结构与补全；MongoDB AI 目录只读取 validator |
 | 同上 | `inspect`、`key_detail`、`preview` | 对象信息、Redis 元信息和受限预览 |
-| `POST /v1/read` | actor、source、rules、schema、SQL/命令、limit | 审核后的查询结果、审计说明、分页标志 |
-| `POST /v1/osc` | `validate`、`start`、`status`、`cancel` | 任务标识、状态、数值进度 |
+| `POST /read` | actor、source、rules、schema、SQL/命令、limit | 审核后的查询结果、审计说明、分页标志 |
+| `POST /osc` | `validate`、`start`、`status`、`cancel` | 任务标识、状态、数值进度 |
 
-`/v1/check` 负责提交审核，`/v1/exec` 负责原生变更；`/v1/query` 仅供预检，各源实际查询走 `/v1/read`。Source、Read、OSC 客户端单次派发，业务层可再查 status，不能因网络异常重新 start 或 Exec。
+`/check` 负责提交审核，`/exec` 负责原生变更；`/query` 仅供预检，各源实际查询走 `/read`。Source、Read、OSC 客户端单次派发，业务层可再查 status，不能因网络异常重新 start 或 Exec。
 
 ## 权限、预算与资源
 
@@ -69,7 +69,7 @@ Source 超时 30 秒；Read 总超时 60 秒，主程序调用期限 65 秒。�
 
 默认使用 `native`，不按行数切换。MySQL 普通工单或批量子工单可在「DDL 方式」选择 `gh-ost`，审批人在详情核对 `ddl_method`。引擎[内嵌 gh-ost](../../engine/internal/third_party/gh-ost/README.yearning.md)，仅接受单条、单表 `ALTER TABLE`，列和索引定义不允许字面量、表达式或注释。提交时校验语句，运行时检查权限和 binlog。端口映射导致连接端口与 `@@port` 不同时，确认实例后可将 `[General].GhOstArgs` 设为 `--skip-port-validation`。
 
-工单详情「执行进度」通过 WebSocket `/api/v2/audit/order/progress?work_id=...` 读取，每次复核查看权限。原生执行不估算百分比，gh-ost 的 `Copy` 只表示复制进度。完成以工单状态为准，错误见「结果」。升级前暂停新变更并等待在途迁移结束；主程序排空仅停止本地轮询。
+工单详情「执行进度」通过 WebSocket `/api/audit/order/progress?work_id=...` 读取，每次复核查看权限。原生执行不估算百分比，gh-ost 的 `Copy` 只表示复制进度。完成以工单状态为准，错误见「结果」。升级前暂停新变更并等待在途迁移结束；主程序排空仅停止本地轮询。
 
 主程序在 start 前保存未知执行证据，使用 `work_id` 作为任务标识。引擎执行前重新校验安全 ALTER 白名单、连接配置和审核规则。引擎运行 gh-ost；主程序轮询并持久化数值进度，只有明确完成且结果和流程记录落库成功才标记成功。派发或轮询失败、迁移失败、中止、引擎重启均不能作为重新执行依据。
 

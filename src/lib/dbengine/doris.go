@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"Yearning-go/src/model"
-
-	"engine/ruleset"
 )
 
 // Doris shares the MySQL transport; connection and retry policies remain specific.
@@ -14,9 +12,8 @@ type dorisEngine struct{ sqlEngine }
 
 func init() {
 	register(model.DBTypeDoris, dorisEngine{sqlEngine{
-		kind:    "doris",
-		dbType:  model.DBTypeDoris,
-		dialect: ruleset.DialectDoris,
+		kind:   "doris",
+		dbType: model.DBTypeDoris,
 		policy: Policy{
 			SupportsDDL:    true,
 			GlobalRowLimit: true,

@@ -112,9 +112,8 @@ func TestHBasePlatformLive(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, result.Code, result.Text)
 		}
 	}
-	policy := model.CoreRules{Desc: "PV010", Dialect: "hbase", Scope: "data_source", AuditRole: model.JSON(`{"hbase":{"HBaseForbidScan":true,"HBaseForceMask":true}}`)}
-	// The normal UI omits a nil Definition.
-	post("/rules/add", "admin", map[string]any{"desc": policy.Desc, "dialect": policy.Dialect, "audit_role": policy.AuditRole})
+	policy := model.CoreRules{Desc: "PV010", Dialect: "hbase", Scope: "data_source", Definition: model.JSON(`{"dialect":"hbase","scope":"data_source","rules":[{"id":"HBaseForbidScan","enabled":true,"level":"error"},{"id":"HBaseForceMask","enabled":true,"level":"error"}]}`)}
+	post("/rules/add", "admin", policy)
 	must(db.First(&policy).Error)
 	source := model.CoreDataSource{Source: "PV010", DBType: model.DBTypeHBase, RuleId: int(policy.ID), Principal: "admin", IsQuery: 1, EnvironmentTag: "production", Connection: &api.ConnectionConfig{Kind: "hbase", HBase: &api.HBaseConnectionConfig{Address: "127.0.0.1", Port: port, Namespace: "demo", ProbeTable: "events", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}}}
 	if r := managedb.SuperCreateSource(&source); r.Code != 1200 {
@@ -208,7 +207,8 @@ func TestHBasePlatformLive(t *testing.T) {
 	approve(second)
 	masked(true)
 	t.Log("new approval, masked, export allowed")
-	post("/rules/update", "admin", map[string]any{"id": policy.ID, "desc": policy.Desc, "dialect": "hbase", "audit_role": model.JSON(`{"hbase":{"HBaseRequireLimit":true,"HBaseForceMask":true}}`)})
+	policy.Definition = model.JSON(strings.Replace(string(policy.Definition), "HBaseForbidScan", "HBaseRequireLimit", 1))
+	post("/rules/update", "admin", policy)
 	if r := read(scan); !strings.Contains(r.Error, "HBaseRequireLimit") || r.Export || len(r.Results) != 0 {
 		t.Fatal("revised policy missing: " + r.Error)
 	}

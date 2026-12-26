@@ -26,7 +26,7 @@ MySQL、PostgreSQL 审核连接工单的真实数据源。数据库原生协议�
 
 ## 接口
 
-`GET /v1/engines` 返回[公共能力目录](api/engines.go)。主程序的 `GET /api/v2/fetch/engines` 直接读取同版目录，不探测远端实例。目录声明用于展示能力，不替代身份鉴权、资源准入和连接检查。接口版本与读写路径见[调用契约](../src/lib/dbengine/design.md)。
+`GET /engines` 返回[公共能力目录](api/engines.go)。主程序的 `GET /api/fetch/engines` 直接读取同版目录，不探测远端实例。目录声明用于展示能力，不替代身份鉴权、资源准入和连接检查。请求体版本与读写路径见[调用契约](../src/lib/dbengine/design.md)。
 
 引擎通过 HTTP 提供 `Source`、`Read`、`Check`、`Query`、`Exec`、`OSC`、`MergeAlterTables`，按[能力目录](api/engines.go)中的数据源类型分派，未知类型拒绝。`Source` 负责元数据和连接操作，`Read` 负责实际查询，`OSC` 管理引擎内的 gh-ost。接口、运行边界与新增数据源步骤见[实施指南](../docs/engine-refactor/engine-ownership-implementation.md)。
 

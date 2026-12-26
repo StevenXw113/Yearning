@@ -10,9 +10,8 @@ import (
 
 	model "engine/internal/sourceconn"
 
-	"engine/api"
 	"engine/mongodb"
-	"engine/ruleset"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -54,34 +53,6 @@ func (mongoEngine) TestConnection(ctx context.Context, src *model.CoreDataSource
 		return err
 	}
 	return mongoconn.Close(ctx, client)
-}
-
-func (mongoEngine) RuleDialect() ruleset.Dialect { return ruleset.DialectMongoDB }
-
-// SupportsRuleDefinition MongoDB 的规则集以 Definition 为权威形态。
-func (mongoEngine) SupportsRuleDefinition() bool { return true }
-
-// ValidateRuleDefinition 校验 MongoDB 规则集 Definition。
-func (mongoEngine) ValidateRuleDefinition(def ruleset.Definition) error {
-	return ruleset.ValidateMongoDefinition(def)
-}
-
-// DefinitionToRole 把 MongoDB 规则集 Definition 转成引擎请求规则。
-func (mongoEngine) DefinitionToRole(def ruleset.Definition) (*api.AuditRole, error) {
-	role := ruleset.MongoDefinitionToAPI(def)
-	if role == nil {
-		return nil, errors.New("MongoDB 规则集转换失败")
-	}
-	return role, nil
-}
-
-// RoleToDefinition 把引擎请求规则转回 MongoDB 规则集 Definition。
-func (mongoEngine) RoleToDefinition(role *api.AuditRole) (*ruleset.Definition, error) {
-	if role == nil {
-		return nil, errors.New("规则集为空")
-	}
-	def := ruleset.MongoDefinitionFromAPI(role)
-	return &def, nil
 }
 
 // ListDatabases 列出业务库（系统库与排除库列表已由 model 层过滤）。

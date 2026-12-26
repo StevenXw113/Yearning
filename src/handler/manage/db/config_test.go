@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/dbengine"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 	"engine/api"
@@ -27,6 +28,7 @@ import (
 
 // The GORM boundary stores rows in memory and rejects all actual SQL/network I/O.
 type sourceStore struct {
+	rule      *model.CoreRules
 	source    model.CoreDataSource
 	template  model.CoreWorkflowTpl
 	writes    int
@@ -117,6 +119,24 @@ func sourceHarness(t *testing.T, source model.CoreDataSource) *sourceStore {
 		case *model.CoreMember:
 			*dest = model.CoreMember{ID: 1, Username: "admin"}
 			tx.RowsAffected = 1
+		case *model.CoreRules:
+			if _, ok := tx.Statement.Clauses["FOR"]; !ok {
+				t.Error("rule binding not locked during save")
+			}
+			if s.rule != nil {
+				*dest = *s.rule
+				break
+			}
+			expr := tx.Statement.Clauses["WHERE"].Expression.(clause.Where).Exprs[0].(clause.Expr)
+			if expr.SQL != "default_key = ?" {
+				tx.AddError(gorm.ErrRecordNotFound)
+				return
+			}
+			key := expr.Vars[0].(string)
+			*dest = model.CoreRules{ID: 1, Dialect: key, Scope: "data_source", DefaultKey: &key, Definition: model.JSON(`{"dialect":"` + key + `","scope":"data_source","rules":[]}`)}
+			if key == "hbase" {
+				dest.Definition = model.JSON(`{"dialect":"hbase","scope":"data_source","rules":[{"id":"HBaseForceMask","enabled":true,"level":"error"}]}`)
+			}
 		case *model.CoreWorkflowTpl:
 			if _, ok := tx.Statement.Clauses["FOR"]; !ok {
 				t.Error("missing template lock")
@@ -212,12 +232,12 @@ func sourceRequestWithConnector(t *testing.T, method, body string, connect func(
 	app := yee.New()
 	e := app.Group("", handlertest.Claims)
 	if connect == nil {
-		e.POST("/source", ManageDBCreateOrEdit)
+		e.POST("/api/manage/db", ManageDBCreateOrEdit)
 	} else {
-		e.POST("/source", func(c yee.Context) error { return manageDBCreateOrEdit(c, connect) })
+		e.POST("/api/manage/db", func(c yee.Context) error { return manageDBCreateOrEdit(c, connect) })
 	}
-	e.PUT("/source", SuperFetchSource)
-	req := httptest.NewRequest(method, "/source", strings.NewReader(body))
+	e.PUT("/api/manage/db", SuperFetchSource)
+	req := httptest.NewRequest(method, "/api/manage/db", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	token, err := factory.JwtAuth(factory.Token{Username: "admin"})
@@ -424,13 +444,16 @@ func TestHBaseSaveAndEdit(t *testing.T) {
 }
 
 func TestHBaseBinding(t *testing.T) {
-	s := &model.CoreDataSource{DBType: model.DBTypeHBase, RuleId: 1}
-	valid := model.CoreRules{Dialect: "hbase", Scope: "data_source", AuditRole: model.JSON(`{"hbase":{"HBaseForceMask":true}}`)}
-	if err := validateRuleSetBinding(s, &valid); err != nil {
+	valid := model.CoreRules{Dialect: "hbase", Scope: "data_source", Definition: model.JSON(`{"dialect":"hbase","scope":"data_source","rules":[{"id":"HBaseForceMask","enabled":true,"level":"error"}]}`)}
+	if _, _, err := dbengine.ResolveDefinition(model.DBTypeHBase, &valid); err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []model.CoreRules{{Dialect: "redis", AuditRole: valid.AuditRole}, {AuditRole: valid.AuditRole}, {Dialect: "hbase", AuditRole: model.JSON(`{}`)}, {Dialect: "hbase", AuditRole: model.JSON(`{"hbase":{"HBaseForbidScan":false}}`)}, {Dialect: "hbase", AuditRole: valid.AuditRole, Definition: model.JSON(`{}`)}, {Dialect: "hbase", AuditRole: valid.AuditRole, Scope: "global"}} {
-		if validateRuleSetBinding(s, &rule) == nil {
+	for _, rule := range []model.CoreRules{
+		{Dialect: "redis", Scope: valid.Scope, Definition: valid.Definition}, {Scope: valid.Scope, Definition: valid.Definition},
+		{Dialect: "hbase", Scope: "global", Definition: valid.Definition}, {Dialect: "hbase", Scope: valid.Scope},
+		{Dialect: "hbase", Scope: valid.Scope, Definition: model.JSON(`{}`)},
+	} {
+		if _, _, err := dbengine.ResolveDefinition(model.DBTypeHBase, &rule); err == nil {
 			t.Errorf("accepted invalid binding: %+v", rule)
 		}
 	}

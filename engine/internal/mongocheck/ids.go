@@ -1,53 +1,22 @@
 package mongocheck
 
-// legacyRuleIDs 是 AuditRole 规则名到稳定规则 ID 的映射。
-// 对外只暴露 mongo.* 命名空间 ID；规则名用于与前端规则开关对齐。
-var legacyRuleIDs = map[string][]string{
-	"MongoRequireWritable":        {"mongo.runtime.writable"},
-	"MongoRequireCollection":      {"mongo.collection.exists"},
-	"MongoRequireValidator":       {"mongo.collection.validator"},
-	"MongoForbidCappedCollection": {"mongo.collection.capped"},
-	"MongoIndexCountLimit":        {"mongo.index_count_limit"},
-	"MongoForbidCollectionScan":   {"mongo.plan.collection_scan"},
-	"MongoForbidBlockingSort":     {"mongo.plan.blocking_sort"},
-	RuleEmptyFilter:               {"mongo.empty_filter"},
-	RuleDangerous:                 {"mongo.dangerous_command"},
-	RuleWhere:                     {"mongo.where"},
-	RuleDropCollection:            {"mongo.collection.drop", "mongo.collection.rename"},
-	RuleSystemCollection:          {"mongo.system_collection"},
-	RuleAdminCommand:              {"mongo.account.privilege"},
-	RuleImmutableID:               {"mongo.immutable_id"},
-	RuleForbidUpsert:              {"mongo.upsert"},
-	RuleForbidMultiWrite:          {"mongo.multi_write"},
-	RuleCappedConvert:             {"mongo.capped_convert"},
-	RuleCollMod:                   {"mongo.coll_mod"},
-	RuleIndexKeyLimit:             {"mongo.index_key_limit"},
-	RuleIndexNameSpec:             {"mongo.index_name_spec"},
-	RuleCollectionPrefix:          {"mongo.collection_prefix"},
-	RuleMaxCollectionNameLen:      {"mongo.max_collection_name_len"},
-	RuleRegexUnanchored:           {"mongo.regex_unanchored"},
-	RuleNegationOperator:          {"mongo.negation_operator"},
-	RuleOrClause:                  {"mongo.or_clause"},
-	RuleLargeInList:               {"mongo.large_in_list"},
-	RuleQueryNoFilter:             {"mongo.query.no_filter"},
-	RuleQueryForbidLookup:         {"mongo.query.no_lookup"},
-	RuleQueryNoLimit:              {"mongo.query.no_limit"},
-}
+import "engine/ruleset"
 
-// RuleIDs 返回规则名对应的全部稳定 ID。
-func RuleIDs(legacy string) []string {
-	ids, ok := legacyRuleIDs[legacy]
-	if !ok {
-		return nil
+// The manifest owns the public IDs. Each runtime check has one independent
+// switch and severity, so two findings can never silently share a setting.
+var ruleIDs = func() map[string]string {
+	m, err := ruleset.ManifestFor(ruleset.DialectMongoDB)
+	if err != nil {
+		panic(err)
 	}
-	return append([]string(nil), ids...)
-}
+	ids := make(map[string]string, len(m.Rules))
+	for _, r := range m.Rules {
+		if _, ok := ids[r.AuditRoleField]; ok {
+			panic("duplicate MongoDB rule binding: " + r.ID)
+		}
+		ids[r.AuditRoleField] = r.ID
+	}
+	return ids
+}()
 
-// RuleID 返回规则名的主稳定 ID。
-func RuleID(legacy string) string {
-	ids := RuleIDs(legacy)
-	if len(ids) == 0 {
-		return ""
-	}
-	return ids[0]
-}
+func RuleID(name string) string { return ruleIDs[name] }

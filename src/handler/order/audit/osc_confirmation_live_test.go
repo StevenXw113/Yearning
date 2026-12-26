@@ -57,7 +57,8 @@ func TestOSCConfirmationAtomicAndIdempotentLive(t *testing.T) {
 	if err = db.Create(&order).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err = prepareExecution(db, &order, 0, nil); err != nil {
+	policy := executionPolicy(t, "mysql", &api.AuditRole{})
+	if _, err = prepareExecution(db, &order, 0, &policy, &api.AuditRole{}); err != nil {
 		t.Fatal(err)
 	}
 	rep := &api.OSCReply{Ok: true, JobID: name, State: "succeeded", Owner: "fixture", Epoch: 1, OrderDigest: api.OSCOrderDigest(order.WorkId, order.SourceId, order.DataBase, order.SQL, order.SQLRevision), Evidence: `{"committed":true,"target_hash":"` + strings.Repeat("ab", 32) + `","old_hash":"` + strings.Repeat("cd", 32) + `"}`}

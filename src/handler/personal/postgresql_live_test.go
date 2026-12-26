@@ -191,7 +191,8 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	admin := login(secrets.Admin)
 	dev, dba, other := "ftp_"+suffix+"_dev", "ftp_"+suffix+"_dba", "ftp_"+suffix+"_other"
 	var flow model.CoreWorkflowTpl
-	rule := model.CoreRules{Desc: "FT-PostgreSQL-" + suffix, Dialect: "postgres", Scope: "data_source", AuditRole: factory.JsonStringify(engine.AuditRole{PostgresRules: api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true, "PostgresWritePredicate": true}}})}
+	rule := submissionPolicy(t, "postgres", &api.AuditRole{PostgresRules: api.PostgresRules{RuleEnabled: map[string]bool{"PostgresSyntaxValidation": true, "PostgresObjectResolution": true, "PostgresWritePredicate": true}}})
+	rule.Desc, rule.DefaultKey = "FT-PostgreSQL-"+suffix, nil
 	if err = model.DB().Transaction(func(tx *gorm.DB) error {
 		for _, user := range []string{dev, dba, other} {
 			if e := tx.Create(&model.CoreMember{Username: user, RealName: user, Department: "PostgresFT"}).Error; e != nil {
@@ -208,7 +209,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	}
 	src := model.CoreDataSource{Source: rule.Desc, DBType: model.DBTypePostgreSQL, EnvironmentTag: "integration", IP: "stale.invalid", Port: 1, Username: dbUser, Password: sourcePassword, CAFile: string(ca), IDC: "FT-Postgres", IsQuery: 2, FlowID: int(flow.ID), Principal: dba, RuleId: int(rule.ID), ExcludeDbList: "hidden", InsulateWordList: "secret", Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: secrets.PostgresHost, Port: secrets.PostgresPort, Database: database, SSLMode: "verify-full"}}}
 	mutation := func(tp string, s model.CoreDataSource) reply {
-		return call(admin, "POST", "/api/v2/manage/db", map[string]any{"tp": tp, "db": s})
+		return call(admin, "POST", "/api/manage/db", map[string]any{"tp": tp, "db": s})
 	}
 	check("TLS connection with explicit business database and special password", ok(mutation("test", src)))
 	for _, mode := range []string{"disable", "require"} {
@@ -263,30 +264,30 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	src.Cert = ""
 	src.KeyFile = ""
 	edit := map[string]any{"source_id": src.SourceId, "source": src.Source, "idc": src.IDC, "db_type": 1, "username": dbUser, "password": "", "connection": src.Connection, "flow_id": flow.ID, "principal": dba, "is_query": 2, "rule_id": rule.ID, "exclude_db_list": "hidden", "insulate_word_list": "secret"}
-	check("edit preserves encrypted credentials and TLS", ok(call(admin, "POST", "/api/v2/manage/db", map[string]any{"tp": "edit", "db": edit})))
-	check("saved connection test reuses credentials", ok(call(admin, "POST", "/api/v2/manage/db", map[string]any{"tp": "test", "db": edit})))
-	list := call(admin, "PUT", "/api/v2/manage/db", map[string]any{"current": 1, "pageSize": 100, "expr": map[string]any{"ip": "127.0.0.1", "source": src.Source, "is_query": -1}})
+	check("edit preserves encrypted credentials and TLS", ok(call(admin, "POST", "/api/manage/db", map[string]any{"tp": "edit", "db": edit})))
+	check("saved connection test reuses credentials", ok(call(admin, "POST", "/api/manage/db", map[string]any{"tp": "test", "db": edit})))
+	list := call(admin, "PUT", "/api/manage/db", map[string]any{"current": 1, "pageSize": 100, "expr": map[string]any{"ip": "127.0.0.1", "source": src.Source, "is_query": -1}})
 	check("list searches typed address and hides secrets", ok(list) && bytes.Contains(list.Payload, []byte(src.SourceId)) && !bytes.Contains(list.Payload, []byte(saved.Password)) && !bytes.Contains(list.Payload, []byte("BEGIN CERTIFICATE")))
 	query := url.Values{"source_id": {src.SourceId}, "data_base": {"audit"}, "schema": {"audit"}, "table": {"probe"}}
 	q := query.Encode()
 	for _, tc := range []struct{ name, path, contains string }{
-		{"schema tree", "/api/v2/query/schema?" + q, "audit"},
-		{"table tree", "/api/v2/query/tables?" + q, "probe"},
-		{"table list", "/api/v2/fetch/table?" + q, "probe"},
-		{"field and composite index metadata", "/api/v2/fetch/fields?" + q, "probe_secret_v_idx"},
-		{"table completion", "/api/v2/fetch/highlight?" + q, "probe"},
-		{"field completion", "/api/v2/fetch/highlight?is_field=true&" + q, "secret"},
+		{"schema tree", "/api/query/schema?" + q, "audit"},
+		{"table tree", "/api/query/tables?" + q, "probe"},
+		{"table list", "/api/fetch/table?" + q, "probe"},
+		{"field and composite index metadata", "/api/fetch/fields?" + q, "probe_secret_v_idx"},
+		{"table completion", "/api/fetch/highlight?" + q, "probe"},
+		{"field completion", "/api/fetch/highlight?is_field=true&" + q, "secret"},
 	} {
 		r := call(devToken, "GET", tc.path, nil)
 		check(tc.name, ok(r) && bytes.Contains(r.Payload, []byte(tc.contains)))
 	}
-	r := call(devToken, "GET", "/api/v2/query/schema?"+q, nil)
+	r := call(devToken, "GET", "/api/query/schema?"+q, nil)
 	check("system and excluded schemas hidden", !bytes.Contains(r.Payload, []byte("hidden")) && !bytes.Contains(r.Payload, []byte("information_schema")))
-	for _, path := range []string{"/api/v2/query/schema?", "/api/v2/query/tables?", "/api/v2/fetch/fields?"} {
+	for _, path := range []string{"/api/query/schema?", "/api/query/tables?", "/api/fetch/fields?"} {
 		check("metadata denies unrelated account "+path, !ok(call(otherToken, "GET", path+q, nil)))
 	}
 	inspect := func(token, object, tab, sql string) reply {
-		return call(token, "PUT", "/api/v2/fetch/object", map[string]any{"source_id": src.SourceId, "data_base": "audit", "object": object, "tab": tab, "sql": sql})
+		return call(token, "PUT", "/api/fetch/object", map[string]any{"source_id": src.SourceId, "data_base": "audit", "object": object, "tab": tab, "sql": sql})
 	}
 	for _, tab := range []string{"fields", "indexes", "definition", "constraints", "overview"} {
 		check("object metadata "+tab, ok(inspect(devToken, "probe", tab, "")))
@@ -294,7 +295,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	}
 	check("plan requires query approval", !ok(inspect(devToken, "probe", "plan", "SELECT id FROM probe")))
 	audit := func(text string) reply {
-		r := call(devToken, "PUT", "/api/v2/fetch/test", map[string]any{"source_id": src.SourceId, "data_base": "audit", "sql": text, "kind": 1})
+		r := call(devToken, "PUT", "/api/fetch/test", map[string]any{"source_id": src.SourceId, "data_base": "audit", "sql": text, "kind": 1})
 		return r
 	}
 	blocked := func(r reply) bool {
@@ -331,7 +332,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	check("audit leaves business rows unchanged", value() == 0)
 	batch := func(text string, kind int) string {
 		t.Helper()
-		r := call(devToken, "POST", "/api/v2/common/batch", map[string]any{"type": kind, "tx_mode": 1, "backup": 0, "delay": "none", "text": src.Source, "items": []map[string]string{{"source_id": src.SourceId, "data_base": "audit", "sql": text, "table": "probe", "file": "postgres.sql"}}})
+		r := call(devToken, "POST", "/api/common/batch", map[string]any{"type": kind, "tx_mode": 1, "backup": 0, "delay": "none", "text": src.Source, "items": []map[string]string{{"source_id": src.SourceId, "data_base": "audit", "sql": text, "table": "probe", "file": "postgres.sql"}}})
 		if !ok(r) {
 			t.Fatalf("batch submit rejected: %s", r.Text)
 		}
@@ -351,10 +352,10 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	}
 	act := func(token, id, tp string) reply {
 		o := order(id)
-		return call(token, "POST", "/api/v2/audit/order/state", map[string]any{"work_id": o.WorkId, "source_id": src.SourceId, "flag": o.CurrentStep, "tp": tp, "text": "PostgreSQL FT"})
+		return call(token, "POST", "/api/audit/order/state", map[string]any{"work_id": o.WorkId, "source_id": src.SourceId, "flag": o.CurrentStep, "tp": tp, "text": "PostgreSQL FT"})
 	}
 	execute := func(id string) reply {
-		return call(dbaToken, "POST", "/api/v2/audit/order/batch", map[string]string{"batch_id": id})
+		return call(dbaToken, "POST", "/api/audit/order/batch", map[string]string{"batch_id": id})
 	}
 	id := batch("UPDATE probe SET v=v+1 WHERE id=1", 1)
 	check("submitter cannot approve own order", !ok(act(devToken, id, "agree")))
@@ -374,12 +375,12 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	check("DDL approved and executed", ok(ddlApproval) && ok(ddlExecution) && order(id).Status == 1)
 	err = pg.QueryRowContext(ctx, "SELECT to_regclass('audit.created_by_order')::text").Scan(&object)
 	check("DDL effect in intended schema", err == nil && object.Valid)
-	check("query application submitted", ok(call(devToken, "POST", "/api/v2/query/post", map[string]any{"source_id": src.SourceId, "export": 1, "text": "PostgreSQL query FT"})))
+	check("query application submitted", ok(call(devToken, "POST", "/api/query/post", map[string]any{"source_id": src.SourceId, "export": 1, "text": "PostgreSQL query FT"})))
 	var qo model.CoreQueryOrder
 	if err = model.DB().Where("username = ?", dev).Last(&qo).Error; err != nil {
 		t.Fatal(err)
 	}
-	check("query application approved", ok(call(dbaToken, "POST", "/api/v2/audit/query/agreed", map[string]string{"work_id": qo.WorkId})))
+	check("query application approved", ok(call(dbaToken, "POST", "/api/audit/query/agreed", map[string]string{"work_id": qo.WorkId})))
 	plan := inspect(devToken, "probe", "plan", "SELECT id FROM probe WHERE id=1")
 	check("object execution plan after approval", ok(plan))
 	check("plan rejects writes", !ok(inspect(devToken, "probe", "plan", "UPDATE probe SET v=7 WHERE id=1")) && value() == 1)
@@ -395,7 +396,7 @@ func TestPostgreSQLFunctionalLive(t *testing.T) {
 	check("metadata exact truncation at 500", ok(r) && json.Unmarshal(r.Payload, &wide) == nil && len(wide.Rows) == 500 && wide.More)
 	wsQuery := func(text, schema string) queryResults {
 		t.Helper()
-		cfg, e := websocket.NewConfig(strings.Replace(base, "http://", "ws://", 1)+"/api/v2/query/results?source_id="+url.QueryEscape(src.SourceId), base)
+		cfg, e := websocket.NewConfig(strings.Replace(base, "http://", "ws://", 1)+"/api/query/results?source_id="+url.QueryEscape(src.SourceId), base)
 		if e != nil {
 			t.Fatal(e)
 		}

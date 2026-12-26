@@ -149,8 +149,7 @@ func ruleNamespaceSchema(typ reflect.Type) (map[string]bool, map[string]bool, st
 			continue
 		}
 		if typ == reflect.TypeOf(HBaseRules{}) {
-			switch key {
-			case "HBaseForbidScan", "HBaseRequireLimit", "HBaseMaxScanRows", "HBaseMinPrefixBytes", "HBaseMaxColumns":
+			if len(HBaseRuleLevels(key)) > 1 {
 				ruleNames[key] = true
 			}
 			continue

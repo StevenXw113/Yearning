@@ -2,6 +2,7 @@ import { onMounted, ref } from 'vue';
 import {
   loadDBTypes,
   dbTypeKind,
+  dbTypeDescriptor,
   dbTypePort,
   type Source,
   type RedisMode,
@@ -47,6 +48,7 @@ export function sourceForm(
 ): SourceForm {
   const form: SourceForm = {
     ...source,
+    rule_id: source.rule_id ?? 0,
     ip: source.ip ?? '',
     port: source.port ?? 0,
     auth_database: '',
@@ -195,13 +197,33 @@ export function sourcePayload(
   return { ...common, ip, port, auth_database };
 }
 
+export function requiresCustomPolicy(form: SourceForm): boolean {
+  const descriptor = dbTypeDescriptor(form.db_type);
+  if (descriptor?.kind === 'hbase' || !descriptor)
+    return Boolean(form.hbaseAccess);
+  return descriptor.custom_rules_for_changes && form.is_query !== 1;
+}
+
 export function connectionProblem(
   form: SourceForm,
   kind: string | undefined,
   locale: string,
+  compatibleRules?: readonly { id?: number }[],
 ): string {
   const english = locale === 'en_US';
+  if (requiresCustomPolicy(form) && !form.rule_id)
+    return english
+      ? 'Select a dedicated custom rule set.'
+      : '请选择专用自定义规则集。';
   if (!kind) return english ? 'Unknown datasource engine.' : '未知数据源引擎。';
+  if (
+    form.rule_id &&
+    compatibleRules &&
+    !compatibleRules.some((rule) => rule.id === form.rule_id)
+  )
+    return english
+      ? 'Select a rule set for this data source type.'
+      : '请选择当前数据源类型的规则集。';
   if (kind === 'hbase') {
     const secure =
       form.hbaseSecurity === 'mtls' || form.hbaseSecurity === 'production';
@@ -213,10 +235,7 @@ export function connectionProblem(
       return english
         ? 'Admin requires mTLS. Enter the pinned cluster ID for secure gateways.'
         : '管理源必须使用 mTLS；安全网关须填写绑定的集群 ID。';
-    if (form.hbaseAccess && !form.rule_id)
-      return english
-        ? 'Select dedicated HBase rules.'
-        : '请选择专用 HBase 规则集。';
+
     if (
       form.hbaseAccess &&
       form.hbaseSecurity === 'production' &&

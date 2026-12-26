@@ -76,13 +76,13 @@ func TestPersistentQueueEntrypointsLive(t *testing.T) {
 		t.Helper()
 		key := "yearning:pv008-queue:" + nonce + ":" + label
 		keys = append(keys, key)
-		r.call(token, "/api/v2/common/post", map[string]any{"source_id": src.SourceId, "data_base": "db0", "sql": "INCR " + key, "type": 1, "delay": delay, "text": actor + label, "table": actor})
+		r.call(token, "/api/common/post", map[string]any{"source_id": src.SourceId, "data_base": "db0", "sql": "INCR " + key, "type": 1, "delay": delay, "text": actor + label, "table": actor})
 		var o model.CoreSqlOrder
 		if err := model.DB().Where("text = ? AND username = ?", actor+label, actor).First(&o).Error; err != nil {
 			t.Fatal(err)
 		}
 		if approve {
-			r.call(admin, "/api/v2/audit/order/state", map[string]any{"tp": "agree", "work_id": o.WorkId, "flag": o.CurrentStep})
+			r.call(admin, "/api/audit/order/state", map[string]any{"tp": "agree", "work_id": o.WorkId, "flag": o.CurrentStep})
 			load(&o)
 		}
 		return o
@@ -141,12 +141,12 @@ func TestPersistentQueueEntrypointsLive(t *testing.T) {
 		if o.QueueState != "queued" {
 			t.Fatal("host restart lost waiting intent")
 		}
-		r.call(admin, "/api/v2/audit/order/scheduled", map[string]any{"work_id": o.WorkId, "delay": time.Now().Add(-time.Minute).Format("2006-01-02 15:04")})
+		r.call(admin, "/api/audit/order/scheduled", map[string]any{"work_id": o.WorkId, "delay": time.Now().Add(-time.Minute).Format("2006-01-02 15:04")})
 		verify(&o, keys[len(keys)-1])
 	})
 	t.Run("cancel queued schedule", func(t *testing.T) {
 		o := submit("cancel", time.Now().Add(time.Hour).Format("2006-01-02 15:04"), true)
-		r.call(admin, "/api/v2/audit/order/kill", map[string]any{"work_id": o.WorkId})
+		r.call(admin, "/api/audit/order/kill", map[string]any{"work_id": o.WorkId})
 		load(&o)
 		if o.QueueState != "cancelled" || o.Status != model.OrderStatusFailed {
 			t.Fatal("queued cancellation not persisted")
@@ -173,7 +173,7 @@ func TestPersistentQueueEntrypointsLive(t *testing.T) {
 		if o.QueueState != "" || o.Status != model.OrderStatusAuditing {
 			t.Fatal("disabled task bypassed approval")
 		}
-		r.call(admin, "/api/v2/audit/order/kill", map[string]any{"work_id": o.WorkId})
+		r.call(admin, "/api/audit/order/kill", map[string]any{"work_id": o.WorkId})
 	})
 	t.Log("actual Redis INCR exactly once; immediate, scheduled restart, cancel and automatic entries share durable queue and audit")
 }

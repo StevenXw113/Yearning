@@ -5,9 +5,6 @@ import (
 	"errors"
 
 	"Yearning-go/src/model"
-
-	"engine/api"
-	"engine/ruleset"
 )
 
 // rejected 未注册数据源类型的占位实现：所有能力都明确报错，
@@ -26,22 +23,6 @@ func (rejected) ValidateConnection(*model.CoreDataSource) error {
 
 func (rejected) TestConnection(context.Context, *model.CoreDataSource, string) error {
 	return errors.New("dbengine: 未注册的数据源类型")
-}
-
-func (rejected) RuleDialect() ruleset.Dialect { return ruleset.DialectGlobal }
-
-func (rejected) SupportsRuleDefinition() bool { return false }
-
-func (rejected) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("dbengine: 未注册的数据源类型")
-}
-
-func (rejected) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("dbengine: 未注册的数据源类型")
-}
-
-func (rejected) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("dbengine: 未注册的数据源类型")
 }
 
 func (rejected) ListDatabases(context.Context, *model.CoreDataSource, bool) ([]string, error) {

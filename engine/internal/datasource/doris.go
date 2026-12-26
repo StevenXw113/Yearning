@@ -8,8 +8,6 @@ import (
 	"time"
 
 	model "engine/internal/sourceconn"
-
-	"engine/ruleset"
 )
 
 // Doris shares the MySQL transport; connection and retry policies remain specific.
@@ -17,9 +15,9 @@ type dorisEngine struct{ sqlEngine }
 
 func init() {
 	register(model.DBTypeDoris, dorisEngine{sqlEngine{
-		kind:       "doris",
-		dbType:     model.DBTypeDoris,
-		dialect:    ruleset.DialectDoris,
+		kind:   "doris",
+		dbType: model.DBTypeDoris,
+
 		sysSchemas: []string{"information_schema", "__internal_schema", "mysql"},
 		policy: Policy{
 			SupportsDDL:    true,

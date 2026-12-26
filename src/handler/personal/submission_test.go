@@ -15,14 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"Yearning-go/src/engine"
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/assistantcrypto"
 	"Yearning-go/src/lib/enc"
 	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
+	jsonv2 "encoding/json/v2"
 	"engine/api"
+	"engine/ruleset"
 	"github.com/cookieY/yee"
 	yeelogger "github.com/cookieY/yee/logger"
 	"gorm.io/gorm"
@@ -62,11 +63,23 @@ func serveSubmissionCheck(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
+func submissionPolicy(t *testing.T, dialect string, role *api.AuditRole) model.CoreRules {
+	t.Helper()
+	d, err := ruleset.FromRole(ruleset.Dialect(dialect), role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := jsonv2.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return model.CoreRules{Desc: "submission " + dialect, DefaultKey: &dialect, Version: 1, Scope: "data_source", Dialect: dialect, Definition: data}
+}
+
 func TestChangeSubmissionAudit(t *testing.T) {
-	oldGeneral, oldRules, oldLogger := model.C.General, model.GloRole.Load(), model.DefaultLogger
+	oldGeneral, oldLogger := model.C.General, model.DefaultLogger
 	t.Cleanup(func() {
 		model.C.General = oldGeneral
-		model.GloRole.Store(oldRules)
 		model.DefaultLogger = oldLogger
 		activeSubmission.Store(nil)
 	})
@@ -91,6 +104,17 @@ func TestChangeSubmissionAudit(t *testing.T) {
 		{kind: "mongodb", dbType: model.DBTypeMongoDB, orderType: 1, command: `{"insert":"fixture","documents":[{"value":1}]}`, highRisk: `{"drop":"fixture"}`, database: "inventory", connection: &api.ConnectionConfig{Kind: "mongodb", MongoDB: &api.MongoConnectionConfig{Address: "stored-mongo.invalid", Port: 27018, AuthDB: "admin"}}},
 		{kind: "redis", dbType: model.DBTypeRedis, orderType: 1, command: "SET fixture value EX 60", highRisk: "RENAME fixture target", database: "db3", connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "stored-redis.invalid", Port: 6380, Mode: "standalone"}}},
 	} {
+		input := &api.AuditRole{MaxAffectRows: 37}
+		switch sourceCase.kind {
+		case "postgres":
+			input = &api.AuditRole{PostgresRules: api.PostgresRules{PostgresMaxAffectRows: 37}}
+		case "mongodb":
+			input = &api.AuditRole{MongoRules: api.MongoRules{MongoMaxAffectRows: 37}}
+		case "redis":
+			input = &api.AuditRole{RedisRules: api.RedisRules{RedisMaxWriteKeys: 37}}
+		}
+		policy := submissionPolicy(t, sourceCase.kind, input)
+		policy.ID = 7
 		for _, tc := range []struct {
 			name, command, wantError        string
 			reply                           *api.CheckReply
@@ -114,7 +138,7 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			{name: "custom error", wantError: "custom blocker", custom: []model.CoreCustomRule{{Name: "custom blocker", Pattern: "fixture|_test_ts", Level: "error", Enabled: 1}}, reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
 			{name: "custom rules read failure", customErr: true, wantError: "custom rules unavailable", reply: &api.CheckReply{Ok: true, Records: []*api.Record{{}}}},
 			{name: "missing source rule", ruleErr: true, wantError: "规则集"},
-			{name: "missing global rule", noRule: true, wantError: "规则"},
+			{name: "missing type default", noRule: true, wantError: "规则"},
 			{name: "query type cannot bypass change audit", queryType: true, wantError: "变更工单类型"},
 			{name: "change type mismatch", wrongType: true, wantError: "类型"},
 			{name: "high risk change type mismatch", command: "DROP TABLE fixture", wrongType: true, wantError: "类型"},
@@ -151,10 +175,6 @@ func TestChangeSubmissionAudit(t *testing.T) {
 			}
 			for _, entry := range entries {
 				t.Run(sourceCase.kind+"/"+tc.name+"/"+entry, func(t *testing.T) {
-					model.GloRole.Store(&engine.AuditRole{MaxAffectRows: 37})
-					if tc.noRule {
-						model.GloRole.Store(nil)
-					}
 					source := model.CoreDataSource{SourceId: "submission-source", DBType: sourceCase.dbType, Connection: sourceCase.connection, FlowID: 1, IP: "stored-source.invalid", Port: 3307, Username: "stored-user", Password: enc.Encrypt(model.C.General.SecretKey, "fixture-password")}
 					if tc.testSource {
 						source.EnvironmentTag = "test"
@@ -195,7 +215,11 @@ func TestChangeSubmissionAudit(t *testing.T) {
 							}
 							*dest = workflow
 						case *model.CoreRules:
-							tx.AddError(gorm.ErrRecordNotFound)
+							if tc.noRule || tc.ruleErr {
+								tx.AddError(gorm.ErrRecordNotFound)
+								return
+							}
+							*dest = policy
 						case *[]model.CoreCustomRule:
 							*dest = tc.custom
 							if tc.customErr {
@@ -314,8 +338,10 @@ func TestChangeSubmissionAudit(t *testing.T) {
 						for range checkCount {
 							select {
 							case got := <-exchange.requests:
-								if got.Sql != command || got.Schema != order.DataBase || got.Mode != "write" || got.Source == nil || got.Source.Kind != sourceCase.kind || got.Source.SourceID != source.SourceId || got.Source.Ip != source.IP || got.Source.Password != "fixture-password" || !reflect.DeepEqual(got.Source.Connection, source.Connection) || got.RuleSet == nil || got.RuleSet.MaxAffectRows != 37 || got.RuleSet.DmlTransaction != (entry != "batch" || (orderType == 1 && (source.DBType == 0 || source.DBType == model.DBTypePostgreSQL))) {
+								if got.Sql != command || got.Schema != order.DataBase || got.Mode != "write" || got.Source == nil || got.Source.Kind != sourceCase.kind || got.Source.SourceID != source.SourceId || got.Source.Ip != source.IP || got.Source.Password != "fixture-password" || !reflect.DeepEqual(got.Source.Connection, source.Connection) || got.RuleSet == nil || got.RuleSet.DmlTransaction != (entry != "batch" || (orderType == 1 && (source.DBType == 0 || source.DBType == model.DBTypePostgreSQL))) {
 									t.Error("submission did not forward stored source, SQL, database and transaction rules")
+								} else if got.RuleSet.MaxAffectRows != input.MaxAffectRows || got.RuleSet.PostgresMaxAffectRows != input.PostgresMaxAffectRows || got.RuleSet.MongoMaxAffectRows != input.MongoMaxAffectRows || got.RuleSet.RedisMaxWriteKeys != input.RedisMaxWriteKeys {
+									t.Error("submission did not forward the dialect policy")
 								}
 							default:
 								t.Error("submission bypassed engine audit")
@@ -348,16 +374,18 @@ func TestChangeSubmissionAudit(t *testing.T) {
 }
 
 func TestPostgresTestReviewBoundToFinalWorkID(t *testing.T) {
-	oldGeneral, oldRole := model.C.General, model.GloRole.Load()
-	defer func() { model.C.General = oldGeneral; model.GloRole.Store(oldRole); activeSubmission.Store(nil) }()
+	oldGeneral := model.C.General
+	defer func() { model.C.General = oldGeneral; activeSubmission.Store(nil) }()
 	model.C.General.SecretKey = "offline-submission-regression-secret"
 	model.C.General.RpcAddr = autoTaskEngineURL
 	model.C.General.RpcTLSCA, model.C.General.RpcTLSCert, model.C.General.RpcTLSKey = "", "", ""
-	model.GloRole.Store(&engine.AuditRole{MaxAffectRows: 50})
+	policy := submissionPolicy(t, "postgres", &api.AuditRole{PostgresRules: api.PostgresRules{PostgresMaxAffectRows: 50}})
 	src := model.CoreDataSource{SourceId: "test-source", EnvironmentTag: "test", DBType: model.DBTypePostgreSQL, Username: "app", Password: enc.Encrypt(model.C.General.SecretKey, "fixture-password"), Connection: &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "db.invalid", Port: 5432, Database: "app", SSLMode: "disable"}}}
 	order := &model.CoreSqlOrder{ID: 1, SourceId: src.SourceId, Type: 1, Username: "dev", DataBase: "public", SQL: "UPDATE orders SET amount=3 WHERE id=42", Status: model.OrderStatusWaiting, Delay: "none"}
 	querySecurityDB(t, func(tx *gorm.DB) {
 		switch dest := tx.Statement.Dest.(type) {
+		case *model.CoreRules:
+			*dest = policy
 		case *model.CoreGlobalConfiguration:
 			dest.ID = 1
 		case *model.CoreSqlOrder:

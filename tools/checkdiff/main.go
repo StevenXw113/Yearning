@@ -25,7 +25,8 @@ import (
 	"strings"
 	"time"
 
-	"Yearning-go/src/engine"
+	"Yearning-go/src/lib/dbengine"
+	"Yearning-go/src/model"
 
 	"engine/api"
 
@@ -44,9 +45,9 @@ const maxLines = 12
 func main() {
 	oldAddr := flag.String("old", "", "线上正在跑的引擎地址，host:port（必填）")
 	newAddr := flag.String("new", "", "候选引擎地址，host:port（必填）")
-	metaDSN := flag.String("meta-dsn", "", "元数据库 DSN：从中取真实工单 SQL 与全局审核规则")
+	metaDSN := flag.String("meta-dsn", "", "元数据库 DSN：从中取真实工单 SQL 与MySQL 默认审核规则")
 	sqlFile := flag.String("sql-file", "", "可选：改为从文件读 SQL（每行一个工单，单行内不能有换行）")
-	ruleFile := flag.String("rule-file", "", "可选：用文件中的 audit_role JSON 作为审核规则（默认取元数据库全局规则）")
+	ruleFile := flag.String("rule-file", "", "可选：用文件中的 MySQL Definition JSON 作为审核规则（默认取元数据库 MySQL 默认规则）")
 	limit := flag.Int("limit", 200, "最多比对多少笔工单")
 	show := flag.Int("show", 8, "最多打印多少条差异明细")
 	timeout := flag.Duration("timeout", 60*time.Second, "单笔 Check 的超时")
@@ -157,7 +158,7 @@ func compare(o *api.CheckReply, oerr error, n *api.CheckReply, nerr error) []str
 	return out
 }
 
-// loadRule 读取审核规则：优先用文件，其次取元数据库里的全局规则。
+// loadRule 读取审核规则：优先用文件，其次取元数据库里的 MySQL 默认规则。
 func loadRule(metaDSN, ruleFile string) (*api.AuditRole, error) {
 	var raw []byte
 	if ruleFile != "" {
@@ -172,15 +173,17 @@ func loadRule(metaDSN, ruleFile string) (*api.AuditRole, error) {
 			return nil, err
 		}
 		defer db.Close()
-		if err := db.QueryRow("SELECT audit_role FROM core_global_configurations LIMIT 1").Scan(&raw); err != nil {
-			return nil, fmt.Errorf("读全局规则失败（可用 -rule-file 指定）: %w", err)
+		if err := db.QueryRow("SELECT definition FROM core_rules WHERE default_key='mysql' AND dialect='mysql' AND scope='data_source'").Scan(&raw); err != nil {
+			return nil, fmt.Errorf("读 MySQL 默认规则失败（可用 -rule-file 指定）: %w", err)
 		}
 	}
-	var role engine.AuditRole
-	if err := json.Unmarshal(raw, &role); err != nil {
-		return nil, err
+	key := "mysql"
+	row := &model.CoreRules{Dialect: key, Scope: "data_source", Definition: raw}
+	if ruleFile == "" {
+		row.DefaultKey = &key
 	}
-	return engine.AuditRoleToAPI(&role), nil
+	_, role, err := dbengine.ResolveDefinition(0, row)
+	return role, err
 }
 
 // loadCorpus 读取待比对语句：优先用文件（每行一个工单），否则取元数据库最近 N 笔工单。
@@ -204,7 +207,7 @@ func loadCorpus(metaDSN, sqlFile string, limit int) ([]statement, error) {
 	}
 	defer db.Close()
 	rows, err := db.Query(
-		"SELECT work_id, data_base, `sql` FROM core_sql_orders WHERE `sql` <> '' ORDER BY id DESC LIMIT ?", limit)
+		"SELECT o.work_id, o.data_base, o.`sql` FROM core_sql_orders o JOIN core_data_sources d ON o.source_id=d.source_id WHERE d.db_type=0 AND o.`sql` <> '' ORDER BY o.id DESC LIMIT ?", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +250,7 @@ func (c *engineCaller) Check(ctx context.Context, req *api.CheckRequest) (*api.C
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/check", bytes.NewReader(b))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/check", bytes.NewReader(b))
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +277,7 @@ func ruleSource(ruleFile string) string {
 	if ruleFile != "" {
 		return ruleFile
 	}
-	return "元数据库全局规则"
+	return "元数据库 MySQL 默认规则"
 }
 
 func short(id string) string {

@@ -88,6 +88,7 @@ type MongoRules struct {
 	MongoForbidDangerous        bool `json:"MongoForbidDangerous"`
 	MongoForbidWhere            bool `json:"MongoForbidWhere"`
 	MongoForbidDropCollection   bool `json:"MongoForbidDropCollection"`
+	MongoForbidRenameCollection bool `json:"MongoForbidRenameCollection"`
 	MongoForbidSystemCollection bool `json:"MongoForbidSystemCollection"`
 	MongoForbidAdminCommand     bool `json:"MongoForbidAdminCommand"`
 	MongoForbidImmutableID      bool `json:"MongoForbidImmutableId"`

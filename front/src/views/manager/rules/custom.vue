@@ -1,550 +1,471 @@
 <template>
-  <a-card ref="card">
-    <div class="page-toolbar">
-      <div class="page-toolbar-search">
-        <a-input-search
-          :placeholder="$t('ruleSearchTips')"
-          enter-button
-          style="max-width: 320px"
-          @search="onSearch"
-        />
-      </div>
-      <a-space wrap>
-        <a-button @click="openManifest">
-          {{ $t('ruleManifest') }}
-        </a-button>
-        <a-button @click="openImport">{{ $t('ruleSetImport') }}</a-button>
-        <a-button type="primary" @click="openCreate">
-          {{ $t('common.add') }}
-        </a-button>
-      </a-space>
-    </div>
-    <a-table :scroll="{ x: 960 }" bordered :columns="col" :data-source="list">
-      <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'ref_sources'">
-          <a-tag v-for="s in record.ref_sources || []" :key="s">{{ s }}</a-tag>
-          <span v-if="!record.ref_count">{{ $t('ruleRefNone') }}</span>
-        </template>
-        <template v-if="column.dataIndex === 'dialect'">
-          <span>{{ record.dialect || '—' }}</span>
-        </template>
-        <template v-if="column.dataIndex === 'rule_ids'">
-          <a-space wrap size="small">
-            <code v-for="id in ruleSetStableIds(record)" :key="id">{{
-              id
-            }}</code>
-            <span v-if="!ruleSetStableIds(record).length">—</span>
-          </a-space>
-        </template>
-        <template v-if="column.dataIndex === 'action'">
-          <a-space size="small">
-            <a-button size="small" @click="openProfile(record)">
-              {{ $t('common.profile') }}
-            </a-button>
-            <a-button size="small" @click="onExport(record)">
-              {{ $t('ruleSetExport') }}
-            </a-button>
-            <a-popconfirm
-              :title="$t('ruleDeleteConfirm')"
-              @confirm="onDelete(record.id)"
-            >
-              <a-button type="primary" size="small" danger ghost>
-                {{ $t('common.delete') }}
-              </a-button>
-            </a-popconfirm>
-          </a-space>
-        </template>
-      </template>
-    </a-table>
-  </a-card>
-
-  <!-- 自定义审核规则：内置规则编译在引擎里，这里补文本层正则检查 -->
-  <a-card style="margin-top: 16px">
-    <div class="page-toolbar"
-      ><h2 class="section-title">{{ $t('customRule') }}</h2>
-      <a-button type="primary" @click="openRule()">{{
-        $t('customRuleAdd')
-      }}</a-button>
-    </div>
-    <a-table
-      :scroll="{ x: 960 }"
-      bordered
-      size="small"
-      :columns="ruleCol"
-      :data-source="ruleList"
-      :pagination="{ pageSize: 10 }"
+  <a-skeleton v-if="loading" active />
+  <a-alert
+    v-else-if="!current"
+    type="error"
+    show-icon
+    :message="t('ruleSetUnavailable')"
+  >
+    <template #action
+      ><a-button @click="load()">{{
+        t('common.retryLoad')
+      }}</a-button></template
     >
-      <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'pattern'">
-          <code>{{ record.pattern }}</code>
-        </template>
-        <template v-if="column.dataIndex === 'level'">
-          {{
-            record.level === 'warning'
-              ? $t('customRuleLevelWarn')
-              : $t('customRuleLevelError')
-          }}
-        </template>
-        <template v-if="column.dataIndex === 'enabled'">
-          <a-switch
-            :checked="record.enabled === 1"
-            @change="(v: boolean) => toggleRule(record, v)"
+  </a-alert>
+  <div v-else class="policy">
+    <div class="policy-header" :inert="busy || undefined">
+      <div class="policy-select">
+        <template v-if="!copying">
+          <label for="rule-set">{{ t('rulePolicy') }}</label>
+          <a-select
+            id="rule-set"
+            class="set-field"
+            show-search
+            option-filter-prop="label"
+            :aria-label="t('rulePolicy')"
+            :value="current.id"
+            :options="options"
+            @update:value="choose"
           />
+          <span class="version">{{
+            t('ruleVersion', { version: current.version })
+          }}</span>
         </template>
-        <template v-if="column.dataIndex === 'action'">
-          <a-button size="small" @click="openRule(record)">
-            {{ $t('common.edit') }}
-          </a-button>
-          <a-popconfirm
-            :title="$t('customRuleDeleteConfirm')"
-            @confirm="removeRule(record.id)"
+        <strong v-else>{{ t('ruleSetCopy') }} · {{ current.desc }}</strong>
+      </div>
+      <div class="policy-actions">
+        <a-button v-if="copying" @click="cancelCopy">{{
+          t('common.cancel')
+        }}</a-button>
+        <template v-else>
+          <a-button :disabled="!form" @click="startCopy"
+            ><template #icon><CopyOutlined /></template
+            >{{ t('ruleSetCopy') }}</a-button
           >
-            <a-button
-              type="primary"
-              size="small"
-              danger
-              ghost
-              style="margin-left: 8px"
-            >
-              {{ $t('common.delete') }}
-            </a-button>
+          <a-button
+            :disabled="!form"
+            :loading="form?.historyLoading"
+            @click="form?.onHistory()"
+            ><template #icon><HistoryOutlined /></template
+            >{{ t('ruleHistory') }}</a-button
+          >
+          <a-button
+            type="text"
+            :title="dirty ? t('ruleFinishFirst') : undefined"
+            :disabled="dirty"
+            @click="openImport"
+            ><template #icon><ImportOutlined /></template
+            >{{ t('ruleSetImport') }}</a-button
+          >
+          <a-button
+            type="text"
+            :title="dirty ? t('ruleFinishFirst') : undefined"
+            :disabled="dirty"
+            @click="onExport(current)"
+            ><template #icon><ExportOutlined /></template
+            >{{ t('ruleSetExport') }}</a-button
+          >
+          <a-popconfirm
+            v-if="!current.default_key"
+            :disabled="!!refCount || dirty"
+            :title="t('ruleDeleteConfirm')"
+            @confirm="onDelete(current)"
+          >
+            <a-button type="text" danger :disabled="!!refCount || dirty">{{
+              t('common.delete')
+            }}</a-button>
           </a-popconfirm>
         </template>
-      </template>
-    </a-table>
-  </a-card>
-
-  <a-modal
-    v-model:open="ruleOpen"
-    :title="ruleForm.id ? $t('customRuleEdit') : $t('customRuleAdd')"
-    @ok="saveRule"
-  >
-    <a-form layout="vertical">
-      <a-form-item :label="$t('customRuleName')" required>
-        <a-input v-model:value="ruleForm.name" />
-      </a-form-item>
-      <a-form-item
-        :label="$t('customRulePattern')"
-        :tooltip="$t('customRuleHelp')"
-        required
-      >
+      </div>
+      <div v-if="copying || !current.default_key" class="policy-select">
+        <label for="rule-set-name">{{ t('rulePolicyName') }}</label>
         <a-input
-          v-model:value="ruleForm.pattern"
-          :placeholder="'\\bdrop\\s+table\\b'"
+          id="rule-set-name"
+          ref="nameField"
+          v-model:value="desc"
+          class="set-field"
+          data-testid="rule-set-name"
+          :placeholder="t('manifestNameRequired')"
         />
-      </a-form-item>
-      <a-form-item :label="$t('customRuleLevel')">
-        <a-radio-group v-model:value="ruleForm.level">
-          <a-radio value="error">{{ $t('customRuleLevelError') }}</a-radio>
-          <a-radio value="warning">{{ $t('customRuleLevelWarn') }}</a-radio>
-        </a-radio-group>
-      </a-form-item>
-      <a-form-item :label="$t('customRuleDesc')">
-        <a-input v-model:value="ruleForm.desc" />
-      </a-form-item>
-      <a-form-item :label="$t('customRuleEnabled')">
-        <a-switch v-model:checked="ruleEnabled" />
-      </a-form-item>
-    </a-form>
-  </a-modal>
-
-  <a-drawer
-    v-model:open="is_open"
-    force-render
-    :title="$t('custom')"
-    placement="right"
-    :width="width"
-  >
-    <a-form layout="vertical">
-      <a-form-item :label="$t('common.table.name')" required>
-        <a-input v-model:value="desc" />
-      </a-form-item>
-      <a-form-item :label="$t('ruleSetType')">
-        <a-radio-group
-          v-model:value="ruleSetType"
-          :disabled="!ist_add && !!currentRecord"
-          :options="ruleSetTypeOptions"
-        />
-      </a-form-item>
-    </a-form>
-    <rules
-      ref="r"
-      :desc="desc"
-      :is-add="ist_add"
-      :engine="ruleSetType === 'general' ? undefined : ruleSetType"
-      @ok="
-        turnState();
-        get();
+      </div>
+    </div>
+    <div v-if="!copying" class="references" :class="{ expanded }">
+      <DatabaseOutlined />
+      <span>{{ t('ruleRefSources') }} ({{ refCount }})</span>
+      <span v-for="source in sources" class="source" :key="source">{{
+        source
+      }}</span>
+      <a-button
+        v-if="current.ref_sources?.length"
+        class="expand-sources"
+        :class="{ few: current.ref_sources.length <= 3 }"
+        type="link"
+        size="small"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        <template v-if="expanded">{{ t('ruleLessSources') }}</template>
+        <template v-else
+          ><span v-if="current.ref_sources.length > 3" class="more">{{
+            t('ruleMoreSources', { count: current.ref_sources.length - 3 })
+          }}</span
+          ><span class="all">{{ t('ruleShowSources') }}</span></template
+        >
+      </a-button>
+      <span v-if="refCount && !current.default_key">{{
+        t('ruleRefDeleteHint')
+      }}</span>
+    </div>
+    <Rules
+      ref="form"
+      v-if="
+        isDefinition(current.definition, manifest.dialect) &&
+        manifest.rules?.length
       "
+      :key="`${current.id}:${current.version}:${reset}`"
+      :manifest="manifest"
+      :record="current"
+      :is-add="copying"
+      v-model:desc="desc"
+      @name-required="nameField?.focus()"
+      @ok="load"
     />
-  </a-drawer>
-
+    <a-alert v-else type="error" :message="t('manifestInvalid')" show-icon />
+  </div>
   <a-modal
     v-model:open="importOpen"
-    :title="$t('ruleSetImport')"
+    :title="`${t('ruleSetImport')} · ${manifest.name}`"
     :confirm-loading="importLoading"
+    :closable="!importLoading"
+    :mask-closable="!importLoading"
+    :keyboard="!importLoading"
+    :cancel-button-props="{ disabled: importLoading }"
     @ok="saveImport"
   >
     <a-form layout="vertical">
-      <a-form-item :label="$t('common.table.name')" required>
-        <a-input v-model:value="importDesc" />
-      </a-form-item>
-      <a-form-item
-        v-if="isSqlRuleSetImport"
-        :label="$t('ruleSetTargetDialect')"
-        :extra="$t('ruleSetTargetDialectTips')"
-        required
-      >
-        <a-select
-          v-model:value="importTargetDialect"
-          :options="importTargetDialectOptions"
-        />
-      </a-form-item>
-      <a-form-item :label="$t('ruleSetFile')" required>
+      <a-form-item :label="t('common.table.name')" required
+        ><a-input v-model:value="importDesc"
+      /></a-form-item>
+      <a-form-item :label="t('ruleSetFile')" required>
         <a-upload
           accept=".json"
           :before-upload="onImportFile"
           :max-count="1"
           :show-upload-list="false"
         >
-          <a-button>
-            {{ importFileName || $t('ruleSetSelectFile') }}
-          </a-button>
+          <a-button>{{ importFileName || t('ruleSetSelectFile') }}</a-button>
         </a-upload>
       </a-form-item>
-      <a-alert type="info" show-icon :message="$t('ruleSetImportTips')" />
+      <a-alert
+        type="info"
+        show-icon
+        :message="t('ruleSetImportTips', { name: manifest.name })"
+      />
     </a-form>
   </a-modal>
-
-  <a-modal
-    v-model:open="manifestOpen"
-    :title="$t('ruleManifest')"
-    width="920px"
-    :footer="null"
-  >
-    <a-table
-      :scroll="{ x: 960 }"
-      bordered
-      size="small"
-      :columns="manifestCol"
-      :data-source="manifest"
-      :pagination="{ pageSize: 10 }"
-    >
-      <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'id'">
-          <code>{{ record.id }}</code>
-        </template>
-        <template v-if="column.dataIndex === 'param_type'">
-          {{
-            record.param_type === 'none'
-              ? '—'
-              : `${record.param_type} ${record.param_key || ''}`
-          }}
-        </template>
-      </template>
-    </a-table>
-  </a-modal>
 </template>
-
 <script setup lang="ts">
-  import {
-    CustomRule,
-    CustomRuleItem,
-    RuleManifest,
-    RuleManifestRule,
-    RuleSetImportPayload,
-    deleteCustomRule,
-    deleteRules,
-    exportRuleSet,
-    getCustomRuleList,
-    getCustomRulesList,
-    getRulesManifest,
-    importRuleSet,
-    ruleSetStableIds,
-    saveCustomRule,
-  } from '@/apis/rules';
-  import { computed, onMounted, reactive, ref } from 'vue';
-  import CommonMixins from '@/mixins/common';
-  import rules from './rules.vue';
-  import { useElementSize } from '@vueuse/core';
+  import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
   import { useI18n } from 'vue-i18n';
   import { App } from 'ant-design-vue';
-  const { message } = App.useApp();
+  import {
+    deleteRules,
+    exportRuleSet,
+    getRuleSets,
+    importRuleSet,
+    isDefinition,
+    type RuleSet,
+    type RuleManifest,
+  } from '@/apis/rules';
+  import {
+    CopyOutlined,
+    HistoryOutlined,
+    DatabaseOutlined,
+    ImportOutlined,
+    ExportOutlined,
+  } from '@ant-design/icons-vue';
+  import Rules from './rules.vue';
 
-  const { is_open, turnState } = CommonMixins();
-
-  const card = ref();
-
-  const ist_add = ref(false);
-
-  const r = ref();
-
-  const { width } = useElementSize(card);
-
-  const desc = ref('');
-
-  const currentRecord = ref<CustomRule | null>(null);
-
-  const ruleSetType = ref<'general' | 'mongo' | 'hbase'>('general');
-
+  const props = defineProps<{ manifest: RuleManifest }>();
   const { t } = useI18n();
+  const { message, modal } = App.useApp();
+  const form = ref<InstanceType<typeof Rules>>();
+  const nameField = ref<{ focus: () => void }>();
+  const expanded = ref(false);
+  const deleting = ref(false);
+  const busy = computed(
+    () => !!form.value?.saving || deleting.value || importLoading.value,
+  );
+  const dirty = computed(() => !!form.value?.dirty);
+  function canLeave(): boolean | Promise<boolean> {
+    if (busy.value) {
+      message.warning(t('rulePending'));
+      return false;
+    }
+    if (!dirty.value) return true;
+    return new Promise((resolve) => {
+      modal.confirm({
+        title: t('ruleDiscardTitle'),
+        content: t('ruleDiscardBody'),
+        okText: t('ruleDiscard'),
+        cancelText: t('ruleKeepEditing'),
+        okType: 'danger',
+        autoFocusButton: 'cancel',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+  }
+  function beforeUnload(event: BeforeUnloadEvent) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+  defineExpose({ canLeave });
+  const loading = ref(true);
+  const sets = shallowRef<RuleSet[]>([]);
+  const current = shallowRef<RuleSet>();
+  const desc = ref('');
+  const copying = ref(false);
+  const reset = ref(0);
+  const sources = computed(() =>
+    expanded.value
+      ? current.value?.ref_sources
+      : current.value?.ref_sources?.slice(0, 3),
+  );
+  const refCount = computed(
+    () => current.value?.ref_count ?? current.value?.ref_sources?.length ?? 0,
+  );
+  const options = computed(() =>
+    sets.value.map((item) => ({
+      value: item.id,
+      label: item.default_key
+        ? `${t('ruleSystemDefault')} · ${item.desc}`
+        : item.desc,
+    })),
+  );
 
-  const ruleSetTypeOptions = [
-    { label: t('ruleSetTypeGeneral'), value: 'general' },
-    { label: 'MongoDB', value: 'mongo' },
-    { label: 'HBase', value: 'hbase' },
-  ];
+  async function choose(id: number) {
+    if (id !== current.value?.id && (await canLeave())) select(id);
+  }
+  function select(id?: number) {
+    expanded.value = false;
+    current.value =
+      sets.value.find((item) => item.id === id) ??
+      sets.value.find((item) => item.default_key === props.manifest.dialect);
+    copying.value = false;
+    desc.value = current.value?.desc ?? '';
+  }
+  async function load(id?: number) {
+    loading.value = true;
+    current.value = undefined;
+    try {
+      const { data } = await getRuleSets();
+      if (data.code !== 1200) return;
+      const { dialect, scope } = props.manifest;
+      sets.value = (data.payload ?? [])
+        .filter(
+          (item) =>
+            item.dialect === dialect &&
+            item.scope === scope &&
+            item.id > 0 &&
+            item.version > 0 &&
+            (!item.default_key || item.default_key === dialect),
+        )
+        .sort((a, b) => Number(!!b.default_key) - Number(!!a.default_key));
+      select(id);
+    } catch {
+      // 刷新失败不得继续用陈旧版本编辑。
+      sets.value = [];
+    } finally {
+      loading.value = false;
+    }
+  }
+  onMounted(load);
+  async function startCopy() {
+    copying.value = true;
+    if (desc.value === current.value?.desc) desc.value = '';
+    await nextTick();
+    nameField.value?.focus();
+  }
+  async function cancelCopy() {
+    if (!(await canLeave())) return;
+    select(current.value?.id);
+    reset.value++;
+  }
 
-  const col = [
-    { title: t('common.table.name'), dataIndex: 'desc', width: 180 },
-    { title: t('ruleSetDialect'), dataIndex: 'dialect', width: 100 },
-    { title: t('ruleSetScope'), dataIndex: 'scope', width: 120 },
-    { title: t('ruleStableIds'), dataIndex: 'rule_ids' },
-    {
-      // 引用数据源:改这条规则集前先看影响面(后端 SuperRolesList 聚合返回)
-      title: t('ruleRefSources'),
-      dataIndex: 'ref_sources',
-      width: 180,
-    },
-    {
-      title: t('common.action'),
-      dataIndex: 'action',
-      width: 210,
-    },
-  ];
-
-  const list = ref<CustomRule[]>([]);
-
-  const onSearch = (vl: string) => {
-    list.value = list.value.filter((item) => item.desc.indexOf(vl) !== -1);
-  };
-
-  const get = async () => {
-    const { data } = await getCustomRulesList();
-    list.value = data.payload;
-  };
-
-  const isMongoRuleSet = (record: CustomRule) =>
-    record.dialect === 'mongodb' || record.definition?.dialect === 'mongodb';
-
-  const openCreate = () => {
-    ist_add.value = true;
-    currentRecord.value = null;
-    ruleSetType.value = 'general';
-    r.value?.onRules({}, 0);
-    desc.value = '';
-    is_open.value = true;
-  };
-
-  const openProfile = (record: CustomRule) => {
-    ist_add.value = false;
-    currentRecord.value = record;
-    ruleSetType.value =
-      record.dialect === 'hbase'
-        ? 'hbase'
-        : isMongoRuleSet(record)
-          ? 'mongo'
-          : 'general';
-    desc.value = record.desc;
-    r.value?.onRules(
-      JSON.parse(JSON.stringify(record.audit_role)),
-      record.id || 0,
-      record.definition,
-    );
-    is_open.value = true;
-  };
-
-  // 被数据源引用的规则集后端会拒绝删除，并把数据源名字写在 text 里（拦截器已提示）
-  const onDelete = async (id?: number) => {
-    const { data } = await deleteRules({ id });
-    if (data.code !== 1200) return;
-    message.success(t('ruleDeleteDone'));
-    get();
-  };
-
-  const onExport = async (record: CustomRule) => {
-    if (!record.id) return;
+  async function onDelete(record: RuleSet) {
+    if (record.default_key || refCount.value || dirty.value || busy.value)
+      return;
+    deleting.value = true;
+    try {
+      const { data } = await deleteRules({
+        id: record.id,
+        version: record.version,
+      });
+      if (data.code === 1200) await load();
+    } finally {
+      deleting.value = false;
+    }
+  }
+  async function onExport(record: RuleSet) {
     const { data } = await exportRuleSet(record.id);
     if (data.code !== 1200) return;
+    if (!isDefinition(data.payload, props.manifest.dialect)) {
+      message.error(t('manifestInvalid'));
+      return;
+    }
     const blob = new Blob([JSON.stringify(data.payload, null, 2)], {
       type: 'application/json',
     });
-    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url;
-    link.download = `${record.desc || `rule-set-${record.id}`}.ruleset.json`;
+    link.href = URL.createObjectURL(blob);
+    link.download = `${record.desc}.ruleset.json`;
     link.click();
-    URL.revokeObjectURL(url);
-  };
+    URL.revokeObjectURL(link.href);
+  }
 
-  // ---- 规则集导入 ----
   const importOpen = ref(false);
   const importDesc = ref('');
+  const importRaw = ref('');
   const importFileName = ref('');
-  const importPayload = ref<RuleSetImportPayload | null>(null);
-  const importTargetDialect = ref<'mysql' | 'postgres'>('mysql');
   const importLoading = ref(false);
-
-  const importTargetDialectOptions = [
-    { label: 'MySQL', value: 'mysql' },
-    { label: 'PostgreSQL', value: 'postgres' },
-  ];
-
-  // 导入只接受单一契约的无版本结构：不再靠版本号辨认，而是按字段结构判断。
-  const isCanonicalRuleSetImport = (
-    payload: RuleSetImportPayload | null,
-  ): boolean => {
-    if (!payload) return false;
-    const record = payload as unknown as Record<string, unknown>;
-    return (
-      !('export_version' in record) &&
-      !('schema_version' in record) &&
-      !('version' in record) &&
-      typeof record.dialect === 'string' &&
-      typeof record.scope === 'string' &&
-      ('audit_role' in record || Array.isArray(record.rules))
-    );
-  };
-
-  // SQL 导出是带 audit_role 的无版本结构，导入时需选择目标数据源方言。
-  const isSqlRuleSetImport = computed(() => {
-    const payload = importPayload.value;
-    return Boolean(
-      payload &&
-      isCanonicalRuleSetImport(payload) &&
-      payload.dialect === 'sql' &&
-      'audit_role' in payload,
-    );
-  });
-
-  const openImport = () => {
-    importDesc.value = '';
-    importPayload.value = null;
-    importFileName.value = '';
-    importTargetDialect.value = 'mysql';
+  watch(
+    () => dirty.value || busy.value,
+    (protect, _, cleanup) => {
+      if (!protect) return;
+      window.addEventListener('beforeunload', beforeUnload);
+      cleanup(() => window.removeEventListener('beforeunload', beforeUnload));
+    },
+  );
+  let fileRequest = 0;
+  function openImport() {
+    fileRequest++;
+    importDesc.value = importRaw.value = importFileName.value = '';
     importOpen.value = true;
-  };
-
-  const onImportFile = async (file: File) => {
+  }
+  async function onImportFile(file: File) {
+    const request = ++fileRequest;
+    importRaw.value = importFileName.value = '';
     try {
-      importPayload.value = JSON.parse(await file.text());
+      const raw = await file.text();
+      if (request !== fileRequest) return false;
+      if (!isDefinition(JSON.parse(raw), props.manifest.dialect)) {
+        message.error(t('ruleSetInvalidFile', { name: props.manifest.name }));
+        return false;
+      }
+      importRaw.value = raw;
       importFileName.value = file.name;
     } catch {
-      importPayload.value = null;
-      importFileName.value = '';
       message.error(t('ruleSetInvalidJson'));
     }
     return false;
-  };
-
-  const saveImport = async () => {
-    if (!importDesc.value.trim() || !importPayload.value) {
+  }
+  async function saveImport() {
+    if (importLoading.value) return;
+    if (!importDesc.value.trim() || !importRaw.value) {
       message.warning(t('ruleSetImportRequired'));
       return;
     }
     importLoading.value = true;
-    const { data } = await importRuleSet(
-      importDesc.value.trim(),
-      importPayload.value,
-      importTargetDialect.value,
-    );
-    importLoading.value = false;
-    if (data.code !== 1200) return;
-    message.success(t('ruleSetImportDone'));
-    importOpen.value = false;
-    get();
-  };
-
-  // ---- 规则清单 ----
-  const manifestOpen = ref(false);
-  const manifest = ref<RuleManifestRule[]>([]);
-
-  const manifestCol = [
-    { title: t('ruleStableId'), dataIndex: 'id', width: 230 },
-    { title: t('common.table.name'), dataIndex: 'name', width: 160 },
-    { title: t('common.desc'), dataIndex: 'desc' },
-    {
-      title: t('ruleAuditRoleField'),
-      dataIndex: 'audit_role_field',
-      width: 220,
-    },
-    { title: t('ruleLevelTitle'), dataIndex: 'default_level', width: 100 },
-    { title: t('ruleParam'), dataIndex: 'param_type', width: 150 },
-  ];
-
-  const openManifest = async () => {
-    manifestOpen.value = true;
-    const { data } = await getRulesManifest();
-    if (data.code !== 1200) return;
-    manifest.value = (data.payload as RuleManifest).rules;
-  };
-
-  // ---- 自定义审核规则（正则文本规则） ----
-  const ruleList = ref<CustomRuleItem[]>([]);
-
-  const ruleOpen = ref(false);
-
-  const emptyRule = (): CustomRuleItem => ({
-    name: '',
-    desc: '',
-    pattern: '',
-    level: 'error',
-    enabled: 1,
-  });
-
-  const ruleForm = reactive<CustomRuleItem>(emptyRule());
-
-  const ruleEnabled = computed({
-    get: () => ruleForm.enabled === 1,
-    set: (v: boolean) => (ruleForm.enabled = v ? 1 : 0),
-  });
-
-  const ruleCol = [
-    { title: t('customRuleName'), dataIndex: 'name', width: 180 },
-    { title: t('customRulePattern'), dataIndex: 'pattern' },
-    { title: t('customRuleLevel'), dataIndex: 'level', width: 100 },
-    { title: t('customRuleEnabled'), dataIndex: 'enabled', width: 90 },
-    { title: t('common.action'), dataIndex: 'action', width: 190 },
-  ];
-
-  const getRuleList = async () => {
-    const { data } = await getCustomRuleList();
-    ruleList.value = data.payload;
-  };
-
-  const openRule = (record?: CustomRuleItem) => {
-    Object.assign(
-      ruleForm,
-      record ? { ...record } : { ...emptyRule(), id: undefined },
-    );
-    ruleOpen.value = true;
-  };
-
-  const saveRule = async () => {
-    const { data } = await saveCustomRule({ ...ruleForm });
-    if (data.code !== 1200) return;
-    message.success(t('customRuleSaved'));
-    ruleOpen.value = false;
-    getRuleList();
-  };
-
-  const toggleRule = async (record: CustomRuleItem, v: boolean) => {
-    const { data } = await saveCustomRule({ ...record, enabled: v ? 1 : 0 });
-    if (data.code !== 1200) return;
-    record.enabled = v ? 1 : 0;
-  };
-
-  const removeRule = async (id?: number) => {
-    const { data } = await deleteCustomRule({ id });
-    if (data.code !== 1200) return;
-    message.success(t('customRuleDeleted'));
-    getRuleList();
-  };
-
-  onMounted(async () => {
-    get();
-    getRuleList();
-  });
+    try {
+      const { data } = await importRuleSet(
+        importDesc.value.trim(),
+        importRaw.value,
+        props.manifest.dialect,
+      );
+      if (data.code !== 1200) return;
+      message.success(t('ruleSetImportDone'));
+      importOpen.value = false;
+      await load(data.payload.id);
+    } finally {
+      importLoading.value = false;
+    }
+  }
 </script>
-
-<style scoped></style>
+<style scoped>
+  .policy {
+    container-type: inline-size;
+  }
+  .policy-header,
+  .policy-actions,
+  .policy-select,
+  .references {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .policy-header {
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .policy-select {
+    flex-wrap: nowrap;
+  }
+  .policy-select label,
+  .version {
+    flex: none;
+  }
+  .policy-select label {
+    font-weight: 600;
+  }
+  .policy-select:last-child {
+    flex-basis: 100%;
+    margin-bottom: 8px;
+  }
+  .set-field {
+    width: 280px;
+    max-width: 100%;
+  }
+  .version,
+  .references {
+    color: var(--ui-text-muted);
+    font-size: 13px;
+  }
+  .references {
+    gap: 6px 12px;
+    margin: 10px 0 14px;
+  }
+  .expand-sources.few,
+  .expand-sources .all {
+    display: none;
+  }
+  .policy-header + .references {
+    margin-bottom: 8px;
+  }
+  @container (max-width:640px) {
+    .policy-select {
+      width: 100%;
+    }
+    .set-field {
+      flex: 1;
+      min-width: 130px;
+    }
+    .references:not(.expanded) .source,
+    .expand-sources .more {
+      display: none;
+    }
+    .expand-sources.few,
+    .expand-sources .all {
+      display: inline;
+    }
+    .policy-actions {
+      gap: 4px;
+    }
+    .policy-actions :deep(.ant-btn-icon),
+    .policy-actions :deep(.anticon) {
+      display: none;
+    }
+    .policy-actions :deep(.ant-btn .anticon + span) {
+      margin: 0;
+    }
+    .policy-select {
+      flex-wrap: wrap;
+    }
+    .policy-actions :deep(.ant-btn) {
+      padding-inline: 8px;
+    }
+  }
+</style>

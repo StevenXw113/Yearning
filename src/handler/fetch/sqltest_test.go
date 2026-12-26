@@ -24,6 +24,7 @@ import (
 	"Yearning-go/src/model"
 	"Yearning-go/src/router"
 	"engine/api"
+	"engine/ruleset"
 
 	"github.com/cookieY/yee"
 	yeelogger "github.com/cookieY/yee/logger"
@@ -71,7 +72,7 @@ func TestMain(m *testing.M) {
 
 func serveCheckEngine(w http.ResponseWriter, r *http.Request) {
 	checkEngineCalls.Add(1)
-	if r.Method != http.MethodPost || r.URL.Path != "/v1/check" {
+	if r.Method != http.MethodPost || r.URL.Path != "/check" {
 		checkEngineErrors <- fmt.Errorf("unexpected engine request: %s %s", r.Method, r.URL.Path)
 		http.Error(w, "unexpected endpoint", http.StatusBadRequest)
 		return
@@ -106,11 +107,10 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 			t.Error(<-checkEngineErrors)
 		}
 	})
-	oldGeneral, oldLogger, oldDB, oldRule := model.C.General, model.DefaultLogger, model.DB(), model.GloRole.Load()
+	oldGeneral, oldLogger, oldDB := model.C.General, model.DefaultLogger, model.DB()
 	t.Cleanup(func() {
 		model.C.General, model.DefaultLogger = oldGeneral, oldLogger
 		model.UseDB(oldDB)
-		model.GloRole.Store(oldRule)
 
 	})
 	model.C.General.RpcAddr = checkEngineServer.URL
@@ -119,7 +119,6 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 	model.C.General.SecretKey = "offline-handler-regression-secret"
 	model.C.General.Lang = "en"
 	model.DefaultLogger = yeelogger.DefaultLogger
-	model.GloRole.Store(&engine.AuditRole{MaxAffectRows: 37})
 	i18n.MakeBuild(i18n.CN)
 
 	var stored model.CoreDataSource
@@ -155,6 +154,15 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 				*dest = []model.CoreMemberRole{{Role: "developer"}}
 			}
 			tx.RowsAffected = int64(len(*dest))
+		case *model.CoreRules:
+			e, _ := api.EngineByDBType(stored.DBType)
+			base := &api.AuditRole{MaxAffectRows: 37, MongoRules: api.MongoRules{MongoMaxAffectRows: 37}, RedisRules: api.RedisRules{RedisMaxWriteKeys: 37}}
+			def, err := ruleset.FromRole(ruleset.Dialect(e.Kind), base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*dest = model.CoreRules{ID: 7, Version: 1, DefaultKey: &e.Kind, Dialect: e.Kind, Scope: "data_source", Definition: factory.JsonStringify(def)}
+			tx.RowsAffected = 1
 		case *model.CoreDataSource:
 			sourceReads++
 			*dest = stored
@@ -224,7 +232,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			req := httptest.NewRequest(http.MethodPut, "/api/v2/fetch/test", strings.NewReader(string(body)))
+			req := httptest.NewRequest(http.MethodPut, "/api/fetch/test", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()
@@ -278,7 +286,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 				if got.Sql != tc.command || got.Schema != tc.schema || got.Mode != "write" || got.Lang != "en" {
 					t.Errorf("Check command/schema/mode/language changed: %+v", got)
 				}
-				if got.RuleSet == nil || got.RuleSet.MaxAffectRows != 37 {
+				if got.RuleSet == nil || (tc.want.Kind == "mongodb" && got.RuleSet.MongoMaxAffectRows != 37) || (tc.want.Kind == "redis" && got.RuleSet.RedisMaxWriteKeys != 37) || (tc.want.Kind == "mysql" && got.RuleSet.MaxAffectRows != 37) {
 					t.Errorf("audit rule not forwarded: %+v", got.RuleSet)
 				}
 			default:
@@ -310,7 +318,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 		} {
 			before := engineCalls.Load()
 			body, _ := json.Marshal(map[string]any{"source_id": stored.SourceId, "sql": tc.sql, "data_base": "inventory", "auto_detect": true, "needs_dba_input": tc.example, "kind": 1})
-			req := httptest.NewRequest(http.MethodPut, "/api/v2/fetch/test", strings.NewReader(string(body)))
+			req := httptest.NewRequest(http.MethodPut, "/api/fetch/test", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			auth := dmlToken
 			stored.IsQuery = 0
@@ -373,7 +381,7 @@ func TestFetchSQLTestSendsStoredConnectionAndRejectsSourceReadFailure(t *testing
 			env := tc.env
 			stored = model.CoreDataSource{SourceId: "mysql-source", EnvironmentTag: env}
 			before := engineCalls.Load()
-			req := httptest.NewRequest(http.MethodPut, "/api/v2/fetch/test", strings.NewReader(`{"source_id":"mysql-source","data_base":"inventory","auto_detect":true,"sql":"ALTER TABLE t ADD x INT;UPDATE t SET v='a;b' WHERE id=1; CREATE INDEX ix ON t(x);"}`))
+			req := httptest.NewRequest(http.MethodPut, "/api/fetch/test", strings.NewReader(`{"source_id":"mysql-source","data_base":"inventory","auto_detect":true,"sql":"ALTER TABLE t ADD x INT;UPDATE t SET v='a;b' WHERE id=1; CREATE INDEX ix ON t(x);"}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+tc.auth)
 			rec := httptest.NewRecorder()

@@ -16,6 +16,7 @@ import (
 
 	hostengine "Yearning-go/src/engine"
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/factory"
 	"Yearning-go/src/model"
 	"github.com/go-sql-driver/mysql"
 	driver "gorm.io/driver/mysql"
@@ -51,25 +52,29 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
-	if err = db.AutoMigrate(&model.CoreSqlOrder{}, &model.CoreSqlRecord{}, &model.CoreWorkflowDetail{}, &model.CoreGlobalConfiguration{}, &model.CoreDataSource{}); err != nil {
+	if err = db.AutoMigrate(&model.CoreRules{}, &model.CoreSqlOrder{}, &model.CoreSqlRecord{}, &model.CoreWorkflowDetail{}, &model.CoreGlobalConfiguration{}, &model.CoreDataSource{}); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Create(&model.CoreGlobalConfiguration{}).Error; err != nil {
 		t.Fatal(err)
+	}
+	for _, dialect := range []string{"mysql", "mongodb", "redis", "postgres", "doris"} {
+		row := executionPolicy(t, dialect, &api.AuditRole{})
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	src := model.CoreDataSource{SourceId: "queue-source", Connection: &api.ConnectionConfig{Kind: "redis", Redis: &api.RedisConnectionConfig{Address: "127.0.0.1", Port: 6379, Mode: "standalone"}}, DBType: 3}
 	if err = db.Create(&src).Error; err != nil {
 		t.Fatal(err)
 	}
 	i18n.MakeBuild(i18n.CN)
-	oldDB, oldClient, oldPermission, oldRules := workOrderDB, workOrderClient, workOrderPermission, model.GloRole.Load()
+	oldDB, oldClient, oldPermission := workOrderDB, workOrderClient, workOrderPermission
 	defer func() {
 		workOrderDB, workOrderClient, workOrderPermission = oldDB, oldClient, oldPermission
-		model.GloRole.Store(oldRules)
 	}()
 	workOrderDB = func() *gorm.DB { return db }
 	workOrderPermission = func(string, string) bool { return true }
-	model.GloRole.Store(&hostengine.AuditRole{})
 	var calls atomic.Int32
 	workOrderClient = func() (workOrderExecutor, error) {
 		return executionRPC(func(ctx context.Context, r *api.ExecRequest) (*api.ExecReply, error) {
@@ -287,7 +292,11 @@ func TestPersistentExecutionQueueLive(t *testing.T) {
 					t.Fatal(err)
 				}
 				now := time.Now().UTC()
-				o.ExecutionAuthorization, err = json.Marshal(api.ExecutionAuthorization{ApprovedBy: "reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: "fixture", Digest: api.ApprovalDigest(wireapi.OrderToAPI(&o), wire, hostengine.AuditRoleToAPI(model.GloRole.Load()))})
+				_, policy, err := factory.LoadDataSourceRuleSet(db, target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				o.ExecutionAuthorization, err = json.Marshal(api.ExecutionAuthorization{ApprovedBy: "reviewer", ApprovedAt: now, ExpiresAt: now.Add(time.Hour), ObjectsHash: "fixture", Digest: api.ApprovalDigest(wireapi.OrderToAPI(&o), wire, hostengine.AuditRoleToAPI(policy))})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -78,7 +78,7 @@ func TestWeb(t *testing.T) {
 	}{
 		{"/", 200, "index"}, {"/front/", 200, "index"}, {"/front/assets/index-aBCd1234.js", 200, strings.Repeat("asset", 500)}, {"/icon.png", 200, "icon"},
 		{"/front/assets/", 404, ""}, {"/readyz", 404, ""}, {"/metrics", 404, ""}, {"/something", 404, ""},
-		{"/sso/callback?code=secret-code", 200, "api"}, {"/api/v2/access", 200, "api"}, {"/lang", 200, "api"}, {"/fetch", 200, "api"},
+		{"/sso/callback?code=secret-code", 200, "api"}, {"/api/access", 200, "api"}, {"/lang", 200, "api"}, {"/fetch", 200, "api"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			req, _ := http.NewRequest("GET", s.URL+tc.path, nil)
@@ -111,7 +111,7 @@ func TestWeb(t *testing.T) {
 		}
 	}
 	for _, code := range []int{413, 421} {
-		req, _ := http.NewRequest("POST", s.URL+"/api/v2/access", strings.NewReader(strings.Repeat(".", 1<<20+1)))
+		req, _ := http.NewRequest("POST", s.URL+"/api/common/post", strings.NewReader(strings.Repeat(".", 1<<20+1)))
 		if code == 421 {
 			req.Host = "other.invalid"
 		}
@@ -141,7 +141,7 @@ func TestEventStream(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	}))
-	res, err := s.Client().Get(s.URL + "/api/v4/ai-assistant/sessions/1/messages")
+	res, err := s.Client().Post(s.URL+"/api/ai-assistant/sessions/1/messages", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestWebSocket(t *testing.T) {
 		}
 	}}
 	_, s := setup(t, ws)
-	cfg, err := websocket.NewConfig("wss"+strings.TrimPrefix(s.URL, "https")+"/api/v2/query", s.URL)
+	cfg, err := websocket.NewConfig("wss"+strings.TrimPrefix(s.URL, "https")+"/api/query/results", s.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,9 +5,7 @@ import (
 
 	"Yearning-go/src/model"
 
-	"engine/api"
 	"engine/dba"
-	"engine/ruleset"
 )
 
 // dbTypeMySQL MySQL 的数据源类型编号（0 是历史默认值）。
@@ -15,9 +13,8 @@ const dbTypeMySQL = 0
 
 func init() {
 	register(dbTypeMySQL, sqlEngine{
-		kind:    "mysql",
-		dbType:  dbTypeMySQL,
-		dialect: ruleset.DialectMySQL,
+		kind:   "mysql",
+		dbType: dbTypeMySQL,
 		policy: Policy{
 			SupportsDDL:        true,
 			OnlineSchemaChange: true,
@@ -31,10 +28,9 @@ func init() {
 // sqlEngine 共享 MySQL 与 Doris 的连接校验和变更策略入口。
 type sqlEngine struct {
 	remoteSource
-	kind    string
-	dbType  int
-	dialect ruleset.Dialect
-	policy  Policy
+	kind   string
+	dbType int
+	policy Policy
 }
 
 func (e sqlEngine) Kind() string { return e.kind }
@@ -52,22 +48,6 @@ func (e sqlEngine) ValidateConnection(src *model.CoreDataSource) error {
 		return errors.New("该数据源类型不支持 connection 配置")
 	}
 	return nil
-}
-
-func (e sqlEngine) RuleDialect() ruleset.Dialect { return e.dialect }
-
-func (e sqlEngine) SupportsRuleDefinition() bool { return false }
-
-func (e sqlEngine) ValidateRuleDefinition(ruleset.Definition) error {
-	return errors.New("该数据源类型不支持规则集定义")
-}
-
-func (e sqlEngine) DefinitionToRole(ruleset.Definition) (*api.AuditRole, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
-}
-
-func (e sqlEngine) RoleToDefinition(*api.AuditRole) (*ruleset.Definition, error) {
-	return nil, errors.New("该数据源类型不支持规则集定义")
 }
 
 func (e sqlEngine) classifyChange(_ *model.CoreDataSource, text string) (Change, error) {

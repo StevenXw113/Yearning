@@ -35,7 +35,7 @@ func TestExecMongoRechecksMultiWrite(t *testing.T) {
 		t.Fatalf("expected execution-time rule rejection, got %+v, %v", rep, err)
 	}
 	rules.MongoRules.RuleLevels = map[string]string{"MongoForbidMultiWrite": "warn"}
-	warns, err := recheckMongoRules(req, ruleset.MongoDefinitionFromAPI(req.RuleSet))
+	warns, err := recheckMongoRules(req, req.RuleSet)
 	if err != nil || len(warns) != 1 || !strings.Contains(warns[0], "deletes[0].limit") {
 		t.Fatalf("expected execution-time warning, got %v, %v", warns, err)
 	}
@@ -43,9 +43,8 @@ func TestExecMongoRechecksMultiWrite(t *testing.T) {
 
 func TestExecMongoDropWarningDoesNotMaskPrefixError(t *testing.T) {
 	def := ruleset.Definition{
-		Dialect:  ruleset.DialectMongoDB,
-		Dialects: []string{string(ruleset.DialectMongoDB)},
-		Scope:    ruleset.ScopeDataSource,
+		Dialect: ruleset.DialectMongoDB,
+		Scope:   ruleset.ScopeDataSource,
 		Rules: []ruleset.Rule{
 			{ID: "mongo.collection.drop", Enabled: true, Level: ruleset.LevelWarn},
 			{
@@ -59,19 +58,34 @@ func TestExecMongoDropWarningDoesNotMaskPrefixError(t *testing.T) {
 	req := &api.ExecRequest{
 		Order: &api.Order{Sql: `{"drop":"legacy"}`},
 	}
-	_, err := recheckMongoRules(req, def)
+	policy, err := ruleset.Compile(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = recheckMongoRules(req, policy)
 	if err == nil || !strings.Contains(err.Error(), "legacy") {
 		t.Fatalf("expected normal prefix rejection, got %v", err)
 	}
 
-	decision, err := mongoe.New(nil).AuditDefinition(nil, mongoe.Input{
+	decision, err := mongoe.New(nil).Audit(nil, mongoe.Input{
 		Command: req.Order.Sql,
 		Mode:    mongoe.ModeWrite,
-	}, def)
+	}, policy)
 	if err != nil || decision.Error != nil {
 		t.Fatalf("audit failed: decision=%+v error=%v", decision, err)
 	}
 	if decision.Allowed || len(decision.Findings) < 2 {
 		t.Fatalf("expected both findings, got %+v", decision)
+	}
+}
+
+func TestMongoAdvisoryDoesNotMutatePolicy(t *testing.T) {
+	role := &api.AuditRole{MongoRules: api.MongoRules{MongoForbidMultiWrite: true, RuleLevels: map[string]string{"MongoForbidMultiWrite": "error"}}}
+	test, err := mongoPolicy(&api.DataSource{TestAdvisory: true, SourceID: "test"}, role)
+	if err != nil || test.MongoRules.RuleLevels["MongoForbidMultiWrite"] != "warn" || role.MongoRules.RuleLevels["MongoForbidMultiWrite"] != "error" {
+		t.Fatal("advisory leaked into original policy", err)
+	}
+	if _, err := mongoPolicy(nil, nil); err == nil {
+		t.Fatal("accepted nil rule set")
 	}
 }

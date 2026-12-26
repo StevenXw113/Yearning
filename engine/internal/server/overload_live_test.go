@@ -128,11 +128,11 @@ func TestPV008HTTPOverloadAndResultsLive(t *testing.T) {
 				held = append(held, c)
 				c.SetDeadline(time.Now().Add(2 * time.Minute))
 				if mode == "slow-upload" {
-					fmt.Fprint(c, "POST /v1/read HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer pv008-local-test\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n{")
+					fmt.Fprint(c, "POST /read HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer pv008-local-test\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n{")
 				} else {
 					req := api.ReadRequest{Version: 1, Actor: fmt.Sprint("slow-", i), Source: src, RuleSet: rules, Schema: "app", SQL: "SELECT id,note FROM " + name + " WHERE id<=8", Limit: 8}
 					body, _ := json.Marshal(req)
-					fmt.Fprintf(c, "POST /v1/read HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer pv008-local-test\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", len(body))
+					fmt.Fprintf(c, "POST /read HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer pv008-local-test\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", len(body))
 					if _, err = c.Write(body); err != nil {
 						t.Fatal(err)
 					}
@@ -144,7 +144,7 @@ func TestPV008HTTPOverloadAndResultsLive(t *testing.T) {
 				}
 			}
 			time.Sleep(150 * time.Millisecond)
-			if got := probe("/v1/engines"); got != 429 {
+			if got := probe("/engines"); got != 429 {
 				t.Fatalf("full %s accepted N+1: %d", mode, got)
 			}
 			if got := probe("/healthz"); got != 200 {
@@ -169,16 +169,16 @@ func TestPV008HTTPOverloadAndResultsLive(t *testing.T) {
 			t.Logf("mode=%s N+1=429 source_sessions=%d heap_mib=%d goroutines=%d rss=%s", mode, sessions, mem.HeapAlloc>>20, runtime.NumGoroutine(), resident)
 			if mode == "slow-upload" {
 				time.Sleep(2100 * time.Millisecond)
-				if probe("/v1/engines") != 200 {
+				if probe("/engines") != 200 {
 					t.Fatal("read timeout failed to return upload capacity")
 				}
 			}
 			closeHeld()
 			deadline := time.Now().Add(10 * time.Second)
-			for probe("/v1/engines") != 200 && time.Now().Before(deadline) {
+			for probe("/engines") != 200 && time.Now().Before(deadline) {
 				time.Sleep(50 * time.Millisecond)
 			}
-			if probe("/v1/engines") != 200 {
+			if probe("/engines") != 200 {
 				t.Fatal("disconnected clients leaked HTTP slots")
 			}
 		})
@@ -186,7 +186,7 @@ func TestPV008HTTPOverloadAndResultsLive(t *testing.T) {
 	t.Run("oversized result returns no partial data", func(t *testing.T) {
 		req := api.ReadRequest{Version: 1, Actor: "large-result", Source: src, RuleSet: rules, Schema: "app", SQL: "SELECT id,note FROM " + name + " WHERE id<=24", Limit: 24}
 		body, _ := json.Marshal(req)
-		r, _ := http.NewRequest("POST", srv.URL+"/v1/read", bytes.NewReader(body))
+		r, _ := http.NewRequest("POST", srv.URL+"/read", bytes.NewReader(body))
 		r.Header.Set("Authorization", "Bearer pv008-local-test")
 		rep, err := client.Do(r)
 		if err != nil {

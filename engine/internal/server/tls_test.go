@@ -160,7 +160,7 @@ func TestMTLSEndToEnd(t *testing.T) {
 		RootCAs:      clientPool,
 		Certificates: []tls.Certificate{cert},
 	}}, Timeout: 10 * time.Second}
-	rep, err := good.Post(srv.URL+"/v1/check", "application/json", bytes.NewReader(body))
+	rep, err := good.Post(srv.URL+"/check", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("持有效客户端证书应可用: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestMTLSEndToEnd(t *testing.T) {
 	anon := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
 		RootCAs: clientPool,
 	}}, Timeout: 10 * time.Second}
-	if _, err := anon.Post(srv.URL+"/v1/check", "application/json", bytes.NewReader(body)); err == nil {
+	if _, err := anon.Post(srv.URL+"/check", "application/json", bytes.NewReader(body)); err == nil {
 		t.Fatal("无客户端证书应被 mTLS 拒绝")
 	}
 }
@@ -184,7 +184,7 @@ func TestPlainStillWorks(t *testing.T) {
 	defer srv.Close()
 	body, _ := json.Marshal(&api.CheckRequest{Source: &api.DataSource{Kind: "mysql"},
 		Sql: "SELECT 1"})
-	rep, err := http.Post(srv.URL+"/v1/check", "application/json", bytes.NewReader(body))
+	rep, err := http.Post(srv.URL+"/check", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("明文模式不应受影响: %v", err)
 	}

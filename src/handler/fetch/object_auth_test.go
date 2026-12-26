@@ -64,19 +64,19 @@ func objectAuthRequest(t *testing.T, method, path, body string) *httptest.Respon
 	return rec
 }
 
-// Retired AI routes return their migration response before any datasource access.
-func TestRetiredAIAdviceDoesNotAccessDataSources(t *testing.T) {
+func TestRemovedEndpointsAreNotFoundBeforeDataSourceAccess(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
-		{http.MethodPut, "/api/v2/fetch/advisor"},
-		{http.MethodPut, "/api/v2/fetch/text2sql"},
-		{http.MethodPost, "/api/v2/chat"},
+		{http.MethodPut, "/api/fetch/advisor"},
+		{http.MethodPut, "/api/fetch/text2sql"},
+		{http.MethodPost, "/api/chat"},
+		{http.MethodGet, "/api/source"},
 	} {
 		t.Run(route.path, func(t *testing.T) {
 			reads := 0
 			objectAuthDB(t, func(tx *gorm.DB) { reads++; tx.AddError(errors.New("must not query")) }, nil)
 			response := objectAuthRequest(t, route.method, route.path, `{"source_id":"private-source","data_base":"private"}`)
-			if reads != 0 || response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":6001`) {
-				t.Fatal("retired route accessed metadata or failed to return migration response")
+			if reads != 0 || response.Code != http.StatusNotFound {
+				t.Fatalf("removed endpoint: status=%d, metadata reads=%d", response.Code, reads)
 			}
 		})
 	}
@@ -134,7 +134,7 @@ func TestOrderCommentRequiresObjectPermissionAndPersistedWrite(t *testing.T) {
 					tx.RowsAffected = 1
 				}
 			})
-			rec := objectAuthRequest(t, http.MethodPost, "/api/v2/fetch/comment", `{"work_id":"target","username":"mallory","comment":"synthetic comment"}`)
+			rec := objectAuthRequest(t, http.MethodPost, "/api/fetch/comment", `{"work_id":"target","username":"mallory","comment":"synthetic comment"}`)
 			wantWrites := 0
 			if tc.allowed {
 				wantWrites = 1

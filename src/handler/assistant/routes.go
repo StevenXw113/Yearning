@@ -10,14 +10,8 @@ import (
 	"github.com/cookieY/yee"
 )
 
-// LegacyUnavailable closes the old unfiltered chat/advisor routes, including
-// direct API calls that bypass the new UI and shared privacy/budget controls.
-func LegacyUnavailable(c yee.Context) error {
-	return c.JSON(http.StatusOK, map[string]any{"code": 6001, "text": "旧 AI 接口已停用，请使用悬浮助手", "payload": nil})
-}
-
 func Register(e *yee.Core) {
-	r := e.Group("/api/v4/ai-assistant", factory.JwtMiddleware(model.JwtSigningKey()))
+	r := e.Group("/api/ai-assistant", factory.JwtMiddleware(model.JwtSigningKey()))
 	r.GET("/sources", Sources)
 	r.GET("/metadata", Metadata)
 	r.GET("/sessions", ListSessions)

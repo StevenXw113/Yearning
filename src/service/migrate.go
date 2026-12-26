@@ -14,7 +14,6 @@
 package service
 
 import (
-	"Yearning-go/src/engine"
 	"Yearning-go/src/handler/manage/flow"
 	"Yearning-go/src/i18n"
 
@@ -134,8 +133,7 @@ var SQLAgentPrompt = `
 As a MySQL language teaching specialist, you must follow the above rules and communicate with users in {{lang}}, the default language.
 `
 
-func DataInit(o *engine.AuditRole, other *model.Other, message *model.Message, ai *model.AI) {
-	c, _ := json.Marshal(o)
+func DataInit(other *model.Other, message *model.Message, ai *model.AI) {
 	oh, _ := json.Marshal(other)
 	m, _ := json.Marshal(message)
 
@@ -143,7 +141,6 @@ func DataInit(o *engine.AuditRole, other *model.Other, message *model.Message, a
 	model.DB().Debug().Create(&model.CoreGlobalConfiguration{
 		Authorization: "global",
 		Other:         oh,
-		AuditRole:     c,
 		Message:       m,
 		AI:            aigc,
 	})
@@ -175,16 +172,6 @@ func Migrate() {
 			panic(fmt.Errorf("初始化流程模板失败：%w", err))
 		}
 		migrateAssistant()
-		// 其余字段零值即默认关闭,只写非零项
-		o := engine.AuditRole{
-			DMLMaxInsertRows: 10,
-			DDLMaxKeyParts:   5,
-			DDLMaxKey:        5,
-			DDLMaxCharLength: 10,
-			MaxTableNameLen:  10,
-			MaxAffectRows:    1000,
-		}
-
 		other := model.Other{
 			Limit: 1000,
 			IDC:   []string{"Aliyun", "AWS"},
@@ -220,7 +207,10 @@ func Migrate() {
 			SQLAgentPrompt:   SQLAgentPrompt,
 		}
 		time.Sleep(2)
-		DataInit(&o, &other, &message, &ai)
+		DataInit(&other, &message, &ai)
+		if err := seedRuleDefaults(model.DB()); err != nil {
+			panic(fmt.Errorf("初始化类型默认审核策略失败: %w", err))
+		}
 		fmt.Println("初始化完成。请配置统一 SSO 和首批管理员，或配置常驻本地管理员。")
 	} else {
 		fmt.Println(i18n.DefaultLang.Load(i18n.INFO_ALREADY_INITIALIZED))
@@ -243,8 +233,8 @@ func UpdateData() {
 		panic(fmt.Errorf("初始化流程模板失败：%w", err))
 	}
 	migrateAssistant()
-	if err := migratePostgresRuleIDs(); err != nil {
-		panic(fmt.Errorf("PostgreSQL 规则编号迁移失败: %w", err))
+	if err := seedRuleDefaults(model.DB()); err != nil {
+		panic(fmt.Errorf("初始化类型默认审核策略失败: %w", err))
 	}
 	// 回填工单列表分组键（CoreSqlOrder.GroupKey）：普通工单=工单号(自增 id)，
 	// 项目级工单=批次号。列表分页由 GroupedOrderPage 按该列分组走索引，

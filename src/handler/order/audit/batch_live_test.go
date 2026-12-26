@@ -137,13 +137,13 @@ func TestBatchFailureReplayLive(t *testing.T) {
 	for _, sql := range []string{"SET " + prefix + "value text", "LPUSH " + prefix + "value item", "SET " + prefix + "following should-not-run"} {
 		items = append(items, map[string]string{"source_id": source.SourceId, "data_base": "db0", "sql": sql})
 	}
-	r := call(dev, "POST", "/api/v2/common/batch", map[string]any{"type": 1, "delay": "none", "text": "batch-validation-" + nonce, "items": items})
+	r := call(dev, "POST", "/api/common/batch", map[string]any{"type": 1, "delay": "none", "text": "batch-validation-" + nonce, "items": items})
 	var id string
 	if err := json.Unmarshal(r.Payload, &id); err != nil || id == "" {
 		t.Fatal("missing batch ID")
 	}
 	for i := 1; i <= 3; i++ {
-		call(dba, "POST", "/api/v2/audit/order/state", map[string]any{"work_id": fmt.Sprintf("%s-%d", id, i), "tp": "agree", "flag": 1})
+		call(dba, "POST", "/api/audit/order/state", map[string]any{"work_id": fmt.Sprintf("%s-%d", id, i), "tp": "agree", "flag": 1})
 	}
 	redisClient := redis.NewClient(&redis.Options{Addr: address, Password: os.Getenv("YEARNING_REDIS_TEST_PASSWORD")})
 	defer redisClient.Close()
@@ -153,13 +153,13 @@ func TestBatchFailureReplayLive(t *testing.T) {
 		}
 	}()
 	for attempt := 1; attempt <= 2; attempt++ {
-		call(dba, "POST", "/api/v2/audit/order/batch", map[string]string{"batch_id": id})
+		call(dba, "POST", "/api/audit/order/batch", map[string]string{"batch_id": id})
 		var orders []struct {
 			Status uint `json:"status"`
 		}
 		deadline := time.Now().Add(45 * time.Second)
 		for time.Now().Before(deadline) {
-			r = call(dev, "GET", "/api/v2/common/batch?batch_id="+id, nil)
+			r = call(dev, "GET", "/api/common/batch?batch_id="+id, nil)
 			if err := json.Unmarshal(r.Payload, &orders); err != nil {
 				t.Fatal(err)
 			}
@@ -178,6 +178,6 @@ func TestBatchFailureReplayLive(t *testing.T) {
 			t.Fatalf("attempt %d: following command ran or Redis verification failed", attempt)
 		}
 	}
-	call(dba, "POST", "/api/v2/audit/order/kill", map[string]any{"work_id": fmt.Sprintf("%s-3", id)})
+	call(dba, "POST", "/api/audit/order/kill", map[string]any{"work_id": fmt.Sprintf("%s-3", id)})
 	t.Logf("batch %s retained; failure blocks both initial execution and replay", id)
 }

@@ -28,7 +28,7 @@ import (
 	"strconv"
 	"time"
 
-	"engine/ruleset"
+	"engine/api"
 	"gorm.io/gorm"
 )
 
@@ -124,65 +124,61 @@ func ToMsg(v interface{}) []byte {
 	return b
 }
 
-// CheckDataSourceRuleSet 返回数据源生效的规则。
-//
-// RuleId != 0 时只读该规则集：优先使用 Definition，不回退、不合并全局规则。
-// Definition 的校验与转换由数据源引擎提供。
-// RuleId == 0 回退全局规则。
-func CheckDataSourceRuleSet(source *model.CoreDataSource) (*ruleset.Definition, *engine.AuditRole, error) {
-	if source == nil {
-		return nil, nil, errors.New("数据源为空，无法读取规则集")
+// CheckDataSourceRuleSet always reads the current binding; a default is not a
+// fallback for a missing or invalid custom rule set.
+func CheckDataSourceRuleSet(source *model.CoreDataSource) (*model.CoreRules, *engine.AuditRole, error) {
+	return LoadDataSourceRuleSet(model.DB(), source)
+}
+
+// LoadDataSourceRuleSet lets a binding transaction lock the same row that
+// dispatch resolves. No rule state is cached or merged across requests.
+func LoadDataSourceRuleSet(db *gorm.DB, source *model.CoreDataSource) (*model.CoreRules, *engine.AuditRole, error) {
+	if source == nil || source.RuleId < 0 {
+		return nil, nil, errors.New("数据源或规则集编号无效")
 	}
+	desc, ok := api.EngineByDBType(source.DBType)
+	dialect := desc.Kind
+	if !ok || dbengine.For(source.DBType).Kind() != dialect {
+		return nil, nil, errors.New("不支持的数据源规则方言")
+	}
+	if source.RuleId == 0 && desc.CustomRulesForChanges {
+		readOnly := source.IsQuery == 1
+		// HBase purpose is also encoded in the gateway connection. A conflicting
+		// read-only flag must not allow a mutation connection to use the default.
+		if source.DBType == model.DBTypeHBase {
+			readOnly = readOnly && source.Connection != nil && source.Connection.HBase != nil && source.Connection.HBase.Access == ""
+		}
+		if !readOnly {
+			return nil, nil, fmt.Errorf("%s 变更源必须显式绑定自定义规则集", desc.Name)
+		}
+	}
+	if db == nil {
+		return nil, nil, errors.New("规则集存储不可用")
+	}
+	var row model.CoreRules
+	var label string
 	if source.RuleId == 0 {
-		return nil, model.GloRole.Load(), nil
+		label = fmt.Sprintf("%s 默认规则集", dialect)
+		db = db.Where("default_key = ?", dialect)
+	} else {
+		label = fmt.Sprintf("%s 自定义规则集 #%d", dialect, source.RuleId)
+		db = db.Where("id = ?", source.RuleId)
 	}
-
-	var r model.CoreRules
-	err := model.DB().Model(model.CoreRules{}).Where("id = ?", source.RuleId).First(&r).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil, fmt.Errorf("数据源规则集 #%d 不存在", source.RuleId)
+	if err := db.First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, fmt.Errorf("%s 不存在", label)
+		}
+		return nil, nil, fmt.Errorf("读取%s失败: %w", label, err)
 	}
+	if source.RuleId == 0 && row.DefaultKey == nil {
+		return nil, nil, fmt.Errorf("%s 缺少默认标识", label)
+	}
+	if source.RuleId > 0 && (row.DefaultKey != nil || row.ID != uint(source.RuleId)) {
+		return nil, nil, fmt.Errorf("%s 绑定无效，只能通过编号绑定自定义规则集", label)
+	}
+	_, role, err := dbengine.ResolveDefinition(source.DBType, &row)
 	if err != nil {
-		return nil, nil, fmt.Errorf("读取数据源规则集 #%d 失败: %w", source.RuleId, err)
+		return nil, nil, fmt.Errorf("%s 非法: %w", label, err)
 	}
-	if source.DBType == model.DBTypeHBase {
-		role, err := r.HBaseRole()
-		return nil, role, err
-	}
-	if r.Dialect != "" && r.Dialect != string(dbengine.For(source.DBType).RuleDialect()) {
-		return nil, nil, fmt.Errorf("数据源与规则集方言不匹配")
-	}
-
-	if len(r.Definition) > 0 {
-		def, err := ruleset.Decode(r.Definition)
-		if err != nil {
-			return nil, nil, fmt.Errorf("解析数据源规则集 #%d 失败: %w", source.RuleId, err)
-		}
-		adapter := dbengine.For(source.DBType)
-		if err := adapter.ValidateRuleDefinition(def); err != nil {
-			return nil, nil, fmt.Errorf("数据源规则集 #%d 非法: %w", source.RuleId, err)
-		}
-		role, err := adapter.DefinitionToRole(def)
-		if err != nil {
-			return nil, nil, fmt.Errorf("转换数据源规则集 #%d 失败: %w", source.RuleId, err)
-		}
-		return &def, engine.AuditRoleFromAPI(role), nil
-	}
-
-	var old engine.AuditRole
-	if err := json.Unmarshal(r.AuditRole, &old); err != nil {
-		return nil, nil, fmt.Errorf("解析数据源规则集 #%d 失败: %w", source.RuleId, err)
-	}
-	adapter := dbengine.For(source.DBType)
-	if adapter.SupportsRuleDefinition() {
-		def, err := adapter.RoleToDefinition(engine.AuditRoleToAPI(&old))
-		if err != nil {
-			return nil, nil, fmt.Errorf("转换数据源规则集 #%d 失败: %w", source.RuleId, err)
-		}
-		if err := adapter.ValidateRuleDefinition(*def); err != nil {
-			return nil, nil, fmt.Errorf("数据源规则集 #%d 非法: %w", source.RuleId, err)
-		}
-		return def, &old, nil
-	}
-	return nil, &old, nil
+	return &row, engine.AuditRoleFromAPI(role), nil
 }
