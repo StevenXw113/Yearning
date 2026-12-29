@@ -23,7 +23,10 @@ export const orderListFilters = (query: LocationQuery): OrderExpr => ({
 export const queryListFilters = (query: LocationQuery): QueryExpr => ({
   status: 7,
   username: '',
-  work_id: '',
+  work_id:
+    typeof query.work_id === 'string' && /^[0-9]{1,20}$/.test(query.work_id)
+      ? query.work_id
+      : '',
   export: 0,
   real_name: '',
   picker: recentPicker(query),

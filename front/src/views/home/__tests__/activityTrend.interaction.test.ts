@@ -38,6 +38,10 @@ enableAutoUnmount(afterEach);
 beforeEach(() => {
   vi.mocked(getBannerContext).mockResolvedValue(
     response({
+      roles: ['tester'],
+      pending_reviews: null,
+      recent_changes: [],
+      recent_queries: [],
       order: 16,
       query: 8,
       source: 0,

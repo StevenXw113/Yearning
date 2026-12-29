@@ -11,7 +11,23 @@ export interface DailyActivity {
   total_query: number;
 }
 
+export interface DashboardOrder {
+  work_id: string;
+  text: string;
+  date: string;
+  status: number;
+  source?: string;
+  real_name?: string;
+  queue_state?: string;
+  needs_dba_input?: boolean;
+  sql_ready?: boolean;
+}
+
 export interface DashboardBanner {
+  roles: string[];
+  pending_reviews: DashboardOrder[] | null;
+  recent_changes: DashboardOrder[];
+  recent_queries: DashboardOrder[];
   order: number;
   query: number;
   source: number;
@@ -27,11 +43,13 @@ export interface DashboardBanner {
 export function getBannerContext() {
   return request.get<{ payload: DashboardBanner | null }>(
     `${COMMON_URI}/dash/banner`,
+    { feedback: 'local' },
   );
 }
 
 export function getTopContext() {
   return request.get<{ payload: SourceRankEntry[] | null }>(
     `${COMMON_URI}/dash/top`,
+    { feedback: 'local' },
   );
 }

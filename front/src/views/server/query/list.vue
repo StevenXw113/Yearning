@@ -7,6 +7,7 @@
         :initial-expr="initialExpr"
         @search="
           (exp) => {
+            pendingOrder = '';
             tblRef.expr = exp;
             tbl.manual(true);
           }
@@ -115,6 +116,9 @@
   const initialExpr = computed(() => queryListFilters(route.query));
 
   const profile = ref();
+  // Open a deep-linked order only after it appears in the user's own results.
+  // The socket refreshes periodically; never reopen a drawer the user closed.
+  const pendingOrder = ref(initialExpr.value.work_id);
 
   const tbl = ref();
 
@@ -182,6 +186,17 @@
           let payload = JSON.parse(event.data);
           tblRef.data = payload.payload.data || [];
           tblRef.pageCount = payload.payload.page;
+          if (pendingOrder.value && isMine.value) {
+            const order = tblRef.data.find(
+              (row) =>
+                row.work_id === pendingOrder.value &&
+                row.username === userStore.account.user,
+            );
+            if (order && profile.value) {
+              pendingOrder.value = '';
+              profile.value.profile(order);
+            }
+          }
         },
       },
     ),
@@ -191,6 +206,7 @@
   });
 
   watch(initialExpr, (expr) => {
+    pendingOrder.value = expr.work_id;
     tblRef.expr = { ...expr };
     tbl.value?.manual(true);
   });

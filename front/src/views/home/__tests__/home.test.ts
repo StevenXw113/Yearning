@@ -4,6 +4,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import Antd from 'ant-design-vue';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import i18n from '@/lang';
+import { useMenuStore } from '@/store';
 import Home from '../home.vue';
 import ActivityTrend from '../activityTrend.vue';
 import { getBannerContext, getTopContext } from '@/apis/dash';
@@ -19,10 +20,33 @@ vi.mock('@/apis/board', () => ({ getBoardContext: vi.fn() }));
 enableAutoUnmount(afterEach);
 const router = createRouter({
   history: createMemoryHistory(),
-  routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+  routes: [
+    {
+      path: '/server/order/:tp/detail/:work_id',
+      name: 'assistant/order-detail',
+      component: { template: '<div />' },
+    },
+    { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
+  ],
 });
 const plugins = [Antd, i18n, router, createPinia()];
+const row = {
+  work_id: '124',
+  text: '更新库存字段',
+  source: 'inventory',
+  real_name: '李明',
+  date: '2026-11-30 14:20',
+  status: 2,
+};
 const banner: DashboardBanner = {
+  roles: ['system_admin'],
+  pending_reviews: [row],
+  recent_changes: [
+    { ...row, work_id: '125-1', status: 5, queue_state: 'blocked' },
+  ],
+  recent_queries: [
+    { work_id: '52', text: '查看销售日报', status: 3, date: row.date },
+  ],
   order: 12345,
   query: 500,
   source: 8,
@@ -68,35 +92,122 @@ describe('homepage workspace', () => {
       ['12,345', '0', '8', '12'],
     );
     expect(wrapper.find('.period-label').text()).toBe('近 30 天');
-    expect(
-      wrapper.findAll('.personal-metrics dd').map((node) => node.text()),
-    ).toEqual(['7', '4', '9', '2']);
-    expect(wrapper.findAll('.metric-card .ant-progress')).toHaveLength(0);
+    expect(wrapper.findAll('.work-switch span').map((n) => n.text())).toEqual([
+      '2',
+      '11',
+      '9',
+    ]);
+    expect(wrapper.find('.work-switch [aria-pressed="true"]').text()).toContain(
+      '待我审批',
+    );
   });
 
-  it('links each overview icon and personal count to the matching function and filters', async () => {
+  it('navigates by type and order ID without broadening the query scope', async () => {
     const wrapper = mount(Home, { global: { plugins } });
     await flushPromises();
     expect(
-      wrapper.findAll('.metric-icon').map((link) => link.attributes('href')),
+      wrapper.findAll('a.metric-row').map((n) => n.attributes('href')),
     ).toEqual([
       '/server/order/audit/list',
       '/server/query/list',
       '/manager/db',
       '/manager/members',
     ]);
-    const links = wrapper.findAll('.personal-metrics a');
-    expect(links.map((link) => link.attributes('href'))).toEqual([
+    expect(wrapper.get('.open-order').attributes('href')).toBe(
+      '/server/order/audit/detail/124?from=home',
+    );
+    expect(wrapper.get('.all-orders').attributes('href')).toBe(
+      '/server/order/audit/list?status=2&days=30',
+    );
+    await wrapper.get('[data-section="queries"]').trigger('click');
+    expect(wrapper.get('.open-order').attributes('href')).toBe(
+      '/server/query/list?scope=mine&work_id=52',
+    );
+    expect(wrapper.get('.all-orders').attributes('href')).toBe(
+      '/server/query/list?scope=mine&days=30',
+    );
+    await wrapper.get('[data-section="changes"]').trigger('click');
+    expect(wrapper.get('.open-order').attributes('href')).toBe(
+      '/server/order/common/detail/125-1?from=home',
+    );
+    expect(wrapper.get('.state').text()).toBe(
+      i18n.global.t('order.queue.blocked'),
+    );
+    const links = wrapper.findAll('.breakdown a');
+    expect(links.map((n) => n.attributes('href'))).toEqual([
       '/server/order/common/list?type=1&days=30',
       '/server/order/common/list?type=0&days=30',
-      '/server/query/list?scope=mine&days=30',
-      '/server/order/audit/list?status=2&days=30',
     ]);
     await links[0].trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe(
       '/server/order/common/list?type=1&days=30',
     );
+  });
+
+  it('expands a single plain text preview and restores keyboard focus on Escape', async () => {
+    vi.mocked(getBannerContext).mockResolvedValueOnce(
+      bannerReply({
+        ...banner,
+        pending_reviews: [row, { ...row, work_id: '203', text: '<img src=x>' }],
+      }),
+    );
+    const wrapper = mount(Home, {
+      attachTo: document.body,
+      global: { plugins },
+    });
+    await flushPromises();
+    const [first, second] = wrapper.findAll('.preview-button');
+    await first.trigger('click');
+    expect(wrapper.get('#preview-124').isVisible()).toBe(true);
+    await second.trigger('click');
+    expect(first.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.get('#preview-203').text()).toContain('<img src=x>');
+    expect(wrapper.find('.work-list img').exists()).toBe(false);
+    await second.trigger('keydown', { key: 'Escape' });
+    expect(second.attributes('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(second.element);
+  });
+
+  it('keeps tester actions scoped to queries and distinguishes an empty list', async () => {
+    vi.mocked(getBannerContext).mockResolvedValueOnce(
+      bannerReply({
+        ...banner,
+        roles: ['tester'],
+        self_dml: 0,
+        self_ddl: 0,
+        self_query: 0,
+        recent_queries: [],
+      }),
+    );
+    const wrapper = mount(Home, { global: { plugins } });
+    await flushPromises();
+    expect(wrapper.findAll('.work-switch button')).toHaveLength(1);
+    expect(wrapper.find('.work-empty').text()).toBe('这段时间没有查询工单');
+    expect(
+      wrapper
+        .find('a.metric-row,.start-change,[href="/manager/policy"]')
+        .exists(),
+    ).toBe(false);
+    await wrapper.get('.start-query').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe('/apply/list');
+    expect(useMenuStore().activeKey).toBe('query');
+  });
+
+  it('opens the change tab for developers and never exposes reviews to them', async () => {
+    vi.mocked(getBannerContext).mockResolvedValueOnce(
+      bannerReply({ ...banner, roles: ['developer'] }),
+    );
+    const wrapper = mount(Home, { global: { plugins } });
+    await flushPromises();
+    expect(wrapper.find('[data-section="reviews"]').exists()).toBe(false);
+    expect(
+      wrapper.get('[data-section="changes"]').attributes('aria-pressed'),
+    ).toBe('true');
+    await wrapper.get('.start-change').trigger('click');
+    await flushPromises();
+    expect(useMenuStore().activeKey).toBe('change');
   });
 
   it('finishes independent sections after a metrics failure and lets the user retry', async () => {

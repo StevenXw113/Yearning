@@ -1,16 +1,19 @@
 <template>
+  <div class="detail-toolbar"
+    ><RouterLink :to="returnTo">{{
+      fromHome ? $t('common.home.backHome') : '返回我的工单'
+    }}</RouterLink></div
+  >
   <a-alert v-if="error" type="error" :message="error" show-icon />
   <a-spin v-else-if="!ready" />
-  <template v-else
-    ><div class="detail-toolbar"
-      ><RouterLink to="/server/order/common/list">返回我的工单</RouterLink></div
-    ><OrderProfile
-      :key="String(route.params.work_id)"
-      @close="router.push('/server/order/common/list')"
-  /></template>
+  <OrderProfile
+    v-else
+    :key="String(route.params.work_id)"
+    @close="router.push(returnTo)"
+  />
 </template>
 <script setup lang="ts">
-  import { ref, watch } from 'vue';
+  import { computed, ref, watch } from 'vue';
   import { RouterLink, useRoute, useRouter } from 'vue-router';
   import { request, COMMON_URI, type Res } from '@/config/request';
   import { useOrderStore } from '@/store';
@@ -19,6 +22,10 @@
   const route = useRoute(),
     router = useRouter(),
     store = useOrderStore();
+  const fromHome = computed(() => route.query.from === 'home');
+  const returnTo = computed(() =>
+    fromHome.value ? '/home/workplace' : '/server/order/common/list',
+  );
   const ready = ref(false),
     error = ref('');
   let version = 0;

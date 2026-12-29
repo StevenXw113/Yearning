@@ -15,10 +15,7 @@
 
 <script setup lang="ts">
   import { computed } from 'vue';
-  import { StateUsage } from '@/lib';
-  import { useI18n } from 'vue-i18n';
-  import { OrderState } from '@/types';
-
+  import { changeStatus } from '@/lib';
   const props = defineProps<{
     state: number;
     queueState?: string;
@@ -27,27 +24,7 @@
     sqlReady?: boolean;
   }>();
 
-  const { t } = useI18n();
-  const desc = computed(() => {
-    const state = StateUsage(props.state);
-    if (props.queueState === 'unknown')
-      return { ...state, title: t('order.queue.unknown') };
-    if (props.queueState === 'blocked')
-      return { ...state, title: t('order.queue.blocked') };
-    if (
-      props.state === OrderState.WAIT &&
-      ['queued', 'sequenced', 'claimed'].includes(props.queueState ?? '')
-    )
-      return { ...state, title: t('order.queue.waiting') };
-    if (
-      props.state === OrderState.WAIT &&
-      props.needsDbaInput &&
-      !props.sqlReady
-    ) {
-      return { ...state, title: t('order.example.waiting') };
-    }
-    return state;
-  });
+  const desc = computed(() => changeStatus(props));
 </script>
 
 <style scoped>

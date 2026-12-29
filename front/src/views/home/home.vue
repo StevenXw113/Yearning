@@ -1,117 +1,57 @@
 <template>
   <main class="home-dashboard">
-    <header class="workspace-welcome"
-      ><div
-        ><h1>{{
-          t('common.home.welcome', {
-            name: userStore.account.real_name || userStore.account.user,
-          })
-        }}</h1></div
-      ><div class="welcome-actions"
-        ><a-button @click="$router.push('/server/order/common/list')">{{
-          t('menu.order.self')
-        }}</a-button
-        ><a-button type="primary" @click="$router.push('/apply/list')"
-          ><template #icon><PlusOutlined /></template
-          >{{ t('common.home.newOrder') }}</a-button
-        ></div
-      ></header
-    >
-    <div v-if="bannerError" class="dashboard-error" role="status">
-      <ExclamationCircleOutlined aria-hidden="true" />
-      <span>{{ t('common.home.metricsError') }}</span>
-      <a-button type="link" @click="getBanner">{{
-        t('common.bash.sourceRanking.retry')
-      }}</a-button>
-    </div>
-
-    <section
-      class="overview-grid"
-      :aria-label="t('common.home.overview')"
-      :aria-busy="bannerLoading"
-    >
-      <article v-for="metric in overview" :key="metric.key" class="metric-card">
-        <div class="metric-heading"
-          ><span
-            >{{ metric.label
-            }}<small
-              v-if="metric.key === 'order' || metric.key === 'query'"
-              class="metric-period"
-              >{{ t('common.home.allTime') }}</small
-            ></span
-          ><RouterLink
-            class="metric-icon"
-            :to="metric.to"
-            :aria-label="metric.label"
-            ><component :is="metric.icon" aria-hidden="true" /></RouterLink
-        ></div>
-        <a-skeleton-input v-if="bannerLoading" active class="metric-skeleton" />
-        <strong v-else class="metric-value">{{
-          formatCount(metric.value)
-        }}</strong>
-      </article>
-    </section>
-
-    <section
-      class="personal-panel"
-      :aria-labelledby="'personal-heading'"
-      :aria-busy="bannerLoading"
-    >
-      <div class="personal-intro"
-        ><h2 id="personal-heading">{{ t('common.home.myWork') }}</h2
-        ><span class="period-label">{{ windowLabel }}</span></div
+    <header class="workspace-welcome">
+      <div class="identity"
+        ><h1>{{ t('common.home.workspace') }}</h1
+        ><span v-if="name">{{ t('common.home.welcome', { name }) }}</span></div
       >
-      <dl class="personal-metrics">
-        <div
-          v-for="metric in personal"
-          :key="metric.key"
-          :class="{ 'pending-metric': metric.key === 'self_audit' }"
+      <RouterLink v-if="hasRole('auditor')" to="/manager/policy">{{
+        t('menu.manage.policy')
+      }}</RouterLink>
+      <div class="welcome-actions">
+        <a-button
+          class="start-query"
+          :type="canChange ? 'default' : 'primary'"
+          @click="start('query')"
+          ><template #icon><SearchOutlined /></template
+          >{{ t('common.home.startQuery') }}</a-button
         >
-          <dt>{{ metric.label }}</dt
-          ><dd
-            ><RouterLink :to="metric.to" :aria-label="metric.label">{{
-              bannerLoading ? '—' : formatCount(metric.value)
-            }}</RouterLink></dd
-          >
-        </div>
-      </dl>
-    </section>
-
+        <a-button
+          v-if="canChange"
+          class="start-change"
+          type="primary"
+          @click="start('change')"
+          ><template #icon><PlusOutlined /></template
+          >{{ t('common.home.startChange') }}</a-button
+        >
+      </div>
+    </header>
     <div class="dashboard-grid">
       <section
-        class="dashboard-panel trend-panel"
-        aria-labelledby="trend-heading"
+        class="dashboard-panel personal-panel"
+        aria-labelledby="personal-heading"
         :aria-busy="bannerLoading"
       >
         <div class="panel-heading"
-          ><div
-            ><h2 id="trend-heading">{{ t('common.home.trend') }}</h2></div
-          ><button
-            class="trend-expand"
-            type="button"
-            :aria-label="t('common.home.expandTrend')"
-            :title="t('common.home.expandTrend')"
-            aria-haspopup="dialog"
-            :aria-expanded="trendExpanded"
-            :disabled="bannerLoading || bannerError"
-            @click="trendExpanded = true"
-            ><LineChartOutlined class="panel-icon" aria-hidden="true"
-          /></button>
+          ><h2 id="personal-heading">{{ t('common.home.myWork') }}</h2
+          ><span class="period-label">{{ windowLabel }}</span></div
+        >
+        <a-skeleton v-if="bannerLoading" active :paragraph="{ rows: 6 }" />
+        <div v-else-if="bannerError" class="dashboard-error" role="status">
+          <ExclamationCircleOutlined aria-hidden="true" />
+          <span>{{ t('common.home.metricsError') }}</span>
+          <a-button type="link" @click="getBanner">{{
+            t('common.bash.sourceRanking.retry')
+          }}</a-button>
         </div>
-        <a-skeleton v-if="bannerLoading" active :paragraph="{ rows: 5 }" />
-        <div v-else-if="bannerError" class="panel-state">{{
-          t('common.home.metricsError')
-        }}</div>
-        <ActivityTrend
-          v-else
-          v-model:selected-date="trendSelectedDate"
-          v-model:show-change="showChange"
-          v-model:show-query="showQuery"
-          :activity="banner?.total_order ?? []"
+        <WorkList
+          v-else-if="banner"
+          :banner="banner"
+          :can-review="canReview"
+          :can-change="canChange"
         />
       </section>
-
-      <div class="dashboard-side">
+      <aside class="dashboard-side">
         <section
           class="dashboard-panel board-panel"
           aria-labelledby="board-heading"
@@ -139,13 +79,77 @@
           />
           <p v-else class="board-empty">{{ t('common.home.noBoard') }}</p>
         </section>
-        <SourceRanking
-          :sources="rankedSources"
-          :loading="rankingLoading"
-          :error="rankingError"
-          @retry="getRanking"
+
+        <section
+          class="dashboard-panel overview"
+          aria-labelledby="overview-heading"
+          :aria-busy="bannerLoading"
+        >
+          <div class="panel-heading"
+            ><h2 id="overview-heading">{{ t('common.home.overview') }}</h2></div
+          >
+          <component
+            v-for="metric in overview"
+            :is="metric.to ? RouterLink : 'div'"
+            :key="metric.key"
+            v-bind="metric.to ? { to: metric.to } : {}"
+            class="metric-row"
+          >
+            <component :is="metric.icon" aria-hidden="true" />
+            <span
+              >{{ metric.label
+              }}<small
+                v-if="metric.key === 'order' || metric.key === 'query'"
+                class="metric-period"
+                >{{ t('common.home.allTime') }}</small
+              ></span
+            >
+            <strong class="metric-value">{{
+              formatCount(metric.value)
+            }}</strong>
+            <RightOutlined v-if="metric.to" aria-hidden="true" />
+          </component>
+        </section>
+      </aside>
+      <section
+        class="dashboard-panel trend-panel"
+        aria-labelledby="trend-heading"
+        :aria-busy="bannerLoading"
+      >
+        <div class="panel-heading"
+          ><div
+            ><h2 id="trend-heading">{{ t('common.home.trend') }}</h2></div
+          ><button
+            class="trend-expand"
+            type="button"
+            :aria-label="t('common.home.expandTrend')"
+            :title="t('common.home.expandTrend')"
+            aria-haspopup="dialog"
+            :aria-expanded="trendExpanded"
+            :disabled="bannerLoading || bannerError"
+            @click="trendExpanded = true"
+            ><FullscreenOutlined class="panel-icon" aria-hidden="true"
+          /></button>
+        </div>
+        <a-skeleton v-if="bannerLoading" active :paragraph="{ rows: 5 }" />
+        <div v-else-if="bannerError" class="panel-state">{{
+          t('common.home.metricsError')
+        }}</div>
+        <ActivityTrend
+          v-else
+          v-model:selected-date="trendSelectedDate"
+          v-model:show-change="showChange"
+          v-model:show-query="showQuery"
+          :activity="banner?.total_order ?? []"
         />
-      </div>
+      </section>
+
+      <SourceRanking
+        :sources="rankedSources"
+        :loading="rankingLoading"
+        :error="rankingError"
+        @retry="getRanking"
+      />
     </div>
     <a-modal
       v-model:open="trendExpanded"
@@ -167,19 +171,21 @@
 
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue';
-  import { RouterLink } from 'vue-router';
+  import { RouterLink, useRouter } from 'vue-router';
   import { useI18n } from 'vue-i18n';
   import {
+    RightOutlined,
     DatabaseOutlined,
     FileTextOutlined,
     SearchOutlined,
     TeamOutlined,
-    LineChartOutlined,
+    FullscreenOutlined,
     NotificationOutlined,
     ExclamationCircleOutlined,
   } from '@ant-design/icons-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
-  import { useUserStore } from '@/store';
+  import WorkList from './workList.vue';
+  import { useMenuStore, useUserStore } from '@/store';
   import SourceRanking from './sourceRanking.vue';
   import ActivityTrend from './activityTrend.vue';
   import { getBannerContext, getTopContext } from '@/apis/dash';
@@ -206,69 +212,50 @@
     value === undefined || !Number.isFinite(value)
       ? '—'
       : new Intl.NumberFormat(locale.value.replace('_', '-')).format(value);
+  const name = computed(
+    () => userStore.account.real_name || userStore.account.user,
+  );
+  const menu = useMenuStore();
+  const router = useRouter();
+  const isAdmin = computed(
+    () => banner.value?.roles?.includes('system_admin') ?? false,
+  );
+  const hasRole = (role: string) =>
+    isAdmin.value || Boolean(banner.value?.roles?.includes(role));
+  const canReview = computed(() => hasRole('approver'));
+  const canChange = computed(() => hasRole('developer'));
+  function start(tab: 'query' | 'change') {
+    menu.CHANGE_ACTIVE_TABS(tab);
+    router.push('/apply/list');
+  }
   const overview = computed(() => [
     {
       key: 'order',
       label: t('common.home.changeOrders'),
       value: banner.value?.order,
       icon: FileTextOutlined,
-      to: '/server/order/audit/list',
+      to: canReview.value ? '/server/order/audit/list' : undefined,
     },
     {
       key: 'query',
       label: t('common.home.queryOrders'),
       value: banner.value?.query,
       icon: SearchOutlined,
-      to: '/server/query/list',
+      to: isAdmin.value ? '/server/query/list' : undefined,
     },
     {
       key: 'source',
       label: t('common.table.source'),
       value: banner.value?.source,
       icon: DatabaseOutlined,
-      to: '/manager/db',
+      to: isAdmin.value ? '/manager/db' : undefined,
     },
     {
       key: 'user',
-      label: t('menu.manage.user'),
+      label: t('common.home.members'),
       value: banner.value?.user,
       icon: TeamOutlined,
-      to: '/manager/members',
-    },
-  ]);
-  const personal = computed(() => [
-    {
-      key: 'self_dml',
-      label: t('common.bash.self.dml'),
-      value: banner.value?.self_dml,
-      to: {
-        path: '/server/order/common/list',
-        query: { type: '1', days: '30' },
-      },
-    },
-    {
-      key: 'self_ddl',
-      label: t('common.bash.self.ddl'),
-      value: banner.value?.self_ddl,
-      to: {
-        path: '/server/order/common/list',
-        query: { type: '0', days: '30' },
-      },
-    },
-    {
-      key: 'self_query',
-      label: t('common.bash.self.query'),
-      value: banner.value?.self_query,
-      to: { path: '/server/query/list', query: { scope: 'mine', days: '30' } },
-    },
-    {
-      key: 'self_audit',
-      label: t('common.bash.self.audit'),
-      value: banner.value?.self_audit,
-      to: {
-        path: '/server/order/audit/list',
-        query: { status: '2', days: '30' },
-      },
+      to: isAdmin.value ? '/manager/members' : undefined,
     },
   ]);
   const windowLabel = computed(() =>
@@ -330,172 +317,120 @@
 </script>
 
 <style scoped>
-  .workspace-welcome {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 20px;
-    margin-bottom: 28px;
-  }
-  .workspace-welcome h1 {
-    font-size: 27px;
-    font-weight: 650;
-    letter-spacing: -0.6px;
-    line-height: 1.4;
-    margin: 0;
+  .home-dashboard {
     color: var(--ui-text);
+    max-width: 1600px;
+    margin-inline: auto;
   }
+  .workspace-welcome,
+  .identity,
   .welcome-actions {
     display: flex;
+    align-items: center;
+    gap: 12px;
     flex-wrap: wrap;
-    gap: 10px;
   }
-  @media (max-width: 767px) {
-    .workspace-welcome {
-      margin-bottom: 24px;
-    }
-    .workspace-welcome h1 {
-      font-size: 24px;
-    }
-  }
-
-  .home-dashboard {
-    max-width: 1600px;
-    margin: 0 auto;
-    padding: 0 0 24px;
-    color: var(--ui-text);
-  }
-  .overview-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+  .workspace-welcome {
+    justify-content: space-between;
     margin-bottom: 20px;
   }
-  .metric-card {
-    min-width: 0;
-    padding: 20px;
-    border: 1px solid var(--ui-border);
-    border-radius: 10px;
-    background: var(--ui-surface);
-  }
-  .metric-heading {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
+  .identity {
     color: var(--ui-text-muted);
-    font-size: 14px;
-  }
-  .metric-icon {
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-    background: var(--ui-accent-soft);
-    color: var(--ui-focus);
-    font-size: 17px;
-    text-decoration: none;
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .metric-icon:hover,
-  .personal-metrics a:hover {
-    color: var(--ui-focus);
-    background: var(--ui-surface-2);
-  }
-  .metric-icon:focus-visible,
-  .personal-metrics a:focus-visible {
-    outline: 2px solid var(--ui-focus);
-    outline-offset: 3px;
-  }
-  .personal-metrics a {
-    display: inline-flex;
-    align-items: center;
-    min-width: 44px;
-    min-height: 44px;
-    border-radius: 4px;
-    color: inherit;
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 5px;
-  }
-  .metric-value {
-    display: block;
-    margin-top: 12px;
-    font-size: clamp(26px, 2.6vw, 36px);
-    line-height: 1.35;
-    font-weight: 650;
-    font-variant-numeric: tabular-nums;
+    margin-right: auto;
+    gap: 4px 16px;
     overflow-wrap: anywhere;
   }
-  .metric-skeleton {
-    display: block;
-    margin-top: 16px;
-    max-width: 100%;
-  }
-  .personal-panel {
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    margin-bottom: 20px;
-    padding: 20px;
-    border: 1px solid var(--ui-border);
-    border-radius: 10px;
-    background: var(--ui-surface);
-  }
+  h1,
   h2 {
     margin: 0;
     color: var(--ui-text);
-    font-size: 16px;
     font-weight: 600;
-    line-height: 1.5;
+    line-height: 1.45;
   }
-  .personal-intro {
-    flex: 0 0 auto;
-    padding-right: 24px;
-    border-right: 1px solid var(--ui-border);
-  }
-  .period-label {
-    display: inline-block;
-    margin-top: 6px;
-    color: var(--ui-text-muted);
-    font-size: 12px;
-  }
-  .personal-metrics {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 20px;
-    flex: 1;
-    margin: 0;
-    min-width: 0;
-  }
-  .personal-metrics dt {
-    font-size: 12px;
-    color: var(--ui-text-muted);
-  }
-  .personal-metrics dd {
-    margin: 6px 0 0;
+  h1 {
     font-size: 24px;
-    line-height: 1.4;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
   }
-  .pending-metric dd {
+  h2 {
+    font-size: 17px;
+  }
+  .workspace-welcome a {
     color: var(--ui-focus);
+    padding: 8px;
+  }
+  .workspace-welcome a:hover {
+    text-decoration: underline;
+  }
+  .welcome-actions .ant-btn {
+    min-height: 38px;
   }
   .dashboard-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 410px);
     gap: 20px;
     align-items: start;
   }
+  .personal-panel {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+  }
+  .period-label,
+  .metric-period {
+    color: var(--ui-text-muted);
+    font-size: 13px;
+  }
   .dashboard-side {
     display: grid;
-    gap: 20px;
+    gap: 16px;
     min-width: 0;
+  }
+  .dashboard-side > section {
+    min-width: 0;
+  }
+  .dashboard-grid > :deep(.source-ranking) {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .overview .panel-heading,
+  .personal-panel .panel-heading {
+    margin-bottom: 10px;
+  }
+  .overview {
+    padding-bottom: 12px;
+    display: grid;
+    grid-template-rows: auto repeat(4, 1fr);
+  }
+  .metric-row {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto 12px;
+    gap: 10px;
+    align-items: center;
+    min-height: 42px;
+    color: var(--ui-text-muted);
+    font-size: 14px;
+  }
+  .metric-row + .metric-row {
+    border-top: 1px solid var(--ui-border);
+  }
+  a.metric-row:hover,
+  a.metric-row:hover strong {
+    color: var(--ui-focus);
+  }
+  .metric-row :last-child.anticon {
+    font-size: 11px;
+  }
+  .metric-value {
+    color: var(--ui-text);
+    font-size: 17px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .board-content {
+    max-height: 168px;
+    overflow: auto;
+  }
+  .board-panel .board-empty {
+    padding: 0;
   }
   .dashboard-panel {
     padding: 20px;
@@ -570,58 +505,46 @@
   .panel-state .ant-btn {
     min-height: 44px;
   }
-  .dashboard-side > :deep(.source-ranking) {
-    border-radius: 10px;
-    overflow: hidden;
-    min-width: 0;
-  }
-  @media (max-width: 1100px) {
-    .dashboard-grid {
-      grid-template-columns: minmax(0, 1.3fr) minmax(300px, 1fr);
-    }
-    .personal-panel {
-      display: block;
-    }
-    .personal-intro {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      border: 0;
-      padding: 0;
-      margin-bottom: 20px;
-    }
-    .period-label {
-      margin: 0;
+
+  @media (min-width: 1151px) {
+    .dashboard-side {
+      align-self: stretch;
+      grid-template-rows: auto 1fr;
     }
   }
-  @media (max-width: 850px) {
+  @media (max-width: 1150px) {
     .dashboard-grid {
       grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
     }
-    .overview-grid {
+    .dashboard-side {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
-  @media (max-width: 480px) {
-    .overview-grid {
-      gap: 12px;
+  @media (max-width: 680px) {
+    .dashboard-side {
+      grid-template-columns: minmax(0, 1fr);
     }
-    .metric-card,
-    .dashboard-panel,
-    .personal-panel {
+    .dashboard-panel {
       padding: 16px;
     }
-    .metric-heading {
-      font-size: 13px;
+    .workspace-welcome {
+      margin-bottom: 16px;
     }
-    .metric-icon {
-      width: 28px;
-      height: 28px;
-      font-size: 15px;
+    .welcome-actions {
+      gap: 8px;
+      width: 100%;
     }
-    .personal-metrics {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 20px 16px;
+    .welcome-actions .ant-btn {
+      padding-inline: 8px;
+      flex: 1;
+      min-height: 44px;
+    }
+    .workspace-welcome a {
+      padding-inline: 0;
+    }
+    h1 {
+      font-size: 22px;
     }
   }
   .trend-expand {

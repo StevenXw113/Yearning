@@ -71,6 +71,32 @@ export const StateUsage = (state: number) => {
   }
 };
 
+export function changeStatus(props: {
+  state: number;
+  queueState?: string;
+  needsDbaInput?: boolean;
+  sqlReady?: boolean;
+}) {
+  const state = StateUsage(props.state);
+  if (props.queueState === 'unknown')
+    return { ...state, title: t('order.queue.unknown') };
+  if (props.queueState === 'blocked')
+    return { ...state, title: t('order.queue.blocked') };
+  if (
+    props.state === OrderState.WAIT &&
+    ['queued', 'sequenced', 'claimed'].includes(props.queueState ?? '')
+  )
+    return { ...state, title: t('order.queue.waiting') };
+  if (
+    props.state === OrderState.WAIT &&
+    props.needsDbaInput &&
+    !props.sqlReady
+  ) {
+    return { ...state, title: t('order.example.waiting') };
+  }
+  return state;
+}
+
 export const StateQueryUsage = (state: number) => {
   switch (state) {
     case QueryState.AUDIT:

@@ -24,6 +24,13 @@ describe('homepage order links', () => {
       picker,
     });
   });
+  it('only accepts a single numeric query order number', () => {
+    expect(queryListFilters({ scope: 'mine', work_id: '123' }).work_id).toBe(
+      '123',
+    );
+    for (const work_id of [['1', '2'], '%', '1-2', ' 22'])
+      expect(queryListFilters({ work_id }).work_id).toBe('');
+  });
   it('keeps ordinary list defaults and ignores unsupported link parameters', () => {
     expect(orderListFilters({})).toMatchObject({
       type: 2,
