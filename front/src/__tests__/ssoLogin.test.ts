@@ -177,3 +177,69 @@ it('requires matching new passwords and signs out on credential change', async (
     w.unmount();
   }
 });
+
+it.each([
+  {
+    name: 'protected link',
+    query: { auto_sign_in: 'true', returnTo: '/apply/list?q=a&b=2' },
+    enabled: true,
+    redirect: true,
+  },
+  {
+    name: 'disabled automatic sign-in',
+    query: { auto_sign_in: 'true' },
+    enabled: false,
+  },
+  { name: 'manual login', query: { auto_sign_in: 'false' }, enabled: true },
+  { name: 'signed out', query: {}, enabled: true },
+  { name: 'expired session', query: { returnTo: '/home' }, enabled: true },
+  {
+    name: 'denied callback',
+    query: { auto_sign_in: 'true', ssoError: 'denied' },
+    enabled: true,
+  },
+  {
+    name: 'expired callback',
+    query: { auto_sign_in: 'true', ssoLogin: '1' },
+    enabled: true,
+  },
+])(
+  'handles OIDC automatic sign-in: $name',
+  async ({ query, enabled, redirect }) => {
+    mocks.query = { ...query } as Record<string, string>;
+    const navigate = vi
+      .spyOn(window.location, 'replace')
+      .mockImplementation(() => undefined);
+    vi.mocked(getLoginState, { partial: true }).mockResolvedValueOnce({
+      data: {
+        code: 1200,
+        payload: { enabled: true, autoLogin: enabled, localAdminEnabled: true },
+      },
+    });
+    if (query.ssoLogin)
+      vi.mocked(getLoginSession, { partial: true }).mockResolvedValueOnce({
+        data: { code: 1400 },
+      });
+    const w = mount(LoginForm, { global });
+    try {
+      await flushPromises();
+      if (redirect) {
+        expect(navigate).toHaveBeenCalledOnce();
+        expect(navigate).toHaveBeenCalledWith(
+          '/sso/login?returnTo=%2Fapply%2Flist%3Fq%3Da%26b%3D2',
+        );
+      } else {
+        expect(navigate).not.toHaveBeenCalled();
+        if (query.ssoError)
+          expect(w.text()).toContain('common.login.ssoDenied');
+        if (query.ssoLogin)
+          expect(w.text()).toContain('common.login.ssoExpired');
+        await w.find('button.ant-btn-link').trigger('click');
+        expect(w.find('#local-user').exists()).toBe(true);
+      }
+    } finally {
+      w.unmount();
+      navigate.mockRestore();
+    }
+  },
+);

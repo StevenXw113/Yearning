@@ -115,6 +115,9 @@ export default {
     'Unable to save. Check the configuration and retry.',
   'setting.oidc.title': 'Enterprise sign-in',
   'setting.oidc.enable': 'Enable OIDC login',
+  'setting.oidc.autoLogin': 'Automatically start enterprise sign-in',
+  'setting.oidc.autoLoginHint':
+    'Verify sign-in and sign-out first. Home and protected links will start sign-in automatically. Use /#/login for manual sign-in.',
   'setting.oidc.name': 'Sign-in button label',
   'setting.oidc.issuerHint':
     'Use the HTTPS issuer, not the discovery document URL.',
@@ -135,7 +138,7 @@ export default {
   'setting.oidc.needIssuer':
     'Set OIDC_ISSUER on the API service to the exact issuer before enabling.',
   'setting.oidc.invalidIssuer':
-    'Enter an HTTPS issuer without a query, fragment or discovery path.',
+    'Enter the HTTPS issuer without a trailing slash, query, fragment, discovery or SDK path.',
   'setting.oidc.invalidCallback':
     'Enter an HTTPS origin followed by /sso/callback.',
   'setting.oidc.clientRequired': 'Enter a client ID.',

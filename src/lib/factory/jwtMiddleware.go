@@ -35,6 +35,9 @@ func JwtMiddleware(signingKey interface{}) yee.HandlerFunc {
 			return c.JSON(http.StatusBadRequest, "missing or malformed jwt")
 		}
 		token, perr := requestToken(auth, signingKey, c.Request())
+		if perr == sso.ErrActivityRequired {
+			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "activity_required"})
+		}
 		if perr == sso.ErrUnavailable {
 			return c.JSON(http.StatusServiceUnavailable, "SSO unavailable")
 		}

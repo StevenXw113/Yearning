@@ -32,11 +32,14 @@ const request: AxiosInstance = axios.create({
 const userStore = () => useUserStore(pinia);
 
 const errorHandler = (error: {
-  response: { data: { message: string }; status: number };
+  response: { data: { message: string; error?: string }; status: number };
   config?: { feedback?: string };
 }) => {
   if (error.response) {
     if (error.response.status === 401) {
+      // A passive poll cannot rotate OIDC tokens. Keep the pair for the next user action.
+      if (error.response.data?.error === 'activity_required')
+        return Promise.reject(error);
       // 先清除失效凭据，避免路由守卫再次放行。
       const user = userStore();
       if (user.account?.token) user.clearSession();

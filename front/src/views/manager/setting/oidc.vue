@@ -48,6 +48,15 @@
             <span>{{ t('setting.oidc.enable') }}</span>
           </a-space>
         </a-form-item>
+        <a-form-item :extra="t('setting.oidc.autoLoginHint')">
+          <a-space>
+            <a-switch
+              v-model:checked="draft.auto_login"
+              :aria-label="t('setting.oidc.autoLogin')"
+            />
+            <span>{{ t('setting.oidc.autoLogin') }}</span>
+          </a-space>
+        </a-form-item>
         <a-form-item :label="t('setting.oidc.name')" name="display_name">
           <a-input
             v-model:value="draft.display_name"
@@ -171,6 +180,7 @@
   const state = ref<OIDCProviderState>();
   const draft = ref<OIDCSettings>({
     enable: false,
+    auto_login: false,
     display_name: '',
     issuer: '',
     client_id: '',
@@ -213,7 +223,7 @@
         url.protocol === 'https:' &&
         !url.username &&
         !url.password &&
-        !/[?#]/.test(raw)
+        /^https:\/\/[^/\\\s@?#]+(?:\/[^\\\s?#]*)?$/.test(raw)
       )
         return url;
     } catch {
@@ -224,7 +234,10 @@
   const callbackOrigin = computed(() => {
     const value = draft.value.redirect_uri.trim();
     const url = httpsURL(value);
-    return url && value === `${url.origin}/sso/callback` ? url.origin : '';
+    // URL.origin drops :443, but SSO compares the registered addresses literally.
+    return url && /^https:\/\/[^/]+\/sso\/callback$/.test(value)
+      ? value.slice(0, -'/sso/callback'.length)
+      : '';
   });
   const endpoints = computed(() =>
     [
@@ -273,7 +286,12 @@
     p.redirect_uri = p.redirect_uri.trim();
     p.display_name = p.display_name.trim();
     failed.value = true;
-    if (!httpsURL(p.issuer) || p.issuer.includes('/.well-known/')) {
+    if (
+      !httpsURL(p.issuer) ||
+      p.issuer.endsWith('/') ||
+      p.issuer.endsWith('/api/sso/v1') ||
+      p.issuer.includes('/.well-known/')
+    ) {
       feedback.value = t('setting.oidc.invalidIssuer');
       return;
     }

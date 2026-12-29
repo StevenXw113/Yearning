@@ -52,6 +52,7 @@ GhOstArgs = ""
 # 标准 OIDC。不要与下方 SDK 协议同时启用；密钥仅从 OIDC_CLIENT_SECRET 注入。
 [OIDC]
 Enable = false
+AutoLogin = false
 Issuer = ""
 ClientID = ""
 RedirectURI = "" # 浏览器公开 HTTPS 地址，路径 /sso/callback

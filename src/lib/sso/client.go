@@ -14,9 +14,10 @@ import (
 )
 
 var (
-	ErrInvalid     = errors.New("SSO session invalid")
-	ErrUnavailable = errors.New("SSO service unavailable")
-	client         = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ErrInvalid          = errors.New("SSO session invalid")
+	ErrActivityRequired = errors.New("OIDC refresh requires user activity")
+	ErrUnavailable      = errors.New("SSO service unavailable")
+	client              = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
 
 type tokens struct {

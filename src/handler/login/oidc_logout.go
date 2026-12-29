@@ -23,8 +23,13 @@ var logoutStates = newFlowStore()
 
 func oidcLogout(c yee.Context, key string) error {
 	endpoint, hint := sso.BeginOIDCLogout(key)
-	if endpoint == "" || hint == "" {
-		return c.JSON(200, common.SuccessPayload(nil))
+	if endpoint == "" {
+		// A paired browser may outlive the in-memory session. Let the IdP confirm logout.
+		var err error
+		endpoint, err = sso.OIDCLogoutEndpoint(c.Request().Context())
+		if err != nil {
+			return c.String(http.StatusServiceUnavailable, "")
+		}
 	}
 	ticket, err := logoutFlows.save(loginFlow{expires: time.Now().Add(logoutTTL), logoutEndpoint: endpoint, logoutHint: hint})
 	if err != nil {
@@ -36,7 +41,7 @@ func oidcLogout(c yee.Context, key string) error {
 
 var logoutForm = template.Must(template.New("logout").Parse(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>退出企业统一登录</title>
 <form method="post" action="{{.Endpoint}}" id="logout">
-<input type="hidden" name="id_token_hint" value="{{.Hint}}">
+{{if .Hint}}<input type="hidden" name="id_token_hint" value="{{.Hint}}">{{end}}
 <input type="hidden" name="client_id" value="{{.ClientID}}">
 <input type="hidden" name="post_logout_redirect_uri" value="{{.ReturnTo}}">
 <input type="hidden" name="state" value="{{.State}}">

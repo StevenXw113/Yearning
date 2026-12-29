@@ -12,6 +12,7 @@ import (
 // OIDCProviderSettings is the complete allowlist for storage and the admin API.
 // Client secrets and administrator bootstrap subjects must never cross this boundary.
 type OIDCProviderSettings struct {
+	AutoLogin   bool   `json:"auto_login"`
 	Enable      bool   `json:"enable"`
 	DisplayName string `json:"display_name"`
 	Issuer      string `json:"issuer"`
@@ -22,7 +23,7 @@ type OIDCProviderSettings struct {
 }
 
 func (c OIDCConfig) PublicSettings() OIDCProviderSettings {
-	return OIDCProviderSettings{Enable: c.Enable, DisplayName: c.DisplayName, Issuer: c.Issuer, ClientID: c.ClientID, RedirectURI: c.RedirectURI, AuthMethod: c.AuthMethod, Scopes: c.Scopes}
+	return OIDCProviderSettings{Enable: c.Enable, AutoLogin: c.AutoLogin, DisplayName: c.DisplayName, Issuer: c.Issuer, ClientID: c.ClientID, RedirectURI: c.RedirectURI, AuthMethod: c.AuthMethod, Scopes: c.Scopes}
 }
 
 func OIDCManagementLock() string {
@@ -45,7 +46,7 @@ func OIDCSecretConfigured() bool { return strings.TrimSpace(os.Getenv("OIDC_CLIE
 func TrustedOIDCIssuer() string { return strings.TrimSpace(os.Getenv("OIDC_ISSUER")) }
 
 func (p OIDCProviderSettings) Config() (OIDCConfig, error) {
-	c := OIDCConfig{Enable: p.Enable, DisplayName: strings.TrimSpace(p.DisplayName), Issuer: strings.TrimSpace(p.Issuer),
+	c := OIDCConfig{Enable: p.Enable, AutoLogin: p.AutoLogin, DisplayName: strings.TrimSpace(p.DisplayName), Issuer: strings.TrimSpace(p.Issuer),
 		ClientID: strings.TrimSpace(p.ClientID), RedirectURI: strings.TrimSpace(p.RedirectURI), AuthMethod: p.AuthMethod, Scopes: strings.Join(strings.Fields(p.Scopes), " "), fromPlatform: true}
 	if utf8.RuneCountInString(c.DisplayName) > 64 || strings.ContainsFunc(c.DisplayName, unicode.IsControl) || len(c.ClientID) > 256 || strings.ContainsFunc(c.ClientID, unicode.IsControl) || len(c.Issuer) > 2048 || len(c.RedirectURI) > 2048 {
 		return OIDCConfig{}, errors.New("名称、Client ID 或地址格式无效")
@@ -63,7 +64,9 @@ func (p OIDCProviderSettings) Config() (OIDCConfig, error) {
 		if !OIDCSecretConfigured() {
 			return OIDCConfig{}, errors.New("请先在 API 服务注入 OIDC_CLIENT_SECRET")
 		}
-		if origin := C.LocalAdmin.Origin; origin != "" && c.RedirectURI != origin+"/sso/callback" {
+		// Compare browser origins without rewriting the registered redirect URI.
+		callbackOrigin := strings.TrimSuffix(c.RedirectURI, "/sso/callback")
+		if origin := C.LocalAdmin.Origin; origin != "" && strings.TrimSuffix(callbackOrigin, ":443") != strings.TrimSuffix(origin, ":443") {
 			return OIDCConfig{}, errors.New("登录回调地址必须与平台 HTTPS 入口一致")
 		}
 		c.ClientSecret = os.Getenv("OIDC_CLIENT_SECRET")

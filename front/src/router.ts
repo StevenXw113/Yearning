@@ -248,7 +248,15 @@ router.beforeEach((to) => {
   // user.account 可能为 null/undefined（storage 还原或 plugin 整体覆盖时的边界），用可选链保护
   const token = userStore().account?.token;
   if (!token && to.name !== 'login') {
-    return { name: 'login', query: { returnTo: to.fullPath } };
+    // Only a protected entry can start automatic login. Direct /login, logout
+    // and expired sessions must always leave the manual entry available.
+    return {
+      name: 'login',
+      query: {
+        returnTo: to.fullPath,
+        auto_sign_in: to.query.auto_sign_in === 'false' ? 'false' : 'true',
+      },
+    };
   }
 });
 

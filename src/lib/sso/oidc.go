@@ -79,7 +79,7 @@ func AuthorizationURL(ctx context.Context, state, nonce, verifier string) (strin
 	if err != nil {
 		return "", err
 	}
-	return p.config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
+	return p.config.AuthCodeURL(state, oauth2.SetAuthURLParam("response_mode", "query"), oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
 }
 
 type idClaims struct {

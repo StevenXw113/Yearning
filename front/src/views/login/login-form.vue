@@ -39,7 +39,7 @@
       size="large"
       block
       :loading="submitting || loading"
-      @click="signIn"
+      @click="signIn()"
     >
       {{ provider?.displayName || '企业统一登录' }}
     </a-button>
@@ -76,7 +76,7 @@
     local = ref(false),
     username = ref('local_admin'),
     password = ref(''),
-    provider = ref<{ displayName?: string }>();
+    provider = ref<{ displayName?: string; autoLogin?: boolean }>();
   async function loadProvider() {
     loading.value = true;
     loginError.value = '';
@@ -138,12 +138,14 @@
       submitting.value = false;
     }
   }
-  function signIn() {
+  function signIn(automatic = false) {
     if (!provider.value || submitting.value) return;
     submitting.value = true;
     const target =
       typeof route.query.returnTo === 'string' ? route.query.returnTo : '/home';
-    window.location.assign(`/sso/login?returnTo=${encodeURIComponent(target)}`);
+    const url = `/sso/login?returnTo=${encodeURIComponent(target)}`;
+    if (automatic) window.location.replace(url);
+    else window.location.assign(url);
   }
   function restore(e: PageTransitionEvent) {
     if (e.persisted) submitting.value = false;
@@ -153,8 +155,8 @@
     window.addEventListener('pageshow', restore);
     const query = route.query;
     await loadProvider();
-    if (!provider.value) return;
-    if (query.ssoError) {
+    if (!provider.value || route.query !== query) return;
+    if ('ssoError' in query) {
       const reason = String(query.ssoError);
       const messages: Record<string, string> = {
         expired: 'common.login.ssoExpired',
@@ -165,7 +167,7 @@
       await router.replace({ path: '/login' });
       return;
     }
-    if (query.ssoLogin) {
+    if ('ssoLogin' in query) {
       submitting.value = true;
 
       try {
@@ -181,6 +183,11 @@
       } finally {
         submitting.value = false;
       }
+    } else if (
+      provider.value.autoLogin === true &&
+      query.auto_sign_in === 'true'
+    ) {
+      signIn(true);
     }
   });
 </script>

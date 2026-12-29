@@ -11,7 +11,7 @@ import (
 )
 
 type OIDCConfig struct {
-	Enable                                                         bool
+	Enable, AutoLogin                                              bool
 	Issuer, ClientID, RedirectURI, DisplayName, AuthMethod, Scopes string
 	ClientSecret                                                   string `toml:"-" json:"-"`
 	AdminSubjects                                                  []string
@@ -42,6 +42,13 @@ func configureOIDC() error {
 	}
 	if !c.Enable {
 		return nil
+	}
+	if raw := os.Getenv("OIDC_AUTO_LOGIN"); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("invalid OIDC_AUTO_LOGIN")
+		}
+		c.AutoLogin = b
 	}
 	if C.SSO.Enable {
 		return fmt.Errorf("choose OIDC_ENABLE or SSO_ENABLE, not both")
@@ -104,8 +111,11 @@ func (c *OIDCConfig) validateProvider() error {
 		}
 	}
 	for label, raw := range map[string]string{"Issuer": c.Issuer, "RedirectURI": c.RedirectURI} {
+		if label == "Issuer" && (strings.HasSuffix(raw, "/") || strings.Contains(raw, "/.well-known/") || strings.HasSuffix(raw, "/api/sso/v1")) {
+			return fmt.Errorf("use the exact OIDC issuer without a trailing slash, discovery path or SDK prefix")
+		}
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#") || (label == "Issuer" && strings.Contains(raw, "/.well-known/")) || (label == "RedirectURI" && u.EscapedPath() != "/sso/callback") {
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#") || (label == "RedirectURI" && u.EscapedPath() != "/sso/callback") {
 			return fmt.Errorf("invalid OIDC %s: require HTTPS issuer and exact /sso/callback", label)
 		}
 	}

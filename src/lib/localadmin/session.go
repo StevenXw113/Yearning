@@ -35,7 +35,10 @@ func Allowed(r *http.Request) bool {
 	}
 	if public := model.C.LocalAdmin.Origin; public != "" {
 		origin := r.Header.Get("Origin")
-		return public == "https://"+r.Host && (origin == public || (origin == "" && r.Method == http.MethodGet))
+		// Browsers omit the default HTTPS port in Host and Origin.
+		canonical := strings.TrimSuffix(public, ":443")
+		return ("https://"+r.Host == public || "https://"+r.Host == canonical) &&
+			(origin == public || origin == canonical || (origin == "" && r.Method == http.MethodGet))
 	}
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || !net.ParseIP(peer).IsLoopback() {

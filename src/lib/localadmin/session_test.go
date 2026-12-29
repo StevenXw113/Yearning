@@ -68,6 +68,10 @@ func TestOriginAndPassword(t *testing.T) {
 	if !ValidOrigin(model.C.LocalAdmin.Origin) || !Allowed(req) {
 		t.Fatal("valid configured site rejected")
 	}
+	model.C.LocalAdmin.Origin += ":443"
+	if !Allowed(req) {
+		t.Fatal("browser omitted default port")
+	}
 	req.Header.Set("Origin", "https://other.example")
 	if Allowed(req) {
 		t.Fatal("cross-site submission accepted")

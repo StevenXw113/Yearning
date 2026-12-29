@@ -166,9 +166,12 @@ func check(ctx context.Context, key string, activity, force bool) error {
 	if !force && !activity && time.Since(s.checked) < 5*time.Second && time.Now().Before(s.accessUntil) {
 		return nil
 	}
-	if s.oidc != nil && force {
-		// Queue dispatch only verifies an existing access token, never rotates it in the background.
+	if s.oidc != nil && !activity {
+		// Polling and passive checks may use a valid access token, never rotate it.
 		if !time.Now().Before(s.accessUntil) {
+			if !force && s.refresh != "" && time.Now().Before(s.refreshUntil) {
+				return ErrActivityRequired
+			}
 			return ErrInvalid
 		}
 	} else if err := s.ensureAccess(ctx); err != nil {

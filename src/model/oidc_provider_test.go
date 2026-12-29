@@ -87,3 +87,17 @@ func TestDeploymentPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderExplicitHTTPSPort(t *testing.T) {
+	p := platformFixture(t)
+	C.LocalAdmin.Origin = "https://127.0.0.1"
+	p.RedirectURI = "https://127.0.0.1:443/sso/callback"
+	c, err := p.Config()
+	if err != nil || c.RedirectURI != p.RedirectURI || c.SignedOutURI() != "https://127.0.0.1:443/sso/signed-out" {
+		t.Fatal("registration must retain explicit port")
+	}
+	p.RedirectURI = "https://127.0.0.1:8443/sso/callback"
+	if _, err := p.Config(); err == nil {
+		t.Fatal("accepted different origin")
+	}
+}

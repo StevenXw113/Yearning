@@ -100,6 +100,7 @@ export function deleteOrderRecords(args: DeleteOrder) {
 }
 
 export interface OIDCSettings {
+  auto_login: boolean;
   enable: boolean;
   display_name: string;
   issuer: string;

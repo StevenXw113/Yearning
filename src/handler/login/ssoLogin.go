@@ -31,7 +31,11 @@ func ssoCookie(c yee.Context, name, value string, ttl time.Duration) {
 
 func SSOState(c yee.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]any{"enabled": model.EnterpriseEnabled(), "localAdminEnabled": localadmin.Allowed(c.Request()), "displayName": enterpriseDisplayName()}))
+	return c.JSON(http.StatusOK, common.SuccessPayload(map[string]any{
+		"enabled": model.EnterpriseEnabled(), "displayName": enterpriseDisplayName(),
+		"localAdminEnabled": localadmin.Allowed(c.Request()),
+		"autoLogin":         model.C.OIDC.Enable && model.C.OIDC.AutoLogin,
+	}))
 }
 
 func enterpriseDisplayName() string {

@@ -1,6 +1,7 @@
 package sso
 
 import (
+	"context"
 	"io"
 	"mime"
 	"net/http"
@@ -98,6 +99,14 @@ func minTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+func OIDCLogoutEndpoint(ctx context.Context) (string, error) {
+	p, err := discover(ctx)
+	if err != nil {
+		return "", err
+	}
+	return p.logout, nil
 }
 
 // Pull the server-only logout hint and revoke all local OIDC handles for this sid+sub.

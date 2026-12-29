@@ -69,10 +69,10 @@ func TestProviderAdminAPI(t *testing.T) {
 		}
 		return response.Payload
 	}
-	const valid = `{"enable":true,"issuer":"https://id.invalid","client_id":" app ","redirect_uri":"https://web.invalid/sso/callback"}`
+	const valid = `{"enable":true,"auto_login":true,"issuer":"https://id.invalid","client_id":" app ","redirect_uri":"https://web.invalid/sso/callback"}`
 	const ct = "application/json; charset=utf-8"
 	initial := request("GET", "", "", true)
-	if initial.Active || initial.Pending || !initial.SecretConfigured || initial.Settings.RedirectURI != "https://web.invalid/sso/callback" {
+	if initial.Active || initial.Settings.AutoLogin || initial.Pending || !initial.SecretConfigured || initial.Settings.RedirectURI != "https://web.invalid/sso/callback" {
 		t.Fatal("incorrect default state")
 	}
 	for _, extra := range []string{`"client_secret":"secret"`, `"admin_subjects":["sub"]`} {
@@ -82,7 +82,7 @@ func TestProviderAdminAPI(t *testing.T) {
 	request("POST", valid, "application/jsonx", false)
 	request("POST", strings.Repeat(" ", 17000)+valid, ct, false)
 	saved := request("POST", valid, ct, true)
-	if writes != 1 || !saved.Pending || saved.Active || model.C.OIDC.Enable || saved.Settings.ClientID != "app" || strings.Contains(string(stored), "fixture-only") {
+	if writes != 1 || !saved.Pending || !saved.Settings.AutoLogin || saved.Active || model.C.OIDC.Enable || saved.Settings.ClientID != "app" || strings.Contains(string(stored), "fixture-only") {
 		t.Fatal("save must only persist a pending public configuration")
 	}
 	if request("GET", "", "", true) != saved {
@@ -91,7 +91,7 @@ func TestProviderAdminAPI(t *testing.T) {
 	if err := model.ApplyPlatformOIDC(stored); err != nil {
 		t.Fatal(err)
 	}
-	if active := request("GET", "", "", true); !active.Active || active.Pending || active.Lock != "" {
+	if active := request("GET", "", "", true); !active.Active || !model.C.OIDC.AutoLogin || active.Pending || active.Lock != "" {
 		t.Fatal("unexpected applied state")
 	}
 	t.Setenv("OIDC_ENABLE", "false")

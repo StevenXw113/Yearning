@@ -108,6 +108,9 @@ export default {
   'setting.oidc.saveFailed': '保存失败，请检查配置后重试。',
   'setting.oidc.title': '企业统一登录',
   'setting.oidc.enable': '启用 OIDC 登录',
+  'setting.oidc.autoLogin': '自动跳转企业登录',
+  'setting.oidc.autoLoginHint':
+    '建议先验证登录和退出。开启后访问首页或业务链接将自动登录，手动入口为 /#/login。',
   'setting.oidc.name': '登录按钮名称',
   'setting.oidc.issuerHint':
     '填写身份平台提供的 HTTPS Issuer，不含发现文档路径。',
@@ -126,7 +129,7 @@ export default {
   'setting.oidc.needIssuer':
     '启用前，需在 API 服务设置与 Issuer 一致的 OIDC_ISSUER。',
   'setting.oidc.invalidIssuer':
-    '请输入 HTTPS Issuer 地址，不能包含查询参数、片段或发现文档路径。',
+    '请填写 HTTPS Issuer，不含末尾斜杠、查询参数、片段、发现文档或 SDK 路径。',
   'setting.oidc.invalidCallback':
     '请输入以 /sso/callback 结尾的 HTTPS 回调地址。',
   'setting.oidc.clientRequired': '请输入 Client ID。',

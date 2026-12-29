@@ -17,6 +17,7 @@ enableAutoUnmount(afterEach);
 const original: OIDCProviderState = {
   settings: {
     enable: false,
+    auto_login: false,
     display_name: 'SSO',
     issuer: 'https://id.invalid',
     client_id: 'app',
@@ -55,12 +56,14 @@ describe('OIDC Provider', () => {
     const settings = {
       ...original.settings,
       enable: true,
+      auto_login: true,
       display_name: 'Edited',
     };
     vi.mocked(saveOIDCProvider).mockResolvedValue(
       ok({ ...original, settings, pending: true }),
     );
     await w.find('input').setValue(' Edited ');
+    await w.findAll('[role=switch]')[1]!.trigger('click');
     await w.find('[role=switch]').trigger('click');
     await w.find('form').trigger('submit');
     await flushPromises();
@@ -85,6 +88,30 @@ describe('OIDC Provider', () => {
     await flushPromises();
     expect(saveOIDCProvider).toHaveBeenCalledWith(settings);
   });
+  it('keeps the explicitly registered HTTPS port in all three URLs', async () => {
+    const w = await render({
+      settings: {
+        ...original.settings,
+        redirect_uri: 'https://127.0.0.1:443/sso/callback',
+      },
+    });
+    expect(w.findAll('dd').map((d) => d.text())).toEqual(
+      ['callback', 'signed-out', 'oidc-backchannel-logout'].map(
+        (path) => `https://127.0.0.1:443/sso/${path}`,
+      ),
+    );
+  });
+  it.each(['/', '/api/sso/v1', '/.well-known/openid-configuration'])(
+    'rejects non-issuer suffix %s before saving',
+    async (suffix) => {
+      const w = await render();
+      await w.findAll('input')[1]!.setValue(original.settings.issuer + suffix);
+      await w.find('form').trigger('submit');
+      await flushPromises();
+      expect(w.find('.oidc-feedback').text()).toContain('HTTPS Issuer');
+      expect(saveOIDCProvider).not.toHaveBeenCalled();
+    },
+  );
   it('respects deployment management', async () => {
     const w = await render({ lock: 'deployment' });
     expect(w.find('input').attributes('disabled')).toBeDefined();
