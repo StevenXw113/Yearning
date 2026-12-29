@@ -14,10 +14,10 @@ The [AI assistant](docs/assistant-implementation.md) answers platform questions 
 
 ## Deployment and development
 
-Build the web client, server and engine from the same revision. Supply the existing platform connection details using the [environment template](deploy/.env.example) and retain the original `SECRET_KEY` across upgrades. The web client can be reached via a private IP and port.
+Build the web client, server and engine from the same revision. Echo Web serves HTTPS on a fixed private IP without Nginx. Use an existing MySQL database for Yearning and retain the original `SECRET_KEY` across upgrades.
 
 - [Docker Compose](docs/DEPLOY_DOCKER.md) · [Kubernetes](docs/DEPLOY_K8S.md) · [Linux / systemd](docs/DEPLOY_LINUX.md)
-- [Architecture](docs/engine-refactor/README.md) · [Local development and testing](docs/DEVELOPMENT.md) · [Observability](docs/OBSERVABILITY.md) · [Enterprise SSO](docs/SSO_HTTP.md)
+- [Architecture](docs/engine-refactor/README.md) · [Local development and testing](docs/DEVELOPMENT.md) · [Observability](docs/OBSERVABILITY.md) · [OIDC](docs/SSO_OIDC.md) · [SDK / HTTP SSO](docs/SSO_HTTP.md)
 
 The server defaults to a single instance. Optional standby mode allows only the lock holder to serve business traffic. It is not active-active. See [pending validation](docs/PENDING_VALIDATION.md) for the remaining live failover checks.
 

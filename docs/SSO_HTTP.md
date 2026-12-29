@@ -2,7 +2,7 @@
 
 本文用于 SDK / HTTP 登录。标准 OIDC 参见 [OIDC 接入](SSO_OIDC.md)，两种企业登录模式不可同时启用。
 
-企业成员的登录方式为公司统一平台的 HTTP SSO。企业微信由公司门户接入，Yearning 使用《接入指南 · SSO 对接》第 3、6 节的授权码、内省和签名登出协议。成员生命周期与上游接口要求见[统一 SSO 与成员授权](SSO_MEMBERS.md)。
+企业微信由公司门户接入，Yearning 使用《接入指南 · SSO 对接》第 3、6 节的授权码、内省和签名登出协议。成员生命周期与上游接口要求见[统一 SSO 与成员授权](SSO_MEMBERS.md)。
 
 ## 注册与网络
 
@@ -10,23 +10,7 @@
 2. 登记精确回调 `https://yearning.example.com/sso/callback` 和登出通知 `https://yearning.example.com/sso/backchannel-logout`。将示例地址替换为浏览器实际访问 Yearning 的协议、域名或 IP 和端口。页面与 API 使用同一来源，回调不带 `#`、查询串或额外结尾斜杠。
 3. 代理把 `/sso/` 转到当前主实例，保留 Cookie、签名头和原始请求体。避免记录回调查询串、授权头、Cookie 和平台接口报文。平台须能访问通知地址，双方时钟偏差不超过 5 分钟。Yearning 后端需能访问所选环境的 HTTPS 8443 端口。
 
-## 无域名：内网 IP + HTTP
-
-例如浏览器打开 `http://192.168.2.100:8000/#/login`，则在已有 `[SSO]` 段设置以下两项（替换为实际 IP 和端口）：
-
-```toml
-AllowHTTP = true
-RedirectURI = "http://192.168.2.100:8000/sso/callback"
-```
-
-使用 [Docker Compose](DEPLOY_DOCKER.md) 时可在 `deploy/.env` 设置 `SSO_ALLOW_HTTP=true` 和 `SSO_REDIRECT_URI=http://192.168.2.100:8000/sso/callback`。端口使用浏览器访问的前端映射端口，默认 `8000`。使用 [Kubernetes](DEPLOY_K8S.md) 时在 `.runtime/yearning/app.env` 设置同名变量，按部署指南更新 Secret 和主程序。使用示例 NodePort 时，两个登记地址的端口均改为 `30080`。
-
-请平台管理员确认允许 HTTP 和内网 IP，并精确登记：
-
-- 登录回调：`http://192.168.2.100:8000/sso/callback`
-- 登出通知：`http://192.168.2.100:8000/sso/backchannel-logout`（平台服务器必须能访问该地址）
-
-该选项仅适用于受控内网联调。HTTP 无传输加密，正式环境使用 HTTPS。SSO 门户和服务端地址仍按平台提供的 HTTPS 地址填写。
+无域名时使用固定内网 IP 和匹配的 IP SAN 证书。[Compose](DEPLOY_DOCKER.md) 示例入口为 `https://192.168.2.100`，[Kubernetes NodePort](DEPLOY_K8S.md) 示例为 `https://192.168.2.100:30443`。替换为实际地址后登记上述两个路径，保持 `SSO_ALLOW_HTTP=false`。`8000` 是内部 API 端口。
 
 ## 后端配置
 
@@ -34,7 +18,7 @@ RedirectURI = "http://192.168.2.100:8000/sso/callback"
 
 | 配置项 | 环境变量 | 值 |
 | --- | --- | --- |
-| Enable | SSO_ENABLE | 企业登录设为 `true`；关闭时必须配置常驻本地管理员 |
+| Enable | SSO_ENABLE | 企业登录设为 `true`；关闭时需启用 OIDC 或常驻本地管理员 |
 | BrowserBaseURL | SSO_BROWSER_BASE_URL | 管理员提供的实际浏览器门户地址 |
 | ServerBaseURL | SSO_SERVER_BASE_URL | 测试 `https://login-test-sdk.jooanlink.com:8443` 或生产 `https://login-sdk.jooanlink.com:8443`，不附加接口路径 |
 | RedirectURI | SSO_REDIRECT_URI | 上面登记的完整回调地址 |
@@ -75,9 +59,9 @@ RedirectURI = "http://192.168.2.100:8000/sso/callback"
 ### 首次启用与日常登录
 
 1. 在 `[LocalAdmin]` 段设置 `Enable = true`。`Origin = ""` 仅接受 `127.0.0.1:端口` 的回环访问。其他部署需使用明确的 HTTPS 地址，如 `Origin = "https://yearning.example.com"`，不要加路径或结尾斜杠。代理需保留 Host、转发 `/sso/` 和 `/api/`，禁止公网直连后端。不要记录登录或改密请求体。
-2. 首次启动通过安全的环境变量注入 `YEARNING_LOCAL_ADMIN_INITIAL_PASSWORD`（至少 15 个字符，最多 72 字节），建档后移除。没有默认密码。初始化与角色授权在同一事务内提交，平台库只保存 bcrypt 哈希。后续重启不会重置密码。统一登录未接入时保持 `[SSO] Enable = false`。两种方式均未配置时拒绝启动。
+2. 首次启动通过安全的环境变量注入 `YEARNING_LOCAL_ADMIN_INITIAL_PASSWORD`（至少 15 个字符，最多 72 字节），建档后移除。没有默认密码。初始化与角色授权在同一事务内提交，平台库只保存 bcrypt 哈希。后续重启不会重置密码。未启用企业登录或常驻管理员中的任一种时，API 拒绝启动。
 3. **Windows 托管开发实例**：在 `front` 执行 `pnpm run build`，回仓库根目录首次执行 `./scripts/local-admin.ps1 -Initialize` 生成随机初始密码，使用当前 Windows 用户的 DPAPI 在仓库外加密保存。再执行 `./scripts/deploy-local-dev.ps1 -InitializeLocalAdmin` 完成首次注入。后续正常部署不再传此参数。
-4. 在同一 Windows 用户下执行 `./scripts/local-admin.ps1 -Copy`，在本机 `http://127.0.0.1:8000/#/login` 输入 `local_admin`，粘贴初始密码并登录。用完清空剪贴板，勿使用云剪贴板或历史同步。已启用 SSO 时先点「本地管理员登录」。
+4. 在同一 Windows 用户下执行 `./scripts/local-admin.ps1 -Copy`，在[本地 HTTPS 入口](DEVELOPMENT.md#windows-受管实例https-分离部署) `https://127.0.0.1:8443/front/#/login` 输入 `local_admin`，粘贴初始密码并登录。用完清空剪贴板，勿使用云剪贴板或历史同步。已启用 SSO 时先点「本地管理员登录」。
 5. 在「个人资料 → 修改登录密码」设置独立密码并存入密码管理器。修改后须重新登录，原始密码和旧会话立即失效。复制脚本只提供初始密码，不能读取当前密码或重置密码。个人密码不写回脚本或配置。
 
 管理员账号常驻，登录会话有效期 8 小时，重新登录替换上次会话；登录和改密分别限制为每分钟 5 次。要停用本地管理员，请先验证企业管理员可用，然后关闭 `LocalAdmin.Enable` 并重启。关闭不会删除授权历史或重置密码。生产变更仍要求三人分离，派发时独立核验本地会话与其他参与人的企业会话。

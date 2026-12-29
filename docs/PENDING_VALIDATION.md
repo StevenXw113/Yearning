@@ -13,4 +13,4 @@
 
 ## PV-011 · 企业平台登录与容器部署
 
-[Compose](DEPLOY_DOCKER.md) 和 [Kubernetes](DEPLOY_K8S.md) 的三组件部署尚未实机联调。使用已有隔离平台库，分别核对首次初始化、就绪、页面和 WebSocket。按[平台 SSO 指南](SSO_HTTP.md)登记实际入口，验证私有 IP 的 HTTP 回调、账号权限、会话续期、主动退出及平台登出通知。
+[Compose](DEPLOY_DOCKER.md) 和 [Kubernetes](DEPLOY_K8S.md) 的三组件部署尚未实机联调。使用已有隔离平台库，分别核对首次初始化、就绪、页面和 WebSocket。按 [OIDC 指南](SSO_OIDC.md)登记内网 HTTPS 入口，验证证书信任、回调、账号权限、会话续期、主动退出及后台登出通知。
