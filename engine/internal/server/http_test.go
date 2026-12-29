@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -204,5 +205,45 @@ func TestBodySizeLimit(t *testing.T) {
 	defer rep.Body.Close()
 	if rep.StatusCode != http.StatusBadRequest {
 		t.Fatalf("超限请求体应 400, got %d", rep.StatusCode)
+	}
+}
+
+func TestPostgresHTTPBudgetReservesReceiptTime(t *testing.T) {
+	registry := newEngineRegistry()
+	called := false
+	registry.register(engineHandler{kind: "postgres", check: func(context.Context, *api.CheckRequest) (*api.CheckReply, error) { return nil, nil }, exec: func(_ *Engine, ctx context.Context, _ *api.ExecRequest) (*api.ExecReply, error) {
+		called = true
+		end, ok := ctx.Deadline()
+		left := time.Until(end)
+		if !ok || left <= api.MaxPostgresTimeoutMS*time.Millisecond || left+RequestReadTimeout >= ResponseWriteTimeout {
+			t.Fatalf("invalid execution budget: %v", left)
+		}
+		return &api.ExecReply{Ok: true, ExecutionState: "succeeded"}, nil
+	}})
+	src := &api.DataSource{Kind: "postgres"}
+	role := &api.AuditRole{}
+	role.PostgresMaxTransactionMS = api.MaxPostgresTimeoutMS
+	body, err := json.Marshal(api.ExecRequest{Source: src, RuleSet: role, Order: &api.Order{Sql: "fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	NewHandler(&Engine{registry: registry}, "").ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/exec", bytes.NewReader(body)))
+	if !called || w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "succeeded") {
+		t.Fatalf("missing receipt: %s", w.Body.String())
+	}
+}
+
+func TestExpiredPostgresBudgetDoesNotDispatch(t *testing.T) {
+	req := api.ExecRequest{Source: &api.DataSource{Kind: "postgres"}, Order: &api.Order{Sql: "fixture"}, DispatchDeadlineMS: time.Now().Add(-time.Second).UnixMilli()}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	NewHandler(&Engine{registry: newEngineRegistry()}, "").ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/exec", bytes.NewReader(body)))
+	var result api.ExecReply
+	if err = json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.ExecutionState != "not_started" || result.Ok {
+		t.Fatalf("unexpected reply: %v %s", err, w.Body.String())
 	}
 }

@@ -103,14 +103,9 @@ func CheckChange(ctx context.Context, order *model.CoreSqlOrder, source *model.C
 	return nil
 }
 
-func checkChangeText(ctx context.Context, text string) error {
-	_, _, err := reviewChangeText(ctx, text, nil)
-	return err
-}
-
 func reviewChangeText(ctx context.Context, text string, source *model.CoreDataSource) ([]model.CoreCustomRule, []*api.Record, error) {
 	var customRules []model.CoreCustomRule
-	if err := model.DB().WithContext(ctx).Where("enabled = 1").Order("id").Find(&customRules).Error; err != nil {
+	if err := workOrderDB().WithContext(ctx).Where("enabled = 1").Order("id").Find(&customRules).Error; err != nil {
 		return nil, nil, fmt.Errorf("读取自定义审核规则失败：%w", err)
 	}
 	hits := customrule.Review(text, customRules, source)

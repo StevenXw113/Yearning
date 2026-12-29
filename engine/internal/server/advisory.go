@@ -11,7 +11,7 @@ import (
 // Only policy evaluation sites may downgrade findings. Never translate an
 // arbitrary error reply: parser, read-only, scope and runtime failures stay fatal.
 func advisory(s *api.DataSource) bool {
-	return s != nil && s.TestAdvisory && !s.Production && s.SourceID != ""
+	return s.AdvisoryOnly()
 }
 func advisePolicy(s *api.DataSource, r *api.Record) {
 	if !advisory(s) || r == nil || r.Level != 1 || slices.Contains(r.RuleIDs, "SQLPolicySyntax") {

@@ -344,6 +344,12 @@ export default {
 
   'order.order.title': '工单审批',
   'order.delay': '定时更改',
+  'order.cancelQueue': '取消排队',
+  'order.cancelSchedule': '取消定时',
+  'order.cancelQueue.confirm': '确认取消工单 {id} 的排队请求？工单将结束，不再派发。',
+  'order.cancelSchedule.confirm': '确认取消工单 {id} 的定时任务？工单将结束，不再派发。',
+  'order.terminate.confirm': '确认请求终止工单 {id}？已执行的操作不会回滚，请核对最终结果。',
+  'order.delay.confirm': '重新安排工单 {id} 的执行时间，或终止该工单。',
   'order.terminate': '终止',
   'order.change': '变更',
 

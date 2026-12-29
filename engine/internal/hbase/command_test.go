@@ -12,7 +12,7 @@ import (
 const scan = `{"op":"scan","table":"events","prefix":{"encoding":"hex","value":"00ff"},"columns":[{"family":"cf","qualifier":{"encoding":"base64","value":"/w=="}}]}`
 
 func parse(text string, platformLimit uint64) (command, error) {
-	return parseWithRules(text, platformLimit, api.HBaseRules{})
+	return parseWithRules(text, platformLimit, api.HBaseRules{}, false)
 }
 
 func TestStrictScan(t *testing.T) {
@@ -110,5 +110,46 @@ func TestHBaseBlockedReadRetainsNotes(t *testing.T) {
 		!strings.HasPrefix(check.Error, "HBaseMaxScanRows：") || !strings.HasSuffix(check.Error, "；[HBaseRequireLimit WARN] Scan 必须显式指定 limit") ||
 		strings.Contains(check.Error, "00ff") || strings.Contains(check.Error, "/w==") {
 		t.Fatalf("check %q vs read %v", check.Error, err)
+	}
+}
+
+func TestHBaseTestSourceScanAdvisoryOnly(t *testing.T) {
+	cfg := &api.HBaseConnectionConfig{Address: "127.0.0.1", Port: 9090, Namespace: "demo", ProbeTable: "events", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}
+	src := &api.DataSource{Kind: "hbase", SourceID: "test-source", TestAdvisory: true, Connection: &api.ConnectionConfig{Kind: "hbase", HBase: cfg}}
+	role := &api.AuditRole{HBaseRules: api.HBaseRules{ForbidScan: true, RequireLimit: true, MaxScanRows: 1, MaxScanCells: 1, MinPrefixBytes: 3, MaxColumns: 1, RuleLevels: map[string]string{"HBaseMaxScanRows": "error", "HBaseRequireLimit": "observe"}}}
+	text := strings.Replace(scan, `"columns":[`, `"columns":[{"family":"cf","qualifier":{"encoding":"utf8","value":"b"}},`, 1)
+	req := &api.CheckRequest{Source: src, Schema: "demo", Mode: "query", Sql: text, RuleSet: role}
+	check := Preflight(t.Context(), req)
+	if !check.Ok || len(check.Records) != 1 || check.Records[0].Level != 2 || len(check.Records[0].Findings) != 6 {
+		t.Fatalf("preflight: %+v", check)
+	}
+	c, err := prepare(src, "demo", text, role, 3)
+	if err != nil || c.limit != 3 || len(c.findings) != 6 {
+		t.Fatalf("read preparation: %+v, %v", c, err)
+	}
+	for _, f := range c.findings {
+		if f.RuleID == "HBaseRequireLimit" && f.Level == "observe" {
+			continue
+		}
+		if f.Action != "WARN" || f.Level != "warn" {
+			t.Fatalf("not advisory: %+v", f)
+		}
+	}
+	src.TestAdvisory = false
+	if reply := Preflight(t.Context(), req); reply.Ok || !strings.Contains(reply.Error, "HBaseMaxColumns") || role.HBaseRules.RuleLevels["HBaseMaxScanRows"] != "error" {
+		t.Fatal("production policy changed")
+	}
+	src.TestAdvisory = true
+	src.Production = true
+	if src.AdvisoryOnly() {
+		t.Fatal("production cannot opt into advisory mode")
+	}
+	src.Production = false
+	if _, err := prepare(src, "demo", strings.Replace(text, `"op":`, `"limit":100000,"op":`, 1), role, 3); err == nil {
+		t.Fatal("hard budget ignored")
+	}
+	role.AllowedTables = "another"
+	if Preflight(t.Context(), req).Ok {
+		t.Fatal("table restriction ignored")
 	}
 }

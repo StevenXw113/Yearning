@@ -50,11 +50,17 @@ export function getSettingInfo() {
   return request.get<Res<Settings>>(`${COMMON_URI}/manage/setting`);
 }
 
+export type NotificationChannel = 'ding' | 'mail';
+export type NotificationMode = 'saved' | 'draft';
 export function testMessageHook(
-  tp: string,
-  testArgs: Pick<Settings, 'message'>,
+  channel: NotificationChannel,
+  config: { mode: 'saved' } | { mode: 'draft'; message: Partial<Message> },
 ) {
-  return request.put(`${COMMON_URI}/manage/setting?test=${tp}`, testArgs);
+  return request.put<Res<{ state: 'queued' | 'accepted' }>>(
+    `${COMMON_URI}/manage/setting?test=${channel}`,
+    config,
+    { feedback: 'local', timeout: 15000 },
+  );
 }
 
 export function updateSettingInfo(
@@ -75,8 +81,20 @@ export function updateBrand(params: Brand) {
   );
 }
 
+export interface CleanupCounts {
+  matched: number;
+  skipped: number;
+}
+
+export function previewOrderCleanup(args: DeleteOrder) {
+  return request.post<Res<CleanupCounts>>(
+    `${COMMON_URI}/manage/setting/cleanup/preview`,
+    args,
+  );
+}
+
 export function deleteOrderRecords(args: DeleteOrder) {
-  return request.delete(`${COMMON_URI}/manage/setting`, {
+  return request.delete<Res<CleanupCounts>>(`${COMMON_URI}/manage/setting`, {
     data: args,
   });
 }

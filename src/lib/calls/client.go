@@ -121,6 +121,16 @@ func (c *EngineClient) MergeAlterTables(ctx context.Context, req *engineapi.Merg
 }
 
 func (c *EngineClient) Exec(ctx context.Context, req *engineapi.ExecRequest) (*engineapi.ExecReply, error) {
+	// HTTP does not propagate the caller's context deadline to the engine.
+	// Leave time for transaction cleanup and the response before the host gives up.
+	if deadline, ok := ctx.Deadline(); ok && req != nil && req.Source.GetKind() == "postgres" {
+		copyReq := *req
+		cutoff := deadline.Add(-5 * time.Second).UnixMilli()
+		if copyReq.DispatchDeadlineMS == 0 || cutoff < copyReq.DispatchDeadlineMS {
+			copyReq.DispatchDeadlineMS = cutoff
+		}
+		req = &copyReq
+	}
 	return call[*engineapi.ExecReply](ctx, c, false, "Exec", "/exec", req)
 }
 

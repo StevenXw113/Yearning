@@ -16,13 +16,14 @@ package settings
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
-	"Yearning-go/src/lib/pusher"
 	"Yearning-go/src/model"
 	"encoding/json"
+	"errors"
 	"github.com/cookieY/yee"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"net/http"
+	"time"
 )
 
 type set struct {
@@ -33,7 +34,7 @@ type set struct {
 
 type delOrder struct {
 	Date []string `json:"date"`
-	Tp   bool     `json:"tp"`
+	Tp   *bool    `json:"tp"`
 }
 
 // maskSensitive 清空设置里的凭据字段，避免明文口令出现在响应体中
@@ -80,12 +81,8 @@ func SuperSaveSetting(c yee.Context) (err error) {
 	}
 	var changes model.CoreGlobalConfiguration
 	if u.Message != nil {
-		previous := model.GloMessage.Load()
-		if u.Message.Password == "" {
-			u.Message.Password = previous.Password
-		}
-		if u.Message.Key == "" {
-			u.Message.Key = previous.Key
+		if problem := resolveNotificationSecrets(u.Message, *model.GloMessage.Load(), ""); problem != 0 {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(problem)))
 		}
 		changes.Message, _ = json.Marshal(u.Message)
 	}
@@ -117,76 +114,105 @@ func SuperSaveSetting(c yee.Context) (err error) {
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_DATA_IS_EDIT)))
 }
 
-func SuperTestSetting(c yee.Context) (err error) {
-
-	el := c.QueryParam("test")
-	u := new(set)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err.Error())
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
-	}
-
-	switch el {
-	case "mail":
-		go pusher.SendMail(u.Message.ToUser, u.Message, pusher.TemoplateTestMail)
-		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.MAIL_TEST)))
-	case "ding":
-		go pusher.PusherMessages(u.Message, pusher.Commontext)
-		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.WEBHOOK_TEST)))
-	}
-	return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
+type cleanupCounts struct {
+	Matched int64 `json:"matched"`
+	Skipped int64 `json:"skipped"`
 }
 
-func SuperDelOrder(c yee.Context) (err error) {
+type cleanupOrder struct {
+	ID     uint
+	WorkId string
+}
+
+func PreviewOrderCleanup(c yee.Context) error { return orderCleanup(c, true) }
+func SuperDelOrder(c yee.Context) error       { return orderCleanup(c, false) }
+
+func (u delOrder) valid() bool {
+	if u.Tp == nil || len(u.Date) != 2 || u.Date[0] > u.Date[1] {
+		return false
+	}
+	for _, date := range u.Date {
+		const format = "2006-01-02 15:04"
+		if parsed, err := time.Parse(format, date); err != nil || parsed.Format(format) != date {
+			return false
+		}
+	}
+	return true
+}
+
+func orderCleanup(c yee.Context, preview bool) error {
 	u := new(delOrder)
 	if err := c.Bind(u); err != nil {
 		c.Logger().Error(err.Error())
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
 
-	if len(u.Date) != 2 {
+	if !u.valid() {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_FAKE)))
 	}
-	// Keep maintenance writes inside the tracked HTTP request. Never report
-	// success before commit or leave an untracked writer after primary handoff.
-	err = model.DB().WithContext(c.Request().Context()).Transaction(func(tx *gorm.DB) error {
-		var parent any = &model.CoreSqlOrder{}
-		children := []any{&model.CoreRollback{}, &model.CoreSqlRecord{}}
-		if u.Tp {
-			parent = &model.CoreQueryOrder{}
-			children = []any{&model.CoreQueryRecord{}}
-		}
-		rows := tx.Model(parent).Clauses(clause.Locking{Strength: "UPDATE"}).Where("`date` >= ? and `date` <= ?", u.Date[0], u.Date[1])
-		if !u.Tp {
-			rows = rows.Where(model.NoActiveBatch).Where("status IN ? AND queue_state NOT IN ?", model.OrderTerminalStatuses, []string{"queued", "claimed", "running", "cancelling", "unknown"})
-		}
-		var selected []struct {
-			ID     uint
-			WorkId string
-		}
-		if err := rows.Select("id", "work_id").Find(&selected).Error; err != nil {
-			return err
-		}
-		for len(selected) > 0 {
-			n := min(500, len(selected))
-			ids, workIDs := make([]uint, n), make([]string, n)
-			for i, row := range selected[:n] {
-				ids[i], workIDs[i] = row.ID, row.WorkId
-			}
-			for _, table := range children {
-				if err := tx.Where("work_id IN ?", workIDs).Delete(table).Error; err != nil {
-					return err
-				}
-			}
-			if err := tx.Where("id IN ?", ids).Delete(parent).Error; err != nil {
-				return err
-			}
-			selected = selected[n:]
-		}
-		return nil
+	var counts cleanupCounts
+	err := model.DB().WithContext(c.Request().Context()).Transaction(func(tx *gorm.DB) error {
+		return cleanupOrders(tx, *u, preview, &counts)
 	})
 	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_DATABASE_CONNECTION_FAILED)))
 	}
-	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_DELETE)))
+	return c.JSON(http.StatusOK, common.SuccessPayload(counts))
+}
+
+// Preview is advisory. Select again under lock before deleting any live data;
+// archive tables have their own retention policy and are never touched here.
+func cleanupOrders(tx *gorm.DB, u delOrder, preview bool, counts *cleanupCounts) error {
+	var parent any = &model.CoreSqlOrder{}
+	children := []any{&model.CoreRollback{}, &model.CoreSqlRecord{}, &model.CoreOrderComment{}, &model.CoreWorkflowDetail{}, &model.CoreOrderRelevant{}, &model.CoreSqlRevision{}}
+	if *u.Tp {
+		parent = &model.CoreQueryOrder{}
+		children = []any{&model.CoreQueryRecord{}}
+	}
+	rows := tx.Model(parent).Where("`date` >= ? AND `date` <= ?", u.Date[0], u.Date[1])
+	var total int64
+	if err := rows.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return err
+	}
+	rows = rows.Where("TRIM(work_id) <> ''")
+	if *u.Tp {
+		// Closed or rejected only; applications and active query sessions must survive.
+		rows = rows.Where("status IN ?", []int{3, 4})
+	} else {
+		rows = rows.Where(model.NoActiveBatch).Where("status IN ? AND queue_state NOT IN ?", model.OrderTerminalStatuses, model.OrderProtectedQueueStates)
+	}
+	if preview {
+		if err := rows.Count(&counts.Matched).Error; err != nil {
+			return err
+		}
+		counts.Skipped = total - counts.Matched
+		return nil
+	}
+	var selected []cleanupOrder
+	if err := rows.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "work_id").Find(&selected).Error; err != nil {
+		return err
+	}
+	for len(selected) > 0 {
+		n := min(500, len(selected))
+		ids, workIDs := make([]uint, n), make([]string, n)
+		for i, row := range selected[:n] {
+			ids[i], workIDs[i] = row.ID, row.WorkId
+		}
+		for _, table := range children {
+			if err := tx.Where("work_id IN ?", workIDs).Delete(table).Error; err != nil {
+				return err
+			}
+		}
+		result := tx.Where("id IN ?", ids).Delete(parent)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != int64(n) {
+			return errors.New("工单清理数量不一致")
+		}
+		counts.Matched += result.RowsAffected
+		selected = selected[n:]
+	}
+	counts.Skipped = max(0, total-counts.Matched)
+	return nil
 }

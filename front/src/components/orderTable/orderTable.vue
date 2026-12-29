@@ -149,17 +149,12 @@
               <a-button type="link" size="small" @click="profile(record)"
                 >{{ t('order.mine.details') }}
               </a-button>
-              <a-button
-                v-if="
-                  !props.disabledBtn &&
-                  !record.needs_dba_input &&
-                  record.status === OrderState.PROCESS &&
-                  record.delay !== 'none'
-                "
-                size="small"
-                @click="delay.openSchedule(record.work_id, !!record.production_approver)"
-                >{{ $t(record.production_approver ? 'order.terminate' : 'order.delay') }}</a-button
-              >
+              <Delay
+                v-if="!props.disabledBtn && record.can_manage_execution"
+                :key="record.work_id"
+                :order="record"
+                @changed="tbl.manual()"
+              />
             </a-space>
             <a-button
               v-else
@@ -183,7 +178,6 @@
       @close="onClose"
       @close-drawer="() => (visible = false)"
     />
-    <Delay ref="delay" />
   </div>
 </template>
 
@@ -221,8 +215,6 @@
     size: 'default',
     disabledBtn: false,
   });
-
-  const delay = ref();
 
   const { t } = useI18n();
 

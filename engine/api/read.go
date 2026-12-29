@@ -13,6 +13,7 @@ type ReadRequest struct {
 	Lang    string      `json:"lang"`
 }
 type QueryResult struct {
+	Truncated  bool             `json:"truncated" msgpack:"truncated"`
 	Field      []map[string]any `json:"field" msgpack:"field"`
 	Data       []map[string]any `json:"data" msgpack:"data"`
 	NextCursor string           `json:"next_cursor,omitempty" msgpack:"-"`
@@ -33,4 +34,10 @@ func (r *ReadReply) GetError() string {
 		return "empty query reply"
 	}
 	return r.Error
+}
+
+// AddResult keeps the response summary independent of Redis cursor pagination.
+func (r *ReadReply) AddResult(result *QueryResult) {
+	r.Results = append(r.Results, result)
+	r.Truncated = r.Truncated || result.Truncated
 }

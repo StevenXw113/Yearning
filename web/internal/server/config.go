@@ -46,20 +46,40 @@ func Load(path string) (Config, error) {
 	return c, c.validate()
 }
 
-func origin(raw string, allowHTTP bool) bool {
+func origin(raw string, allowHTTP bool) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && !(allowHTTP && u.Scheme == "http")) || raw != u.Scheme+"://"+u.Host || strings.HasSuffix(u.Host, ":") {
-		return false
+		return ""
+	}
+	if strings.Contains(u.Hostname(), ":") && !strings.HasPrefix(u.Host, "[") {
+		return ""
 	}
 	if u.Port() != "" {
 		p, err := strconv.ParseUint(u.Port(), 10, 16)
-		return err == nil && p > 0
+		if err != nil || p == 0 {
+			return ""
+		}
 	}
-	return true
+	if u.Scheme == "https" {
+		return "https://" + httpsHost(u.Host)
+	}
+	return raw
+}
+
+// Browsers omit :443 in HTTPS requests. Only normalize a valid host:port pair.
+func httpsHost(authority string) string {
+	if !strings.HasSuffix(authority, ":443") {
+		return authority
+	}
+	if _, _, err := net.SplitHostPort(authority); err == nil {
+		return strings.TrimSuffix(authority, ":443")
+	}
+	return authority
 }
 
 func (c Config) validate() error {
-	if !origin(c.Server.PublicURL, false) || !origin(c.Backend.URL, true) || c.Server.PublicURL == c.Backend.URL {
+	public, backend := origin(c.Server.PublicURL, false), origin(c.Backend.URL, true)
+	if public == "" || backend == "" || strings.EqualFold(public, backend) {
 		return errors.New("expected distinct HTTPS PublicURL and HTTP(S) Backend.URL origins without paths")
 	}
 	host, port, err := net.SplitHostPort(c.Server.Listen)

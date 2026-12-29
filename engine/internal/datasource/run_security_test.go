@@ -110,7 +110,7 @@ func TestPostgresQueryDisplayLimitAndRuleBudget(t *testing.T) {
 				if err == nil || result != nil || !strings.Contains(err.Error(), "PostgresQueryRuntimeLimit") {
 					t.Fatalf("hard budget ignored: result=%v err=%v", result, err)
 				}
-			} else if err != nil || result == nil || len(result.Data) != tc.rows {
+			} else if err != nil || result == nil || len(result.Data) != tc.rows || result.Truncated != (tc.rows < 4) {
 				t.Fatalf("display result=%v err=%v", result, err)
 			}
 		})
@@ -194,5 +194,21 @@ func TestConcurrentQueriesReleaseReadOnlyTransactions(t *testing.T) {
 	wg.Wait()
 	if !f.readOnly.Load() || f.rollbacks.Load() != 32 || db.Stats().InUse != 0 {
 		t.Fatalf("transactions leaked or read/write: %d %+v", f.rollbacks.Load(), db.Stats())
+	}
+}
+
+func TestSQLDisplayLimitRequiresExtraRow(t *testing.T) {
+	var reply api.ReadReply
+	for _, limit := range []uint64{5, 3, 4} {
+		db := runTestDB(&runFixture{stage: "many"})
+		result, err := (&MultiSQLRunner{SQL: "SELECT 1", Limit: limit}).Run(db, "public", 0)
+		db.Close()
+		if err != nil || result == nil || len(result.Data) != min(4, int(limit)) || result.Truncated != (limit < 4) {
+			t.Fatalf("limit %d: result=%+v err=%v", limit, result, err)
+		}
+		reply.AddResult(result)
+	}
+	if !reply.Truncated || reply.HasMore || len(reply.Results) != 3 {
+		t.Fatalf("wrong summary: %+v", reply)
 	}
 }

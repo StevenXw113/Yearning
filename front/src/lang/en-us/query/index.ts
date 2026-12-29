@@ -35,7 +35,8 @@ export default {
   'query.tree.error': 'Could not load data. Try again.',
   'query.tree.open': 'Show databases',
   'query.result.empty': 'No rows returned',
-  'query.truncated': 'Only part of the result is shown. Narrow your query.',
+  'query.truncated':
+    'Only part of the result is shown. Exports include only the rows returned for this tab. Narrow your query.',
   'query.favorites': 'Favorites',
   'query.favorites.selection': 'Save the selection or the entire query',
   'query.favorites.add': 'Save',

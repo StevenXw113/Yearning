@@ -101,6 +101,7 @@ type ChangeSummary struct {
 }
 
 type CoreSqlOrder struct {
+	CanManageExecution     bool   `gorm:"-" json:"can_manage_execution,omitempty"`
 	SourceRevision         string `gorm:"type:char(64);not null;default:''" json:"-"`
 	ProductionApprover     string `gorm:"type:varchar(50);not null;default:''" json:"production_approver"`
 	ApprovedUntil          int64  `gorm:"not null;default:0" json:"approved_until"`
@@ -135,9 +136,9 @@ type CoreSqlOrder struct {
 	Date        string `gorm:"type:varchar(50);not null;index:date_idx" json:"date"`
 	SQL         string `gorm:"type:longtext;not null" json:"sql"`
 	Text        string `gorm:"type:longtext;not null" json:"text"`
-	Assigned    string `gorm:"type:varchar(550);not null" json:"assigned"`
+	Assigned    string `gorm:"type:longtext;not null" json:"assigned"`
 	Delay       string `gorm:"type:varchar(50);not null;default:'none';index:idx_order_status_delay,priority:2" json:"delay"`
-	RealName    string `gorm:"type:varchar(50);not null" json:"real_name"`
+	RealName    string `gorm:"type:varchar(128);not null" json:"real_name"`
 	ExecuteTime string `gorm:"type:varchar(50);index:idx_order_status_exectime,priority:2" json:"execute_time"`
 	CurrentStep int    `gorm:"type:int(50);not null default 1;" json:"current_step"`
 	Relevant    JSON   `gorm:"type:json" json:"relevant"`
@@ -220,7 +221,7 @@ type CoreQueryOrder struct {
 	ApprovalTime string `gorm:"type:varchar(50);not null" json:"approval_time"`
 	Text         string `gorm:"type:longtext;not null" json:"text"`
 	Assigned     string `gorm:"type:varchar(50);not null" json:"assigned"`
-	RealName     string `gorm:"type:varchar(50);not null" json:"real_name"`
+	RealName     string `gorm:"type:varchar(128);not null" json:"real_name"`
 	Export       uint   `gorm:"type:tinyint(2);not null" json:"export"`
 	SourceId     string `gorm:"type:varchar(200);not null;index:source_idx"  json:"source_id"`
 	Status       int    `gorm:"type:tinyint(2);not null;index:status_idx" json:"status"`
@@ -277,7 +278,7 @@ type CoreWorkflowDetail struct {
 	WorkId   string `gorm:"type:varchar(50);not null;index:workId_idx" json:"work_id"`
 	Username string `gorm:"type:varchar(50);not null;index:query_idx" json:"username"`
 	Time     string `gorm:"type:varchar(50);not null;" json:"time"`
-	Action   string `gorm:"type:varchar(550);not null;" json:"action"`
+	Action   string `gorm:"type:longtext;not null;" json:"action"`
 }
 
 type CoreOrderComment struct {

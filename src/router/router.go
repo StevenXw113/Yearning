@@ -150,6 +150,7 @@ func MountBusinessAPI(e *yee.Core, authenticate yee.HandlerFunc) {
 
 	setting := manager.Group("/setting")
 	setting.Restful("", settings.SettingsApis())
+	setting.POST("/cleanup/preview", settings.PreviewOrderCleanup)
 	setting.POST("/brand", settings.SuperSaveBrand)
 	setting.GET("/oidc", settings.SuperFetchOIDC)
 	setting.POST("/oidc", settings.SuperSaveOIDC)

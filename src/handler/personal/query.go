@@ -66,6 +66,30 @@ func boolToUint(flag bool) uint {
 	return 0
 }
 
+// The test audit path also inserts its first record in the caller's transaction.
+func insertQueryOrder(tx *gorm.DB, order *model.CoreQueryOrder) error {
+	result := tx.Create(order)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 || order.ID == 0 {
+		return errors.New("query order was not created")
+	}
+	order.WorkId = factory.OrderNo(order.ID, 0)
+	result = tx.Model(order).Update("work_id", order.WorkId)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("query order number was not saved")
+	}
+	return nil
+}
+
+func createQueryOrder(db *gorm.DB, order *model.CoreQueryOrder) error {
+	return db.Transaction(func(tx *gorm.DB) error { return insertQueryOrder(tx, order) })
+}
+
 func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 	var t model.CoreQueryOrder
 	d := new(common.QueryOrder)
@@ -89,6 +113,10 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 	if !other.Export {
 		d.Export = 0
 	}
+	db := model.DB().WithContext(c.Request().Context())
+	failed := func() error {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_QUERY_ORDER_SAVE)))
+	}
 	if !other.Query {
 		o := model.CoreQueryOrder{
 			Username:     user.Username,
@@ -100,14 +128,14 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 			Assigned:     user.Username,
 			ApprovalTime: time.Now().Format("2006-01-02 15:04"),
 		}
-		model.DB().Create(&o)
-		// 编号 = 自增 id：先落库拿到 id 再回填
-		model.DB().Model(&o).Update("work_id", factory.OrderNo(o.ID, 0))
+		if err := createQueryOrder(db, &o); err != nil {
+			return failed()
+		}
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_QUERY_AUDIT_DISABLED)))
 	}
 
 	// 仅对待审核申请去重，已批准的查询权限不阻止再次申请。
-	if err := model.DB().Model(model.CoreQueryOrder{}).Where("username =? and status =?", user.Username, 1).First(&t).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := db.Model(model.CoreQueryOrder{}).Where("username =? and status =?", user.Username, 1).First(&t).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		// 空负责人会导致工单无法在审批列表中显示。
 		assigned := principal.Principal
 		if assigned == user.Username || !permission.IsSuperUser(assigned) {
@@ -133,12 +161,13 @@ func ReferQueryOrder(c yee.Context, user *factory.Token) (err error) {
 			Assigned: assigned,
 			RealName: user.RealName,
 		}
-		model.DB().Create(&o)
-		// 编号 = 自增 id：先落库拿到 id 再回填
-		o.WorkId = factory.OrderNo(o.ID, 0)
-		model.DB().Model(&o).Update("work_id", o.WorkId)
+		if err := createQueryOrder(db, &o); err != nil {
+			return failed()
+		}
 		pusher.NewMessagePusher(o.WorkId).Query().QueryBuild(pusher.SummitStatus).Push()
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_CREATE)))
+	} else if err != nil {
+		return failed()
 	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_ORDER_IS_DUP)))
 }
@@ -417,13 +446,10 @@ func saveQueryRecord(d model.CoreQueryOrder, sql, source, schema string, cost in
 		// Keep ownership and query history together without generating a review task.
 		err = model.DB().Transaction(func(tx *gorm.DB) error {
 			d.Date = record.Time
-			if err := tx.Create(&d).Error; err != nil {
+			if err := insertQueryOrder(tx, &d); err != nil {
 				return err
 			}
-			record.WorkId = factory.OrderNo(d.ID, 0)
-			if err := tx.Model(&d).Update("work_id", record.WorkId).Error; err != nil {
-				return err
-			}
+			record.WorkId = d.WorkId
 			return tx.Create(record).Error
 		})
 	} else {

@@ -16,7 +16,7 @@ func (d *denial) Error() string { return d.id + "：" + d.reason }
 
 // Evaluate the declared range, not the platform-clamped row count. Neither
 // finding messages nor audit errors include keys, qualifiers or cell values.
-func (c *command) audit(r api.HBaseRules) error {
+func (c *command) audit(r api.HBaseRules, advisory bool) error {
 	if r.AllowedTables != "" && !slices.Contains(strings.Split(r.AllowedTables, ","), c.table) {
 		return &denial{"HBaseAllowedTables", "表不在查询白名单中"}
 	}
@@ -45,6 +45,9 @@ func (c *command) audit(r api.HBaseRules) error {
 			continue
 		}
 		level := r.RuleLevels[check.id]
+		if advisory && level != "observe" {
+			level = "warn"
+		}
 		if level != "warn" && level != "observe" {
 			d := &denial{check.id, check.reason}
 			// Blocked reads expose only the error to the host. Wrap the denial so

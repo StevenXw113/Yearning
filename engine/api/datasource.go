@@ -95,3 +95,8 @@ type ObjectDetail struct {
 	Cursor  string           `json:"cursor,omitempty"`
 	Command string           `json:"command,omitempty"`
 }
+
+// AdvisoryOnly applies to configurable checks, never to syntax, scope or hard limits.
+func (s *DataSource) AdvisoryOnly() bool {
+	return s != nil && s.TestAdvisory && !s.Production && s.SourceID != ""
+}

@@ -29,8 +29,37 @@ func RecoverMember(db *gorm.DB, uid int64) error {
 	})
 }
 
+// Only called by the offline maintenance command, never during HTTP requests.
+func loadMaintenanceProvider(db *gorm.DB) error {
+	if model.OIDCManagementLock() != "" {
+		return nil
+	}
+	var cfg model.CoreGlobalConfiguration
+	if err := db.Select("oidc_provider").First(&cfg).Error; err != nil {
+		return err
+	}
+	return model.ApplyPlatformOIDC(cfg.OIDCProvider)
+}
+
+func legacyAccountFilter(columns []string) (string, error) {
+	const nonSeed = "username IS NULL OR BINARY username <> 'admin'"
+	if slices.Contains(columns, "username") {
+		if slices.Contains(columns, "oidc_identity") {
+			return nonSeed + " OR oidc_identity IS NOT NULL", nil
+		}
+		// Pre-OIDC CoreAccount has an ID and password but no identity column.
+		if slices.Contains(columns, "id") && slices.Contains(columns, "password") {
+			return nonSeed, nil
+		}
+	}
+	return "", errors.New("无法识别旧账号表结构，请人工核对后再清理")
+}
+
 // Explicit finalization only. Never drop identities, grants or history on ordinary startup.
 func FinalizeMembers(db *gorm.DB) error {
+	if err := loadMaintenanceProvider(db); err != nil {
+		return err
+	}
 	if !model.EnterpriseEnabled() {
 		return errors.New("未启用企业统一登录")
 	}
@@ -49,15 +78,33 @@ func FinalizeMembers(db *gorm.DB) error {
 	}
 	// The managed installation only has the seed account. Larger installations require an audited mapping.
 	for _, q := range []struct{ table, filter string }{
-		{"core_accounts", "BINARY username <> 'admin' OR oidc_identity IS NOT NULL"},
+		{"core_accounts", ""},
 		{"core_account_roles", "1=1"}, {"core_role_events", "1=1"},
 	} {
 		var exists int64
-		if err := db.Raw("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?", q.table).Scan(&exists).Error; err != nil {
+		if err := db.Table("information_schema.tables").Where("table_schema=DATABASE() AND table_name=?", q.table).Count(&exists).Error; err != nil {
 			return err
 		}
 		if exists == 0 {
 			continue
+		}
+		if q.table == "core_accounts" {
+			var columns []string
+			if err := db.Table("information_schema.columns").Where("table_schema=DATABASE() AND table_name=?", q.table).Pluck("column_name", &columns).Error; err != nil {
+				return err
+			}
+			filter, err := legacyAccountFilter(columns)
+			if err != nil {
+				return err
+			}
+			q.filter = filter
+			var accounts int64
+			if err := db.Table(q.table).Count(&accounts).Error; err != nil {
+				return err
+			}
+			if accounts > 1 {
+				return errors.New("存在多个旧账号，请先完成移交")
+			}
 		}
 		var count int64
 		if err := db.Table(q.table).Where(q.filter).Count(&count).Error; err != nil {

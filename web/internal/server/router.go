@@ -105,10 +105,11 @@ func proxy(cfg Config) echo.HandlerFunc {
 func handler(cfg Config, root *os.Root) *echo.Echo {
 	e := echo.New()
 	public, _ := url.Parse(cfg.Server.PublicURL)
+	publicHost := httpsHost(public.Host)
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			r := c.Request()
-			if !strings.EqualFold(r.Host, public.Host) {
+			if !strings.EqualFold(httpsHost(r.Host), publicHost) {
 				return c.NoContent(http.StatusMisdirectedRequest)
 			}
 			c.Response().Header().Set("X-Content-Type-Options", "nosniff")

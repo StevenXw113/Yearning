@@ -41,6 +41,7 @@ var (
 )
 
 type Confirm struct {
+	QueueOnly   bool   `json:"queue_only"`
 	SQLRevision *uint  `json:"sql_revision"`
 	WorkId      string `json:"work_id"`
 	BatchId     string `json:"batch_id"`
@@ -295,11 +296,6 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 	if err := validateBoundSource(workOrderDB(), order, &source, actor); err != nil {
 		return false, err
 	}
-	if model.ProtectedSource(&source) {
-		if err := verifyProductionSessions(parent, order, actor); err != nil {
-			return false, err
-		}
-	}
 	if err := ValidateDDLMethod(order, &source); err != nil {
 		return false, err
 	}
@@ -339,7 +335,7 @@ func executeWorkOrderContext(parent context.Context, order *model.CoreSqlOrder, 
 		if err := dbengine.For(source.DBType).ValidateChange(&source, order.SQL, order.Type); err != nil {
 			return false, err
 		}
-		if err := checkChangeText(parent, order.SQL); err != nil {
+		if _, _, err := reviewChangeText(parent, order.SQL, &source); err != nil {
 			return false, err
 		}
 	}

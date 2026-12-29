@@ -3,9 +3,12 @@ package pusher
 import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/model"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,35 +37,78 @@ var Commontext = `
 `
 
 func PusherMessages(msg model.Message, sv string) {
-	//请求地址模板
+	if _, err := postWebhook(context.Background(), msg, sv); err != nil {
+		// The request URL may contain a token and a signature.
+		model.DefaultLogger.Error("Webhook notification failed")
+	}
+}
 
-	//创建一个请求
+func TestWebhook(ctx context.Context, msg model.Message) (queued bool, err error) {
+	const body = `{"msgtype":"markdown","markdown":{"title":"Yearning","text":"## Yearning 消息推送测试"}}`
+	return postWebhook(ctx, msg, body)
+}
 
+func postWebhook(ctx context.Context, msg model.Message, body string) (bool, error) {
 	hook := msg.WebHook
-
 	if msg.Key != "" {
-		hook = Sign(msg.Key, msg.WebHook)
+		hook = Sign(msg.Key, hook)
 	}
-	req, err := http.NewRequest("POST", hook, strings.NewReader(sv))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook, strings.NewReader(body))
 	if err != nil {
-		model.DefaultLogger.Errorf("ding request error: %v", err)
-		return
+		return false, err
 	}
-
-	// 不关闭证书校验：WebHook 签名与工单内容都会经过该连接
-	client := &http.Client{Timeout: 10 * time.Second}
-	//设置请求头
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	//发送请求
+	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
-
 	if err != nil {
-		model.DefaultLogger.Errorf("ding push error: %v", err)
-		return
+		return false, err
 	}
 	defer resp.Body.Close()
-	// 响应体不再写入日志：含工单号、提交人与 SQL 说明
-	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return false, errors.New("webhook rejected request")
+	}
+	// Robots may return HTTP 200 even when the provider rejected the message.
+	const maxReply = 64 << 10
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if err != nil {
+		return false, err
+	}
+	if len(raw) > maxReply {
+		return false, errors.New("webhook response too large")
+	}
+	return webhookAcknowledgement(resp.StatusCode, strings.TrimSpace(string(raw)))
+}
+
+func webhookAcknowledgement(status int, body string) (bool, error) {
+	queued := status == http.StatusAccepted
+	if body == "" || strings.EqualFold(body, "ok") || strings.EqualFold(body, "success") {
+		return queued, nil
+	}
+	var ack struct {
+		ErrCode *int   `json:"errcode"`
+		Code    *int   `json:"code"`
+		Success *bool  `json:"success"`
+		OK      *bool  `json:"ok"`
+		Status  string `json:"status"`
+	}
+	rejected := errors.New("webhook did not acknowledge message")
+	if json.Unmarshal([]byte(body), &ack) != nil ||
+		ack.ErrCode != nil && *ack.ErrCode != 0 ||
+		ack.Code != nil && *ack.Code != 0 && *ack.Code != 200 ||
+		ack.Success != nil && !*ack.Success || ack.OK != nil && !*ack.OK {
+		return false, rejected
+	}
+	switch strings.ToLower(ack.Status) {
+	case "queued", "pending":
+		return true, nil
+	case "accepted", "ok", "success":
+		return queued, nil
+	case "":
+		if ack.ErrCode != nil || ack.Code != nil || ack.Success != nil || ack.OK != nil {
+			return queued, nil
+		}
+	}
+	return false, rejected
 }
 
 func Sign(secret, hook string) string {
@@ -70,7 +116,11 @@ func Sign(secret, hook string) string {
 	stringToSign := fmt.Sprintf("%d\n%s", timestamp, secret)
 	sign := hmacSha256(stringToSign, secret)
 	// sign 是标准 base64，可能包含 + / =，必须转义后再拼进查询串
-	return fmt.Sprintf("%s&timestamp=%d&sign=%s", hook, timestamp, neturl.QueryEscape(sign))
+	separator := "?"
+	if strings.Contains(hook, "?") {
+		separator = "&"
+	}
+	return fmt.Sprintf("%s%stimestamp=%d&sign=%s", hook, separator, timestamp, neturl.QueryEscape(sign))
 }
 
 func dingMsgTplHandler(state string, generic interface{}) string {

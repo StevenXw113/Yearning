@@ -24,7 +24,10 @@ func Command() {
 	case "install":
 		parseConfig(os.Args[2:], &config)
 		model.DBNew(config)
-		service.Migrate()
+		if err := service.Migrate(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "migrate":
 		parseConfig(os.Args[2:], &config)
 		model.DBNew(config)

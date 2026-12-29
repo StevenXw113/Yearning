@@ -47,6 +47,7 @@ export interface ChangeSummary extends ChangeReview {
 }
 
 export interface OrderTableData extends ChangeSummary {
+  can_manage_execution?: boolean;
   queue_state?: string;
   queue_reason?: string;
   queue_actor?: string;

@@ -20,11 +20,13 @@ import (
 	"Yearning-go/src/i18n"
 	"Yearning-go/src/lib/calls"
 	"Yearning-go/src/lib/factory"
+	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/model"
 
 	yeelogger "github.com/cookieY/yee/logger"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -36,6 +38,7 @@ func ExecuteWorkOrder(order *model.CoreSqlOrder, actor string) (bool, error) {
 // A GORM boundary double: no SQL driver, network or database writes are used.
 // Transactions snapshot the durable rows so a failed result write retains the guard.
 type executionStore struct {
+	fixtureRead                                                     func(*gorm.DB) bool
 	rule                                                            model.CoreRules
 	mu                                                              sync.Mutex
 	source                                                          model.CoreDataSource
@@ -112,6 +115,14 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 		order:  model.CoreSqlOrder{ID: 1, WorkId: "order", SourceId: "source", Status: model.OrderStatusWaiting, Type: 1, SQL: "command one; command two;"},
 	}
 	switch kind {
+	case model.DBTypeHBase:
+		s.source.ID, s.source.RuleId, s.source.EnvironmentTag = 1, 1, "test"
+		s.source.Connection = &api.ConnectionConfig{Kind: "hbase", HBase: &api.HBaseConnectionConfig{Access: "dml", Address: "127.0.0.1", Port: 9090, Namespace: "demo", ProbeTable: "events", Transport: "buffered", Protocol: "binary", AuthMode: "simple"}}
+		s.order.Status, s.order.Delay, s.order.Username = model.OrderStatusExecuting, "none", "developer"
+		s.order.TestExempt, s.order.SourceRevision = true, model.SourceRevision(&s.source)
+		s.order.SQL = `{"op":"put","table":"events","family":"cf","row":{"encoding":"utf8","value":"row"},"qualifier":{"encoding":"hex","value":"71"},"timestamp":123,"value":{"encoding":"base64","value":"AP8="}}`
+		s.rule = executionPolicy(t, "hbase", &api.AuditRole{HBaseRules: api.HBaseRules{AllowPut: true, AllowedTables: "events", AllowedFamilies: "cf"}})
+		s.rule.ID, s.rule.DefaultKey = 1, nil
 	case model.DBTypePostgreSQL:
 		s.order.SQL = "UPDATE app.fixture SET value=1 WHERE id=1"
 		s.source.Connection = &api.ConnectionConfig{Kind: "postgres", Postgres: &api.PostgresConnectionConfig{Address: "localhost", Port: 5432, Database: "fixture", SSLMode: "disable"}}
@@ -133,6 +144,10 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 	err = db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
 		if s.failRead {
 			tx.AddError(errors.New("read unavailable"))
+			return
+		}
+		if s.fixtureRead != nil && s.fixtureRead(tx) {
+			tx.RowsAffected = 1
 			return
 		}
 		switch dest := tx.Statement.Dest.(type) {
@@ -256,7 +271,7 @@ func executionHarness(t *testing.T, kind int, rpc workOrderExecutor) *executionS
 
 func authorizeExecutionFixture(t *testing.T, s *executionStore) {
 	t.Helper()
-	if s.source.DBType != model.DBTypePostgreSQL {
+	if s.source.DBType != model.DBTypePostgreSQL && s.source.DBType != model.DBTypeHBase {
 		return
 	}
 	wire, err := calls.DataSourceToAPI(&s.source)
@@ -932,5 +947,137 @@ func TestExecutionRejectsInvalidRuleBeforeDispatch(t *testing.T) {
 	store.rule.Definition = model.JSON(`null`)
 	if _, err := ExecuteWorkOrder(&store.order, "tester"); err == nil || len(store.records) != 0 {
 		t.Fatal("execution started without compiled policy")
+	}
+}
+
+// No SSO or local browser sessions exist in this fixture. Dispatch must use
+// the persisted approval and the current role directory, including after restart.
+func TestProductionDispatchUsesPlatformMembership(t *testing.T) {
+	calls := 0
+	s := executionHarness(t, model.DBTypeRedis, executionRPC(func(context.Context, *api.ExecRequest) (*api.ExecReply, error) {
+		calls++
+		return &api.ExecReply{Ok: true, ExecutionState: "succeeded", AffectedKnown: true}, nil
+	}))
+	s.source.EnvironmentTag = "production"
+	s.source.FlowID = 1
+	o := &s.order
+	o.Username = "author"
+	o.ProductionApprover = "reviewer"
+	o.Assigned = "ops"
+	o.Delay = "manual"
+	o.QueueAfter = time.Now().Add(-time.Minute).Format(queueMinute)
+	o.SourceRevision = model.SourceRevision(&s.source)
+	o.ApprovedUntil = time.Now().Add(time.Hour).Unix()
+	o.ApprovedDigest = approvedDigest(o)
+	revoked := true
+	s.fixtureRead = func(tx *gorm.DB) bool {
+		switch d := tx.Statement.Dest.(type) {
+		case *model.CoreWorkflowTpl:
+			d.Production = true
+			d.Steps = model.JSON(`[{},{}]`)
+		case *model.CoreMember:
+			name := tx.Statement.Clauses["WHERE"].Expression.(clause.Where).Exprs[0].(clause.Expr).Vars[0].(string)
+			d.Username = name
+			d.ID = map[string]uint{"author": 1, "ops": 2}[name]
+		case *[]model.CoreMemberRole:
+			id := tx.Statement.Clauses["WHERE"].Expression.(clause.Where).Exprs[0].(clause.Expr).Vars[0].(uint)
+			*d = []model.CoreMemberRole{{MemberID: id, Role: map[uint]string{1: permission.Developer, 2: permission.SystemAdmin}[id]}}
+		case *[]string:
+			*d = []string{"ops"}
+			if !revoked {
+				*d = append(*d, "reviewer")
+			}
+		default:
+			return false
+		}
+		return true
+	}
+	if _, err := ExecuteWorkOrder(o, "ops"); err == nil || calls != 0 {
+		t.Fatal("revoked approval dispatched")
+	}
+	revoked = false
+	if _, err := ExecuteWorkOrder(o, "ops"); err != nil || calls != 1 {
+		t.Fatalf("offline dispatch calls=%d err=%v", calls, err)
+	}
+}
+
+func TestHBaseTextChecksRetainSourcePolicy(t *testing.T) {
+	dispatched := false
+	s := executionHarness(t, model.DBTypeHBase, executionRPC(func(_ context.Context, req *api.ExecRequest) (*api.ExecReply, error) {
+		dispatched = true
+		if !req.Source.AdvisoryOnly() {
+			t.Fatal("lost test policy")
+		}
+		return &api.ExecReply{Ok: true, ExecutionState: "succeeded", AffectedKnown: true}, nil
+	}))
+	s.fixtureRead = func(tx *gorm.DB) bool {
+		switch d := tx.Statement.Dest.(type) {
+		case *[]model.CoreCustomRule:
+			*d = []model.CoreCustomRule{{ID: 1, Enabled: 1, Pattern: "put", Level: "error"}}
+		case *model.CoreMember:
+			d.Username = s.order.Username
+			d.ID = 1
+		case *[]model.CoreMemberRole:
+			*d = []model.CoreMemberRole{{MemberID: 1, Role: permission.Developer}}
+		case *[]model.CoreDataSource:
+			*d = []model.CoreDataSource{s.source}
+		default:
+			return false
+		}
+		return true
+	}
+	_, hits, err := reviewChangeText(t.Context(), s.order.SQL, &s.source)
+	if err != nil || len(hits) != 1 || hits[0].Level != 2 {
+		t.Fatalf("preflight hits=%v err=%v", hits, err)
+	}
+	if _, err := ExecuteWorkOrder(&s.order, s.order.Username); err != nil || !dispatched {
+		t.Fatalf("not dispatched: %v", err)
+	}
+	prod := s.source
+	prod.EnvironmentTag = "production"
+	prod.IsProduction = true
+	if _, _, err := reviewChangeText(t.Context(), s.order.SQL, &prod); err == nil {
+		t.Fatal("production allowed blocking rule")
+	}
+}
+
+func TestExpandedSSOCandidatesSurviveApproval(t *testing.T) {
+	for _, n := range []int{19, 20, 100} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			s := executionHarness(t, model.DBTypeRedis, nil)
+			s.source.EnvironmentTag, s.source.FlowID = "production", 1
+			members := make([]string, n)
+			for i := range members {
+				members[i] = fmt.Sprintf("sso_%024x", i+1)
+			}
+			s.fixtureRead = func(tx *gorm.DB) bool {
+				switch d := tx.Statement.Dest.(type) {
+				case *model.CoreWorkflowTpl:
+					d.Production = true
+					d.Steps = model.JSON(`[{},{}]`)
+				case *model.CoreMember:
+					d.Username = "author"
+					d.ID = 1
+				case *[]model.CoreMemberRole:
+					*d = []model.CoreMemberRole{{MemberID: 1, Role: permission.Developer}}
+				case *[]string:
+					*d = append([]string(nil), members...)
+				default:
+					return false
+				}
+				return true
+			}
+			o := &s.order
+			o.Username, o.Delay, o.CurrentStep, o.Status = "author", "manual", 1, model.OrderStatusAuditing
+			o.SourceRevision = model.SourceRevision(&s.source)
+			o.Assigned = strings.Join(members, ",")
+			// The last member must still be eligible even beyond the old column limit.
+			if res := approveProduction(o, &s.source, members[n-1], 1); res.Code != 1200 {
+				t.Fatalf("approval: %v", res.Text)
+			}
+			if o.Status != model.OrderStatusWaiting || o.Assigned != strings.Join(members[:n-1], ",") {
+				t.Fatal("incomplete execution candidate snapshot")
+			}
+		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/cookieY/yee/logger"
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"log/slog"
 	"time"
 )
@@ -110,11 +111,34 @@ func cronTabMaskQuery(ctx context.Context) {
 }
 
 func cronTabTotalTickets(ctx context.Context) {
-	var totalOrder int64
-	var totalQuery int64
-	model.DB().WithContext(ctx).Model(model.CoreSqlOrder{}).Where("DATE(date) = CURDATE() - INTERVAL 1 DAY").Count(&totalOrder)
-	model.DB().WithContext(ctx).Model(model.CoreQueryOrder{}).Where("DATE(date) = CURDATE() - INTERVAL 1 DAY").Count(&totalQuery)
-	model.DB().WithContext(ctx).Model(model.CoreTotalTickets{}).Create(&model.CoreTotalTickets{TotalOrder: totalOrder, TotalQuery: totalQuery, Date: time.Now().Format("2006-01-02")})
+	if err := saveYesterdayTickets(model.DB().WithContext(ctx), time.Now()); err != nil {
+		slog.Error("daily_ticket_summary_failed", "error", err)
+	}
+}
+
+func saveYesterdayTickets(db *gorm.DB, now time.Time) error {
+	// Order timestamps are local, minute-precision strings. Calendar days can be 23 or 25 hours.
+	start, end := now.AddDate(0, 0, -1).Format(time.DateOnly), now.Format(time.DateOnly)
+	day := model.CoreTotalTickets{Date: start}
+	return db.Transaction(func(tx *gorm.DB) error {
+		const window = "date >= ? AND date < ?"
+		if err := tx.Model(&model.CoreSqlOrder{}).Where(window, start, end).Count(&day.TotalOrder).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.CoreQueryOrder{}).Where(window, start, end).Count(&day.TotalQuery).Error; err != nil {
+			return err
+		}
+		// The primary runs a single non-overlapping job. Reuse the newest point on retries.
+		var existing model.CoreTotalTickets
+		found := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("date = ?", day.Date).Order("id DESC").Limit(1).Find(&existing)
+		if found.Error != nil {
+			return found.Error
+		}
+		if found.RowsAffected == 0 {
+			return tx.Create(&day).Error
+		}
+		return tx.Model(&existing).Select("total_order", "total_query").Updates(day).Error
+	})
 }
 
 func reconcileOSC(parent context.Context) {

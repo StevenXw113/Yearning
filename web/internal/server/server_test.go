@@ -223,10 +223,44 @@ func TestCertificateAndProbe(t *testing.T) {
 	if cert.reload(c) == nil || before != cert.current.Load() {
 		t.Error("accepted incomplete rotation")
 	}
-	for _, raw := range []string{"http://example.org", "https://host/path", "https://user@host", "https://host:0", "https://example.com/"} {
+	for _, raw := range []string{"http://example.org", "https://host/path", "https://user@host", "https://host:0", "https://example.com/", "https://2001:db8::2:443"} {
 		c.Server.PublicURL = raw
 		if c.validate() == nil {
 			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+func TestHTTPSAuthority(t *testing.T) {
+	cfg, _ := setup(t, http.NotFoundHandler())
+	cfg.Server.PublicURL = "https://192.0.2.5:443"
+	cfg.Backend.URL = "https://192.0.2.5"
+	if cfg.validate() == nil {
+		t.Fatal("accepted equivalent frontend and backend origins")
+	}
+	cfg.Backend.URL = "http://127.0.0.1:8000"
+	root, err := os.OpenRoot(cfg.Server.StaticDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, host := range []string{"192.0.2.5", "[2001:db8::1]", "intranet.example"} {
+		for _, configured := range []string{"", ":443", ":8443"} {
+			cfg.Server.PublicURL = "https://" + host + configured
+			h := handler(cfg, root)
+			for _, authority := range []string{host, host + ":443", host + ":8443", host + ":8443:443", host + ":", "different.example"} {
+				req := httptest.NewRequest("GET", "/front/", nil)
+				req.Host = authority
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				want := http.StatusMisdirectedRequest
+				if authority == host+configured || configured != ":8443" && (authority == host || authority == host+":443") {
+					want = http.StatusOK
+				}
+				if w.Code != want {
+					t.Errorf("configured %s, Host %s: got %d want %d", cfg.Server.PublicURL, authority, w.Code, want)
+				}
+			}
 		}
 	}
 }

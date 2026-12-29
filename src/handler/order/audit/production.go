@@ -3,12 +3,9 @@ package audit
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/handler/manage/flow"
-	"Yearning-go/src/lib/localadmin"
 	"Yearning-go/src/lib/permission"
-	"Yearning-go/src/lib/sso"
 	"Yearning-go/src/model"
 	"Yearning-go/src/scheduler"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -36,6 +33,9 @@ func approvedDigest(o *model.CoreSqlOrder) string {
 func productionEvidence(o *model.CoreSqlOrder, actor string, now int64) bool {
 	return o != nil && actor != "" && !systemActor(actor) && actor != o.Username && actor != o.SQLPreparedBy && actor != o.ProductionApprover && o.ProductionApprover != "" && o.ProductionApprover != o.Username && o.ProductionApprover != o.SQLPreparedBy && o.ApprovedUntil > now && o.ApprovedDigest == approvedDigest(o)
 }
+
+// Scheduling survives logout and restarts. Revalidate the persisted approval,
+// live platform memberships and source binding, not browser session liveness.
 func validateBoundSource(db *gorm.DB, o *model.CoreSqlOrder, s *model.CoreDataSource, actor string) error {
 	if o == nil || s == nil || model.ConflictingTestSource(s) || o.SourceRevision != "" && o.SourceRevision != model.SourceRevision(s) {
 		return errors.New("数据源或连接目标已变化，请重新提单")
@@ -58,24 +58,6 @@ func validateBoundSource(db *gorm.DB, o *model.CoreSqlOrder, s *model.CoreDataSo
 	}
 	if o.Delay != "manual" || !isAuditor(strings.Split(o.Assigned, ","), actor) || !p.HasRole(actor, permission.SystemAdmin) {
 		return errors.New("仅允许工单已分配的系统管理员执行")
-	}
-	return nil
-}
-
-// Only dispatch needs online evidence: listing, scheduling and cancelling must not depend on others being logged in.
-func verifyProductionSessions(parent context.Context, o *model.CoreSqlOrder, actor string) error {
-	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
-	defer cancel()
-	for _, name := range []string{o.Username, o.ProductionApprover, actor} {
-		if name == model.LocalAdminUsername {
-			if !localadmin.Active() {
-				return errors.New("常驻本地管理员会话失效，未执行")
-			}
-			continue
-		}
-		if sso.VerifySubject(ctx, name) != nil {
-			return errors.New("无法核验生产工单参与人的统一登录状态，未执行；请重新登录后再执行")
-		}
 	}
 	return nil
 }

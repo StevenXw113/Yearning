@@ -12,6 +12,7 @@ import (
 	"golang.org/x/net/websocket"
 	"gorm.io/gorm"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -148,6 +149,11 @@ func DelayKill(c yee.Context) (err error) {
 	} else if cancelled {
 		return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage("已取消排队执行请求，未派发"))
 	}
+	// A queue-only cancellation must never turn into a running-job kill
+	// if dispatch won the race with the confirmation dialog.
+	if u.QueueOnly {
+		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("排队状态已变化，请刷新后核对执行结果"))
+	}
 	msg, killed := delayKill(u.WorkId)
 	if cancelled, cancelErr := orders.CancelRunning(u.WorkId, user.Username); cancelErr != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(cancelErr))
@@ -180,9 +186,9 @@ func FetchAuditOrder(c yee.Context) (err error) {
 			common.AccordingToAllOrderState(u.Expr.Status),
 			common.AccordingToAllOrderType(u.Expr.Type),
 		}
-		p := permission.NewPermissionService(model.DB())
-		if !p.HasRole(user, permission.SystemAdmin) {
-			if p.HasRole(user, permission.Approver) {
+		roles := permission.NewPermissionService(model.DB()).Roles(user)
+		if !slices.Contains(roles, permission.SystemAdmin) {
+			if slices.Contains(roles, permission.Approver) {
 				scopes = append(scopes, common.AccordingToRelevant(user))
 			} else {
 				scopes = append(scopes, common.AccordingToUsernameEqual(user))
@@ -196,6 +202,7 @@ func FetchAuditOrder(c yee.Context) (err error) {
 			common.AccordingToSource(u.Expr.Source),
 		)
 		common.GroupedOrderPage(u, QueryField, scopes...)
+		common.MarkExecutionControls(u.Data, user, roles)
 	})
 	return nil
 }

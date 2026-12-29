@@ -15,18 +15,20 @@ package pusher
 
 import (
 	"Yearning-go/src/model"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"github.com/cookieY/yee/logger"
 	"github.com/wneessen/go-mail"
+	"net"
 	"strings"
 )
 
-var TemoplateTestMail = `
+const testMail = `
 <html>
 <body>
 	<div style="text-align:center;">
-		<h1>Yearning 3.0</h1>
+		<h1>Yearning</h1>
 		<h2>此邮件是测试邮件！</h2>
 	</div>
 </body>
@@ -161,14 +163,22 @@ func (tpl *OrderTPL) Push() {
 
 // SendMail 通过 SMTP 发送告警邮件。
 func SendMail(addr string, cfg model.Message, tmpl string) {
+	if err := sendMail(context.Background(), addr, cfg, tmpl); err != nil {
+		logger.DefaultLogger.Error("SMTP notification failed")
+	}
+}
+
+func TestMail(ctx context.Context, cfg model.Message) error {
+	return sendMail(ctx, cfg.ToUser, cfg, testMail)
+}
+
+func sendMail(ctx context.Context, addr string, cfg model.Message, tmpl string) error {
 	m := mail.NewMsg()
 	if err := m.From(cfg.User); err != nil {
-		logger.DefaultLogger.Errorf("send mail: %s", err.Error())
-		return
+		return err
 	}
 	if err := m.To(addr); err != nil {
-		logger.DefaultLogger.Errorf("send mail: %s", err.Error())
-		return
+		return err
 	}
 	m.Subject("Yearning消息推送!")
 	m.SetBodyString(mail.TypeTextHTML, tmpl)
@@ -181,16 +191,33 @@ func SendMail(addr string, cfg model.Message, tmpl string) {
 		mail.WithTLSPolicy(mail.TLSOpportunistic),
 	}
 	if cfg.Ssl {
-		// 隐式 TLS;校验服务器证书与主机名:跳过校验会让 SMTP 账号密码与邮件正文暴露给中间人
-		opts = append(opts, mail.WithSSLPort(false), mail.WithTLSConfig(&tls.Config{ServerName: cfg.Host}))
+		opts = append(opts, mail.WithSSLPort(false))
+	}
+	// go-mail's context only bounds dialing. Close a test connection on request
+	// cancellation as well, including while waiting for SMTP DATA acceptance.
+	if ctx.Done() != nil {
+		lifetime, cancel := context.WithCancel(ctx)
+		defer cancel()
+		opts = append(opts, mail.WithDialContextFunc(func(dialCtx context.Context, network, address string) (net.Conn, error) {
+			dial := (&net.Dialer{}).DialContext
+			if cfg.Ssl {
+				dial = (&tls.Dialer{Config: &tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12}}).DialContext
+			}
+			c, err := dial(dialCtx, network, address)
+			if err == nil {
+				context.AfterFunc(lifetime, func() { _ = c.Close() })
+			}
+			return c, err
+		}))
 	}
 	c, err := mail.NewClient(cfg.Host, opts...)
 	if err != nil {
-		logger.DefaultLogger.Errorf("send mail: %s", err.Error())
-		return
+		return err
 	}
-	if err := c.DialAndSend(m); err != nil {
-		logger.DefaultLogger.Errorf("send mail:%s", err.Error())
-		return
+	err = c.DialAndSendWithContext(ctx, m)
+	// Once DATA was accepted, a later RSET/QUIT error must not prompt a retry.
+	if m.IsDelivered() {
+		return nil
 	}
+	return err
 }

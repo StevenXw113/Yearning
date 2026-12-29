@@ -80,7 +80,7 @@ type command struct {
 	explicitLimit, prefix bool
 }
 
-func parseWithRules(text string, platformLimit uint64, rules api.HBaseRules) (command, error) {
+func parseWithRules(text string, platformLimit uint64, rules api.HBaseRules, advisory bool) (command, error) {
 	var in input
 	var c command
 	if !decodeStrict(text, &in, 64<<10) {
@@ -157,7 +157,7 @@ func parseWithRules(text string, platformLimit uint64, rules api.HBaseRules) (co
 		return c, badCommand
 	}
 
-	if err := c.audit(rules); err != nil {
+	if err := c.audit(rules, advisory); err != nil {
 		return command{findings: c.findings}, err
 	}
 	if platformLimit > 0 && platformLimit < uint64(c.limit) {
@@ -179,7 +179,7 @@ func prepare(s *api.DataSource, ns, text string, role *api.AuditRole, limit uint
 	if err := api.ValidateRules("hbase", role); err != nil {
 		return command{}, err
 	}
-	return parseWithRules(text, limit, role.HBaseRules)
+	return parseWithRules(text, limit, role.HBaseRules, s.AdvisoryOnly())
 }
 
 func decodeStrict(text string, dst any, limit int) bool {

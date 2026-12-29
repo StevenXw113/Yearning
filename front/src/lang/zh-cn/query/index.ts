@@ -33,7 +33,8 @@ export default {
   'query.tree.error': '加载失败，请重试',
   'query.tree.open': '打开数据库列表',
   'query.result.empty': '未返回数据',
-  'query.truncated': '仅显示部分结果，请缩小查询范围。',
+  'query.truncated':
+    '仅显示部分结果。导出只包含当前结果集已返回的行，请缩小查询范围。',
   'query.favorites': '我的收藏',
   'query.favorites.selection': '收藏选中内容，未选中时收藏全部',
   'query.favorites.add': '收藏',

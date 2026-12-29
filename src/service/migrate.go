@@ -20,10 +20,11 @@ import (
 	"Yearning-go/src/model"
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"os"
 	"strings"
-	"time"
 )
 
 var SQLPrompt = `
@@ -133,17 +134,32 @@ var SQLAgentPrompt = `
 As a MySQL language teaching specialist, you must follow the above rules and communicate with users in {{lang}}, the default language.
 `
 
-func DataInit(other *model.Other, message *model.Message, ai *model.AI) {
-	oh, _ := json.Marshal(other)
-	m, _ := json.Marshal(message)
-
-	aigc, _ := json.Marshal(ai)
-	model.DB().Debug().Create(&model.CoreGlobalConfiguration{
-		Authorization: "global",
-		Other:         oh,
-		Message:       m,
-		AI:            aigc,
-	})
+func ensureGlobalConfig(db *gorm.DB, other *model.Other, message *model.Message, ai *model.AI) error {
+	var existing model.CoreGlobalConfiguration
+	err := db.Select("id").Take(&existing).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	oh, err := json.Marshal(other)
+	if err != nil {
+		return err
+	}
+	m, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	aigc, err := json.Marshal(ai)
+	if err != nil {
+		return err
+	}
+	result := db.Create(&model.CoreGlobalConfiguration{Authorization: "global", Other: oh, Message: m, AI: aigc})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("全局配置未写入")
+	}
+	return nil
 }
 
 // confirm 交互式确认：默认拒绝——回车、EOF 或非 y/yes 输入都视为否。
@@ -160,61 +176,73 @@ func confirm(question string) bool {
 	return false
 }
 
-func Migrate() {
-	if !model.DB().Migrator().HasTable(&model.CoreGlobalConfiguration{}) {
-		if os.Getenv("IS_DOCKER") == "" {
-			if !confirm("是否已将数据库字符集设置为UTF8/UTF8MB4?") {
-				return
-			}
-		}
-		autoMigrate(coreModels...)
-		if err := flow.SeedTemplates(model.DB()); err != nil {
-			panic(fmt.Errorf("初始化流程模板失败：%w", err))
-		}
-		migrateAssistant()
-		other := model.Other{
-			Limit: 1000,
-			IDC:   []string{"Aliyun", "AWS"},
-			Query: false,
-
-			Export:      false,
-			ExQueryTime: 60,
-		}
-
-		message := model.Message{
-			WebHook:  "",
-			Host:     "",
-			Port:     25,
-			User:     "",
-			Password: "",
-			ToUser:   "",
-			Mail:     false,
-			Ding:     false,
-			Ssl:      false,
-		}
-
-		ai := model.AI{
-			BaseUrl:          "https://api.openai.com/v1",
-			APIKey:           "",
-			FrequencyPenalty: 0.0,
-			MaxTokens:        2500,
-			PresencePenalty:  0.0,
-			Temperature:      0.0,
-			TopP:             0.0,
-			Model:            "gpt-3.5-turbo",
-			AdvisorPrompt:    SQLPrompt,
-			SQLGenPrompt:     SQLGenPrompt,
-			SQLAgentPrompt:   SQLAgentPrompt,
-		}
-		time.Sleep(2)
-		DataInit(&other, &message, &ai)
-		if err := seedRuleDefaults(model.DB()); err != nil {
-			panic(fmt.Errorf("初始化类型默认审核策略失败: %w", err))
-		}
-		fmt.Println("初始化完成。请配置统一 SSO 和首批管理员，或配置常驻本地管理员。")
-	} else {
-		fmt.Println(i18n.DefaultLang.Load(i18n.INFO_ALREADY_INITIALIZED))
+// Schema creation and seed inserts are restartable, including after partial DDL.
+func Migrate() error {
+	db := model.DB()
+	if !db.Migrator().HasTable(&model.CoreGlobalConfiguration{}) && os.Getenv("IS_DOCKER") == "" && !confirm("是否已将数据库字符集设置为UTF8/UTF8MB4?") {
+		return errors.New("安装已取消")
 	}
+	if err := migrateLegacyTaskDatabase(db); err != nil {
+		return fmt.Errorf("任务数据库字段迁移失败: %w", err)
+	}
+	if err := migrateSchemaAndSeeds(db); err != nil {
+		return err
+	}
+	other := model.Other{
+		Limit: 1000,
+		IDC:   []string{"Aliyun", "AWS"},
+		Query: false,
+
+		Export:      false,
+		ExQueryTime: 60,
+	}
+
+	message := model.Message{
+		WebHook:  "",
+		Host:     "",
+		Port:     25,
+		User:     "",
+		Password: "",
+		ToUser:   "",
+		Mail:     false,
+		Ding:     false,
+		Ssl:      false,
+	}
+
+	ai := model.AI{
+		BaseUrl:          "https://api.openai.com/v1",
+		APIKey:           "",
+		FrequencyPenalty: 0.0,
+		MaxTokens:        2500,
+		PresencePenalty:  0.0,
+		Temperature:      0.0,
+		TopP:             0.0,
+		Model:            "gpt-3.5-turbo",
+		AdvisorPrompt:    SQLPrompt,
+		SQLGenPrompt:     SQLGenPrompt,
+		SQLAgentPrompt:   SQLAgentPrompt,
+	}
+	if err := ensureGlobalConfig(db, &other, &message, &ai); err != nil {
+		return fmt.Errorf("初始化全局配置失败: %w", err)
+	}
+	fmt.Println("初始化完成。请配置统一 SSO 和首批管理员，或配置常驻本地管理员。")
+	return nil
+}
+
+func migrateSchemaAndSeeds(db *gorm.DB) error {
+	if err := autoMigrate(db, coreModels...); err != nil {
+		return err
+	}
+	if err := autoMigrate(db, assistantModels...); err != nil {
+		return err
+	}
+	if err := flow.SeedTemplates(db); err != nil {
+		return fmt.Errorf("初始化流程模板失败: %w", err)
+	}
+	if err := seedRuleDefaults(db); err != nil {
+		return fmt.Errorf("初始化类型默认审核策略失败: %w", err)
+	}
+	return nil
 }
 
 func UpdateData() {
@@ -228,13 +256,8 @@ func UpdateData() {
 	if err := resetOldAuthorization(model.DB()); err != nil {
 		panic(fmt.Errorf("重建角色权限失败: %w", err))
 	}
-	autoMigrate(coreModels...)
-	if err := flow.SeedTemplates(model.DB()); err != nil {
-		panic(fmt.Errorf("初始化流程模板失败：%w", err))
-	}
-	migrateAssistant()
-	if err := seedRuleDefaults(model.DB()); err != nil {
-		panic(fmt.Errorf("初始化类型默认审核策略失败: %w", err))
+	if err := migrateSchemaAndSeeds(model.DB()); err != nil {
+		panic(err)
 	}
 	// 回填工单列表分组键（CoreSqlOrder.GroupKey）：普通工单=工单号(自增 id)，
 	// 项目级工单=批次号。列表分页由 GroupedOrderPage 按该列分组走索引，
@@ -301,8 +324,9 @@ func DelCol() {
 func MargeRuleGroup() {
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_FIX_DESTRUCTIVE_CHANGE))
 	_ = model.DB().Migrator().DropColumn(&model.CoreSqlOrder{}, "rejected")
-	_ = model.DB().Exec("alter table core_sql_orders modify assigned varchar(550) not null")
-	_ = model.DB().Exec("alter table core_workflow_details modify action varchar(550) not null")
+	if err := autoMigrate(model.DB(), &model.CoreSqlOrder{}, &model.CoreSqlOrderArchive{}, &model.CoreWorkflowDetail{}, &model.CoreWorkflowDetailArchive{}); err != nil {
+		panic(err)
+	}
 	fmt.Println(i18n.DefaultLang.Load(i18n.INFO_FIX_SUCCESS))
 }
 
@@ -322,24 +346,17 @@ var coreModels = []any{
 	&model.CoreOrderCommentArchive{}, &model.CoreWorkflowDetailArchive{}, &model.CoreQueryRecordArchive{},
 }
 
-func migrateAssistant() {
-	for _, m := range []any{
-		&model.AssistantSession{}, &model.AssistantMessage{}, &model.AssistantDraft{},
-		&model.AssistantSubmission{}, &model.AssistantContextSummary{},
-		&model.AssistantProvider{}, &model.AssistantBudget{}, &model.AssistantBudgetDay{}, &model.AssistantUsage{},
-		// The execution-origin guard must be present in active and archived orders.
-		&model.CoreSqlOrder{}, &model.CoreSqlOrderArchive{},
-	} {
-		if err := model.DB().AutoMigrate(m); err != nil {
-			panic(fmt.Errorf("数据库助手结构升级失败 (%T): %w", m, err))
-		}
-	}
+var assistantModels = []any{
+	&model.AssistantSession{}, &model.AssistantMessage{}, &model.AssistantDraft{},
+	&model.AssistantSubmission{}, &model.AssistantContextSummary{},
+	&model.AssistantProvider{}, &model.AssistantBudget{}, &model.AssistantBudgetDay{}, &model.AssistantUsage{},
 }
 
-func autoMigrate(models ...any) {
+func autoMigrate(db *gorm.DB, models ...any) error {
 	for _, m := range models {
-		if err := model.DB().AutoMigrate(m); err != nil {
-			panic(fmt.Errorf("数据库结构升级失败 (%T): %w", m, err))
+		if err := db.AutoMigrate(m); err != nil {
+			return fmt.Errorf("数据库结构升级失败 (%T): %w", m, err)
 		}
 	}
+	return nil
 }

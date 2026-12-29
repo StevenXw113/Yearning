@@ -145,6 +145,30 @@ describe('查询工单对象浏览', () => {
     expect(wrapper.find('button').exists()).toBe(false);
     wrapper.unmount();
   });
+  it('只在截断的结果页显示导出范围提示', async () => {
+    const wrapper = mount(Results, {
+      global,
+      props: { id: 'query', height: 300 },
+    });
+    wrapper.vm.runResults('demo', 'SELECT 1; SELECT 2');
+    const rows = {
+      field: [{ title: 'id', dataIndex: 'id' }],
+      data: [{ id: 1 }],
+    };
+    await reply({
+      truncated: true,
+      export: true,
+      results: [
+        { ...rows, truncated: true },
+        { ...rows, truncated: false },
+      ],
+    });
+    expect(wrapper.text()).toContain('导出只包含当前结果集已返回的行');
+    await wrapper.findAll('.ant-tabs-tab')[1].trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('仅显示部分结果');
+    wrapper.unmount();
+  });
   it('实际断线时解锁查询，不重发 SQL，重连后能重新查询', async () => {
     const wrapper = mount(Results, {
       global,

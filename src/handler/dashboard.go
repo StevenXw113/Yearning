@@ -107,7 +107,7 @@ func DashBanner(c yee.Context) error {
 	if len(b.Roles) == 0 || b.loadWork(db, user.Username, since) != nil ||
 		db.Model(model.CoreMember{}).Count(&b.User).Error != nil ||
 		db.Model(model.CoreDataSource{}).Count(&b.Source).Error != nil ||
-		db.Model(model.CoreTotalTickets{}).Order("date desc").Limit(7).Find(&b.TotalOrder).Error != nil ||
+		db.Model(model.CoreTotalTickets{}).Where("id IN (?)", db.Model(model.CoreTotalTickets{}).Select("MAX(id)").Group("date")).Order("date desc").Limit(7).Find(&b.TotalOrder).Error != nil ||
 		db.Model(model.CoreSqlOrder{}).Count(&b.Order).Error != nil ||
 		db.Model(model.CoreQueryOrder{}).Count(&b.Query).Error != nil {
 		return c.JSON(http.StatusInternalServerError, common.Resp{Code: 1500})

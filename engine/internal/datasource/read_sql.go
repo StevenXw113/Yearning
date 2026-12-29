@@ -155,6 +155,7 @@ func (m *MultiSQLRunner) Run(db *sqlx.DB, schema string, dbType int) (result *Qu
 				stopRows()
 				return nil, errors.New("PostgresQueryRuntimeLimit：返回行数超过规则预算，已取消本次查询")
 			}
+			query.Truncated = true
 			break
 		}
 		results := make(map[string]interface{})

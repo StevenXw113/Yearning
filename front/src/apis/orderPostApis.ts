@@ -89,6 +89,13 @@ export function getNextOrderState(args: SQLAuditOrder) {
   return request.post(`${COMMON_URI}/audit/order/state`, args);
 }
 
+export function cancelExecution(work_id: string, queueOnly: boolean) {
+  return request.post<Res<unknown>>(`${COMMON_URI}/audit/order/kill`, {
+    work_id,
+    queue_only: queueOnly,
+  });
+}
+
 export function scheduledChange(
   work_id: string,
   delay: string,

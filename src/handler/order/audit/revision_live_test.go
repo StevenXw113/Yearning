@@ -109,7 +109,9 @@ func TestSQLRevisionLive(t *testing.T) {
 	model.UseDB(meta)
 	i18n.MakeBuild(i18n.CN)
 	t.Setenv("IS_DOCKER", "1")
-	service.Migrate()
+	if err := service.Migrate(); err != nil {
+		t.Fatal(err)
+	}
 	service.UpdateData()
 	if err := meta.First(&model.GloPer).Error; err != nil {
 		t.Fatal("initialize isolated metadata:", err)

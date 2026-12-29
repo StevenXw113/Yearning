@@ -151,7 +151,7 @@ func Check(c Config) error {
 	if err != nil {
 		return err
 	}
-	req.Host = public.Host
+	req.Host = httpsHost(public.Host)
 	res, err := transport.RoundTrip(req)
 	if err != nil {
 		return err

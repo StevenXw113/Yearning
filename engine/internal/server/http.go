@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -17,6 +18,14 @@ import (
 // maxMsgSize 单条请求/响应上限:默认 HTTP 中间件 1MB 装不下长 INSERT 工单
 // (大 VALUES 批次),放宽到 64MB;再大的工单本就该拆分提交。
 const maxMsgSize = 64 << 20
+
+// WriteTimeout starts before request body decoding. Allow one full PostgreSQL
+// transaction plus admission/review, then separate time for the final receipt.
+const (
+	RequestReadTimeout      = 30 * time.Second
+	postgresDispatchTimeout = api.MaxPostgresTimeoutMS*time.Millisecond + time.Minute
+	ResponseWriteTimeout    = RequestReadTimeout + postgresDispatchTimeout + time.Minute
+)
 
 // bearerPrefix Bearer 方案前缀(大小写不敏感解析,见 bearerToken)。
 const bearerPrefix = "bearer "
@@ -116,7 +125,21 @@ func (h *handler) exec(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	rep, err := h.eng.Exec(r.Context(), &req)
+	ctx := r.Context()
+	if normalizeKind(req.Source.GetKind()) == "postgres" {
+		var cancel context.CancelFunc
+		limit := time.Now().Add(postgresDispatchTimeout)
+		if req.DispatchDeadlineMS != 0 && req.DispatchDeadlineMS < limit.UnixMilli() {
+			limit = time.UnixMilli(req.DispatchDeadlineMS)
+		}
+		if !limit.After(time.Now()) && req.Order != nil {
+			reply(w, postgresNotStarted(req.Order.Sql, "平台执行时间预算不足，未派发"), nil)
+			return
+		}
+		ctx, cancel = context.WithDeadline(ctx, limit)
+		defer cancel()
+	}
+	rep, err := h.eng.Exec(ctx, &req)
 	reply(w, rep, err)
 }
 

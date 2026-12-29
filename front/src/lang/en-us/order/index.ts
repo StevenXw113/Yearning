@@ -327,6 +327,12 @@ export default {
 
   'order.undo.tips': 'Confirm undo of order?',
   'order.undo': 'Undo',
+  'order.cancelQueue': 'Cancel queued job',
+  'order.cancelSchedule': 'Cancel schedule',
+  'order.cancelQueue.confirm': 'Cancel queued order {id}? This ends the order without dispatch.',
+  'order.cancelSchedule.confirm': 'Cancel scheduled order {id}? This ends the order without dispatch.',
+  'order.terminate.confirm': 'Request termination of {id}? Completed operations will not be rolled back. Verify the final result.',
+  'order.delay.confirm': 'Reschedule order {id} or terminate it.',
   'order.terminate': 'Terminate',
   'order.agree.tips': 'Confirm agree of order?',
   'order.agree': 'Agree',

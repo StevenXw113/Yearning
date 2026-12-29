@@ -71,7 +71,7 @@ func (p OIDCProviderSettings) Config() (OIDCConfig, error) {
 	return c, nil
 }
 
-// Called only during primary initialization, before the HTTP router is built.
+// Called only at primary startup or in an offline maintenance process.
 func ApplyPlatformOIDC(data JSON) error {
 	if len(data) == 0 || OIDCManagementLock() != "" {
 		return nil

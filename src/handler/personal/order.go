@@ -3,6 +3,7 @@ package personal
 import (
 	"Yearning-go/src/handler/common"
 	"Yearning-go/src/i18n"
+	"Yearning-go/src/lib/permission"
 
 	"Yearning-go/src/model"
 	"github.com/cookieY/yee"
@@ -22,6 +23,7 @@ func PersonalFetchMyOrder(c yee.Context) (err error) {
 			common.AccordingToWorkId(u.Expr.WorkId),
 			common.AccordingToSource(u.Expr.Source),
 		)
+		common.MarkExecutionControls(u.Data, user, permission.NewPermissionService(model.DB()).Roles(user))
 	})
 	return nil
 }

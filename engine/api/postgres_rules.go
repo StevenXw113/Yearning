@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+const MaxPostgresTimeoutMS = 600000
+
 // PostgresRules is the PostgreSQL policy namespace in both stored and wire rules.
 // Zero timeouts select bounded defaults, MaxAffectRows defaults to 1000.
 // Plan thresholds require instance calibration and are disabled when zero.
@@ -151,8 +153,8 @@ func ValidatePostgresRules(cfg PostgresRules) error {
 		}
 	}
 	for _, n := range []int{cfg.PostgresStatementTimeoutMS, cfg.PostgresLockTimeoutMS, cfg.PostgresIdleTransactionTimeoutMS, cfg.PostgresMaxTransactionMS, cfg.PostgresMaxSnapshotAgeMS} {
-		if n < 0 || n > 600000 {
-			return fmt.Errorf("PostgreSQL timeout must be between 0 and 600000 ms (0 selects bounded defaults)")
+		if n < 0 || n > MaxPostgresTimeoutMS {
+			return fmt.Errorf("PostgreSQL timeout must be between 0 and %d ms (0 selects bounded defaults)", MaxPostgresTimeoutMS)
 		}
 	}
 	if cfg.PostgresMaxUserConcurrency > 1000 || cfg.PostgresMaxParallelWorkers > 64 || cfg.PostgresMaxResultRows > 1000000 || cfg.PostgresMaxResultBytes > 1<<30 || cfg.PostgresMaxWorkMemKB > 1<<20 || cfg.PostgresMaxWorkMemKB > 0 && cfg.PostgresMaxWorkMemKB < 64 {

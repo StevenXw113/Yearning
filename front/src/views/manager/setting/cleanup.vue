@@ -49,11 +49,13 @@
         t('setting.data.clear.tips', {
           kind: t('setting.data.clear.' + key),
           range: dates(key).join(' – '),
+          summary: previewText(key),
         })
       "
       :ok-text="t('common.delete')"
       :cancel-text="t('common.cancel')"
-      :ok-button-props="{ danger: true }"
+      :ok-button-props="{ danger: true, disabled: !canDelete(key) }"
+      @open-change="preview(key, $event)"
       :disabled="!ready(key)"
       @confirm="remove(key)"
     >
@@ -72,7 +74,12 @@
   import { useI18n } from 'vue-i18n';
   import dayjs from 'dayjs';
   import { useMediaQuery } from '@vueuse/core';
-  import { deleteOrderRecords } from '@/apis/setting';
+  import { message } from 'ant-design-vue';
+  import {
+    type CleanupCounts,
+    deleteOrderRecords,
+    previewOrderCleanup,
+  } from '@/apis/setting';
   const { t } = useI18n();
   const compact = useMediaQuery('(max-width: 767px)');
   const rows = ['order', 'query'] as const;
@@ -108,15 +115,56 @@
       range[0] <= range[1]
     );
   }
-  async function remove(key: Kind) {
+  const check = ref<{
+    key: Kind;
+    range: string;
+    counts?: CleanupCounts;
+    failed?: boolean;
+  }>();
+  function currentCheck(key: Kind) {
+    const item = check.value;
+    return item?.key === key && item.range === dates(key).join()
+      ? item
+      : undefined;
+  }
+  const canDelete = (key: Kind) => !!currentCheck(key)?.counts?.matched;
+  function previewText(key: Kind) {
+    const item = currentCheck(key);
+    if (item?.failed) return t('setting.cleanup.failed');
+    if (!item?.counts) return t('setting.cleanup.checking');
+    return t('setting.cleanup.preview', { ...item.counts });
+  }
+  async function preview(key: Kind, open: boolean) {
+    if (!open) {
+      if (check.value?.key === key) check.value = undefined;
+      return;
+    }
     if (!ready(key)) return;
+    check.value = { key, range: dates(key).join() };
+    const item = check.value;
+    try {
+      const { data } = await previewOrderCleanup({
+        date: dates(key),
+        tp: key === 'query',
+      });
+      if (data.code === 1200 && data.payload) item.counts = data.payload;
+      else item.failed = true;
+    } catch {
+      item.failed = true;
+    }
+  }
+  async function remove(key: Kind) {
+    if (!ready(key) || !canDelete(key)) return;
     busy.value = key;
     try {
       const { data } = await deleteOrderRecords({
         date: dates(key),
         tp: key === 'query',
       });
-      if (data.code === 1200) ranges[key] = undefined;
+      if (data.code === 1200) {
+        ranges[key] = undefined;
+        message.success(t('setting.cleanup.result', { ...data.payload }));
+      }
     } catch {
       /* Global request feedback. */
     } finally {

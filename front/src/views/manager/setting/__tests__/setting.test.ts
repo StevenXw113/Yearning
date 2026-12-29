@@ -9,6 +9,7 @@ import {
   getOIDCProvider,
   updateSettingInfo,
   deleteOrderRecords,
+  previewOrderCleanup,
   testMessageHook,
 } from '@/apis/setting';
 vi.mock('@/apis/setting', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/apis/setting', () => ({
   saveOIDCProvider: vi.fn(),
   testMessageHook: vi.fn(),
   deleteOrderRecords: vi.fn(),
+  previewOrderCleanup: vi.fn(),
 }));
 enableAutoUnmount(afterEach);
 const ok = (payload: unknown) => ({ data: { code: 1200, payload } }) as never;
@@ -28,9 +30,14 @@ beforeEach(() => {
   vi.mocked(getSettingInfo).mockResolvedValue(
     ok({
       message: {
-        web_hook: '',
+        web_hook: 'https://saved.invalid/hook',
         key: '',
         password: '',
+        host: 'smtp.example.invalid',
+        port: 465,
+        ssl: true,
+        user: 'sender@example.invalid',
+        to_user: 'saved@example.invalid',
         mail: false,
         ding: false,
       },
@@ -114,6 +121,96 @@ describe('single-page platform settings', () => {
     expect(w.findAll('.edit-mark')).toHaveLength(1);
     expect(testMessageHook).not.toHaveBeenCalled();
   });
+  it('tests saved settings independently and waits for a provider response', async () => {
+    const { w } = await render();
+    const section = w.get('#settings-message');
+    const [saved, draft] = section.findAll('.channel-actions button');
+    expect(draft.attributes('disabled')).toBeDefined();
+    await section.get('input[id$=web_hook]').setValue('https://draft.invalid');
+    expect(draft.attributes('disabled')).toBeUndefined();
+    let complete!: () => void;
+    vi.mocked(testMessageHook).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = () =>
+            resolve({
+              data: {
+                code: 1200,
+                payload: { state: 'accepted' },
+                text: 'Webhook 服务已接受测试消息',
+              },
+            } as never);
+        }),
+    );
+    await saved.trigger('click');
+    expect(testMessageHook).toHaveBeenCalledWith('ding', { mode: 'saved' });
+    expect(section.find('.ant-alert-success').exists()).toBe(false);
+    expect(draft.attributes('disabled')).toBeDefined();
+    expect(
+      section.get('.form-actions button').attributes('disabled'),
+    ).toBeDefined();
+    complete();
+    await flushPromises();
+    expect(section.get('.ant-alert-success').text()).toContain(
+      '测试已保存配置 · Webhook 服务已接受',
+    );
+    vi.mocked(testMessageHook).mockResolvedValueOnce({
+      data: {
+        code: 1200,
+        payload: { state: 'queued' },
+        text: '消息已排队',
+      },
+    } as never);
+    await draft.trigger('click');
+    await flushPromises();
+    expect(testMessageHook).toHaveBeenLastCalledWith('ding', {
+      mode: 'draft',
+      message: { web_hook: 'https://draft.invalid', key: '' },
+    });
+    expect(section.get('.ant-alert-info').text()).toContain(
+      '测试草稿 · 消息已排队',
+    );
+    expect(section.find('.ant-alert-success').exists()).toBe(false);
+    expect(updateSettingInfo).not.toHaveBeenCalled();
+  });
+  it('tests only the selected email draft, showing rejection and network errors', async () => {
+    const { w } = await render();
+    const section = w.get('#settings-message');
+    const [saved, draft] = section.findAll(
+      '.channel.mail .channel-actions button',
+    );
+    await section.get('input[id$=to_user]').setValue('new@example.invalid');
+    vi.mocked(testMessageHook)
+      .mockResolvedValueOnce({
+        data: {
+          code: 5555,
+          text: '通知测试失败',
+        },
+      } as never)
+      .mockRejectedValueOnce(new Error('offline'));
+    await draft.trigger('click');
+    await flushPromises();
+    expect(testMessageHook).toHaveBeenCalledWith('mail', {
+      mode: 'draft',
+      message: {
+        host: 'smtp.example.invalid',
+        port: 465,
+        ssl: true,
+        user: 'sender@example.invalid',
+        password: '',
+        to_user: 'new@example.invalid',
+      },
+    });
+    expect(section.get('.ant-alert-error').text()).toContain('通知测试失败');
+    await section.get('input[id$=to_user]').setValue('another@example.invalid');
+    expect(section.find('.ant-alert-error').exists()).toBe(false);
+    await saved.trigger('click');
+    await flushPromises();
+    expect(testMessageHook).toHaveBeenLastCalledWith('mail', { mode: 'saved' });
+    expect(section.get('.ant-alert-error').text()).toContain('未收到测试结果');
+    expect(saved.attributes('disabled')).toBeUndefined();
+    expect(updateSettingInfo).not.toHaveBeenCalled();
+  });
   it('requires a complete date range and a separate confirmation for cleanup', async () => {
     const { w } = await render();
     const row = w.find('.cleanup-row');
@@ -128,7 +225,21 @@ describe('single-page platform settings', () => {
     expect(remove().attributes('disabled')).toBeUndefined();
     expect(confirm.props('title')).toContain('2026-01-31 23:59');
     expect(deleteOrderRecords).not.toHaveBeenCalled();
-    vi.mocked(deleteOrderRecords).mockResolvedValue(ok(null));
+    vi.mocked(previewOrderCleanup)
+      .mockResolvedValueOnce(ok({ matched: 0, skipped: 5 }))
+      .mockResolvedValueOnce(ok({ matched: 3, skipped: 2 }));
+    confirm.vm.$emit('openChange', true);
+    await flushPromises();
+    expect(confirm.props('okButtonProps').disabled).toBe(true);
+    confirm.vm.$emit('confirm');
+    expect(deleteOrderRecords).not.toHaveBeenCalled();
+    confirm.vm.$emit('openChange', true);
+    await flushPromises();
+    expect(confirm.props('title')).toContain('预计删除 3 条，跳过 2 条');
+    expect(confirm.props('okButtonProps').disabled).toBe(false);
+    vi.mocked(deleteOrderRecords).mockResolvedValue(
+      ok({ matched: 2, skipped: 3 }),
+    );
     confirm.vm.$emit('confirm');
     await flushPromises();
     expect(deleteOrderRecords).toHaveBeenCalledWith({

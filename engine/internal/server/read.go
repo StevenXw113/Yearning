@@ -116,7 +116,7 @@ func (e *Engine) Read(ctx context.Context, req *api.ReadRequest) (*api.ReadReply
 		if totalBytes > 20<<20 {
 			return fail(errors.New("单次查询总结果超过 20 MiB 预算"))
 		}
-		rep.Results = append(rep.Results, result)
+		rep.AddResult(result)
 	}
 	if h.kind == "redis" {
 		cmd, err := rediscommand.Parse(req.SQL)

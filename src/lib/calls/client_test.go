@@ -259,3 +259,21 @@ func TestTransportErrorClassification(t *testing.T) {
 		t.Fatal("500 不应重试")
 	}
 }
+
+func TestPostgresExecReservesResponseBudget(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req api.ExecRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DispatchDeadlineMS != deadline.Add(-5*time.Second).UnixMilli() {
+			t.Errorf("deadline=%d err=%v", req.DispatchDeadlineMS, err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	req := &api.ExecRequest{Source: &api.DataSource{Kind: "postgres"}}
+	if _, err := newTestClient(t, srv, "").Exec(ctx, req); err != nil || req.DispatchDeadlineMS != 0 {
+		t.Fatalf("unexpected mutation or failure: %v", err)
+	}
+}

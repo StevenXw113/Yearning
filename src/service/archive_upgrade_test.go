@@ -12,6 +12,7 @@ import (
 	"Yearning-go/src/model"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/callbacks"
 	"gorm.io/gorm/logger"
 	"testing"
 
@@ -26,6 +27,20 @@ func TestMigrationModelsIncludeArchives(t *testing.T) {
 			t.Fatal(err)
 		}
 		tables[parsed.Table] = parsed
+	}
+	for _, name := range []string{"core_sql_orders", "core_sql_orders_archive", "core_query_orders"} {
+		if tables[name] == nil || tables[name].FieldsByDBName["real_name"] == nil || tables[name].FieldsByDBName["real_name"].DataType != "varchar(128)" {
+			t.Errorf("%s must preserve the full SSO display name", name)
+		}
+	}
+	// Role expansion can exceed the former 550-character limit on both the
+	// assignment snapshot and the workflow action naming the next reviewers.
+	for table, column := range map[string]string{"core_sql_orders": "assigned", "core_workflow_details": "action"} {
+		for _, name := range []string{table, table + "_archive"} {
+			if tables[name] == nil || tables[name].FieldsByDBName[column] == nil || tables[name].FieldsByDBName[column].DataType != "longtext" {
+				t.Errorf("%s.%s must preserve large role snapshots", name, column)
+			}
+		}
 	}
 	for _, name := range []string{
 		"core_sql_orders_archive", "core_sql_records_archive", "core_rollbacks_archive",
@@ -93,6 +108,10 @@ func TestArchiveSQLUsesNamedColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*model.CoreSqlOrder); ok {
+			tx.RowsAffected = 1
+			return
+		}
 		store.queryBatches++
 		ids := tx.Statement.Dest.(*[]uint)
 		if store.queryBatches == 1 {
@@ -106,8 +125,8 @@ func TestArchiveSQLUsesNamedColumns(t *testing.T) {
 	model.UseDB(db)
 	t.Cleanup(func() { model.UseDB(previous) })
 
-	if err := archiveOneOrder(t.Context(), "W-SQL-COLUMNS"); err != nil {
-		t.Fatal(err)
+	if moved, err := archiveOneOrder(t.Context(), "W-SQL-COLUMNS", "2025-01-01 00:00"); err != nil || !moved {
+		t.Fatalf("archived=%v err=%v", moved, err)
 	}
 	if got := archiveQueryRecords(t.Context(), "2025-01-01 00:00"); got != 1 {
 		t.Fatalf("archived query records = %d, want 1", got)
@@ -159,5 +178,46 @@ func TestArchiveSQLUsesNamedColumns(t *testing.T) {
 		if !seen[source] {
 			t.Errorf("missing named archive copy for %s", source)
 		}
+	}
+}
+
+func TestArchiveSkipsOrderRetriedAfterSelection(t *testing.T) {
+	store := &archiveSQLStore{}
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: store, SkipInitializeWithVersion: true}), &gorm.Config{DisableAutomaticPing: true, Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cutoff = "2026-01-01 00:00"
+	locked := false
+	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
+		switch dst := tx.Statement.Dest.(type) {
+		case *[]string:
+			*dst = []string{"retried"}
+			tx.RowsAffected = 1
+		case *model.CoreSqlOrder:
+			if _, ok := tx.Statement.ConnPool.(*archiveSQLTx); !ok {
+				t.Fatal("recheck outside transaction")
+			}
+			callbacks.BuildQuerySQL(tx)
+			query := tx.Statement.SQL.String()
+			for _, part := range []string{"FOR UPDATE", "`status` IN", "`date` <=", "queue_state NOT IN", "active.batch_id", "work_id ="} {
+				if !strings.Contains(query, part) {
+					t.Fatalf("missing %s: %s", part, query)
+				}
+			}
+			locked = true
+			// Retry committed before the lock. The row is now waiting and no longer matches.
+			tx.RowsAffected = 0
+		default:
+			t.Fatalf("unexpected read: %T", dst)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old := model.DB()
+	model.UseDB(db)
+	t.Cleanup(func() { model.UseDB(old) })
+	if moved := archiveOrders(t.Context(), cutoff); moved != 0 || !locked || len(store.statements) != 0 {
+		t.Fatalf("moved=%d locked=%t writes=%d", moved, locked, len(store.statements))
 	}
 }

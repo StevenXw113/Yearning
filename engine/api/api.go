@@ -333,9 +333,11 @@ type MergeAlterTablesReply struct {
 }
 
 type ExecRequest struct {
-	Actor         string                  `json:"actor,omitempty"`
-	Authorization *ExecutionAuthorization `json:"authorization,omitempty"`
-	Order         *Order                  `json:"order"`
+	// DispatchDeadlineMS is the caller's earlier PostgreSQL cutoff, in Unix milliseconds.
+	DispatchDeadlineMS int64                   `json:"dispatch_deadline_ms,omitempty"`
+	Actor              string                  `json:"actor,omitempty"`
+	Authorization      *ExecutionAuthorization `json:"authorization,omitempty"`
+	Order              *Order                  `json:"order"`
 	// RuleSet 本次执行使用的规则集，是唯一的规则契约。
 	RuleSet       *AuditRole  `json:"rule_set,omitempty"`
 	Source        *DataSource `json:"source"`

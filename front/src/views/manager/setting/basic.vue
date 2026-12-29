@@ -5,13 +5,25 @@
       v-model:checked="message.ding"
       :aria-label="t('setting.message.hook.switch')"
     />
-    <a-button
-      :loading="testing === 'ding'"
-      :disabled="!!testing"
-      @click="test('ding')"
-      >{{ t('setting.message.action.hook') }}</a-button
-    >
+    <div class="channel-actions">
+      <a-button
+        v-for="mode in modes"
+        :key="mode"
+        :aria-label="'Webhook' + ' · ' + t('setting.test.' + mode)"
+        :loading="testing === 'ding' + mode"
+        :disabled="busy || !canTest('ding', mode)"
+        @click="test('ding', mode)"
+        >{{ t('setting.test.' + mode) }}</a-button
+      >
+    </div>
   </div>
+  <a-alert
+    v-if="result?.channel === 'ding'"
+    :type="result.type"
+    :message="result.text"
+    show-icon
+    role="status"
+  />
   <div class="form-grid">
     <a-form-item :label="t('setting.message.hook.addr')" name="web_hook">
       <a-input v-model:value="message.web_hook" placeholder="https://" />
@@ -30,13 +42,25 @@
       v-model:checked="message.mail"
       :aria-label="t('setting.message.mail.switch')"
     />
-    <a-button
-      :loading="testing === 'mail'"
-      :disabled="!!testing"
-      @click="test('mail')"
-      >{{ t('setting.message.action.mail') }}</a-button
-    >
+    <div class="channel-actions">
+      <a-button
+        v-for="mode in modes"
+        :key="mode"
+        :aria-label="t('setting.mail') + ' · ' + t('setting.test.' + mode)"
+        :loading="testing === 'mail' + mode"
+        :disabled="busy || !canTest('mail', mode)"
+        @click="test('mail', mode)"
+        >{{ t('setting.test.' + mode) }}</a-button
+      >
+    </div>
   </div>
+  <a-alert
+    v-if="result?.channel === 'mail'"
+    :type="result.type"
+    :message="result.text"
+    show-icon
+    role="status"
+  />
   <div class="form-grid">
     <a-form-item :label="t('setting.message.smtp')" name="host"
       ><a-input v-model:value="message.host"
@@ -70,21 +94,79 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { ref } from 'vue';
+  import { ref, watch } from 'vue';
   import { useI18n } from 'vue-i18n';
-  import { testMessageHook, type Message } from '@/apis/setting';
+  import {
+    testMessageHook,
+    type Message,
+    type NotificationChannel,
+    type NotificationMode,
+  } from '@/apis/setting';
+  const props = defineProps<{ saved: Message; busy: boolean }>();
+  const emit = defineEmits<{ testing: [value: boolean] }>();
   const message = defineModel<Message>({ required: true });
   const { t } = useI18n();
+  const modes = ['saved', 'draft'] as const;
   const testing = ref('');
-  async function test(type: 'ding' | 'mail') {
-    if (testing.value) return;
-    testing.value = type;
+  const result = ref<{
+    channel: NotificationChannel;
+    type: 'success' | 'info' | 'error';
+    text: string;
+  }>();
+  watch([message, () => props.saved], () => (result.value = undefined), {
+    deep: true,
+  });
+  function fields(channel: NotificationChannel, config: Message) {
+    const { web_hook, key, host, port, ssl, user, password, to_user } = config;
+    return channel === 'ding'
+      ? { web_hook, key }
+      : { host, port, ssl, user, password, to_user };
+  }
+  function canTest(channel: NotificationChannel, mode: NotificationMode) {
+    const saved = props.saved;
+    if (mode === 'saved') {
+      return channel === 'ding'
+        ? !!saved.web_hook
+        : !!(saved.host && saved.user && saved.to_user);
+    }
+    return (
+      JSON.stringify(fields(channel, message.value)) !==
+      JSON.stringify(fields(channel, saved))
+    );
+  }
+  async function test(channel: NotificationChannel, mode: NotificationMode) {
+    if (props.busy || testing.value || !canTest(channel, mode)) return;
+    testing.value = channel + mode;
+    emit('testing', true);
+    result.value = undefined;
+    const label = t('setting.test.' + mode);
     try {
-      await testMessageHook(type, { message: message.value });
+      const { data } = await testMessageHook(
+        channel,
+        mode === 'saved'
+          ? { mode }
+          : { mode, message: fields(channel, message.value) },
+      );
+      const state = data.code === 1200 ? data.payload?.state : undefined;
+      result.value = {
+        channel,
+        type:
+          state === 'accepted'
+            ? 'success'
+            : state === 'queued'
+              ? 'info'
+              : 'error',
+        text: `${label} · ${data.text || t('setting.test.failed')}`,
+      };
     } catch {
-      /* Global request feedback. */
+      result.value = {
+        channel,
+        type: 'error',
+        text: `${label} · ${t('setting.test.failed')}`,
+      };
     } finally {
       testing.value = '';
+      emit('testing', false);
     }
   }
 </script>
@@ -113,8 +195,14 @@
     font-size: 15px;
     color: var(--ui-text);
   }
-  .channel .ant-btn {
+  .channel-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
     margin-inline-start: auto;
+  }
+  .ant-alert {
+    margin-bottom: 12px;
   }
   .port {
     display: flex;

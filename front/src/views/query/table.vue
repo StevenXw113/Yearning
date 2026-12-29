@@ -58,7 +58,7 @@
     />
     <template v-else>
       <a-alert
-        v-if="truncated"
+        v-if="hasMore || (current?.truncated ?? truncated)"
         type="warning"
         show-icon
         :message="t('query.truncated')"
@@ -149,6 +149,7 @@
   const state = ref<'idle' | 'loading' | 'success' | 'error'>('idle');
   const error = ref('');
   const truncated = ref(false);
+  const hasMore = ref(false);
   const preview = shallowRef<Preview>();
   const results = ref<any[]>([]);
   const current = computed(() => results.value[activeKey.value]);
@@ -234,7 +235,8 @@
           return finish(resp.status ? t('query.expire') : resp.error);
         results.value = resp.results ?? [];
         isExport.value = resp.export;
-        truncated.value = resp.truncated || resp.has_more;
+        truncated.value = resp.truncated;
+        hasMore.value = resp.has_more;
         executeTime.value = resp.query_time ?? 0;
         activeKey.value = 0;
         state.value = 'success';

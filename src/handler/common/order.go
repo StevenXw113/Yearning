@@ -4,6 +4,7 @@ import (
 	"Yearning-go/src/lib/permission"
 	"Yearning-go/src/lib/vars"
 	"Yearning-go/src/model"
+	"slices"
 	"sort"
 	"strings"
 
@@ -152,4 +153,15 @@ func groupBatchRows(rows []model.CoreSqlOrder) []model.CoreSqlOrder {
 		out = append(out, g...)
 	}
 	return out
+}
+
+// MarkExecutionControls is a list hint, not authorization. The action handler
+// rechecks the actual source and current role before touching the queue.
+func MarkExecutionControls(rows []model.CoreSqlOrder, user string, roles []string) {
+	admin := slices.Contains(roles, permission.SystemAdmin)
+	developer := slices.Contains(roles, permission.Developer)
+	for i := range rows {
+		row := &rows[i]
+		row.CanManageExecution = admin || (developer && row.TestExempt && row.Username == user)
+	}
 }

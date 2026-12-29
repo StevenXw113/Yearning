@@ -75,8 +75,8 @@ func main() {
 		Addr:              *addr,
 		Handler:           server.NewHandler(eng, token),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      6 * time.Minute,
+		ReadTimeout:       server.RequestReadTimeout,
+		WriteTimeout:      server.ResponseWriteTimeout,
 	}
 	tlsCfg, err := server.LoadServerTLS(*tlsCert, *tlsKey, *tlsClientCA)
 	if err != nil {

@@ -67,15 +67,23 @@ func runArchiveOnce(ctx context.Context) (orders int, queryRecords int64) {
 	return orders, queryRecords
 }
 
+// Selection is only a hint: retry can requeue a failed order before we lock it.
+func archivableOrders(db *gorm.DB, cutoff string) *gorm.DB {
+	return db.Model(&model.CoreSqlOrder{}).
+		Where("`status` IN ? AND `date` <= ?", model.OrderTerminalStatuses, cutoff).
+		Where(model.NoActiveBatch).Where("queue_state NOT IN ?", model.OrderProtectedQueueStates)
+}
+
 // archiveOrders 归档终态工单及其全部明细，返回本轮归档的单数。
 func archiveOrders(ctx context.Context, cutoff string) int {
-	// 终态白名单（model.OrderTerminalStatuses：驳回/完成/失败/撤销）
 	var ids []string
-	model.DB().WithContext(ctx).Model(&model.CoreSqlOrder{}).
-		Where("`status` IN ? AND `date` <= ?", model.OrderTerminalStatuses, cutoff).
-		Where(model.NoActiveBatch).Where("queue_state NOT IN ?", []string{"queued", "claimed", "running", "unknown", "cancelling"}).
+	err := archivableOrders(model.DB().WithContext(ctx), cutoff).
 		Order("id asc").Limit(archiveBatchLimit).
-		Pluck("work_id", &ids)
+		Pluck("work_id", &ids).Error
+	if err != nil {
+		logger.DefaultLogger.Errorf("读取归档候选工单失败: %v", err)
+		return 0
+	}
 	if len(ids) == 0 {
 		return 0
 	}
@@ -85,11 +93,14 @@ func archiveOrders(ctx context.Context, cutoff string) int {
 		if ctx.Err() != nil {
 			break
 		}
-		if err := archiveOneOrder(ctx, wid); err != nil {
+		archived, err := archiveOneOrder(ctx, wid, cutoff)
+		if err != nil {
 			logger.DefaultLogger.Errorf("归档工单 %s 失败（跳过，下轮重试）: %v", wid, err)
 			continue
 		}
-		moved++
+		if archived {
+			moved++
+		}
 	}
 	return moved
 }
@@ -110,8 +121,15 @@ func archiveColumnList(db *gorm.DB, row any) (string, error) {
 
 // archiveOneOrder 单工单归档：五表 insert-ignore-select + delete 同一事务。
 // 任一步失败整体回滚——要么全在原表、要么全部收进归档表。
-func archiveOneOrder(ctx context.Context, workId string) error {
-	return model.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func archiveOneOrder(ctx context.Context, workId, cutoff string) (bool, error) {
+	var archived bool
+	err := model.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current model.CoreSqlOrder
+		lock := archivableOrders(tx, cutoff).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").Where("work_id = ?", workId).Limit(1).Find(&current)
+		if lock.Error != nil || lock.RowsAffected == 0 {
+			return lock.Error
+		}
 		for _, t := range archiveOrderTables {
 			columns, err := archiveColumnList(tx, t.row)
 			if err != nil {
@@ -126,8 +144,10 @@ func archiveOneOrder(ctx context.Context, workId string) error {
 				return fmt.Errorf("删除 %s: %w", t.from, err)
 			}
 		}
+		archived = true
 		return nil
 	})
+	return archived && err == nil, err
 }
 
 // archiveQueryRecords 归档过期查询审计日志（与工单无关的独立日志表）。

@@ -21,3 +21,6 @@ var OrderTerminalStatuses = []int{OrderStatusRejected, OrderStatusFinished, Orde
 
 // Keep failed/rejected predecessors visible until no successor can still run.
 const NoActiveBatch = `(batch_id = '' OR NOT EXISTS (SELECT 1 FROM core_sql_orders active WHERE active.batch_id = core_sql_orders.batch_id AND active.status IN (2,3,5)))`
+
+// Never archive or permanently remove work that the queue may still resume.
+var OrderProtectedQueueStates = []string{"queued", "sequenced", "claimed", "running", "unknown", "cancelling", "blocked"}
