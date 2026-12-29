@@ -1,105 +1,105 @@
 <template>
-  <a-row>
-    <a-col :xs="24" :lg="16" :xl="12">
-      <a-form
-        ref="form"
-        class="brand-form"
-        layout="horizontal"
-        label-align="left"
-        :label-col="{ xs: { span: 24 }, sm: { span: 4 } }"
-        :wrapper-col="{ xs: { span: 24 }, sm: { span: 20 } }"
-        label-wrap
-        :model="draft"
-        :rules="rules"
-        :disabled="!loaded || saving"
-        @finish="save"
+  <a-form
+    ref="form"
+    class="brand-form"
+    layout="vertical"
+    :model="draft"
+    :rules="rules"
+    :disabled="!loaded || saving"
+    @finish="save"
+  >
+    <div class="form-grid">
+      <a-form-item
+        name="product_name"
+        :label="t('setting.brand.productName')"
+        :extra="t('setting.brand.nameHelp')"
       >
-        <a-form-item
-          name="product_name"
-          :label="t('setting.brand.productName')"
-          :extra="t('setting.brand.nameHelp')"
-        >
-          <a-input
-            v-model:value="draft.product_name"
-            :maxlength="64"
-            show-count
-          />
-        </a-form-item>
-        <a-form-item
-          name="login_description"
-          :label="t('setting.brand.loginDescription')"
-          :extra="t('setting.brand.descriptionHelp')"
-        >
-          <a-textarea
-            v-model:value="draft.login_description"
-            :maxlength="256"
-            :rows="2"
-            show-count
-          />
-        </a-form-item>
-        <a-form-item
-          v-for="key in imageKeys"
-          :key="key"
-          :label="t('setting.brand.' + key)"
-          :extra="t('setting.brand.' + key + 'Help')"
-        >
-          <div class="brand-image-control">
-            <div
-              class="brand-image-preview"
-              :class="{ 'brand-favicon-preview': key === 'favicon' }"
-            >
-              <img
-                :src="draft[key] || defaultBrandIcon"
-                :alt="t('setting.brand.' + key + 'Preview')"
-              />
-            </div>
-            <a-upload
-              :accept="
-                key === 'logo'
-                  ? '.png,.jpg,.jpeg,image/png,image/jpeg'
-                  : '.png,.ico,image/png,image/x-icon,image/vnd.microsoft.icon'
-              "
-              :show-upload-list="false"
-              :before-upload="(file: File) => selectImage(file, key)"
-              :disabled="!loaded || saving || reading"
-            >
-              <a-button
-                :aria-label="
-                  t('setting.brand.' + key) + ' ' + t('setting.brand.upload')
-                "
-                >{{ t('setting.brand.upload') }}</a-button
-              >
-            </a-upload>
-            <a-button
-              :disabled="!draft[key] || !loaded || saving || reading"
-              @click="draft[key] = ''"
-              >{{ t('setting.brand.reset') }}</a-button
-            >
-          </div>
-        </a-form-item>
-        <p class="brand-help">{{ t('setting.brand.assets') }}</p>
-        <a-alert
-          v-if="feedback"
-          :type="feedbackType"
-          :message="feedback"
-          show-icon
-          class="brand-feedback"
+        <a-input
+          v-model:value="draft.product_name"
+          :maxlength="64"
+          show-count
         />
-        <div class="brand-actions">
-          <a-button :disabled="!loaded || saving || reading" @click="preview">{{
-            t('setting.brand.impact')
-          }}</a-button>
+      </a-form-item>
+      <a-form-item
+        name="login_description"
+        :label="t('setting.brand.loginDescription')"
+        :extra="t('setting.brand.descriptionHelp')"
+      >
+        <a-textarea
+          v-model:value="draft.login_description"
+          :maxlength="256"
+          :rows="2"
+          show-count
+        />
+      </a-form-item>
+      <a-form-item
+        v-for="key in imageKeys"
+        :key="key"
+        :label="t('setting.brand.' + key)"
+        :extra="t('setting.brand.' + key + 'Help')"
+      >
+        <div class="brand-image-control">
+          <div
+            class="brand-image-preview"
+            :class="{ 'brand-favicon-preview': key === 'favicon' }"
+          >
+            <img
+              :src="draft[key] || defaultBrandIcon"
+              :alt="t('setting.brand.' + key + 'Preview')"
+            />
+          </div>
+          <a-upload
+            :accept="
+              key === 'logo'
+                ? '.png,.jpg,.jpeg,image/png,image/jpeg'
+                : '.png,.ico,image/png,image/x-icon,image/vnd.microsoft.icon'
+            "
+            :show-upload-list="false"
+            :before-upload="(file: File) => selectImage(file, key)"
+            :disabled="!loaded || saving || reading"
+          >
+            <a-button
+              :aria-label="
+                t('setting.brand.' + key) + ' ' + t('setting.brand.upload')
+              "
+              >{{ t('setting.brand.upload') }}</a-button
+            >
+          </a-upload>
           <a-button
-            type="primary"
-            html-type="submit"
-            :loading="saving"
-            :disabled="!loaded || reading"
-            >{{ t('common.save') }}</a-button
+            :disabled="!draft[key] || !loaded || saving || reading"
+            @click="draft[key] = ''"
+            >{{ t('setting.brand.reset') }}</a-button
           >
         </div>
-      </a-form>
-    </a-col>
-  </a-row>
+      </a-form-item>
+    </div>
+    <p class="brand-help">{{ t('setting.brand.assets') }}</p>
+    <a-alert
+      v-if="feedback"
+      :type="feedbackType"
+      :message="feedback"
+      show-icon
+      class="brand-feedback"
+    />
+    <div class="brand-actions form-actions">
+      <a-button
+        type="primary"
+        html-type="submit"
+        :loading="saving"
+        :disabled="!loaded || reading || !dirty"
+        >{{ t('setting.save.brand') }}</a-button
+      >
+      <a-button :disabled="!loaded || saving || reading" @click="preview">{{
+        t('setting.brand.impact')
+      }}</a-button>
+      <a-button
+        :disabled="!loaded || saving || reading || !dirty"
+        @click="reset"
+        >{{ t('setting.reset') }}</a-button
+      >
+    </div>
+  </a-form>
+
   <a-modal
     v-model:open="previewOpen"
     :title="t('setting.brand.impact')"
@@ -165,7 +165,10 @@
   import { applyBranding, defaultBrandIcon } from '@/config/branding';
 
   const props = defineProps<{ brand: Brand; loaded: boolean }>();
-  const emit = defineEmits<{ 'update:brand': [brand: Brand] }>();
+  const emit = defineEmits<{
+    'update:brand': [brand: Brand];
+    'dirty': [value: boolean];
+  }>();
   const { t } = useI18n();
   const form = ref<FormInstance>();
   const imageKeys = ['logo', 'favicon'] as const;
@@ -189,6 +192,16 @@
     feedback.value = '';
   });
 
+  const dirty = computed(() =>
+    Object.keys(draft).some(
+      (k) => draft[k as keyof Brand] !== props.brand[k as keyof Brand],
+    ),
+  );
+  watch(dirty, (value) => emit('dirty', value));
+  function reset() {
+    Object.assign(draft, props.brand);
+    form.value?.clearValidate();
+  }
   const normalizedDraft = computed<Brand>(() => ({
     product_name: draft.product_name.trim(),
     login_description: draft.login_description.trim(),
@@ -292,27 +305,10 @@
 </script>
 
 <style scoped>
-  .brand-form :deep(.ant-form-item) {
-    margin-bottom: 12px;
-  }
-  .brand-form :deep(.ant-form-item-row) {
-    flex-wrap: nowrap;
-  }
-  .brand-form :deep(.ant-form-item-label > label) {
-    font-size: 12px;
-  }
-  .brand-form :deep(.ant-form-item-control) {
-    min-width: 0;
-  }
-  .brand-form :deep(.ant-form-item-extra) {
-    min-height: 0;
-    margin-top: 2px;
-    line-height: 1.5;
-  }
   .brand-help {
     margin: 0 0 10px;
     color: var(--ui-text-muted);
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.5;
   }
   .brand-feedback {
@@ -372,13 +368,5 @@
   }
   th {
     font-weight: 500;
-  }
-  @media (max-width: 575px) {
-    .brand-form :deep(.ant-form-item-row) {
-      flex-wrap: wrap;
-    }
-    .brand-form :deep(.ant-form-item-label) {
-      padding-bottom: 4px;
-    }
   }
 </style>

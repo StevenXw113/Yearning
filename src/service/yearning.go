@@ -129,11 +129,16 @@ func serve(parent context.Context, port string) error {
 			initialize: func(ctx context.Context) (http.Handler, error) {
 				audit.ConfigureAdmission(ctx, config)
 				UpdateData()
-				if err := checkAdminSetup(model.DB()); err != nil {
-					return nil, err
-				}
 				if err := loadDBInit(); err != nil {
 					return nil, fmt.Errorf("全局配置加载失败: %w", err)
+				}
+				// Install a validated provider before routes and workers start. Never mutate
+				// authentication settings under active requests or in-flight login flows.
+				if err := model.ApplyPlatformOIDC(model.GloPer.OIDCProvider); err != nil {
+					model.DefaultLogger.Errorf("OIDC Provider 未启用，保留常驻管理员入口: %v", err)
+				}
+				if err := checkAdminSetup(model.DB()); err != nil {
+					return nil, err
 				}
 				if err := audit.RecoverExecutionQueue(ctx); err != nil {
 					return nil, fmt.Errorf("持久执行队列启动对账失败: %w", err)

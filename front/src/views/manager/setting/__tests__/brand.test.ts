@@ -30,7 +30,7 @@ describe('brand settings', () => {
   it('previews drafts without applying them to the live page', async () => {
     const w = render();
     await w.find('input').setValue('Draft');
-    await w.find('.brand-actions button').trigger('click');
+    await w.findAll('.brand-actions button')[1].trigger('click');
     await flushPromises();
     expect(w.findComponent({ name: 'AModal' }).props('open')).toBe(true);
     expect(document.querySelector('.brand-impact')?.textContent).toContain(

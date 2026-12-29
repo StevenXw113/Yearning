@@ -1,76 +1,133 @@
 <template>
-  <a-row>
-    <a-col :xs="24" :lg="16" :xl="12">
-      <a-divider orientation="left">{{ $t('setting.message.push') }}</a-divider>
-      <a-form>
-        <a-form-item :label="$t('setting.message.hook.addr')">
-          <a-input v-model:value="config.message.web_hook"></a-input>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.hook.key')">
-          <a-input-password
-            v-model:value="config.message.key"
-          ></a-input-password>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.smtp')">
-          <a-input v-model:value="config.message.host"></a-input>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.smtp.enabled')">
-          <a-checkbox v-model:checked="config.message.ssl"></a-checkbox>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.smtp.port')">
-          <a-input-number v-model:value="config.message.port"></a-input-number>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.smtp.user')">
-          <a-input v-model:value="config.message.user"></a-input>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.smtp.password')">
-          <a-input-password
-            v-model:value="config.message.password"
-          ></a-input-password>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.smtp.test')">
-          <a-input v-model:value="config.message.to_user"></a-input>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.mail.switch')">
-          <a-switch v-model:checked="config.message.mail"></a-switch>
-        </a-form-item>
-        <a-form-item :label="$t('setting.message.hook.switch')">
-          <a-switch v-model:checked="config.message.ding"></a-switch>
-        </a-form-item>
-        <a-form-item>
-          <a-space>
-            <a-button type="primary" @click="testMessageHook('ding', config)">{{
-              $t('setting.message.action.hook')
-            }}</a-button>
-            <a-button
-              type="primary"
-              ghost
-              @click="testMessageHook('mail', config)"
-              >{{ $t('setting.message.action.mail') }}</a-button
-            >
-          </a-space>
-        </a-form-item>
-      </a-form>
-    </a-col>
-  </a-row>
-  <div class="settings-actions"><Btn /></div>
+  <div class="channel">
+    <h3>Webhook</h3>
+    <a-switch
+      v-model:checked="message.ding"
+      :aria-label="t('setting.message.hook.switch')"
+    />
+    <a-button
+      :loading="testing === 'ding'"
+      :disabled="!!testing"
+      @click="test('ding')"
+      >{{ t('setting.message.action.hook') }}</a-button
+    >
+  </div>
+  <div class="form-grid">
+    <a-form-item :label="t('setting.message.hook.addr')" name="web_hook">
+      <a-input v-model:value="message.web_hook" placeholder="https://" />
+    </a-form-item>
+    <a-form-item :label="t('setting.message.hook.key')" name="key">
+      <a-input-password
+        v-model:value="message.key"
+        autocomplete="new-password"
+        :placeholder="t('setting.keepSecret')"
+      />
+    </a-form-item>
+  </div>
+  <div class="channel mail">
+    <h3>{{ t('setting.mail') }}</h3>
+    <a-switch
+      v-model:checked="message.mail"
+      :aria-label="t('setting.message.mail.switch')"
+    />
+    <a-button
+      :loading="testing === 'mail'"
+      :disabled="!!testing"
+      @click="test('mail')"
+      >{{ t('setting.message.action.mail') }}</a-button
+    >
+  </div>
+  <div class="form-grid">
+    <a-form-item :label="t('setting.message.smtp')" name="host"
+      ><a-input v-model:value="message.host"
+    /></a-form-item>
+    <div class="port">
+      <a-form-item :label="t('setting.message.smtp.port')" name="port">
+        <a-input-number
+          v-model:value="message.port"
+          :precision="0"
+          :min="1"
+          :max="65535"
+        />
+      </a-form-item>
+      <a-checkbox v-model:checked="message.ssl">{{
+        t('setting.message.smtp.enabled')
+      }}</a-checkbox>
+    </div>
+    <a-form-item :label="t('setting.message.smtp.user')" name="user"
+      ><a-input v-model:value="message.user" autocomplete="off"
+    /></a-form-item>
+    <a-form-item :label="t('setting.message.smtp.password')" name="password">
+      <a-input-password
+        v-model:value="message.password"
+        autocomplete="new-password"
+        :placeholder="t('setting.keepSecret')"
+      />
+    </a-form-item>
+    <a-form-item :label="t('setting.message.smtp.test')" name="to_user"
+      ><a-input v-model:value="message.to_user" type="email"
+    /></a-form-item>
+  </div>
 </template>
-
 <script setup lang="ts">
-  import Btn from './btn.vue';
-  import { testMessageHook, Settings } from '@/apis/setting';
-  import { inject } from 'vue';
-  const config = inject('config') as Settings;
-</script>
-
-<style scoped>
-  /* 设置项标签偏长且长短不一：12px 字号 + 行距 10px，标签最小 8.5em 让各行的控件左对齐，
-   更长的标签（英文/长中文）自动撑开，不会被输入框截断 */
-  :deep(.ant-form-item) {
-    margin-bottom: 10px;
+  import { ref } from 'vue';
+  import { useI18n } from 'vue-i18n';
+  import { testMessageHook, type Message } from '@/apis/setting';
+  const message = defineModel<Message>({ required: true });
+  const { t } = useI18n();
+  const testing = ref('');
+  async function test(type: 'ding' | 'mail') {
+    if (testing.value) return;
+    testing.value = type;
+    try {
+      await testMessageHook(type, { message: message.value });
+    } catch {
+      /* Global request feedback. */
+    } finally {
+      testing.value = '';
+    }
   }
-  :deep(.ant-form-item .ant-form-item-label) {
-    min-width: 8.5em;
-    font-size: 12px;
+</script>
+<style scoped>
+  .channel {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  @container editor (max-width: 340px) {
+    .channel {
+      gap: 8px;
+    }
+    .channel .ant-btn {
+      padding-inline: 9px;
+    }
+  }
+  .channel.mail {
+    margin-top: 8px;
+  }
+  .channel h3 {
+    margin: 0;
+    font-weight: 600;
+    font-size: 15px;
+    color: var(--ui-text);
+  }
+  .channel .ant-btn {
+    margin-inline-start: auto;
+  }
+  .port {
+    display: flex;
+    align-items: flex-end;
+    gap: 16px;
+  }
+  .port .ant-form-item {
+    flex: 1;
+  }
+  .port .ant-input-number {
+    width: 100%;
+  }
+  .port .ant-checkbox-wrapper {
+    margin-bottom: 23px;
   }
 </style>

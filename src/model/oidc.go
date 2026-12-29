@@ -15,6 +15,7 @@ type OIDCConfig struct {
 	Issuer, ClientID, RedirectURI, DisplayName, AuthMethod, Scopes string
 	ClientSecret                                                   string `toml:"-" json:"-"`
 	AdminSubjects                                                  []string
+	fromPlatform                                                   bool
 }
 
 func EnterpriseEnabled() bool { return C.SSO.Enable || C.OIDC.Enable }
@@ -54,6 +55,33 @@ func configureOIDC() error {
 	if strings.TrimSpace(c.ClientSecret) == "" || strings.TrimSpace(c.ClientID) == "" {
 		return fmt.Errorf("OIDC requires ClientID and OIDC_CLIENT_SECRET")
 	}
+	if err := c.validateProvider(); err != nil {
+		return err
+	}
+	if raw := os.Getenv("OIDC_ADMIN_SUBJECTS"); raw != "" {
+		c.AdminSubjects = strings.Split(raw, ",")
+	}
+	for _, sub := range c.AdminSubjects {
+		if !ValidOIDCSubject(sub) {
+			return fmt.Errorf("invalid OIDC administrator subject")
+		}
+	}
+	return nil
+}
+func ValidOIDCSubject(sub string) bool {
+	if len(sub) == 0 || len(sub) > 255 {
+		return false
+	}
+	for _, r := range sub {
+		if r < 33 || r > 126 {
+			return false
+		}
+	}
+	return true
+}
+
+// Both deployment settings and the platform editor enforce the same OIDC contract.
+func (c *OIDCConfig) validateProvider() error {
 	if c.DisplayName == "" {
 		c.DisplayName = "企业统一登录"
 	}
@@ -81,24 +109,5 @@ func configureOIDC() error {
 			return fmt.Errorf("invalid OIDC %s: require HTTPS issuer and exact /sso/callback", label)
 		}
 	}
-	if raw := os.Getenv("OIDC_ADMIN_SUBJECTS"); raw != "" {
-		c.AdminSubjects = strings.Split(raw, ",")
-	}
-	for _, sub := range c.AdminSubjects {
-		if !ValidOIDCSubject(sub) {
-			return fmt.Errorf("invalid OIDC administrator subject")
-		}
-	}
 	return nil
-}
-func ValidOIDCSubject(sub string) bool {
-	if len(sub) == 0 || len(sub) > 255 {
-		return false
-	}
-	for _, r := range sub {
-		if r < 33 || r > 126 {
-			return false
-		}
-	}
-	return true
 }

@@ -28,7 +28,6 @@ import (
 type set struct {
 	Message model.Message `json:"message"`
 	Other   model.Other   `json:"other"`
-	AI      model.AI      `json:"ai"`
 	Brand   model.Brand   `json:"brand"`
 }
 
@@ -41,21 +40,19 @@ type delOrder struct {
 func maskSensitive(u *set) {
 	u.Message.Password = ""
 	u.Message.Key = ""
-	u.AI.APIKey = ""
 }
 
 func SuperFetchSetting(c yee.Context) (err error) {
 
 	var k model.CoreGlobalConfiguration
 
-	if err := model.DB().Select("message,other,ai,brand").First(&k).Error; err != nil {
+	if err := model.DB().Select("message,other,brand").First(&k).Error; err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
 
-	s := set{Message: model.Message{}, Other: model.Other{}, AI: model.AI{}}
+	s := set{Message: model.Message{}, Other: model.Other{}}
 	_ = k.Message.UnmarshalToJSON(&s.Message)
 	_ = k.Other.UnmarshalToJSON(&s.Other)
-	_ = k.AI.UnmarshalToJSON(&s.AI)
 	s.Brand = model.Brand{ProductName: model.DefaultProductName}
 	if k.Brand != nil {
 		if err := k.Brand.UnmarshalToJSON(&s.Brand); err != nil {
@@ -73,42 +70,50 @@ func SuperFetchSetting(c yee.Context) (err error) {
 
 func SuperSaveSetting(c yee.Context) (err error) {
 
-	u := new(set)
-	if err = c.Bind(u); err != nil {
-		c.Logger().Error(err)
+	// A section omitted by the editor must not be written or trigger its side effects.
+	var u struct {
+		Message *model.Message `json:"message"`
+		Other   *model.Other   `json:"other"`
+	}
+	if err = c.Bind(&u); err != nil || (u.Message == nil && u.Other == nil) {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE(i18n.DefaultLang.Load(i18n.ER_REQ_BIND)))
 	}
-	// 读取接口会把凭据清空（见 maskSensitive），前端保存时原样带回空值；
-	// 用库中现值回填，避免「只想改协议/地址」却把 API Key、邮箱口令清掉。
-	if u.AI.APIKey != "" {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("旧 AI 配置已停用，请在 AI Provider 页面配置加密凭据"))
+	var changes model.CoreGlobalConfiguration
+	if u.Message != nil {
+		previous := model.GloMessage.Load()
+		if u.Message.Password == "" {
+			u.Message.Password = previous.Password
+		}
+		if u.Message.Key == "" {
+			u.Message.Key = previous.Key
+		}
+		changes.Message, _ = json.Marshal(u.Message)
 	}
-	// The retired settings endpoint must not become a plaintext credential store.
-	u.AI = *model.GloAI.Load()
-	if u.Message.Password == "" {
-		u.Message.Password = model.GloMessage.Load().Password
+	if u.Other != nil {
+		u.Other.RiskPolicy = u.Other.RiskPolicy.Defaults()
+		if !u.Other.RiskPolicy.Valid() {
+			return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("风险策略无效：高风险阈值应小于极高风险阈值"))
+		}
+		changes.Other, _ = json.Marshal(u.Other)
 	}
-	if u.Message.Key == "" {
-		u.Message.Key = model.GloMessage.Load().Key
-	}
-	u.Other.RiskPolicy = u.Other.RiskPolicy.Defaults()
-	if !u.Other.RiskPolicy.Valid() {
-		return c.JSON(http.StatusOK, common.ERR_COMMON_TEXT_MESSAGE("风险策略无效：高风险阈值应小于极高风险阈值"))
-	}
-	other, _ := json.Marshal(u.Other)
-	message, _ := json.Marshal(u.Message)
-	ai, _ := json.Marshal(u.AI)
-
-	if !u.Other.Query {
-		model.DB().Model(model.CoreQueryOrder{}).Where("`status` in (?)", []int{1, 2}).Updates(&model.CoreQueryOrder{Status: 3})
-	}
-
-	if err := model.DB().Model(model.CoreGlobalConfiguration{}).Where("1=1").Updates(&model.CoreGlobalConfiguration{Other: other, Message: message, AI: ai}).Error; err != nil {
+	db := model.DB().WithContext(c.Request().Context())
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if u.Other != nil && !u.Other.Query && model.GloOther.Load().Query {
+			if err := tx.Model(model.CoreQueryOrder{}).Where("`status` in (?)", []int{1, 2}).Updates(&model.CoreQueryOrder{Status: 3}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(model.CoreGlobalConfiguration{}).Where("1=1").Updates(&changes).Error
+	})
+	if err != nil {
 		return c.JSON(http.StatusOK, common.ERR_COMMON_MESSAGE(err))
 	}
-	model.GloOther.Store(&u.Other)
-	model.GloMessage.Store(&u.Message)
-	model.GloAI.Store(&u.AI)
+	if u.Other != nil {
+		model.GloOther.Store(u.Other)
+	}
+	if u.Message != nil {
+		model.GloMessage.Store(u.Message)
+	}
 	return c.JSON(http.StatusOK, common.SuccessPayLoadToMessage(i18n.DefaultLang.Load(i18n.INFO_DATA_IS_EDIT)))
 }
 

@@ -56,9 +56,10 @@ type CoreGlobalConfiguration struct {
 	Other         JSON   `gorm:"type:json;" json:"other"`
 	Stmt          uint   `gorm:"type:tinyint(2) not null default 0" json:"stmt"`
 
-	Board string `gorm:"type:longtext" json:"board"`
-	AI    JSON   `gorm:"type:json;" json:"ai"`
-	Brand JSON   `gorm:"type:json;" json:"brand"`
+	Board        string `gorm:"type:longtext" json:"board"`
+	AI           JSON   `gorm:"type:json;" json:"ai"`
+	Brand        JSON   `gorm:"type:json;" json:"brand"`
+	OIDCProvider JSON   `gorm:"column:oidc_provider;type:json" json:"-"`
 }
 
 type CoreSqlRecord struct {
