@@ -68,7 +68,7 @@ func (e *Engine) execPostgreSQL(ctx context.Context, req *api.ExecRequest) (*api
 	cfg := postgresReviewRules(req.Source, req.RuleSet)
 	ctx, cancelCause := context.WithCancelCause(ctx)
 	defer cancelCause(nil)
-	stopObserver, err := observePostgres(ctx, session, cfg, cancelCause)
+	stopObserver, err := postgresconn.Observe(ctx, session.pool, session.conn, cfg, cancelCause)
 	if err != nil {
 		return postgresNotStarted(req.Order.Sql, "PostgresInstanceHealth：无法建立执行监控"), nil
 	}

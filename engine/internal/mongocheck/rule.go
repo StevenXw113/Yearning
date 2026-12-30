@@ -18,7 +18,7 @@ const (
 )
 
 // Level 命中级别，取值与规则集的 RuleLevels 一致。
-// 数值语义见 enginev1.Record.Level：1 拦截 / 2 警告 / 3 观察（前端只拦 1）。
+// 数值语义见 api.Record.Level：1 拦截 / 2 警告 / 3 观察（前端只拦 1）。
 type Level string
 
 const (
@@ -36,7 +36,7 @@ func ValidLevel(l Level) bool {
 	return false
 }
 
-// Mode 审核模式，对应 enginev1.CheckRequest.mode。
+// Mode 审核模式，对应 api.CheckRequest.Mode。
 // 同一个引擎服务两种入口，必须由调用方明说在审哪一种——申请页里填 find
 // 要报「不是变更命令」，而不是悄悄按查询规则放行。
 type Mode string
@@ -62,7 +62,7 @@ type Finding struct {
 
 // Rule 一条静态审核规则。
 //
-// Name 严格 1:1 对应 enginev1.AuditRole 里的开关字段与 RuleLevels 的 key：
+// Name 严格 1:1 对应 api.AuditRole 里的开关字段与 RuleLevels 的 key：
 // 规则页按它渲染开关、按它存级别、archguard 按它核对三处是否一致。
 type Rule interface {
 	// Name 规则名

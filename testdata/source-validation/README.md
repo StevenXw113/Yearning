@@ -34,13 +34,13 @@ Redis 单机的 `maxmemory` 为 256 MB、容器上限 512 MB；集群各节点�
 
 ```sh
 # 在项目根目录，使用项目 go.mod 指定的 Go 版本。
-mkdir -p docker/source-validation/bin
+mkdir -p testdata/source-validation/bin
 cd engine
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-sourceconn ./internal/sourceconn
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-datasource ./internal/datasource
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-server ./internal/server
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-rediscmd ./internal/rediscmd
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../docker/source-validation/bin/engine-queryguard ./queryguard
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../testdata/source-validation/bin/engine-sourceconn ./internal/sourceconn
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../testdata/source-validation/bin/engine-datasource ./internal/datasource
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../testdata/source-validation/bin/engine-server ./internal/server
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../testdata/source-validation/bin/engine-rediscmd ./internal/rediscmd
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o ../testdata/source-validation/bin/engine-queryguard ./queryguard
 ```
 
 在服务器执行：

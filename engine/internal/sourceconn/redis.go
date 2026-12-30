@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// DBTypeRedis 数据源类型：0 mysql（默认）、1 PostgreSQL、2 mongodb、3 redis、4 doris
-const DBTypeRedis = 3
-
 // RedisTimeout 建立连接与探活的超时
 const RedisTimeout = 15 * time.Second
 
@@ -39,19 +36,10 @@ func (s *CoreDataSource) redisConfig(password string, db int) (redisconn.Config,
 	return redisconn.Config{Address: c.Address, Port: c.Port, Mode: c.Mode, DB: db, Username: s.Username, Password: password, CA: s.CAFile, Cert: s.Cert, Key: s.KeyFile}, nil
 }
 
-func (s *CoreDataSource) ConnectRedis() (RedisConn, error) {
-	return s.ConnectRedisContext(s.RequestContext(), 0)
-}
-func (s *CoreDataSource) ConnectRedisWith(password string) (RedisConn, error) {
-	return s.ConnectRedisWithContext(s.RequestContext(), password, 0)
-}
-func (s *CoreDataSource) ConnectRedisDB(db int) (RedisConn, error) {
-	return s.ConnectRedisContext(s.RequestContext(), db)
-}
 func (s *CoreDataSource) ConnectRedisContext(ctx context.Context, db int) (RedisConn, error) {
-	password := s.Password
-	return s.ConnectRedisWithContext(ctx, password, db)
+	return s.ConnectRedisWithContext(ctx, s.Password, db)
 }
+
 func (s *CoreDataSource) ConnectRedisWithContext(ctx context.Context, password string, db int) (RedisConn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -77,11 +65,6 @@ const (
 	redisMetadataMaxBytes = 1 << 20
 	redisMetadataMaxCalls = 100
 )
-
-func (s *CoreDataSource) RedisDatabases() ([]string, error) {
-	result, err := s.RedisDatabasesResult(s.RequestContext())
-	return result.Names, err
-}
 
 // RedisDatabasesResult bounds connection and metadata work by the caller's context.
 func (s *CoreDataSource) RedisDatabasesResult(ctx context.Context) (RedisMetadataResult, error) {
@@ -147,11 +130,6 @@ func keyspaceDatabases(info string) []string {
 	}
 	sort.Slice(out, func(i, j int) bool { a, _ := strconv.Atoi(out[i][2:]); b, _ := strconv.Atoi(out[j][2:]); return a < b })
 	return out
-}
-
-func (s *CoreDataSource) RedisScanKeys(db int, pattern string, limit int) ([]string, error) {
-	result, err := s.RedisScanKeysResult(s.RequestContext(), db, pattern, limit)
-	return result.Names, err
 }
 
 type redisKeyScanner interface {

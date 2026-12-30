@@ -48,7 +48,7 @@ func postJSON(t *testing.T, cli *http.Client, url, token string, v any) (*http.R
 	return rep, body
 }
 
-// TestEngineHTTPWire 全方法线缆端到端:JSON 进出,业务语义与旧 gRPC 版一致。
+// TestEngineHTTPWire 验证引擎 HTTP 接口的 JSON 请求与响应。
 func TestEngineHTTPWire(t *testing.T) {
 	src := nativeTestSource(t, "mysql")
 	base, stop := startHTTPTest(t, "")

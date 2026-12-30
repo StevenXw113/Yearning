@@ -4,7 +4,7 @@
 
 删除表和库的存量字段 `DDLEnableDropTable`、`DDLEnableDropDatabase` 为允许开关，值为 false 时检查；`DDLForbidTruncate` 为 true 时检查。管理页面统一以开启检查展示。命中时按对应字段的 `RuleLevel` 确定级别。
 
-新增规则实现 `Rule` 的 `Name`、`Switches`、`Description`、`Check`，并在 `init` 中 `Register`。规则只读取 `Config` 与 `Context`，不连接数据库、不执行 SQL。
+新增规则实现 `Rule` 的 `Name`、`Check`，并在 `init` 中 `Register`。实现 `Describable` 的 `Switches` 和 `Desc` 后，生成的清单会包含开关与说明。规则只读取 `Config` 与 `Context`，不连接数据库、不执行 SQL。
 
 新增开关需同步更新 `engine/api.AuditRole`、主程序 `src/engine` 的规则结构与转换、`internal/server/check.go` 的配置构造、前端规则表及说明。级别使用 error/warn/observe，未知级别按 error 处理。
 

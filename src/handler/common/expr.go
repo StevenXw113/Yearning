@@ -86,15 +86,6 @@ func AccordingToRealName(user string) func(db *gorm.DB) *gorm.DB {
 	}
 }
 
-func AccordingToMail(user string) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if user == "" {
-			return db
-		}
-		return db.Where("email like ?", "%"+user+"%")
-	}
-}
-
 func AccordingToDate(time []string) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		if reflect.DeepEqual(time, []string{"", ""}) || len(time) != 2 {
@@ -120,27 +111,12 @@ func AccordingToUsernameEqual(user string) func(db *gorm.DB) *gorm.DB {
 	}
 }
 
-func AccordingToIDEqual(id int) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		return db.Where("`id` = ?", id)
-	}
-}
-
 func AccordingToText(text string) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		if text == "" {
 			return db
 		}
 		return db.Where("text like ?", "%"+text+"%")
-	}
-}
-
-func AccordingToOrderName(text string) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if text == "" {
-			return db
-		}
-		return db.Where("`name` like ?", "%"+text+"%")
 	}
 }
 
@@ -168,14 +144,5 @@ func AccordingToOrderType(text int) func(db *gorm.DB) *gorm.DB {
 			return db
 		}
 		return db.Where("`is_query` = ?", text)
-	}
-}
-
-func AccordingToOrderDept(text string) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if text == "" {
-			return db
-		}
-		return db.Where("department LIKE ?", "%"+text+"%")
 	}
 }

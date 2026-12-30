@@ -24,18 +24,12 @@ import (
 	"github.com/cookieY/yee/logger"
 	"github.com/vmihailenco/msgpack/v5"
 	"math"
-	"slices"
 	"strconv"
 	"time"
 
 	"engine/api"
 	"gorm.io/gorm"
 )
-
-// RemoveString 从给定字符串切片中删除所有与指定字符串匹配的元素。
-func RemoveString(s []string, p string) []string {
-	return slices.DeleteFunc(slices.Clone(s), func(item string) bool { return item == p })
-}
 
 func Paging(page interface{}, total int) (start int, end int) {
 	var i int

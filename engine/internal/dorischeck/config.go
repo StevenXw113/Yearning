@@ -40,7 +40,7 @@ func ConfigFromAPI(r *api.AuditRole) Config {
 			continue
 		}
 		field := dst.FieldByNameFunc(func(name string) bool {
-			return normSwitch(name) == protoFieldKey(f.Name)
+			return normSwitch(name) == configFieldKey(f.Name)
 		})
 		if !field.IsValid() || !field.CanSet() {
 			continue
@@ -60,14 +60,14 @@ func ConfigFromAPI(r *api.AuditRole) Config {
 // Has 配置里是否存在该开关字段（忽略大小写与下划线），供 archguard 核对。
 func (Config) Has(name string) bool {
 	return reflect.ValueOf(Config{}).FieldByNameFunc(func(n string) bool {
-		return normSwitch(n) == protoFieldKey(name)
+		return normSwitch(n) == configFieldKey(name)
 	}).IsValid()
 }
 
-// protoFieldKey 把 AuditRole 字段名归一化成 Config 字段名：
+// configFieldKey 把 AuditRole 字段名归一化成 Config 字段名：
 // DorisRequireDistribution → requiredistribution。
-func protoFieldKey(protoName string) string {
-	return strings.TrimPrefix(normSwitch(protoName), "doris")
+func configFieldKey(fieldName string) string {
+	return strings.TrimPrefix(normSwitch(fieldName), "doris")
 }
 
 // Level 取规则的生效级别：RuleLevels 里配了且合法就用配置值，否则用规则默认级别。

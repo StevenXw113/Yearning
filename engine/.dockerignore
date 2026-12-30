@@ -1,0 +1,16 @@
+.tmpgotest/
+.work-engine/
+qprobe/
+bin/
+/engine
+/resourcectl
+**/*.exe
+**/*.test
+**/*.out
+**/*.log
+**/.env
+**/certs/
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12

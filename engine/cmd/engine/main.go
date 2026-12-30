@@ -113,7 +113,6 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 	log.Println("shutting down engine")
-	// 等价于原 grpc GracefulStop:等待在途请求完成;TLS 证书由 TLSConfig 携带。
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := eng.Shutdown(ctx); err != nil {

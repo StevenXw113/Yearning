@@ -19,8 +19,7 @@ import (
 	engineapi "engine/api"
 )
 
-// 重试参数:与旧 gRPC retryPolicy 等价的退避曲线(0.3s 起、×2、上限 2s,
-// ≤5 次 ≈ 4.5s 窗口,覆盖引擎容器滚动重启)。仅幂等方法使用,见各方法注释。
+// 仅对幂等请求做指数退避，最多尝试 5 次。
 const (
 	maxAttempts    = 5
 	initialBackoff = 300 * time.Millisecond
@@ -35,9 +34,8 @@ var (
 
 // EngineClient 引擎 HTTP 客户端(JSON 线缆契约见 engine/api)。
 //
-// 传输层替代原 gRPC ClientConn:连接池复用(http.Transport 自带)、断线重连。
-// 重试语义收敛为**按幂等性区分**(修复旧 gRPC retryPolicy 全方法生效的缺口):
-//   - Check / Query / MergeAlterTables 幂等,传输失败自动重试 ≤5 次;
+// 由 http.Transport 复用连接，按方法决定是否重试：
+//   - Check / Query / MergeAlterTables 幂等,传输失败可重试；
 //   - Exec / Source / Read / OSC 均单次派发，传输失败不自动重放；
 //     Query 仅为旧版预检接口，实际查询使用 Read。
 type EngineClient struct {

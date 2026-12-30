@@ -83,7 +83,7 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 			continue
 		}
 		field := dst.FieldByNameFunc(func(name string) bool {
-			return normSwitch(name) == protoFieldKey(f.Name)
+			return normSwitch(name) == configFieldKey(f.Name)
 		})
 		if !field.IsValid() || !field.CanSet() {
 			continue
@@ -104,16 +104,14 @@ func ConfigFromAPI(r *api.AuditRole, mode Mode) Config {
 // 供 archguard 核对「AuditRole 里的每个 Mongo* 开关都能被取到」。
 func (Config) Has(name string) bool {
 	return reflect.ValueOf(Config{}).FieldByNameFunc(func(n string) bool {
-		return normSwitch(n) == protoFieldKey(name)
+		return normSwitch(n) == configFieldKey(name)
 	}).IsValid()
 }
 
-// protoFieldKey 把 AuditRole 的 Go 字段名归一化成 Config 字段名：
+// configFieldKey 把 AuditRole 的 Go 字段名归一化成 Config 字段名：
 // MongoForbidEmptyFilter → forbidemptyfilter。
-// proto 侧的 mongo_ 前缀在 Config 里不重复写——字段已经在本包里，
-// 再带个 Mongo 前缀只是自说自话（规则名常量仍保留完整名字，那是规则集的 key）。
-func protoFieldKey(protoName string) string {
-	return strings.TrimPrefix(normSwitch(protoName), "mongo")
+func configFieldKey(fieldName string) string {
+	return strings.TrimPrefix(normSwitch(fieldName), "mongo")
 }
 
 // Level 取规则的生效级别：RuleLevels 里配了且合法就用配置值，否则用规则自带的默认级别。

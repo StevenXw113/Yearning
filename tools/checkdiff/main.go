@@ -230,7 +230,7 @@ type engineCaller struct {
 	http  *http.Client
 }
 
-// dial 连接引擎并做一次探活 Check(与旧 gRPC 版语义一致:连不上即退出码 2)。
+// dial 连接引擎并发送一次 Check 请求探活。
 func dial(addr, token string) (*engineCaller, error) {
 	base := strings.TrimSuffix(strings.TrimSpace(addr), "/")
 	if !strings.Contains(base, "://") {

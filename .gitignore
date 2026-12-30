@@ -8,22 +8,25 @@ Yearning.exe
 *.exe
 *.test
 *.out
-juno
 /bin/
 
 # ===== Go 临时/测试目录 =====
 .tmpgotest/
 
-# ===== 打包 / 安装 / 迁移临时产物 =====
-*.egg-info/
-*.egg
-
-
+# ===== 前端构建产物 =====
 src/service/dist/
 
 # ===== Docker 部署运行时数据（compose bind mount）=====
 docker/data/
-docker/.env
+
+# 隔离测试环境及旧目录遗留的私有配置
+/docker/*/private/
+/docker/*/evidence/
+/docker/*/bin/
+/docker/*/__pycache__/
+/testdata/*/private/
+/testdata/*/evidence/
+/testdata/*/__pycache__/
 
 # ===== 编辑器 / IDE =====
 .idea/
@@ -49,7 +52,6 @@ __MACOSX/
 # ===== 本地探针 / 一次性脚本（源码写死口令，不入库）=====
 engine/qprobe/
 tmp_probe/
-/tmp_probe/
 
 # 本机依赖缓存与代码索引产物
 /front/.npm-cache/

@@ -64,7 +64,7 @@ SQL 策略写在 `internal/sqlcheck`，在 `internal/server/rules.go` 中连接�
 
 ```sh
 cd engine
-go build ./cmd/engine
+go build -o ./bin/engine ./cmd/engine
 go test ./...
 ```
 

@@ -22,7 +22,7 @@ const (
 )
 
 // Level 命中级别，取值与规则集的 RuleLevels 一致。
-// 数值语义见 enginev1.Record.Level：1 拦截 / 2 警告 / 3 观察（前端只拦 1）。
+// 数值语义见 api.Record.Level：1 拦截 / 2 警告 / 3 观察（前端只拦 1）。
 type Level string
 
 const (
@@ -49,7 +49,7 @@ type Finding struct {
 
 // Rule 一条建表审核规则。
 //
-// Name 严格 1:1 对应 enginev1.AuditRole 里的开关字段与 RuleLevels 的 key。
+// Name 严格 1:1 对应 api.AuditRole 里的开关字段与 RuleLevels 的 key。
 type Rule interface {
 	Name() string
 	Desc() string

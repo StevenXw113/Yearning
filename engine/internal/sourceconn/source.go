@@ -7,6 +7,14 @@ import (
 	"engine/api"
 )
 
+// Data source IDs match the public engine catalog in engine/api/engines.go.
+const (
+	DBTypePostgreSQL = 1
+	DBTypeMongoDB    = 2
+	DBTypeRedis      = 3
+	DBTypeDoris      = 4
+)
+
 type CoreDataSource struct {
 	Production                                                            bool
 	Context                                                               context.Context

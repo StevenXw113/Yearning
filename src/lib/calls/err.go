@@ -4,7 +4,7 @@ import (
 	"errors"
 )
 
-// ReplyError 是 engine.v1 各 Reply 的通用错误接口（均由 proto 生成）。
+// ReplyError 是 engine/api 各 Reply 的通用错误接口。
 type ReplyError interface {
 	GetError() string
 }

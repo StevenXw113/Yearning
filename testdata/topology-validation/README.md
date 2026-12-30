@@ -26,7 +26,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o .work-engine/topology-audit.
 
 Doris 默认每个 BE 的容器限额为 1792 MiB、原生内存检查限额为 1280 MiB，用于小数据故障验证。节点就绪还须通过真实 `information_schema` 查询；只有心跳正常不能证明元数据查询可执行。这些设置不能代替生产容量验证。
 
-`--credentials` 指向现有专用 `docker/source-validation` 环境目录，其中 `prepare.py` 从受保护配置读取独立元数据库账号；该 MySQL 固定监听 `127.0.0.1:13306`。凭据不作为命令行参数传入。每次新建 `topology_meta_<随机编号>` 库并自动删除。
+`--credentials` 指向现有专用 `testdata/source-validation` 环境目录，其中 `prepare.py` 从受保护配置读取独立元数据库账号；该 MySQL 固定监听 `127.0.0.1:13306`。凭据不作为命令行参数传入。每次新建 `topology_meta_<随机编号>` 库并自动删除。
 
 ```sh
 export YEARNING_TOPOLOGY_ROOT=/absolute/path/yearning-topology-validation

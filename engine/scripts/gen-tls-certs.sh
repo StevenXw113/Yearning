@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生成引擎 gRPC 通道的 TLS / mTLS 证书（本地私有 CA，测试与中小部署够用）。
+# 生成引擎 HTTPS 通道的 TLS / mTLS 证书（本地私有 CA，测试与中小部署够用）。
 # 用法: ./scripts/gen-tls-certs.sh [输出目录] [服务器名]
 #   输出目录   默认 ./certs
 #   服务器名   主程序连引擎用的主机名/IP，写入服务端证书 SAN（默认 127.0.0.1）

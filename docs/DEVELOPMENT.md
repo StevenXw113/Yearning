@@ -30,7 +30,7 @@ go run . run -c conf.toml -p 8000
 
 ### Windows 受管实例：HTTPS 分离部署
 
-先在 `front` 执行 `pnpm run build`，再从仓库根运行 `./scripts/deploy-local-dev.ps1`。常驻管理员的 `[LocalAdmin].Origin` 应设为 `https://127.0.0.1:8443`。准备好 `.runtime/local-dev/https/server.pem` 和 `server-key.pem`（开发证书需匹配 `127.0.0.1`，不要提交）。在独立终端运行：
+先在 `front` 执行 `pnpm run build`，再从仓库根运行 `./scripts/deploy-local-dev.ps1`。若引擎代码也有变更，使用 `./scripts/deploy-local-dev.ps1 -IncludeEngine`。常驻管理员的 `[LocalAdmin].Origin` 应设为 `https://127.0.0.1:8443`。准备好 `.runtime/local-dev/https/server.pem` 和 `server-key.pem`（开发证书需匹配 `127.0.0.1`，不要提交）。在独立终端运行：
 
 ```powershell
 ./scripts/run-local-web.ps1 -ValidateOnly
@@ -68,24 +68,11 @@ YEARING_TEST_META_DSN="$ISOLATED_META_DSN" \
   go test ./src/service/ -run 'TestArchiveOnce|TestAcquireInstanceLock' -count=1
 ```
 
-可复用环境：[数据源 Compose](../docker/source-validation/README.md)、[Doris 开发实例](../docker/doris/README.md)、[拓扑切换](../docker/topology-validation/README.md)、[执行中断](../docker/execution-validation/README.md)。不要复用生产源、共享账号或在文档中保存环境凭据。
+可复用环境：[数据源 Compose](../testdata/source-validation/README.md)、[Doris 开发实例](../testdata/doris/README.md)、[拓扑切换](../testdata/topology-validation/README.md)。不要复用生产源、共享账号或在文档中保存环境凭据。
 
 ## 隔离环境功能测试
 
-`tools/ftest` 是端到端功能测试：走真实链路（主程序 HTTP/WS → 审核引擎 HTTP → 目标库），
-断言直接读元数据库与目标库核对。测试会创建工单、修改配置及目标数据，只允许在可销毁的隔离环境运行。先按工具参数准备测试身份、流程和测试表。
-
-```bash
-go run ./tools/ftest \
-  -base http://127.0.0.1:8000 \
-  -meta-dsn "$ISOLATED_META_DSN" \
-  -target-dsn "$ISOLATED_TARGET_DSN" \
-  -source-id "$TEST_SOURCE_ID" -schema demo -table users -id-column id
-```
-
-- 测试覆盖鉴权、审批、执行、项目子工单顺序、查询、规则与权限。结果需同时核对接口、目标数据和审计。
-- 测试会保留带 `FT-` 标记的工单。测试结束后核对临时设置是否恢复；不要将结果视为生产环境验收。
-- 退出码：0=全部通过，1=有用例失败，2=参数/环境问题
+[实库验收用例](../src/acceptance/)仅用于可销毁的隔离环境。先核对测试身份、审批流程和目标库，再检查接口结果、目标数据和审计记录。
 
 ### 变更提单审核边界
 
@@ -125,7 +112,6 @@ go test ./src/acceptance -run '^TestChangeSubmissionLive$' -count=1 -v
 | 引擎 `TestPostgresRuntimeLive`、`TestPostgresFullLive` | 提交确认丢失、回滚、锁等待、取消、临时文件预算、会话销毁、只读副本和复制延迟 |
 | 引擎 `TestRedisLostAcknowledgementLive`、`TestRedisClusterFailoverLive` | EXEC 确认丢失、真实主节点退出及提升，新操作写入与失败操作不重放 |
 | 主程序 `TestExecutionPersistenceFaultsLive` | 真实目标写入、保护/结果/审计落库失败、响应丢失、12 路抢占竞争；独立引擎派发前及提交后强制退出 |
-| 独立脚本 `docker/execution-validation/run.py` | 五种引擎原生命令在途时强制退出引擎，主程序硬退出叠加元数据库不可用；核对目标数据、unknown、审计及防重放 |
 | 主程序 `TestExecutionTopologyLive` | 隔离 MySQL GTID 主从、PostgreSQL 流复制、MongoDB 副本集及 Doris FE/BE 拓扑切换，核对数据、unknown、防重放及平台审计 |
 | 主程序 `TestOSCConfirmationAtomicAndIdempotentLive` | 平台状态与审计原子确认、并发确认及 SQL 修订绑定 |
 
@@ -149,9 +135,9 @@ go test ./internal/server -run '^TestExecutionAcknowledgementFaultsLive$' -count
 
 PostgreSQL 和 Redis 使用上述独立协议故障入口。TCP 代理证明指定确认包窗口下的行为，不能替代数据库真实拓扑切换、Kubernetes 网络故障或生产规格容量验证。未配置环境导致的 skip 单独列出，不能计为真实故障通过。
 
-原生命令在途退出使用[独立进程故障入口](../docker/execution-validation/README.md)。MongoDB 记录 `currentOp` 的目标 UPDATE，Redis 等待事务命令全部入队后记录阻塞的 EXEC，Doris 记录 INSERT SELECT 的连接 ID，并用重复键表检测重复写入。前镜像超时、派发前退出和提交后退出分别核对，不能互相替代；Redis 原子应用内部的不可观察窗口及适用范围见该入口说明。
+[原生命令在途退出场景](../testdata/execution-validation/README.md)的脚本依赖已下线的账号接口，暂不能用于验收。派发前或提交后的故障测试不覆盖这个窗口。
 
-真实拓扑切换使用[独立 Compose 入口](../docker/topology-validation/README.md)，按引擎顺序创建、切换并销毁隔离节点。MySQL、PostgreSQL、Doris 切换后显式使用新端点，MongoDB 使用副本集发现；不能据此认定所有引擎均已支持自动主节点路由。主程序主备切换另见[专项验证要求](PENDING_VALIDATION.md)。
+真实拓扑切换使用[独立 Compose 入口](../testdata/topology-validation/README.md)，按引擎顺序创建、切换并销毁隔离节点。MySQL、PostgreSQL、Doris 切换后显式使用新端点，MongoDB 使用副本集发现；不能据此认定所有引擎均已支持自动主节点路由。主程序主备切换另见[专项验证要求](PENDING_VALIDATION.md)。
 
 ### Redis 与 MongoDB 隔离集成测试
 

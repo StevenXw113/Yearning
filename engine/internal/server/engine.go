@@ -6,7 +6,7 @@ import (
 	"sync"
 )
 
-// Engine 实现引擎业务方法(审核/执行/查询等,原 gRPC EngineService)。
+// Engine 负责审核、执行和查询。
 type Engine struct {
 	registry *engineRegistry
 	osc      *osc.Manager

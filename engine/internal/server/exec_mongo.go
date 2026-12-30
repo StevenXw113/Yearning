@@ -78,9 +78,7 @@ func (e *Engine) execMongo(ctx context.Context, req *api.ExecRequest) (*api.Exec
 	if advisory(req.Source) {
 		maxAffectRows = int(req.MaxAffectRows)
 	} // MongoDB still enforces the snapshot count/bytes limits.
-	// 注意（回归点）：createIndexes 的实时构建进度此前由主程序写 osc_info，
-	// 引擎没有主程序的元数据库，这里不再挂 WatchIndexBuild 进度回传；
-	// 索引构建完成与否仍由执行结果体现。见 design.md 语义核对第 4 条。
+	// createIndexes 只返回执行结果，不回传实时构建进度。
 	out, err := mongodb.Execute(ctx, client, req.Order.DataBase, cmd, maxAffectRows)
 	if advisory(req.Source) && policy.MongoMaxAffectRows > 0 && out.AffectedKnown && int64(out.Affected) > int64(policy.MongoMaxAffectRows) {
 		warns = append(warns, "规则提醒：影响文档数量超过规则集上限")

@@ -20,7 +20,7 @@ import (
 	"github.com/cookieY/sqlx"
 )
 
-// Uses only the isolated fixture deployed by docker/postgresql. No credentials
+// Uses only the isolated fixture deployed by testdata/postgresql. No credentials
 // are accepted on the command line or written into test output.
 func TestPostgresQueryRunnerLive(t *testing.T) {
 	path := os.Getenv("YEARNING_POSTGRES_VALIDATION")

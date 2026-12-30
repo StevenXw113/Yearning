@@ -28,4 +28,4 @@
 
 ## 验证入口
 
-前端交互回归见 `front/src/components/objectInspector/__tests__/workspace.test.ts`。实库入口包括 `TestMySQLObjectWorkspaceLive`、`TestPostgreSQLFunctionalLive` 与 `TestOtherObjectWorkspacesLive`；各套件只使用显式配置的隔离夹具，凭据不写入测试输出。
+前端交互回归见 `front/src/components/objectInspector/__tests__/workspace.test.ts`。`TestMySQLObjectWorkspaceLive` 与 `TestOtherObjectWorkspacesLive` 仅使用显式配置的隔离夹具。PostgreSQL 元数据授权可用 `TestPostgreSQLMetadataAuthorization` 离线验证；`TestPostgreSQLFunctionalLive` 仍依赖已下线的密码登录接口，暂不能用于实库验收。

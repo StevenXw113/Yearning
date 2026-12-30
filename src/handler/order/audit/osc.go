@@ -118,7 +118,7 @@ func checkAlterRecords(records []*api.Record) (bool, string) {
 			continue
 		}
 		// 注意：0 表示审核通过（见 engine/internal/server/check.go），仅 1=error 为阻断级，
-		// 2=warning / 3=observe 不拦（proto 里 "critical=0 error=1" 的注释与实际实现不符）
+		// 2=warning / 3=observe 不拦
 		if r.Level == 1 {
 			return false, fmt.Sprintf("引擎审核存在阻断级问题: %s", r.Error)
 		}

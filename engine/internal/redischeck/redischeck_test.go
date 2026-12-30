@@ -100,7 +100,7 @@ func TestRegisteredRules(t *testing.T) {
 		}
 		// 规则名必须是 Redis 前缀，才能被 ConfigFromAPI 的反射映射取到
 		if !strings.HasPrefix(r.Name(), "Redis") {
-			t.Errorf("规则 %s 的名称应以 Redis 开头（proto 字段前缀约定）", r.Name())
+			t.Errorf("规则 %s 的名称应以 Redis 开头（API 字段前缀约定）", r.Name())
 		}
 		// 每条规则都要有对应的 Config 字段，否则开关永远读不到
 		if !(Config{}).Has(r.Name()) {

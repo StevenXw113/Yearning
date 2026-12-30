@@ -188,10 +188,10 @@ func planRows(plan any, d sqltext.Dialect) uint32 {
 	return uint32(math.Ceil(max))
 }
 
-func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialect) *api.CheckReply {
+func checkSQL(ctx context.Context, req *api.CheckRequest) *api.CheckReply {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	s, err := openNativeSQL(ctx, req.Source, req.Schema, d)
+	s, err := openNativeSQL(ctx, req.Source, req.Schema, sqltext.MySQL)
 	if err != nil {
 		return &api.CheckReply{Error: "连接原生审核数据源失败: " + err.Error()}
 	}
@@ -200,7 +200,7 @@ func checkNativeSQL(ctx context.Context, req *api.CheckRequest, d sqltext.Dialec
 	if err != nil {
 		return &api.CheckReply{Error: "SQL 拆分失败: " + err.Error()}
 	}
-	return reviewNativeStatements(ctx, s, req, d, stmts)
+	return reviewNativeStatements(ctx, s, req, sqltext.MySQL, stmts)
 }
 
 func reviewNativeStatements(ctx context.Context, s *nativeSQLSession, req *api.CheckRequest, d sqltext.Dialect, stmts []string) *api.CheckReply {

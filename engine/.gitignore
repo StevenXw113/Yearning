@@ -1,4 +1,6 @@
 # 独立引擎构建产物
 /bin/
+/engine
+/resourcectl
 *.exe
 *.test

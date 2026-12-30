@@ -4,18 +4,7 @@ func init() {
 	Register(forbidTruncate{})
 }
 
-// forbidTruncate 禁止 TRUNCATE —— **新增自定义规则的完整示例**。
-//
-// 一条自研规则从引擎到页面共四处改动，本文件是第 1 处；其余三处见
-// internal/customrules/README.md「如何新增一条规则」：
-//
-//  1. 本文件：实现 Rule，并在 init 里 Register（规则逻辑）
-//  2. rule.go：在 Config 里加开关字段（自研层只认自己的 Config，不依赖上游 proto）
-//  3. internal/server/check.go：把 enginev1.AuditRole 的开关映射进 Config
-//  4. proto + src/engine/{engine.go,convert.go} + front rules.ts/i18n：把开关透传到审核规则页
-//
-// 开关语义：DDLForbidTruncate = true 表示禁止 TRUNCATE；默认 false（规则不生效），
-// 所以新增自定义规则不会改变线上既有审核行为，想启用时在「审核规则」页勾上即可。
+// forbidTruncate 在 DDLForbidTruncate 开启时禁止 TRUNCATE。新增规则步骤见本包 README。
 type forbidTruncate struct{}
 
 func (forbidTruncate) Name() string { return "forbid-truncate" }

@@ -30,12 +30,8 @@ const (
 // bearerPrefix Bearer 方案前缀(大小写不敏感解析,见 bearerToken)。
 const bearerPrefix = "bearer "
 
-// NewHandler 构建引擎 HTTP 处理器:业务路由 + Bearer 令牌认证 + 计时埋点。
-// 替代原 gRPC 骨架(EngineService/健康检查/认证与统计拦截器)。
-//
-// 认证语义与原 interceptor.go 一致:token 为空 = 不启用认证(纯内网部署
-// 现状兼容);/healthz 豁免认证(容器探针不会携带令牌)。业务错误
-// (Ok=false/Error 非空)走 200 + 业务体,HTTP 状态码只表达协议层失败。
+// NewHandler 构建引擎 HTTP 处理器。配置令牌后，除 /healthz 外的请求都需 Bearer 认证。
+// 业务错误由 HTTP 200 响应体中的 Ok 和 Error 表达。
 func NewHandler(eng *Engine, token string) http.Handler {
 	slots := make(chan struct{}, governance.HandlerLimit())
 	controlSlots := make(chan struct{}, 2)

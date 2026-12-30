@@ -6,7 +6,7 @@ package customrules
 
 import "engine/internal/sqltext"
 
-// Level 是规则严重级别，取值与 enginev1.Record.Level 一致
+// Level 是规则严重级别，取值与 api.Record.Level 一致
 // （0 critical / 1 error / 2 warning / 3 info）。数值越小越严重。
 type Level uint32
 
@@ -16,10 +16,7 @@ const (
 	LevelInfo    Level = 3
 )
 
-// Config 是自定义规则可读取的规则开关快照。
-//
-// 由 server 从 enginev1.AuditRole 构造，规则层因此不依赖 gRPC/上游 proto，
-// 上游 proto 变动不会传导到这里。需要新开关时在此显式增加字段。
+// Config 是 server 从 api.AuditRole 提取的自定义规则开关快照。
 type Config struct {
 	// AllowDropDatabase 语义为“允许删除数据库”，false 表示禁止。
 	AllowDropDatabase bool
@@ -57,10 +54,10 @@ type Rule interface {
 }
 
 // Describable 是可选接口：规则实现它即可把元数据交给 archguard，
-// 用于生成 engine/SELF_RULES.md 并核对「开关确实存在于 enginev1.AuditRole」。
+// 用于生成 engine/SELF_RULES.md 并核对「开关确实存在于 api.AuditRole」。
 // 新规则建议实现，否则清单里看不到它的开关。
 type Describable interface {
-	// Switches 返回这条规则对应的开关名（enginev1.AuditRole 的字段名）。
+	// Switches 返回这条规则对应的开关名（api.AuditRole 的字段名）。
 	// 一条规则可以受多个开关控制，例如 forbid-drop 同时看
 	// DDLEnableDropDatabase 与 DDLEnableDropTable。
 	Switches() []string

@@ -61,7 +61,7 @@ func DataSourceKind(dbType int) string {
 	return descriptor.Kind
 }
 
-// OrderToAPI 将本地工单转为引擎 proto 工单。
+// OrderToAPI 将本地工单转为引擎 API 工单。
 func OrderToAPI(o *model.CoreSqlOrder) *api.Order {
 	if o == nil {
 		return nil
