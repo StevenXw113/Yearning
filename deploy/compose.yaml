@@ -52,11 +52,13 @@ services:
       yearning:
         condition: service_healthy
     environment:
-      WEB_PUBLIC_URL: "${WEB_PUBLIC_URL:?set the external HTTPS origin}"
+      WEB_PUBLIC_URL: "${WEB_PUBLIC_URL:-https://${FRONT_BIND_ADDR:?set the internal IPv4 address}:${FRONT_PORT:-443}}"
+      WEB_SELF_SIGNED_YEARS: "${WEB_SELF_SIGNED_YEARS:-0}"
     ports:
       - "${FRONT_BIND_ADDR:?set the internal IPv4 address}:${FRONT_PORT:-443}:8443"
     volumes:
-      - ./certs:/app/certs:ro
+      # Only the one-off -init-cert command needs WEB_CERT_MOUNT=rw.
+      - "./certs:/app/certs:${WEB_CERT_MOUNT:-ro}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

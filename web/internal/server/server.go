@@ -84,6 +84,11 @@ func preflight(c Config, cert *certificates) error {
 func Validate(c Config) error { return preflight(c, &certificates{}) }
 
 func Run(ctx context.Context, c Config) error {
+	if c.HTTPS.SelfSignedYears != 0 {
+		if err := InitCertificate(c); err != nil {
+			return err
+		}
+	}
 	var cert certificates
 	if err := preflight(c, &cert); err != nil {
 		return err

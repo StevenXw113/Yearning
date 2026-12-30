@@ -13,8 +13,11 @@ import (
 )
 
 type Config struct {
-	Server  struct{ Listen, PublicURL, StaticDir string }
-	HTTPS   struct{ CertFile, KeyFile string }
+	Server struct{ Listen, PublicURL, StaticDir string }
+	HTTPS  struct {
+		CertFile, KeyFile string
+		SelfSignedYears   int
+	}
 	Backend struct {
 		URL                                                string
 		ConnectTimeout, ResponseHeaderTimeout, IdleTimeout int
@@ -42,6 +45,20 @@ func Load(path string) (Config, error) {
 	}
 	if v := os.Getenv("WEB_PUBLIC_URL"); v != "" {
 		c.Server.PublicURL = v
+	}
+	if c.Server.PublicURL == "" {
+		host, _, err := net.SplitHostPort(c.Server.Listen)
+		ip := net.ParseIP(host)
+		if err != nil || ip == nil || ip.IsUnspecified() {
+			return c, errors.New("set PublicURL when Listen is not a specific IP:port")
+		}
+		c.Server.PublicURL = "https://" + httpsHost(c.Server.Listen)
+	}
+	if v := os.Getenv("WEB_SELF_SIGNED_YEARS"); v != "" {
+		c.HTTPS.SelfSignedYears, err = strconv.Atoi(v)
+		if err != nil {
+			return c, errors.New("WEB_SELF_SIGNED_YEARS must be an integer from 0 to 10")
+		}
 	}
 	return c, c.validate()
 }
@@ -89,6 +106,15 @@ func (c Config) validate() error {
 	}
 	if c.Server.StaticDir == "" || c.HTTPS.CertFile == "" || c.HTTPS.KeyFile == "" {
 		return errors.New("StaticDir, CertFile and KeyFile required")
+	}
+	if c.HTTPS.SelfSignedYears < 0 || c.HTTPS.SelfSignedYears > 10 {
+		return errors.New("SelfSignedYears must be 0 (external certificate) or 1..10")
+	}
+	if c.HTTPS.SelfSignedYears > 0 {
+		u, _ := url.Parse(public)
+		if ip := net.ParseIP(u.Hostname()); ip == nil || ip.IsUnspecified() {
+			return errors.New("self-signed HTTPS requires a specific public IP address")
+		}
 	}
 	if c.Security.MaxBodyMiB < 1 || c.Security.MaxBodyMiB > 1024 || c.Static.AssetMaxAge < 0 || c.Static.AssetMaxAge > 31536000 {
 		return errors.New("invalid body size or cache lifetime")

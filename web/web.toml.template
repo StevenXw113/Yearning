@@ -1,10 +1,14 @@
 [Server]
 Listen = ":8443"
-# Docker/Kubernetes: set WEB_PUBLIC_URL to the exact browser origin (no trailing slash).
+# 直接部署可设 Listen = "192.168.2.100:9443"，留空 PublicURL 自动使用该 IP 和端口。
+# 通配监听或端口映射必须指定浏览器实际入口；WEB_PUBLIC_URL 优先。
 PublicURL = ""
 StaticDir = "/app/dist"
 
 [HTTPS]
+# 0 使用外部证书；1~10 按年为入口 IP 自签，仅在证书和私钥均不存在时生成。
+# 证书目录应位于 StaticDir 外。只读部署先用 -init-cert 生成，再只读挂载。
+SelfSignedYears = 0
 CertFile = "/app/certs/tls.crt"
 KeyFile = "/app/certs/tls.key"
 

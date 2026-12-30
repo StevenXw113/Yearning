@@ -35,6 +35,8 @@ done
 
 ## 2. 配置 HTTPS 和登录
 
+对外端口在 [nodeport.yaml](../deploy/k8s/nodeport.yaml) 的 `nodePort` 配置，须同步 `BASE`、管理员来源、企业登录回调和退出地址。可在集群外按 [Linux 自签步骤](DEPLOY_LINUX.md#6-echo-web) 用 `-init-cert` 为入口 IP 签发 1～10 年证书，再将下方 `--cert`、`--key` 改为实际路径。所有副本共用同一份 Secret，不在 Pod 内签发。
+
 以下创建命令仅用于新环境。使用实际入口 IP 和匹配的 IP SAN 证书，确保终端和 SSO 信任签发链。使用内网四层负载均衡时，将 `BASE` 改为实际 HTTPS 地址，TLS 透传到 `yearning-frontend:443`，跳过 NodePort。
 
 ```bash
@@ -46,7 +48,7 @@ cp -n deploy/.env.example .runtime/yearning/app.env
 vi .runtime/yearning/app.env
 ```
 
-按[模板](../deploy/.env.example)填写 `app.env`，每行 `KEY=value`，不加引号或 `export`。Web 从 ConfigMap 读取入口，不使用文件中的 `FRONT_*` 和 `WEB_PUBLIC_URL`。
+按[模板](../deploy/.env.example)填写 `app.env`，每行 `KEY=value`，不加引号或 `export`。Web 从 ConfigMap 读取入口，不使用文件中的 `FRONT_*` 和 `WEB_*`。
 
 - `MYSQL_ADDR`、`MYSQL_DB`、`MYSQL_USER`、`MYSQL_PASSWORD`：Pod 可达的 `主机:端口` 和已有 utf8mb4 平台库、账号、密码。账号须能维护表结构。
 - `SECRET_KEY`、`RPC_TOKEN`：首次分别用 `openssl rand -hex 32` 生成。升级保留原主密钥。引擎从同一 Secret 读取 `RPC_TOKEN`；在线 DDL 另配[引擎 Secret](../deploy/k8s/engine.yaml) `yearning-engine-options`。
